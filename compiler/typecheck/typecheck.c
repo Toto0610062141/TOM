@@ -17,6 +17,8 @@ typedef struct {
     bool bad_annotation;    /* annotation refusée : pas de TOM-TYPE-009 en cascade */
     bool in_pure;           /* la fonction courante est déclarée pure (DR-01) */
     const TomNode *cur_fn;  /* fonction courante, pour les messages */
+    bool in_clause;         /* 0.4 : vérification d'une clause de contrat */
+    bool in_requires;       /* 0.4 : la clause courante est un `requires` */
     const TomNodeList *tparams; /* paramètres de type de la déclaration courante
                                    (fonction ou type), ou NULL */
 } Checker;
@@ -662,6 +664,17 @@ static TomType expr(Checker *c, const TomNode *e, TomType expected) {
             return set(c, e, expected);
         }
         if (s->kind == TOM_SYM_USER_CTOR) return user_ctor_bare(c, e, s, expected);
+        if (s->kind == TOM_SYM_RESULT) {
+            /* 0.4 (DR-08) : `result` n'existe que dans les clauses ; le
+             * resolver ne le lie que là, donc ce cas ne se produit que
+             * dans une clause. Dans `requires`, il est refusé. */
+            if (c->in_requires)
+                err(c, "TOM-TYPE-017", e->span,
+                    "utiliser « result » seulement dans une clause « ensures » ; dans "
+                    "« requires », ne parler que des paramètres",
+                    "« result » n'est disponible que dans une clause « ensures »");
+            return set(c, e, c->in_requires ? TOM_TY_ERROR : c->ret);
+        }
         if (s->kind == TOM_SYM_FUNC || s->kind == TOM_SYM_BUILTIN) {
             unsupported(c, e->span, "fonction utilisée comme valeur",
                         "appeler la fonction avec ses arguments");
@@ -717,6 +730,13 @@ static TomType expr(Checker *c, const TomNode *e, TomType expected) {
     case TOM_N_ARRAY_LIT: return array_literal(c, e, expected);
     case TOM_N_TRY: {
         TomType t = expr(c, e->a, NONE);
+        if (c->in_clause) {
+            err(c, "TOM-TYPE-018", e->span,
+                "retirer « ? » de la clause ; « ? » reste utilisable dans le corps, où il "
+                "déclenche la vérification des clauses « ensures »",
+                "opérateur « ? » interdit dans une clause de contrat");
+            return set(c, e, TOM_TY_ERROR);
+        }
         if (t == TOM_TY_ERROR) return set(c, e, TOM_TY_ERROR);
         TomTypeKind k = tom_type_kind(t), rk = tom_type_kind(c->ret);
         bool ok = (k == TOM_TYK_OPTION && rk == TOM_TYK_OPTION) ||
@@ -1181,6 +1201,23 @@ static void stmt(Checker *c, const TomNode *n) {
     case TOM_N_ASSIGN:
         stmt_assign(c, n);
         break;
+    case TOM_N_CONTRACT: {
+        /* 0.4 (DR-08) : la clause est une expression Bool ; `result`
+         * (ensures) et `?` y sont contrôlés par expr() via les
+         * drapeaux ; la pureté (TOM-TYPE-013) est contrôlée par call()
+         * comme dans le corps. */
+        c->in_clause = true;
+        c->in_requires = n->is_requires;
+        TomType t = expr(c, n->a, TOM_TY_BOOL);
+        c->in_clause = false;
+        c->in_requires = false;
+        if (t != TOM_TY_BOOL && t != TOM_TY_ERROR)
+            err(c, "TOM-TYPE-016", n->a->span,
+                "écrire une condition de type Bool (comparaison, and, or, not, appel "
+                "rendant Bool)",
+                "attendu : Bool, trouvé : %s", tom_type_name(t));
+        break;
+    }
     case TOM_N_RETURN:
         if (!n->a) {
             if (c->ret != TOM_TY_UNIT && c->ret != TOM_TY_ERROR)

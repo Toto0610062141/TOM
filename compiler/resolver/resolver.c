@@ -117,6 +117,12 @@ typedef struct {
      * est un doublon (TOM-NAME-005) — ses constructeurs ne sont alors pas
      * enregistrés, pour ne pas ajouter un TOM-NAME-002 en cascade. */
     bool *decl_dup;
+    /* Symbole `result` de la fonction en cours (0.4, DR-08) : créé
+     * paresseusement à la première clause, lié sans diagnostic dans la
+     * portée propre à chaque clause (il masque un éventuel paramètre
+     * nommé `result`, sans avertissement TOM-NAME-003). */
+    uint32_t result_sym;
+    bool has_result_sym;
 } Resolver;
 
 static uint32_t new_symbol(Resolver *r, TomSymKind kind, const char *name, uint32_t len,
@@ -164,9 +170,28 @@ static const char *kind_word(TomSymKind k) {
     case TOM_SYM_USER_CTOR: return "le constructeur";
     case TOM_SYM_FUNC: return "la fonction";
     case TOM_SYM_PARAM: return "le paramètre";
+    case TOM_SYM_RESULT: return "la valeur rendue";
     case TOM_SYM_LOCAL: return "la variable";
     }
     return "le nom";
+}
+
+/* Lie sym dans la portée courante sans diagnostic (0.4 : `result` dans
+ * une clause masque un paramètre de même nom par spécification, ce n'est
+ * pas un masquage accidentel à signaler). */
+static void bind_quiet(Resolver *r, uint32_t sym) {
+    TomSymbol *s = &r->res->syms[sym];
+    Entry *e = table_find(&r->table, s->name, s->name_len, true);
+    if (e->n == e->cap) {
+        e->cap = e->cap ? e->cap * 2 : 2;
+        e->stack = xrealloc(e->stack, e->cap * sizeof *e->stack);
+    }
+    e->stack[e->n++] = (Binding){sym, r->depth};
+    if (r->ndeclared == r->capdeclared) {
+        r->capdeclared = r->capdeclared ? r->capdeclared * 2 : 64;
+        r->declared = xrealloc(r->declared, r->capdeclared * sizeof *r->declared);
+    }
+    r->declared[r->ndeclared++] = sym;
 }
 
 /* Déclare sym dans la portée courante (règles OD-044). */
@@ -377,8 +402,22 @@ static void stmt(Resolver *r, const TomNode *n) {
         break;
     case TOM_N_RETURN:
     case TOM_N_EXPR_STMT: expr(r, n->a); break;
-    case TOM_N_CONTRACT: expr(r, n->a); break; /* 0.4, étape 1 : `result`
-        n'est pas encore lié ici ; la liaison arrive à l'étape 2 */
+    case TOM_N_CONTRACT: {
+        /* `result` est lié dans chaque clause (y compris `requires`, où
+         * le typage le refusera par TOM-TYPE-017) ; la portée est propre
+         * à la clause, donc un paramètre nommé `result` est masqué dans
+         * les clauses mais reste visible dans le corps. Les `let` du
+         * corps ne sont pas encore déclarés ici (TOM-NAME-001). */
+        if (!r->has_result_sym) {
+            r->result_sym = new_symbol(r, TOM_SYM_RESULT, "result", 6, NULL);
+            r->has_result_sym = true;
+        }
+        push_scope(r);
+        bind_quiet(r, r->result_sym);
+        expr(r, n->a);
+        pop_scope(r);
+        break;
+    }
     case TOM_N_IF:
         for (size_t i = 0; i < n->list.count; i++) {
             const TomNode *br = n->list.items[i];
@@ -596,6 +635,8 @@ bool tom_resolve(const TomAst *ast, TomResolution *res, TomDiagList *diags) {
         const TomNode *f = fns->items[i];
         if (f->kind != TOM_N_FUNC) continue;
         push_scope(&r);
+        r.has_result_sym = false;
+        r.result_sym = 0;
         r.tparams = &f->list3;
         check_type_params(&r, &f->list3);
         for (size_t j = 0; j < f->list.count; j++) {
