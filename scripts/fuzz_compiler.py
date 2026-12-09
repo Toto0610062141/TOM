@@ -49,6 +49,12 @@ règles ratifiées :
   OD-073 (0.5) égalité structurelle : == et != profonds sur enum, struct,
   Array, Option (comparaison récursive ; Float reste IEEE-754, donc
   NaN != NaN et -0.0 == 0.0, comme en Python).
+  DR-13 (0.6) opérations fonctionnelles du prélude (OD-076) : les onze
+  opérations map/flat_map/filter/unwrap_or sur Option, Result et Array,
+  comme builtins de l'oracle (nœuds « fop » ; Ok/Err : nœuds « ok » /
+  « err ») — la fonction n'est pas appelée sur None ni sur le côté
+  inchangé d'un Result, et les tableaux sont appliqués dans l'ordre,
+  sans modifier l'entrée.
   Les modules et les traits ne sont pas générés (limite documentée au
   plan du jalon 0.5 §5) : ils sont couverts par les corpus X105-X110,
   M001-M006 et le projet de « tomc test ».
@@ -289,6 +295,45 @@ class Interp:
             return ("Some", share(self.expr(e[1], env)))
         if k == "none":
             return ("None",)
+        if k == "ok":
+            return ("Ok", share(self.expr(e[1], env)))
+        if k == "err":
+            return ("Err", share(self.expr(e[1], env)))
+        if k == "fop":  # 0.6 (DR-13, OD-076) : opérations du prélude
+            op = e[1]
+            v = self.expr(e[3], env)
+            s = self.expr(e[4], env)  # valeur fonction (Clo) ou défaut
+            if op == "unwrap_or_option":
+                return share(v[1]) if v[0] == "Some" else s
+            if op == "unwrap_or_result":
+                return share(v[1]) if v[0] == "Ok" else s
+            if op == "map_option":
+                return ("Some", share(self.call_value(s, [v[1]]))) if v[0] == "Some" else ("None",)
+            if op == "flat_map_option":
+                return self.call_value(s, [v[1]]) if v[0] == "Some" else ("None",)
+            if op == "filter_option":
+                return v if v[0] == "Some" and self.call_value(s, [v[1]]) else ("None",)
+            if op == "map_result":
+                return ("Ok", share(self.call_value(s, [v[1]]))) if v[0] == "Ok" else v
+            if op == "flat_map_result":
+                return self.call_value(s, [v[1]]) if v[0] == "Ok" else v
+            if op == "map_error_result":
+                return ("Err", share(self.call_value(s, [v[1]]))) if v[0] == "Err" else v
+            if op == "map_array":
+                items = [self.call_value(s, [x]) for x in v.items]
+                for it in items:
+                    share(it)
+                return Arr(items)
+            if op == "flat_map_array":
+                items = []
+                for x in v.items:
+                    items.extend(self.call_value(s, [x]).items)
+                for it in items:
+                    share(it)
+                return Arr(items)
+            if op == "filter_array":
+                return Arr([share(x) for x in v.items if self.call_value(s, [x])])
+            raise AssertionError(op)
         if k == "arr":  # littéral de tableau Array[Int]
             items = [self.expr(x, env) for x in e[1]]
             for v in items:
@@ -692,6 +737,7 @@ class Gen:
         # est donc toujours atteinte (gen03 contient des lectures
         # d'indices parfois hors bornes, qui arrêtent le programme).
         body.extend(self.gen05())
+        body.extend(self.gen06())
         body.extend(self.gen03())
         body.append(("mark", "\n"))
         body.append(("return", ("lit", "Int", r.randrange(0, 256))))
@@ -912,6 +958,84 @@ class Gen:
                                    ("arr", [("point", li(1), li(2))]))))
         return out
 
+    def gen06(self):
+        """Section 0.6 : opérations fonctionnelles (DR-13, OD-076) sur
+        Option[Int], Result[Int, Int] et Array[Int], avec des lambdas
+        sûres (aucune division) : le bloc ne peut pas échouer. Les
+        résultats sont observés par unwrap_or, par la longueur, par
+        indexation et par égalité structurelle contre un littéral
+        attendu calculé ici."""
+        r = self.rng
+        out = []
+
+        def li(v):
+            return ("lit", "Int", v)
+
+        def lam(body):
+            return ("lam", [("x", "Int")], body, [])
+
+        def vx():
+            return ("var", "Int", "x")
+
+        # --- Option : Some ou None, tiré au sort ---
+        ov = r.choice([("some", li(r.randrange(-3, 6))), ("none",)])
+        o = self.fresh("o")
+        out.append(("let", o, False, "Option[Int]", ov))
+        vo = ("var", "Option[Int]", o)
+        mo = ("fop", "map_option", "[Int, Int]", vo,
+              lam(("bin", "+", vx(), li(r.randrange(0, 4)), "Int")))
+        out.append(("print_int", ("fop", "unwrap_or_option", "[Int]", mo, li(-99))))
+        fo = ("fop", "flat_map_option", "[Int, Int]", vo,
+              lam(("some", ("bin", "*", vx(), li(2), "Int")) if r.random() < 0.7 else ("none",)))
+        out.append(("print_int", ("fop", "unwrap_or_option", "[Int]", fo, li(-98))))
+        po = ("fop", "filter_option", "[Int]", vo, lam(("cmp", ">", vx(), li(0))))
+        out.append(("print_int", ("fop", "unwrap_or_option", "[Int]", po, li(-97))))
+        # --- Result : Ok ou Err, tiré au sort ; la valeur générée est
+        # connue, donc l'attendu de map_error se construit exactement ---
+        rk = r.choice(["ok", "err"])
+        rval = r.randrange(-3, 6)
+        rr = self.fresh("r")
+        out.append(("let", rr, False, "Result[Int, Int]", (rk, li(rval))))
+        vr = ("var", "Result[Int, Int]", rr)
+        mr = ("fop", "map_result", "[Int, Int, Int]", vr,
+              lam(("bin", "+", vx(), li(1), "Int")))
+        out.append(("print_int", ("fop", "unwrap_or_result", "[Int, Int]", mr, li(-96))))
+        fr = ("fop", "flat_map_result", "[Int, Int, Int]", vr,
+              lam(("ok", ("bin", "*", vx(), li(2), "Int")) if r.random() < 0.7
+                  else ("err", ("bin", "+", vx(), li(5), "Int"))))
+        out.append(("print_int", ("fop", "unwrap_or_result", "[Int, Int]", fr, li(-95))))
+        me = ("fop", "map_error_result", "[Int, Int, Int]", vr,
+              lam(("bin", "+", vx(), li(10), "Int")))
+        attendu = ("err", li(rval + 10)) if rk == "err" else ("ok", li(rval))
+        out.append(("print_bool", ("cmp", "==", me, attendu)))
+        # --- Array : map, flat_map, filter, composition, vide ---
+        vals = [r.randrange(-3, 6) for _ in range(r.randrange(1, 4))]
+        a = self.fresh("t")
+        out.append(("let", a, False, "Array[Int]", ("arr", [li(v) for v in vals])))
+        va = ("var", "Array[Int]", a)
+        ma = ("fop", "map_array", "[Int, Int]", va,
+              lam(("bin", "+", ("bin", "*", vx(), li(3), "Int"), li(1), "Int")))
+        out.append(("print_int", ("alen", "Int", ma)))
+        out.append(("print_int", ("idx", ma, li(0))))
+        fa = ("fop", "flat_map_array", "[Int, Int]", va,
+              lam(("arr", [vx(), ("bin", "+", vx(), li(1), "Int")])))
+        out.append(("print_int", ("alen", "Int", fa)))
+        out.append(("print_int", ("idx", fa, li(1))))
+        ga = ("fop", "filter_array", "[Int]", va, lam(("cmp", ">", vx(), li(0))))
+        out.append(("print_int", ("alen", "Int", ga)))
+        comp = ("fop", "map_array", "[Int, Int]",
+                ("fop", "filter_array", "[Int]", va,
+                 lam(("cmp", "==", ("bin", "%", vx(), li(2), "Int"), li(0)))),
+                lam(("bin", "*", vx(), li(2), "Int")))
+        exp = ("arr", [li(v * 2) for v in vals if v % 2 == 0])
+        out.append(("print_bool", ("cmp", "==", comp, exp)))
+        ev = self.fresh("t")
+        out.append(("let", ev, False, "Array[Int]", ("arr", [])))
+        out.append(("print_int", ("alen", "Int",
+                                  ("fop", "map_array", "[Int, Int]", ("var", "Array[Int]", ev),
+                                   lam(("bin", "+", vx(), li(1), "Int"))))))
+        return out
+
 # ------------------------------------------------------------- impression TOM
 
 
@@ -989,6 +1113,12 @@ def show(e):
         return f"Some({show(e[1])})"
     if k == "none":
         return "None"
+    if k == "ok":
+        return f"Ok({show(e[1])})"
+    if k == "err":
+        return f"Err({show(e[1])})"
+    if k == "fop":  # 0.6 : « nom[args de type](valeur, fonction ou défaut) »
+        return f"{e[1]}{e[2]}({show(e[3])}, {show(e[4])})"
     if k == "abs":
         return f"abs({show(e[1])})"
     if k == "conv":
