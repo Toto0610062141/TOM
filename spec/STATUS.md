@@ -138,13 +138,17 @@ journal, PDF régénérés). Rapport : `docs/milestones/0.3.md`. Archive :
   contenu 0.3 dans le commit de spécification 0.4, sans régénération
   des PDF (la régénération appartient à la clôture 0.4).
 
-## Jalon 0.4 en cours — Contrats (DR-08, spécification seulement)
+## Jalon 0.4 livré le 2026-12-09 — Contrats (DR-08)
 
 Spécification écrite le 2026-12-09 (commit « 0.4: spec (contrats,
-prouveur, sources PDF 0.3) »). AUCUN CODE : la passe 5 reste une passe
-identité, `requires` / `ensures` ne sont pas encore compilés, et
-`tomc check --contracts` n'existe pas encore. Plan de tests :
-`docs/milestones/0.4-plan-tests.md`.
+prouveur, sources PDF 0.3) »), implémentation livrée le même jour.
+Commits : `59a3089` (lexer), `0c57af4` (parser), `248d033` (typage),
+`004017f` (vérificateur/prouveur + rapport `check --contracts`),
+`0ad8645` (codegen/runtime), `0e01220` (93 cas de tests),
+`16fbfdf` (différentiel + protocole de mutation), `42c5a33`
+(`tom_result` lié seulement si les `ensures` le mentionnent),
+`e8ee825` + `b800570` (B001 supprimé, double emploi avec X058).
+Plan de tests : `docs/milestones/0.4-plan-tests.md`.
 
 - Spécification : `spec/contracts.toml` (nouveau, source de vérité),
   `spec/grammar.ebnf` (révision 0.4 : `contract_clause` en tête de
@@ -197,13 +201,49 @@ identité, `requires` / `ensures` ne sont pas encore compilés, et
   modèle d'erreur (TOM-RUN-001 à TOM-RUN-011) ; exemples ```tom
   vérifiés avec le tomc 0.3 (build/tomc existant) ; PDF NON régénérés
   (make pdf = clôture 0.4).
-- Écart attendu avec `make test` : `scripts/check_keywords.sh`
-  échoue tant que `compiler/lexer/lexer.c` marque encore
-  `requires` / `ensures` comme réservés (même situation que la
-  spécification 0.3 pour `enum` / `struct` / `for`) ; la première
-  modification de code de l'agent d'implémentation est de basculer
-  ces deux entrées dans la table du lexer. Aucun autre test ne doit
-  être affecté par ce commit de spécification.
+- `scripts/check_keywords.sh` est vert : `requires` / `ensures` sont
+  actifs dans `compiler/lexer/lexer.c` depuis le commit `59a3089`.
+  Les diagnostics `TOM-PARSE-009`, `TOM-TYPE-016/017/018`,
+  `TOM-RUN-011`, `TOM-VERIFY-002` sont passés de `proposed` à
+  `registered` dans `spec/diagnostics.toml`.
+- Implémentation livrée : clauses en tête de corps de fonction (AST
+  `TOM_N_CONTRACT`, ordre du source conservé) ; `result` lié dans
+  `ensures` seulement (symbole `TOM_SYM_RESULT`, masqué par un
+  paramètre nommé `result`) ; prouveur R1/R2/R3 sûr (statuts PROVED /
+  RUNTIME_CHECKED / FAILED, UNKNOWN jamais produit ; niveaux P0–P5 ;
+  `tomc check --contracts` humain + JSON normatif, nouveau corpus
+  `tests/contracts/` + `scripts/run_contract_tests.sh`) ; contrôles à
+  l'exécution (`requires` à l'entrée, `ensures` à chaque sortie
+  — `return`, fin implicite `Unit`, retour anticipé par `?` —
+  violation TOM-RUN-011, code 101, stdout vidée) ; différentiel mis
+  à jour (`scripts/fuzz_compiler.py` : Interp + Gen).
+- Gates : `make CC=gcc test` 690 PASS (lexer 51, parser 87,
+  compilateur 207, contrats 34, lint 13, fmt 43, outillage 240,
+  manifeste 15) ; `make CC=clang test` 690 PASS (clang 18.1.3) ;
+  `make sanitize` 690 PASS ; `make fuzz` vert (lexer 3 000 entrées,
+  parser volet A 1 500 entrées + volet B 300 paires, différentiel
+  500 programmes, 0 échec, graine 20261209).
+- Protocole de mutation du prouveur (plan §8) : 12/15 mutations
+  détectées par le corpus de pièges ; non détectées : R2(b) (UInt
+  traité comme Int — le prouveur ne sème jamais d'intervalles
+  depuis les types, aucun fait UInt dans le corpus) et R3(c)
+  (masquage par `let` ignoré — les clés de variables sont des
+  identifiants de symboles, le masquage est donc sain par
+  construction) ; R3(e) sans cible naturelle (le parcours
+  n'extrait aucun fait des motifs de `match`). R2(a) et R2(d)
+  détectées par changement de statut (preuve manquée / vacuité
+  perdue), pas par faux PROVED.
+- Contrôle de l'oracle différentiel (dette 0.3) : 3 bugs injectés
+  (contrôle de `requires` supprimé, borne d'indexation non
+  vérifiée, copie à l'écriture remplacée par un partage),
+  tous les 3 détectés par le différentiel (200 programmes).
+- Divergences spec / code (à reporter en clôture) :
+  `ensures result == Some(1)` donne TOM-TYPE-006 (comme dans le
+  corps), pas TOM-TYPE-001 comme l'affirme la spec §3 ; les
+  exemples littéraux du plan pour C006 (`x = 0` sur un paramètre),
+  C022/RUN-082 (`return o?` dans `-> Option[Int]`) sont mal typés
+  (TOM-MUT-001 / TOM-TYPE-001 / TOM-TYPE-010) — les tests utilisent
+  les formes bien typées équivalentes (`let mut y`, `let y = o?`).
 - Questions laissées à l'humain : voir
   `docs/milestones/0.4-plan-tests.md` §9 (FAILED doit-il bloquer la
   compilation ? suppression du contrôle à l'exécution quand PROVED ?
