@@ -23,6 +23,7 @@ const TomKeyword tom_keywords[] = {
     {"match", TOM_TK_KW_MATCH},   {"break", TOM_TK_KW_BREAK},
     {"continue", TOM_TK_KW_CONTINUE}, {"pure", TOM_TK_KW_PURE},
     {"enum", TOM_TK_KW_ENUM},       {"struct", TOM_TK_KW_STRUCT},
+    {"requires", TOM_TK_KW_REQUIRES}, {"ensures", TOM_TK_KW_ENSURES},
     {"fn", TOM_TK_RESERVED},        {"function", TOM_TK_RESERVED},
     {"type", TOM_TK_RESERVED},      {"trait", TOM_TK_RESERVED},
     {"impl", TOM_TK_RESERVED},      {"class", TOM_TK_RESERVED},
@@ -38,7 +39,6 @@ const TomKeyword tom_keywords[] = {
     {"sealed", TOM_TK_RESERVED},    {"private", TOM_TK_RESERVED},
     {"public", TOM_TK_RESERVED},    {"protected", TOM_TK_RESERVED},
     {"require", TOM_TK_RESERVED},   {"ensure", TOM_TK_RESERVED},
-    {"requires", TOM_TK_RESERVED},  {"ensures", TOM_TK_RESERVED},
     {"self", TOM_TK_RESERVED},      {"Self", TOM_TK_RESERVED},
 };
 const size_t tom_keyword_count = sizeof tom_keywords / sizeof tom_keywords[0];
