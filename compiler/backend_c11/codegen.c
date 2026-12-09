@@ -2426,6 +2426,10 @@ static void gen_match(Gen *g, const TomNode *n) {
             char vn[192];
             snprintf(vn, sizeof vn, "v_%.*s_%u", (int)s->name_len, s->name, (unsigned)s->id);
             emit_retain_lv(g, binds.items[j].type, vn);
+            /* Une liaison de motif peut ne pas être lue dans le corps :
+             * le (void) évite -Wunused-but-set-variable du C strict. */
+            line(g);
+            fprintf(g->out, "(void)%s;\n", vn);
         }
         stmts(g, &arm->list);
         scope_pop(g);
