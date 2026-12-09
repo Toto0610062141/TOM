@@ -128,6 +128,13 @@ static TomType subst_type(TomType t, const TomType *args, size_t nargs) {
         return tom_type_result(subst_type(tom_type_arg(t, 0), args, nargs),
                                subst_type(tom_type_arg(t, 1), args, nargs));
     if (k == TOM_TYK_ARRAY) return tom_type_array(subst_type(tom_type_arg(t, 0), args, nargs));
+    if (k == TOM_TYK_FUNC) {
+        size_t n = tom_type_nparams(t);
+        TomType buf[16];
+        if (n > 16) return TOM_TY_ERROR;
+        for (size_t i = 0; i < n; i++) buf[i] = subst_type(tom_type_arg(t, (int)i), args, nargs);
+        return tom_type_func(buf, n, subst_type(tom_type_func_ret(t), args, nargs));
+    }
     if (k == TOM_TYK_USER) {
         size_t n = tom_type_nargs(t);
         TomType buf[16];
@@ -135,7 +142,9 @@ static TomType subst_type(TomType t, const TomType *args, size_t nargs) {
         for (size_t i = 0; i < n; i++) buf[i] = subst_type(tom_type_arg(t, (int)i), args, nargs);
         size_t len = 0;
         const char *nm = tom_type_user_name(t, &len);
-        return tom_type_user(nm, len, buf, n);
+        size_t mlen = 0;
+        const char *mod = tom_type_user_module(t, &mlen);
+        return tom_type_user_mod(mod, mlen, nm, len, buf, n);
     }
     return t;
 }
@@ -147,6 +156,12 @@ static bool type_has_param(TomType t) {
     if (k == TOM_TYK_RESULT)
         return type_has_param(tom_type_arg(t, 0)) || type_has_param(tom_type_arg(t, 1));
     if (k == TOM_TYK_ARRAY) return type_has_param(tom_type_arg(t, 0));
+    if (k == TOM_TYK_FUNC) {
+        if (type_has_param(tom_type_func_ret(t))) return true;
+        for (size_t i = 0; i < tom_type_nparams(t); i++)
+            if (type_has_param(tom_type_arg(t, (int)i))) return true;
+        return false;
+    }
     if (k == TOM_TYK_USER) {
         for (size_t i = 0; i < tom_type_nargs(t); i++)
             if (type_has_param(tom_type_arg(t, (int)i))) return true;
@@ -159,10 +174,15 @@ struct Gen {
     const TomAst *ast;
     const TomResolution *res;
     const TomTypes *ty;
+    /* 0.5 : programme et unité courante (prog NULL en mode une unité). */
+    const TomProgram *prog;
+    const TomModule *module;
     int ind;
     unsigned tmp;
     TomType ret; /* type de retour (substitué) de la spécialisation courante */
     const TomNode *cur_fn; /* fonction en cours d'émission ou de collecte */
+    const TomNodeList *cur_tparams; /* paramètres de type effectifs de cur_fn
+                                       (ceux de l'impl pour une méthode) */
     const TomType *spec_args; /* arguments de type de la spécialisation courante */
     size_t nspec_args;
     const unsigned char *src; /* source TOM (texte des clauses de contrat) */
@@ -175,13 +195,32 @@ struct Gen {
         size_t count;
     } scopes[64];
     int nscopes;
-    /* File de travail des spécialisations (monomorphisation). */
+    /* File de travail des spécialisations (monomorphisation), partagée
+     * entre unités (0.5) : chaque entrée porte son unité propriétaire. */
     struct {
         const TomNode *fn;
+        const TomModule *mod;
         TomType args[16];
         size_t nargs;
     } *specs;
     size_t nspecs, capspecs;
+    /* 0.5 : lambdas à émettre (par nœud, unité et spécialisation du
+     * contexte englobant), et références de fonctions nommées utilisées
+     * comme valeurs (wrappers de fermetures). */
+    struct {
+        const TomNode *lambda;
+        const TomNode *enclosing;
+        const TomModule *mod;
+        TomType args[16];
+        size_t nargs;
+    } *lspecs;
+    size_t nlspecs, caplspecs;
+    struct {
+        const TomNode *fn;      /* FUNC référencée (NULL si builtin) */
+        const TomModule *mod;
+        int builtin;            /* TomBuiltinId ou -1 */
+    } *fnrefs;
+    size_t nfnrefs, capfnrefs;
     /* Types déjà émis en typedef (indexés par identifiant de type). */
     bool *type_emitted;
     size_t type_emitted_cap;
@@ -194,16 +233,64 @@ static TomType type_of(const Gen *g, const TomNode *n) {
     return subst_type(t, g->spec_args, g->nspec_args);
 }
 
+/* Bascule le contexte du générateur sur une unité (ses tables). */
+static void gen_use_unit(Gen *g, const TomModule *m) {
+    g->module = m;
+    g->ast = &m->ast;
+    g->res = &m->res;
+    g->ty = m->types;
+    g->src = m->src;
+    g->src_len = m->len;
+}
+
+/* Indice d'une unité dans le programme (0 en mode une unité). */
+static int gen_unit_index(const Gen *g, const TomModule *m) {
+    if (!g->prog || !m) return 0;
+    for (size_t i = 0; i < g->prog->nmodules; i++)
+        if (g->prog->modules[i] == m) return (int)i;
+    return 0;
+}
+
+/* Unité importée sous un alias dans l'unité courante (ou NULL). */
+static const TomModule *gen_alias_module(const Gen *g, const char *name, uint32_t len) {
+    if (!g->module) return NULL;
+    const TomNodeList *items = &g->module->ast.root->list;
+    size_t k = 0;
+    for (size_t i = 0; i < items->count; i++) {
+        const TomNode *imp = items->items[i];
+        if (imp->kind != TOM_N_IMPORT) continue;
+        const TomModule *target = k < g->module->nimports ? g->module->imports[k] : NULL;
+        k++;
+        if (!target) continue;
+        const char *alias = imp->name;
+        uint32_t alen = imp->name_len;
+        for (uint32_t j = 0; j < imp->name_len; j++)
+            if (imp->name[j] == '.') {
+                alias = imp->name + j + 1;
+                alen = imp->name_len - j - 1;
+            }
+        if (alen == len && memcmp(alias, name, len) == 0) return target;
+    }
+    return NULL;
+}
+
 /* Interprète un nœud TOM_N_TYPE dans le contexte de la spécialisation
  * courante (paramètres de type de cur_fn remplacés par spec_args). */
 static TomType eval_type(Gen *g, const TomNode *t) {
-    if (g->cur_fn) {
-        const TomNodeList *tps = &g->cur_fn->list3;
+    if (g->cur_tparams) {
+        const TomNodeList *tps = g->cur_tparams;
         for (size_t i = 0; i < tps->count; i++) {
             const TomNode *tp = tps->items[i];
             if (t->name_len == tp->name_len && memcmp(t->name, tp->name, t->name_len) == 0)
                 return i < g->nspec_args ? g->spec_args[i] : TOM_TY_ERROR;
         }
+    }
+    /* 0.5 : type fonction. */
+    if (t->name_len == 2 && memcmp(t->name, "fn", 2) == 0) {
+        TomType params[16];
+        if (t->list.count > 16) return TOM_TY_ERROR;
+        for (size_t i = 0; i < t->list.count; i++) params[i] = eval_type(g, t->list.items[i]);
+        return tom_type_func(params, t->list.count, eval_type(g, t->a));
     }
     TomType out = TOM_TY_ERROR;
     int arity = 0;
@@ -222,7 +309,11 @@ static TomType eval_type(Gen *g, const TomNode *t) {
     TomType args[16];
     if (t->list.count > 16) return TOM_TY_ERROR;
     for (size_t i = 0; i < t->list.count; i++) args[i] = eval_type(g, t->list.items[i]);
-    return tom_type_user(t->name, t->name_len, args, t->list.count);
+    /* 0.5 : le module du type — qualifié, ou l'unité courante. */
+    const TomModule *tm = g->module;
+    if (t->mod) tm = gen_alias_module(g, t->mod, t->mod_len);
+    return tom_type_user_mod(tm ? tm->name : NULL, tm ? tm->name_len : 0, t->name, t->name_len,
+                             args, t->list.count);
 }
 
 /* Déclaration de type utilisateur d'un type USER (NULL si inconnue). */
@@ -230,14 +321,20 @@ static const TomTypeInfo *user_decl_of(const Gen *g, TomType t) {
     size_t len = 0;
     const char *nm = tom_type_user_name(t, &len);
     if (!nm) return NULL;
+    size_t mlen = 0;
+    const char *mod = tom_type_user_module(t, &mlen);
+    if (mod) return tom_type_decl_of_mod(g->prog, mod, (uint32_t)mlen, nm, (uint32_t)len);
     return tom_type_decl_of(g->res, nm, (uint32_t)len);
 }
 
 /* Types des charges d'un variant d'enum (variant >= 0) ou des champs d'un
  * struct (variant == -1), après substitution des arguments de type du
- * type utilisateur t. Renvoie le nombre de charges/champs. */
+ * type utilisateur t. Renvoie le nombre de charges/champs. Les types des
+ * nœuds de la déclaration vivent dans les TomTypes de son unité. */
 static size_t user_charges(const Gen *g, TomType t, const TomNode *decl, int variant,
                            TomType *out, size_t cap) {
+    const TomTypeInfo *info = user_decl_of(g, t);
+    const TomTypes *dt = info && info->module ? info->module->types : g->ty;
     size_t nargs = tom_type_nargs(t);
     TomType targs[16];
     if (nargs > 16) return 0;
@@ -246,12 +343,12 @@ static size_t user_charges(const Gen *g, TomType t, const TomNode *decl, int var
         const TomNode *v = decl->list.items[(size_t)variant];
         size_t n = v->list.count;
         for (size_t i = 0; i < n && i < cap; i++)
-            out[i] = subst_type(g->ty->node_type[v->list.items[i]->id], targs, nargs);
+            out[i] = subst_type(dt->node_type[v->list.items[i]->id], targs, nargs);
         return n;
     }
     size_t n = decl->list.count;
     for (size_t i = 0; i < n && i < cap; i++)
-        out[i] = subst_type(g->ty->node_type[decl->list.items[i]->a->id], targs, nargs);
+        out[i] = subst_type(dt->node_type[decl->list.items[i]->a->id], targs, nargs);
     return n;
 }
 
@@ -324,9 +421,10 @@ static const char *ctype(TomType t) {
     snprintf(b, sizeof buf[0], "tom_%s", tom_type_mangle(t));
     return b;
 }
-
 /* Nom C d'une fonction (spécialisation) : tom_f_<nom> ou
- * tom_f_<nom>__<mangle(arg0)>__... pour une fonction générique. */
+ * tom_f_<nom>__<mangle(arg0)>__... pour une fonction générique.
+ * 0.5 : dans un programme, les fonctions sont préfixées par leur unité
+ * (tom_u<k>_f_<nom>), sauf « main » de l'unité d'entrée (tom_f_main). */
 static void func_c_name(const char *name, size_t name_len, const TomType *args, size_t nargs,
                         char *buf, size_t cap) {
     int w = snprintf(buf, cap, "tom_f_%.*s", (int)name_len, name);
@@ -338,17 +436,34 @@ static void func_c_name(const char *name, size_t name_len, const TomType *args, 
     }
 }
 
+static void unit_func_name(const Gen *g, const TomModule *mod, const TomNode *fn,
+                           const TomType *args, size_t nargs, char *buf, size_t cap) {
+    if (!g->prog) {
+        func_c_name(fn->name, fn->name_len, args, nargs, buf, cap);
+        return;
+    }
+    if (mod == g->prog->entry && fn->name_len == 4 && memcmp(fn->name, "main", 4) == 0 &&
+        nargs == 0) {
+        snprintf(buf, cap, "tom_f_main");
+        return;
+    }
+    char base[1024];
+    func_c_name(fn->name, fn->name_len, args, nargs, base, sizeof base);
+    snprintf(buf, cap, "tom_u%d_%.*s", gen_unit_index(g, mod), (int)cap - 16, base);
+}
+
 /* Nom C d'une fonction appelée (list3 du site d'appel évaluée sous la
  * spécialisation courante). */
-static void call_c_name(Gen *g, const TomNode *fn, const TomNode *call, char *buf, size_t cap) {
+static void call_c_name(Gen *g, const TomModule *fmod, const TomNode *fn, const TomNode *call,
+                        char *buf, size_t cap) {
     if (fn->list3.count == 0) {
-        snprintf(buf, cap, "tom_f_%.*s", (int)fn->name_len, fn->name);
+        unit_func_name(g, fmod, fn, NULL, 0, buf, cap);
         return;
     }
     TomType args[16];
     size_t n = call->list3.count < 16 ? call->list3.count : 16;
     for (size_t i = 0; i < n; i++) args[i] = eval_type(g, call->list3.items[i]);
-    func_c_name(fn->name, fn->name_len, args, n, buf, cap);
+    unit_func_name(g, fmod, fn, args, n, buf, cap);
 }
 
 /* Noms des fonctions de retain/release d'un élément de tableau. */
@@ -439,6 +554,16 @@ static void emit_type_rec(Gen *g, TomType t) {
         fprintf(g->out, "typedef struct { bool ok; %s value; %s error; } %s; /* %s */\n",
                 ctype(tom_type_arg(t, 0)), ctype(tom_type_arg(t, 1)), ctype(t),
                 tom_type_name(t));
+        return;
+    }
+    if (k == TOM_TYK_FUNC) {
+        /* 0.5 (OD-071) : fermeture { call, env }. */
+        size_t np = tom_type_nparams(t);
+        for (size_t i = 0; i < np; i++) emit_type_rec(g, tom_type_arg(t, (int)i));
+        emit_type_rec(g, tom_type_func_ret(t));
+        fprintf(g->out, "typedef struct { %s (*call)(void *env", ctype(tom_type_func_ret(t)));
+        for (size_t i = 0; i < np; i++) fprintf(g->out, ", %s", ctype(tom_type_arg(t, (int)i)));
+        fprintf(g->out, "); void *env; } %s; /* %s */\n", ctype(t), tom_type_name(t));
         return;
     }
     if (k == TOM_TYK_USER) {
@@ -581,14 +706,16 @@ static void emit_ensures(Gen *g, const TomNode *fn);
 /* ------------------------------------------------------------------ */
 /* Collecte : file de travail des spécialisations                      */
 
-static void enqueue_spec(Gen *g, const TomNode *fn, const TomType *args, size_t nargs) {
+static void enqueue_spec(Gen *g, const TomModule *mod, const TomNode *fn, const TomType *args,
+                         size_t nargs) {
     if (g->nspecs >= 1024) {
         fprintf(stderr, "tomc : trop de spécialisations génériques "
                         "(récursion générique sans fin ?)\n");
         exit(70);
     }
     for (size_t i = 0; i < g->nspecs; i++) {
-        if (g->specs[i].fn != fn || g->specs[i].nargs != nargs) continue;
+        if (g->specs[i].fn != fn || g->specs[i].mod != mod || g->specs[i].nargs != nargs)
+            continue;
         bool same = true;
         for (size_t j = 0; j < nargs; j++)
             if (g->specs[i].args[j] != args[j]) same = false;
@@ -600,9 +727,102 @@ static void enqueue_spec(Gen *g, const TomNode *fn, const TomType *args, size_t 
         if (!g->specs) exit(70);
     }
     g->specs[g->nspecs].fn = fn;
+    g->specs[g->nspecs].mod = mod;
     g->specs[g->nspecs].nargs = nargs;
     for (size_t j = 0; j < nargs && j < 16; j++) g->specs[g->nspecs].args[j] = args[j];
     g->nspecs++;
+}
+
+/* 0.5 : enregistre une lambda à émettre (contexte englobant courant). */
+static void enqueue_lambda(Gen *g, const TomNode *lambda) {
+    for (size_t i = 0; i < g->nlspecs; i++) {
+        if (g->lspecs[i].lambda != lambda || g->lspecs[i].mod != g->module ||
+            g->lspecs[i].nargs != g->nspec_args)
+            continue;
+        bool same = true;
+        for (size_t j = 0; j < g->nspec_args; j++)
+            if (g->lspecs[i].args[j] != g->spec_args[j]) same = false;
+        if (same) return;
+    }
+    if (g->nlspecs == g->caplspecs) {
+        g->caplspecs = g->caplspecs ? g->caplspecs * 2 : 16;
+        g->lspecs = realloc(g->lspecs, g->caplspecs * sizeof *g->lspecs);
+        if (!g->lspecs) exit(70);
+    }
+    g->lspecs[g->nlspecs].lambda = lambda;
+    g->lspecs[g->nlspecs].enclosing = g->cur_fn;
+    g->lspecs[g->nlspecs].mod = g->module;
+    g->lspecs[g->nlspecs].nargs = g->nspec_args;
+    for (size_t j = 0; j < g->nspec_args && j < 16; j++)
+        g->lspecs[g->nlspecs].args[j] = g->spec_args[j];
+    g->nlspecs++;
+}
+
+/* 0.5 : enregistre une référence de fonction nommée utilisée comme
+ * valeur (un wrapper de fermeture sera émis). */
+static void enqueue_fnref(Gen *g, const TomModule *mod, const TomNode *fn, int builtin) {
+    for (size_t i = 0; i < g->nfnrefs; i++)
+        if (g->fnrefs[i].fn == fn && g->fnrefs[i].mod == mod && g->fnrefs[i].builtin == builtin)
+            return;
+    if (g->nfnrefs == g->capfnrefs) {
+        g->capfnrefs = g->capfnrefs ? g->capfnrefs * 2 : 16;
+        g->fnrefs = realloc(g->fnrefs, g->capfnrefs * sizeof *g->fnrefs);
+        if (!g->fnrefs) exit(70);
+    }
+    g->fnrefs[g->nfnrefs].fn = fn;
+    g->fnrefs[g->nfnrefs].mod = mod;
+    g->fnrefs[g->nfnrefs].builtin = builtin;
+    g->nfnrefs++;
+}
+
+/* Unification d'un motif de type cible d'impl avec un type concret
+ * (miroir du typecheck) : lie les paramètres de type de l'impl. */
+static bool cg_unify(Gen *g, TomType pattern, TomType concrete, TomType *bind, bool *bound,
+                     size_t nbind) {
+    TomTypeKind pk = tom_type_kind(pattern);
+    if (pk == TOM_TYK_TYPE_PARAM) {
+        uint32_t i = tom_type_param_index(pattern);
+        if (i >= nbind) return false;
+        if (bound[i] && bind[i] != concrete) return false;
+        bind[i] = concrete;
+        bound[i] = true;
+        return true;
+    }
+    if (tom_type_kind(concrete) == TOM_TYK_TYPE_PARAM) return false;
+    if (pk != tom_type_kind(concrete)) return false;
+    switch (pk) {
+    case TOM_TYK_BASE: return pattern == concrete;
+    case TOM_TYK_OPTION:
+    case TOM_TYK_ARRAY:
+        return cg_unify(g, tom_type_arg(pattern, 0), tom_type_arg(concrete, 0), bind, bound,
+                        nbind);
+    case TOM_TYK_RESULT:
+        return cg_unify(g, tom_type_arg(pattern, 0), tom_type_arg(concrete, 0), bind, bound,
+                        nbind) &&
+               cg_unify(g, tom_type_arg(pattern, 1), tom_type_arg(concrete, 1), bind, bound,
+                        nbind);
+    case TOM_TYK_FUNC: {
+        if (tom_type_nparams(pattern) != tom_type_nparams(concrete)) return false;
+        for (size_t i = 0; i < tom_type_nparams(pattern); i++)
+            if (!cg_unify(g, tom_type_arg(pattern, (int)i), tom_type_arg(concrete, (int)i),
+                          bind, bound, nbind))
+                return false;
+        return cg_unify(g, tom_type_func_ret(pattern), tom_type_func_ret(concrete), bind,
+                        bound, nbind);
+    }
+    case TOM_TYK_USER: {
+        const TomTypeInfo *pi = user_decl_of(g, pattern);
+        const TomTypeInfo *ci = user_decl_of(g, concrete);
+        if (!pi || !ci || pi->decl != ci->decl) return false;
+        if (tom_type_nargs(pattern) != tom_type_nargs(concrete)) return false;
+        for (size_t i = 0; i < tom_type_nargs(pattern); i++)
+            if (!cg_unify(g, tom_type_arg(pattern, (int)i), tom_type_arg(concrete, (int)i),
+                          bind, bound, nbind))
+                return false;
+        return true;
+    }
+    default: return pattern == concrete;
+    }
 }
 
 static void walk_expr(Gen *g, const TomNode *e);
@@ -621,7 +841,6 @@ static void walk_expr(Gen *g, const TomNode *e) {
     switch (e->kind) {
     case TOM_N_UNARY:
     case TOM_N_TRY:
-    case TOM_N_MEMBER:
         walk_expr(g, e->a);
         break;
     case TOM_N_BINARY:
@@ -631,18 +850,78 @@ static void walk_expr(Gen *g, const TomNode *e) {
         break;
     case TOM_N_CALL: {
         const TomNode *callee = e->a;
-        const TomSymbol *s = callee->kind == TOM_N_IDENT && callee->parens == 0
-                                 ? tom_symbol_of(g->res, callee) : NULL;
+        const TomModule *smod = NULL;
+        const TomSymbol *s = NULL;
+        if (callee->kind == TOM_N_MEMBER && callee->parens == 0)
+            s = tom_symbol_of_x(g->res, callee, &smod);
+        else if (callee->kind == TOM_N_IDENT && callee->parens == 0) {
+            s = tom_symbol_of(g->res, callee);
+            smod = g->module;
+        }
         if (s && s->kind == TOM_SYM_FUNC && s->decl->list3.count > 0) {
             TomType targs[16];
             size_t n = e->list3.count < 16 ? e->list3.count : 16;
             for (size_t i = 0; i < n; i++) targs[i] = eval_type(g, e->list3.items[i]);
-            enqueue_spec(g, s->decl, targs, n);
+            enqueue_spec(g, smod, s->decl, targs, n);
         } else {
             for (size_t i = 0; i < e->list3.count; i++) (void)eval_type(g, e->list3.items[i]);
         }
-        walk_expr(g, e->a);
+        /* Appel de méthode de trait résolu par le typecheck : la
+         * fonction d'implémentation peut être générique (impl [T]). */
+        if (!s && g->ty->call_impl && g->ty->call_impl[e->id] &&
+            !g->ty->call_trait[e->id]) {
+            const TomNode *method = g->ty->call_impl[e->id];
+            const TomModule *imod = g->ty->call_impl_unit[e->id];
+            /* Retrouver l'impl propriétaire de la méthode. */
+            if (g->prog) {
+                for (size_t i = 0; i < g->prog->nimpls; i++) {
+                    const TomImplReg *reg = &g->prog->impls[i];
+                    if (reg->mod != imod) continue;
+                    for (size_t j = 0; j < reg->impl->list.count; j++)
+                        if (reg->impl->list.items[j] == method && reg->impl->list3.count > 0) {
+                            /* Arguments : unification motif/type du
+                             * premier argument, comme au typecheck. */
+                            TomType pattern =
+                                imod->types->impl_target[reg->impl->id];
+                            TomType concrete = type_of(g, e->list.items[0]);
+                            TomType bind[16];
+                            bool bound[16] = {false};
+                            if (cg_unify(g, pattern, concrete, bind, bound, 16))
+                                enqueue_spec(g, imod, method, bind,
+                                             reg->impl->list3.count);
+                        }
+                }
+            }
+        }
+        if (callee->kind != TOM_N_IDENT && callee->kind != TOM_N_MEMBER)
+            walk_expr(g, e->a);
         for (size_t i = 0; i < e->list.count; i++) walk_expr(g, e->list.items[i]);
+        break;
+    }
+    case TOM_N_LAMBDA:
+        enqueue_lambda(g, e);
+        (void)type_of(g, e);
+        for (size_t i = 0; i < e->list.count; i++) (void)type_of(g, e->list.items[i]);
+        walk_expr(g, e->a);
+        break;
+    case TOM_N_IDENT: {
+        /* Référence de fonction nommée utilisée comme valeur. */
+        const TomModule *smod = NULL;
+        const TomSymbol *s = tom_symbol_of_x(g->res, e, &smod);
+        if (s && s->kind == TOM_SYM_FUNC && s->decl->list3.count == 0)
+            enqueue_fnref(g, smod, s->decl, -1);
+        else if (s && s->kind == TOM_SYM_BUILTIN &&
+                 tom_builtin(s->builtin)->ntype_params == 0)
+            enqueue_fnref(g, NULL, NULL, (int)s->builtin);
+        break;
+    }
+    case TOM_N_MEMBER: {
+        const TomModule *smod = NULL;
+        const TomSymbol *s = tom_symbol_of_x(g->res, e, &smod);
+        if (s && s->kind == TOM_SYM_FUNC && s->decl->list3.count == 0)
+            enqueue_fnref(g, smod, s->decl, -1);
+        else
+            walk_expr(g, e->a);
         break;
     }
     case TOM_N_ARRAY_LIT:
@@ -706,30 +985,64 @@ static void walk_stmts(Gen *g, const TomNodeList *l) {
 /* Parcourt un corps de fonction sous une spécialisation (ou sans
  * arguments pour une fonction ordinaire) : interne tous les types
  * concrets rencontrés et enfile les spécialisations appelées. */
+/* Paramètres de type effectifs d'une fonction : ceux de l'impl qui la
+ * contient si c'est une méthode, sinon les siens. */
+static const TomNodeList *fn_tparams(Gen *g, const TomNode *fn) {
+    const TomNodeList *items = &g->ast->root->list;
+    for (size_t i = 0; i < items->count; i++) {
+        const TomNode *d = items->items[i];
+        if (d->kind != TOM_N_IMPL) continue;
+        for (size_t j = 0; j < d->list.count; j++)
+            if (d->list.items[j] == fn) return &d->list3;
+    }
+    return &fn->list3;
+}
+
 static void walk_body(Gen *g, const TomNode *fn, const TomType *args, size_t nargs) {
     g->cur_fn = fn;
+    g->cur_tparams = fn_tparams(g, fn);
     g->spec_args = args;
     g->nspec_args = nargs;
     (void)subst_type(g->ty->fn_ret[fn->id], args, nargs);
     for (size_t i = 0; i < fn->list.count; i++) (void)type_of(g, fn->list.items[i]);
     walk_stmts(g, &fn->list2);
     g->cur_fn = NULL;
+    g->cur_tparams = NULL;
     g->spec_args = NULL;
     g->nspec_args = 0;
 }
 
-static void collect(Gen *g) {
+static void collect_unit(Gen *g, const TomModule *m) {
+    gen_use_unit(g, m);
     const TomNodeList *fns = &g->ast->root->list;
-    /* Fonctions ordinaires : toutes parcourues (comme en 0.2). */
     for (size_t i = 0; i < fns->count; i++) {
         const TomNode *f = fns->items[i];
-        if (f->kind != TOM_N_FUNC || f->list3.count > 0) continue;
-        walk_body(g, f, NULL, 0);
+        if (f->kind == TOM_N_FUNC && f->list3.count == 0) walk_body(g, f, NULL, 0);
+        if (f->kind == TOM_N_IMPL) {
+            /* Les méthodes non génériques sont parcourues aussi (leurs
+             * types et appels doivent être collectés). */
+            for (size_t j = 0; j < f->list.count; j++)
+                if (f->list3.count == 0) walk_body(g, f->list.items[j], NULL, 0);
+        }
     }
-    /* Spécialisations génériques, par file de travail (les appels
-     * découverts pendant le parcours en ajoutent de nouveaux). */
-    for (size_t i = 0; i < g->nspecs; i++)
+}
+
+static void collect(Gen *g) {
+    if (g->prog) {
+        for (size_t u = 0; u < g->prog->nmodules; u++) collect_unit(g, g->prog->modules[u]);
+    } else {
+        const TomNodeList *fns = &g->ast->root->list;
+        for (size_t i = 0; i < fns->count; i++) {
+            const TomNode *f = fns->items[i];
+            if (f->kind != TOM_N_FUNC || f->list3.count > 0) continue;
+            walk_body(g, f, NULL, 0);
+        }
+    }
+    /* Spécialisations génériques, par file de travail partagée. */
+    for (size_t i = 0; i < g->nspecs; i++) {
+        if (g->prog) gen_use_unit(g, g->specs[i].mod);
         walk_body(g, g->specs[i].fn, g->specs[i].args, g->specs[i].nargs);
+    }
 }
 
 /* ------------------------------------------------------------------ */
@@ -876,6 +1189,185 @@ static void emit_helpers(Gen *g) {
 }
 
 /* ------------------------------------------------------------------ */
+/* Égalité structurelle (0.5, OD-073)                                  */
+
+/* Miroir du comparable() du typecheck : == est-il défini pour t ? */
+static bool cg_comparable(Gen *g, TomType t, TomType *vis, size_t nvis) {
+    TomTypeKind k = tom_type_kind(t);
+    switch (k) {
+    case TOM_TYK_BASE:
+        return t == TOM_TY_INT || t == TOM_TY_UINT || t == TOM_TY_FLOAT || t == TOM_TY_BOOL ||
+               t == TOM_TY_STRING || t == TOM_TY_ERROR;
+    case TOM_TYK_OPTION:
+    case TOM_TYK_ARRAY:
+        return cg_comparable(g, tom_type_arg(t, 0), vis, nvis);
+    case TOM_TYK_RESULT:
+        return cg_comparable(g, tom_type_arg(t, 0), vis, nvis) &&
+               cg_comparable(g, tom_type_arg(t, 1), vis, nvis);
+    case TOM_TYK_USER: {
+        for (size_t i = 0; i < nvis; i++)
+            if (vis[i] == t) return true;
+        if (nvis >= 64) return false;
+        vis[nvis] = t;
+        const TomTypeInfo *info = user_decl_of(g, t);
+        if (!info) return false;
+        TomType buf[64];
+        if (info->is_enum) {
+            for (size_t v = 0; v < info->decl->list.count; v++) {
+                size_t n = user_charges(g, t, info->decl, (int)v, buf, 64);
+                for (size_t i = 0; i < n; i++)
+                    if (!cg_comparable(g, buf[i], vis, nvis + 1)) return false;
+            }
+            return true;
+        }
+        size_t n = user_charges(g, t, info->decl, -1, buf, 64);
+        for (size_t i = 0; i < n; i++)
+            if (!cg_comparable(g, buf[i], vis, nvis + 1)) return false;
+        return true;
+    }
+    default:
+        return false;
+    }
+}
+
+static bool type_comparable(Gen *g, TomType t) {
+    TomType vis[64];
+    return cg_comparable(g, t, vis, 0);
+}
+
+static bool needs_eq_helper(TomType t) {
+    TomTypeKind k = tom_type_kind(t);
+    return k == TOM_TYK_OPTION || k == TOM_TYK_RESULT || k == TOM_TYK_USER ||
+           k == TOM_TYK_ARRAY;
+}
+
+/* Expression C de comparaison de deux valeurs désignées par a et b. */
+static void eq_expr(Gen *g, TomType t, const char *a, const char *b, Str *out) {
+    if (t == TOM_TY_STRING) {
+        str_addf(out, "tom_str_eq(%s, %s)", a, b);
+        return;
+    }
+    if (needs_eq_helper(t) && type_comparable(g, t)) {
+        str_addf(out, "tom_eq__%s(%s, %s)", tom_type_mangle(t), a, b);
+        return;
+    }
+    str_addf(out, "(%s == %s)", a, b);
+}
+
+static void emit_eq_helpers(Gen *g) {
+    FILE *out = g->out;
+    for (TomType t = TOM_TY__BASE_COUNT; t < tom_type_count(); t++) {
+        if (!needs_eq_helper(t) || type_has_param(t) || !type_comparable(g, t)) continue;
+        fprintf(out, "static bool tom_eq__%s(%s a, %s b);\n", tom_type_mangle(t), ctype(t),
+                ctype(t));
+    }
+    for (TomType t = TOM_TY__BASE_COUNT; t < tom_type_count(); t++) {
+        if (!needs_eq_helper(t) || type_has_param(t) || !type_comparable(g, t)) continue;
+        TomTypeKind k = tom_type_kind(t);
+        fprintf(out, "static bool tom_eq__%s(%s a, %s b) {\n", tom_type_mangle(t), ctype(t),
+                ctype(t));
+        g->ind++;
+        if (k == TOM_TYK_ARRAY) {
+            TomType elem = tom_type_arg(t, 0);
+            line(g);
+            fputs("if (a->len != b->len) return false;\n", out);
+            line(g);
+            fprintf(out, "for (int64_t i = 0; i < a->len; i++) {\n");
+            g->ind++;
+            Str cmp;
+            str_init(&cmp);
+            char ea[64], eb[64];
+            snprintf(ea, sizeof ea, "((%s *)a->data)[i]", ctype(elem));
+            snprintf(eb, sizeof eb, "((%s *)b->data)[i]", ctype(elem));
+            eq_expr(g, elem, ea, eb, &cmp);
+            line(g);
+            fprintf(out, "if (!(%s)) return false;\n", cmp.buf);
+            str_free(&cmp);
+            g->ind--;
+            line(g);
+            fputs("}\n", out);
+            line(g);
+            fputs("return true;\n", out);
+        } else if (k == TOM_TYK_OPTION) {
+            Str cmp;
+            str_init(&cmp);
+            eq_expr(g, tom_type_arg(t, 0), "a.value", "b.value", &cmp);
+            line(g);
+            fprintf(out, "return a.some == b.some && (!a.some || (%s));\n", cmp.buf);
+            str_free(&cmp);
+        } else if (k == TOM_TYK_RESULT) {
+            Str cv, ce;
+            str_init(&cv);
+            str_init(&ce);
+            eq_expr(g, tom_type_arg(t, 0), "a.value", "b.value", &cv);
+            eq_expr(g, tom_type_arg(t, 1), "a.error", "b.error", &ce);
+            line(g);
+            fprintf(out, "return a.ok == b.ok && (a.ok ? (%s) : (%s));\n", cv.buf, ce.buf);
+            str_free(&cv);
+            str_free(&ce);
+        } else {
+            const TomTypeInfo *info = user_decl_of(g, t);
+            if (!info) {
+                line(g);
+                fputs("return true;\n", out);
+            } else if (!info->is_enum) {
+                TomType fields[64];
+                size_t n = user_charges(g, t, info->decl, -1, fields, 64);
+                Str all;
+                str_init(&all);
+                str_add(&all, "return ");
+                if (n == 0) str_add(&all, "true");
+                for (size_t i = 0; i < n; i++) {
+                    char fa[128], fb[128];
+                    snprintf(fa, sizeof fa, "a.%.*s", (int)info->decl->list.items[i]->name_len,
+                             info->decl->list.items[i]->name);
+                    snprintf(fb, sizeof fb, "b.%.*s", (int)info->decl->list.items[i]->name_len,
+                             info->decl->list.items[i]->name);
+                    if (i) str_add(&all, " && ");
+                    eq_expr(g, fields[i], fa, fb, &all);
+                }
+                str_add(&all, ";\n");
+                line(g);
+                fputs(all.buf, out);
+                str_free(&all);
+            } else {
+                line(g);
+                fputs("if (a.tag != b.tag) return false;\n", out);
+                line(g);
+                fputs("switch (a.tag) {\n", out);
+                g->ind++;
+                for (size_t v = 0; v < info->decl->list.count; v++) {
+                    TomType charges[64];
+                    size_t n = user_charges(g, t, info->decl, (int)v, charges, 64);
+                    if (n == 0) continue;
+                    line(g);
+                    fprintf(out, "case %zu: return ", v);
+                    for (size_t i = 0; i < n; i++) {
+                        char fa[64], fb[64];
+                        snprintf(fa, sizeof fa, "a.v%zu._%zu", v, i);
+                        snprintf(fb, sizeof fb, "b.v%zu._%zu", v, i);
+                        Str one;
+                        str_init(&one);
+                        eq_expr(g, charges[i], fa, fb, &one);
+                        fprintf(out, "%s%s", i ? " && " : "", one.buf);
+                        str_free(&one);
+                    }
+                    fputs(";\n", out);
+                }
+                line(g);
+                fputs("default: return true;\n", out);
+                g->ind--;
+                line(g);
+                fputs("}\n", out);
+            }
+        }
+        g->ind--;
+        line(g);
+        fputs("}\n", out);
+    }
+}
+
+/* ------------------------------------------------------------------ */
 /* Génération des expressions                                          */
 
 /* Littéral de chaîne C : ASCII imprimable tel quel, le reste en octal ;
@@ -903,6 +1395,53 @@ static unsigned new_tmp(Gen *g, TomType t) {
 }
 
 #define POS(n) (int)(n)->span.line, (int)(n)->span.column
+
+/* 0.5 : noms des wrappers de fermeture et des lambdas. */
+static void spec_suffix(const TomType *args, size_t nargs, char *buf, size_t cap) {
+    size_t k = 0;
+    if (cap) buf[0] = '\0';
+    for (size_t i = 0; i < nargs; i++) {
+        int w = snprintf(buf + k, cap - k, "__%s", tom_type_mangle(args[i]));
+        if (w > 0) k += (size_t)w;
+    }
+}
+
+static void wrap_func_name(const Gen *g, const TomModule *mod, const TomNode *fn, char *buf,
+                           size_t cap) {
+    if (!g->prog) {
+        snprintf(buf, cap, "tom_wrap_%.*s", (int)fn->name_len, fn->name);
+        return;
+    }
+    snprintf(buf, cap, "tom_wrap_u%d_%.*s", gen_unit_index(g, mod), (int)fn->name_len,
+             fn->name);
+}
+
+static void wrap_builtin_name(TomBuiltinId b, char *buf, size_t cap) {
+    snprintf(buf, cap, "tom_wrap_b_%s", tom_builtin(b)->name);
+}
+
+static void lambda_names(const Gen *g, const TomModule *mod, const TomNode *lambda,
+                         const TomType *args, size_t nargs, char *fnname, size_t fcap,
+                         char *envname, size_t ecap) {
+    char suf[512];
+    spec_suffix(args, nargs, suf, sizeof suf);
+    if (g->prog)
+        snprintf(fnname, fcap, "tom_u%d_lam_%u%s", gen_unit_index(g, mod),
+                 (unsigned)lambda->id, suf);
+    else
+        snprintf(fnname, fcap, "tom_lam_%u%s", (unsigned)lambda->id, suf);
+    if (g->prog)
+        snprintf(envname, ecap, "tom_env_u%d_%u%s", gen_unit_index(g, mod),
+                 (unsigned)lambda->id, suf);
+    else
+        snprintf(envname, ecap, "tom_env_%u%s", (unsigned)lambda->id, suf);
+}
+
+/* Type d'une capture de lambda (symbole de l'unité courante). */
+static TomType capture_type(Gen *g, const TomSymbol *s) {
+    if (s->kind == TOM_SYM_RESULT) return g->ret;
+    return type_of(g, s->decl);
+}
 
 static unsigned expr(Gen *g, const TomNode *e);
 
@@ -935,17 +1474,107 @@ static void arith(Gen *g, TomType t, TomTokenKind op, const char *a, const char 
                 a, b, POS(at));
 }
 
+/* 0.5 : appel de méthode de trait ou de valeur fonction — branches
+ * prises quand l'appelé n'est pas un symbole appelable ordinaire. */
+static unsigned call_method_or_value(Gen *g, const TomNode *e) {
+    TomType rt = type_of(g, e);
+    /* Méthode de trait (résolue par le typecheck, ou à résoudre ici
+     * pour un appel générique borné : call_trait est posé). */
+    if (g->ty->call_impl && g->ty->call_impl[e->id]) {
+        const TomNode *method = g->ty->call_impl[e->id];
+        const TomModule *imod = g->ty->call_impl_unit[e->id];
+        TomType spec[16];
+        size_t nspec = 0;
+        if (g->ty->call_trait[e->id]) {
+            /* Appel borné : l'implémentation dépend du type concret du
+             * premier argument sous la spécialisation courante. */
+            TomType concrete = type_of(g, e->list.items[0]);
+            bool found = false;
+            if (g->prog) {
+                for (size_t i = 0; i < g->prog->nimpls && !found; i++) {
+                    const TomImplReg *reg = &g->prog->impls[i];
+                    if (reg->trait != g->ty->call_trait[e->id]) continue;
+                    TomType pattern = reg->mod->types->impl_target[reg->impl->id];
+                    TomType bind[16];
+                    bool bound[16] = {false};
+                    if (!cg_unify(g, pattern, concrete, bind, bound, 16)) continue;
+                    for (size_t j = 0; j < reg->impl->list.count; j++)
+                        if (reg->impl->list.items[j]->name_len == method->name_len &&
+                            memcmp(reg->impl->list.items[j]->name, method->name,
+                                   method->name_len) == 0) {
+                            method = reg->impl->list.items[j];
+                            imod = reg->mod;
+                            nspec = reg->impl->list3.count;
+                            for (size_t q = 0; q < nspec; q++) spec[q] = bind[q];
+                            found = true;
+                        }
+                }
+            }
+            if (!found) {
+                unsigned k = new_tmp(g, rt);
+                fputs("0; /* implémentation de trait introuvable */\n", g->out);
+                return k;
+            }
+        } else if (g->prog) {
+            /* Implémentation concrète : retrouver l'impl pour les
+             * arguments de spécialisation éventuels. */
+            for (size_t i = 0; i < g->prog->nimpls; i++) {
+                const TomImplReg *reg = &g->prog->impls[i];
+                if (reg->mod != imod) continue;
+                for (size_t j = 0; j < reg->impl->list.count; j++)
+                    if (reg->impl->list.items[j] == method && reg->impl->list3.count > 0) {
+                        TomType pattern = imod->types->impl_target[reg->impl->id];
+                        TomType concrete = type_of(g, e->list.items[0]);
+                        TomType bind[16];
+                        bool bound[16] = {false};
+                        if (cg_unify(g, pattern, concrete, bind, bound, 16)) {
+                            nspec = reg->impl->list3.count;
+                            for (size_t q = 0; q < nspec; q++) spec[q] = bind[q];
+                        }
+                    }
+            }
+        }
+        unsigned margs[64];
+        size_t n = e->list.count < 64 ? e->list.count : 64;
+        for (size_t i = 0; i < n; i++) margs[i] = expr(g, e->list.items[i]);
+        unsigned k = new_tmp(g, rt);
+        char fname[640];
+        unit_func_name(g, imod, method, spec, nspec, fname, sizeof fname);
+        fprintf(g->out, "%s(", fname);
+        for (size_t i = 0; i < n; i++) fprintf(g->out, "%st%u", i ? ", " : "", margs[i]);
+        fputs(");\n", g->out);
+        return k;
+    }
+    /* Valeur fonction : l'appelé est évalué d'abord (gauche à droite). */
+    unsigned cv = expr(g, e->a);
+    unsigned vargs[64];
+    size_t n = e->list.count < 64 ? e->list.count : 64;
+    for (size_t i = 0; i < n; i++) vargs[i] = expr(g, e->list.items[i]);
+    unsigned k = new_tmp(g, rt);
+    fprintf(g->out, "t%u.call(t%u.env", cv, cv);
+    for (size_t i = 0; i < n; i++) fprintf(g->out, ", t%u", vargs[i]);
+    fputs(");\n", g->out);
+    return k;
+}
+
 static unsigned call(Gen *g, const TomNode *e) {
+    const TomNode *callee = e->a;
+    const TomModule *smod = NULL;
+    const TomSymbol *s = NULL;
+    if (callee->kind == TOM_N_MEMBER && callee->parens == 0)
+        s = tom_symbol_of_x(g->res, callee, &smod);
+    else if (callee->kind == TOM_N_IDENT && callee->parens == 0) {
+        s = tom_symbol_of(g->res, callee);
+        smod = g->module;
+    }
+    if (!s || (s->kind != TOM_SYM_CTOR && s->kind != TOM_SYM_USER_CTOR &&
+               s->kind != TOM_SYM_BUILTIN && s->kind != TOM_SYM_FUNC))
+        return call_method_or_value(g, e);
     unsigned args[64];
     size_t n = e->list.count < 64 ? e->list.count : 64;
     for (size_t i = 0; i < n; i++) args[i] = expr(g, e->list.items[i]);
-    const TomSymbol *s = tom_symbol_of(g->res, e->a);
     TomType rt = type_of(g, e);
     unsigned k = new_tmp(g, rt);
-    if (!s) {
-        fputs("0; /* appel inconnu */\n", g->out);
-        return k;
-    }
     if (s->kind == TOM_SYM_CTOR) {
         const char *ct = ctype(rt);
         switch (s->ctor) {
@@ -1065,7 +1694,7 @@ static unsigned call(Gen *g, const TomNode *e) {
         return k;
     }
     char fname[640];
-    call_c_name(g, s->decl, e, fname, sizeof fname);
+    call_c_name(g, smod, s->decl, e, fname, sizeof fname);
     fprintf(g->out, "%s(", fname);
     for (size_t i = 0; i < n; i++) fprintf(g->out, "%st%u", i ? ", " : "", args[i]);
     fputs(");\n", g->out);
@@ -1107,6 +1736,20 @@ static unsigned expr(Gen *g, const TomNode *e) {
             emit_retain_lv(g, t, tb);
             return k;
         }
+        if (s && s->kind == TOM_SYM_FUNC) {
+            /* 0.5 : référence de fonction nommée = fermeture sur un
+             * wrapper sans environnement. */
+            char wn[640];
+            wrap_func_name(g, g->module, s->decl, wn, sizeof wn);
+            fprintf(g->out, "(%s){ .call = &%s, .env = NULL };\n", ctype(t), wn);
+            return k;
+        }
+        if (s && s->kind == TOM_SYM_BUILTIN) {
+            char wn[640];
+            wrap_builtin_name(s->builtin, wn, sizeof wn);
+            fprintf(g->out, "(%s){ .call = &%s, .env = NULL };\n", ctype(t), wn);
+            return k;
+        }
         if (s && s->kind == TOM_SYM_CTOR) {
             fprintf(g->out, "(%s){ .some = false };\n", ctype(t)); /* None */
         } else if (s && s->kind == TOM_SYM_USER_CTOR) {
@@ -1125,6 +1768,22 @@ static unsigned expr(Gen *g, const TomNode *e) {
         return k;
     }
     case TOM_N_MEMBER: {
+        /* 0.5 : référence étrangère « alias.nom » (fonction ou
+         * constructeur nu d'une autre unité). */
+        const TomModule *fm = NULL;
+        const TomSymbol *xs = tom_symbol_of_x(g->res, e, &fm);
+        if (xs && xs->kind == TOM_SYM_FUNC) {
+            k = new_tmp(g, t);
+            char wn[640];
+            wrap_func_name(g, fm, xs->decl, wn, sizeof wn);
+            fprintf(g->out, "(%s){ .call = &%s, .env = NULL };\n", ctype(t), wn);
+            return k;
+        }
+        if (xs && xs->kind == TOM_SYM_USER_CTOR) {
+            k = new_tmp(g, t);
+            fprintf(g->out, "(%s){ .tag = %u };\n", ctype(t), (unsigned)xs->ctor_index);
+            return k;
+        }
         unsigned a = expr(g, e->a);
         k = new_tmp(g, t);
         fprintf(g->out, "t%u.%.*s;\n", a, (int)e->name_len, e->name);
@@ -1142,6 +1801,41 @@ static unsigned expr(Gen *g, const TomNode *e) {
         char tb[16];
         snprintf(tb, sizeof tb, "t%u", k);
         emit_retain_lv(g, elem, tb);
+        return k;
+    }
+    case TOM_N_LAMBDA: {
+        /* 0.5 (OD-071) : construction de la fermeture — environnement
+         * alloué (jamais libéré, limite documentée), captures figées
+         * par valeur et retenues si elles sont à compteur. */
+        const TomCaptureList *cl = &g->res->captures[e->id];
+        char lamname[768], envname[768];
+        lambda_names(g, g->module, e, g->spec_args, g->nspec_args, lamname, sizeof lamname,
+                     envname, sizeof envname);
+        unsigned envk = 0;
+        if (cl->count > 0) {
+            envk = g->tmp++;
+            line(g);
+            fprintf(g->out, "%s *env%u = malloc(sizeof *env%u);\n", envname, envk, envk);
+            for (size_t i = 0; i < cl->count; i++) {
+                const TomSymbol *cs = &g->res->syms[cl->syms[i]];
+                TomType ct = capture_type(g, cs);
+                char val[192];
+                if (cs->kind == TOM_SYM_RESULT) snprintf(val, sizeof val, "tom_result");
+                else
+                    snprintf(val, sizeof val, "v_%.*s_%u", (int)cs->name_len, cs->name,
+                             (unsigned)cs->id);
+                line(g);
+                fprintf(g->out, "env%u->f%zu = %s;\n", envk, i, val);
+                char field[64];
+                snprintf(field, sizeof field, "env%u->f%zu", envk, i);
+                emit_retain_lv(g, ct, field);
+            }
+        }
+        k = new_tmp(g, t);
+        if (cl->count > 0)
+            fprintf(g->out, "(%s){ .call = &%s, .env = env%u };\n", ctype(t), lamname, envk);
+        else
+            fprintf(g->out, "(%s){ .call = &%s, .env = NULL };\n", ctype(t), lamname);
         return k;
     }
     case TOM_N_ARRAY_LIT: {
@@ -1252,7 +1946,11 @@ static unsigned expr(Gen *g, const TomNode *e) {
         case TOM_TK_NE:
             if (ot == TOM_TY_STRING)
                 fprintf(g->out, "%stom_str_eq(%s, %s);\n", op == TOM_TK_NE ? "!" : "", sa, sb);
-            else
+            else if (needs_eq_helper(ot)) {
+                /* 0.5 (OD-073) : égalité structurelle. */
+                fprintf(g->out, "%stom_eq__%s(%s, %s);\n", op == TOM_TK_NE ? "!" : "",
+                        tom_type_mangle(ot), sa, sb);
+            } else
                 fprintf(g->out, "%s %s %s;\n", sa, op == TOM_TK_EQ ? "==" : "!=", sb);
             break;
         case TOM_TK_LT: case TOM_TK_LE: case TOM_TK_GT: case TOM_TK_GE:
@@ -1845,6 +2543,7 @@ static void signature(Gen *g, const TomNode *f, const char *name) {
 static void emit_function(Gen *g, const TomNode *f, const TomType *args, size_t nargs,
                           const char *name, const char *source_name) {
     g->cur_fn = f;
+    g->cur_tparams = fn_tparams(g, f);
     g->spec_args = args;
     g->nspec_args = nargs;
     g->tmp = 0;
@@ -1887,77 +2586,389 @@ static void emit_function(Gen *g, const TomNode *f, const TomType *args, size_t 
     close_block(g);
     fputc('\n', g->out);
     g->cur_fn = NULL;
+    g->cur_tparams = NULL;
     g->spec_args = NULL;
     g->nspec_args = 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* 0.5 : environnements de lambdas, lambdas, wrappers                  */
+
+static void emit_env_typedef(Gen *g, size_t li) {
+    const TomModule *save_mod = g->module;
+    const TomNode *save_fn = g->cur_fn;
+    const TomNodeList *save_tp = g->cur_tparams;
+    const TomType *save_args = g->spec_args;
+    size_t save_nargs = g->nspec_args;
+    TomType save_ret = g->ret;
+    gen_use_unit(g, g->lspecs[li].mod);
+    const TomNode *lambda = g->lspecs[li].lambda;
+    g->cur_fn = g->lspecs[li].enclosing;
+    g->cur_tparams = g->lspecs[li].enclosing ? fn_tparams(g, g->lspecs[li].enclosing) : NULL;
+    g->spec_args = g->lspecs[li].args;
+    g->nspec_args = g->lspecs[li].nargs;
+    if (g->lspecs[li].enclosing)
+        g->ret = subst_type(g->ty->fn_ret[g->lspecs[li].enclosing->id], g->spec_args,
+                            g->nspec_args);
+    const TomCaptureList *cl = &g->res->captures[lambda->id];
+    if (cl->count > 0) {
+        char lamname[768], envname[768];
+        lambda_names(g, g->module, lambda, g->spec_args, g->nspec_args, lamname,
+                     sizeof lamname, envname, sizeof envname);
+        fprintf(g->out, "typedef struct { ");
+        for (size_t i = 0; i < cl->count; i++) {
+            const TomSymbol *cs = &g->res->syms[cl->syms[i]];
+            fprintf(g->out, "%s f%zu; ", ctype(capture_type(g, cs)), i);
+        }
+        fprintf(g->out, "} %s;\n", envname);
+    }
+    if (save_mod) gen_use_unit(g, save_mod);
+    g->cur_fn = save_fn;
+    g->cur_tparams = save_tp;
+    g->spec_args = save_args;
+    g->nspec_args = save_nargs;
+    g->ret = save_ret;
+}
+
+static void lambda_signature(Gen *g, const TomNode *lambda, TomType fnty, const char *name) {
+    fprintf(g->out, "static %s %s(void *env_", ctype(tom_type_func_ret(fnty)), name);
+    for (size_t i = 0; i < lambda->list.count; i++) {
+        const TomNode *p = lambda->list.items[i];
+        fprintf(g->out, ", %s ", ctype(type_of(g, p)));
+        var_name(g, tom_symbol_of(g->res, p));
+    }
+    fputc(')', g->out);
+}
+
+static void emit_lambda_function(Gen *g, size_t li) {
+    gen_use_unit(g, g->lspecs[li].mod);
+    const TomNode *lambda = g->lspecs[li].lambda;
+    const TomNode *enclosing = g->lspecs[li].enclosing;
+    g->cur_fn = NULL; /* pas de contrats de la fonction englobante ici */
+    g->cur_tparams = enclosing ? fn_tparams(g, enclosing) : NULL;
+    g->spec_args = g->lspecs[li].args;
+    g->nspec_args = g->lspecs[li].nargs;
+    g->tmp = 0;
+    g->nscopes = 0;
+    TomType fnty = type_of(g, lambda);
+    g->ret = tom_type_func_ret(fnty);
+    char lamname[768], envname[768];
+    lambda_names(g, g->module, lambda, g->spec_args, g->nspec_args, lamname, sizeof lamname,
+                 envname, sizeof envname);
+    fprintf(g->out, "\n/* lambda — %s:%u */\n", g->module->path, (unsigned)lambda->span.line);
+    lambda_signature(g, lambda, fnty, lamname);
+    fputc(' ', g->out);
+    open_block(g);
+    const TomCaptureList *cl = &g->res->captures[lambda->id];
+    if (cl->count > 0) {
+        line(g);
+        fprintf(g->out, "%s *env = env_;\n", envname);
+        for (size_t i = 0; i < cl->count; i++) {
+            const TomSymbol *cs = &g->res->syms[cl->syms[i]];
+            line(g);
+            fprintf(g->out, "%s ", ctype(capture_type(g, cs)));
+            var_name(g, cs);
+            fprintf(g->out, " = env->f%zu;\n", i);
+        }
+    } else {
+        line(g);
+        fputs("(void)env_;\n", g->out);
+    }
+    unsigned r = expr(g, lambda->a);
+    line(g);
+    fprintf(g->out, "return t%u;\n", r);
+    close_block(g);
+    fputc('\n', g->out);
+    g->cur_fn = NULL;
+    g->cur_tparams = NULL;
+    g->spec_args = NULL;
+    g->nspec_args = 0;
+}
+
+/* Expression d'appel d'un builtin non générique sur les arguments
+ * a0/a1 (wrappers de fermeture). Renvoie false pour assert (qui est
+ * une instruction et rend Unit). */
+static bool builtin_expr(TomBuiltinId b, Str *out) {
+    switch (b) {
+    case TOM_B_TO_STRING: str_add(out, "tom_b_to_string(a0)"); return true;
+    case TOM_B_STDOUT_WRITE: str_add(out, "tom_b_stdout_write(a0)"); return true;
+    case TOM_B_ABS: str_add(out, "tom_b_abs(a0, 0, 0)"); return true;
+    case TOM_B_SQRT: str_add(out, "sqrt(a0)"); return true;
+    case TOM_B_SIN: str_add(out, "sin(a0)"); return true;
+    case TOM_B_COS: str_add(out, "cos(a0)"); return true;
+    case TOM_B_LOG: str_add(out, "log(a0)"); return true;
+    case TOM_B_POW: str_add(out, "pow(a0, a1)"); return true;
+    case TOM_B_STDIN_READ_LINE: str_add(out, "tom_b_stdin_read_line()"); return true;
+    case TOM_B_PARSE_INT: str_add(out, "tom_b_parse_int(a0)"); return true;
+    case TOM_B_ARG_COUNT: str_add(out, "tom_b_arg_count()"); return true;
+    case TOM_B_ARG: str_add(out, "tom_b_arg(a0)"); return true;
+    case TOM_B_RANDOM_INT: str_add(out, "tom_b_random_int(a0, a1, 0, 0)"); return true;
+    case TOM_B_MIN: str_add(out, "tom_b_min(a0, a1)"); return true;
+    case TOM_B_MAX: str_add(out, "tom_b_max(a0, a1)"); return true;
+    case TOM_B_INT_TO_FLOAT: str_add(out, "tom_b_int_to_float(a0)"); return true;
+    case TOM_B_FLOAT_TO_INT: str_add(out, "tom_b_float_to_int(a0, 0, 0)"); return true;
+    case TOM_B_INT_TO_UINT: str_add(out, "tom_b_int_to_uint(a0, 0, 0)"); return true;
+    case TOM_B_UINT_TO_INT: str_add(out, "tom_b_uint_to_int(a0, 0, 0)"); return true;
+    case TOM_B_FLOAT_TO_STRING: str_add(out, "tom_b_float_to_string(a0)"); return true;
+    case TOM_B_UINT_TO_STRING: str_add(out, "tom_b_uint_to_string(a0)"); return true;
+    case TOM_B_BOOL_TO_STRING: str_add(out, "tom_b_bool_to_string(a0)"); return true;
+    case TOM_B_CONCAT: str_add(out, "tom_b_concat(a0, a1)"); return true;
+    case TOM_B_BYTE_LEN: str_add(out, "tom_b_byte_len(a0)"); return true;
+    case TOM_B_PARSE_FLOAT: str_add(out, "tom_b_parse_float(a0)"); return true;
+    case TOM_B_BIT_AND: str_add(out, "tom_b_bit_and(a0, a1)"); return true;
+    case TOM_B_BIT_OR: str_add(out, "tom_b_bit_or(a0, a1)"); return true;
+    case TOM_B_BIT_XOR: str_add(out, "tom_b_bit_xor(a0, a1)"); return true;
+    case TOM_B_BIT_NOT: str_add(out, "tom_b_bit_not(a0)"); return true;
+    case TOM_B_SHL: str_add(out, "tom_b_shl(a0, a1, 0, 0)"); return true;
+    case TOM_B_SHR: str_add(out, "tom_b_shr(a0, a1, 0, 0)"); return true;
+    case TOM_B_READ_FILE: str_add(out, "tom_b_read_file(a0)"); return true;
+    case TOM_B_WRITE_FILE: str_add(out, "tom_b_write_file(a0, a1)"); return true;
+    case TOM_B_READ_FILE_TEXT: str_add(out, "tom_b_read_file_text(a0)"); return true;
+    case TOM_B_WRITE_FILE_TEXT: str_add(out, "tom_b_write_file_text(a0, a1)"); return true;
+    case TOM_B_STRING_BYTES: str_add(out, "tom_b_string_bytes(a0)"); return true;
+    case TOM_B_STRING_FROM_BYTES: str_add(out, "tom_b_string_from_bytes(a0)"); return true;
+    case TOM_B_BYTE_AT: str_add(out, "tom_b_byte_at(a0, a1, 0, 0)"); return true;
+    case TOM_B_MONOTONIC_NS: str_add(out, "tom_b_monotonic_ns()"); return true;
+    default: return false;
+    }
+}
+
+static void wrapper_signature(Gen *g, size_t fi, char *name, size_t cap) {
+    if (g->fnrefs[fi].builtin >= 0) {
+        const TomBuiltin *b = tom_builtin((TomBuiltinId)g->fnrefs[fi].builtin);
+        wrap_builtin_name((TomBuiltinId)g->fnrefs[fi].builtin, name, cap);
+        fprintf(g->out, "static %s %s(void *env", ctype(b->ret), name);
+        for (int i = 0; i < b->nparams; i++)
+            fprintf(g->out, ", %s a%d", ctype(b->params[i]), i);
+        fputc(')', g->out);
+        return;
+    }
+    const TomNode *f = g->fnrefs[fi].fn;
+    wrap_func_name(g, g->fnrefs[fi].mod, f, name, cap);
+    const TomTypes *ft = g->fnrefs[fi].mod ? g->fnrefs[fi].mod->types : g->ty;
+    fprintf(g->out, "static %s %s(void *env", ctype(ft->fn_ret[f->id]), name);
+    for (size_t i = 0; i < f->list.count; i++)
+        fprintf(g->out, ", %s a%zu", ctype(ft->node_type[f->list.items[i]->id]), i);
+    fputc(')', g->out);
+}
+
+static void emit_wrapper(Gen *g, size_t fi) {
+    char name[640];
+    if (g->fnrefs[fi].builtin >= 0)
+        wrap_builtin_name((TomBuiltinId)g->fnrefs[fi].builtin, name, sizeof name);
+    else
+        wrap_func_name(g, g->fnrefs[fi].mod, g->fnrefs[fi].fn, name, sizeof name);
+    fprintf(g->out, "\n/* fermeture de %s */\n", name);
+    wrapper_signature(g, fi, name, sizeof name);
+    fputc(' ', g->out);
+    open_block(g);
+    line(g);
+    fputs("(void)env;\n", g->out);
+    if (g->fnrefs[fi].builtin >= 0) {
+        TomBuiltinId b = (TomBuiltinId)g->fnrefs[fi].builtin;
+        const TomBuiltin *bi = tom_builtin(b);
+        Str call;
+        str_init(&call);
+        if (builtin_expr(b, &call)) {
+            line(g);
+            if (bi->ret == TOM_TY_UNIT) fprintf(g->out, "%s;\n", call.buf);
+            else fprintf(g->out, "return %s;\n", call.buf);
+        } else {
+            line(g);
+            fputs("tom_b_assert(a0, a1, 0, 0);\n", g->out);
+        }
+        str_free(&call);
+        if (bi->ret == TOM_TY_UNIT) {
+            line(g);
+            fputs("return TOM_UNIT;\n", g->out);
+        }
+    } else {
+        const TomNode *f = g->fnrefs[fi].fn;
+        const TomTypes *ft = g->fnrefs[fi].mod ? g->fnrefs[fi].mod->types : g->ty;
+        char fname[640];
+        unit_func_name(g, g->fnrefs[fi].mod, f, NULL, 0, fname, sizeof fname);
+        line(g);
+        if (ft->fn_ret[f->id] != TOM_TY_UNIT) fputs("return ", g->out);
+        fprintf(g->out, "%s(", fname);
+        for (size_t i = 0; i < f->list.count; i++)
+            fprintf(g->out, "%sa%zu", i ? ", " : "", i);
+        fputs(");\n", g->out);
+        if (ft->fn_ret[f->id] == TOM_TY_UNIT) {
+            line(g);
+            fputs("return TOM_UNIT;\n", g->out);
+        }
+    }
+    close_block(g);
+    fputc('\n', g->out);
+}
+
+/* ------------------------------------------------------------------ */
+/* Émission d'un programme entier                                     */
+
+static void gen_init(Gen *g, FILE *out, const TomProgram *prog) {
+    memset(g, 0, sizeof *g);
+    g->out = out;
+    g->prog = prog;
+}
+
+static void gen_emit_all(Gen *g, const char *runtime_src, const TomModule *entry,
+                         const char *entry_source_name) {
+    collect(g);
+    fputs("/* Produit par tomc 0.5 (backend C11). Ne pas modifier : régénérer depuis ", g->out);
+    fputs("le source TOM. */\n", g->out);
+    fputs(runtime_src, g->out);
+    fputs("\n/* ---- types du programme ---- */\n", g->out);
+    emit_types(g);
+    for (size_t i = 0; i < g->nlspecs; i++) emit_env_typedef(g, i);
+    fputs("\n/* ---- retain/release ---- */\n", g->out);
+    emit_helpers(g);
+    fputs("\n/* ---- égalité structurelle ---- */\n", g->out);
+    emit_eq_helpers(g);
+    fputs("\n/* ---- programme ---- */\n\n", g->out);
+    size_t nunits = g->prog ? g->prog->nmodules : 1;
+    /* Prototypes : fonctions de toutes les unités, spécialisations,
+     * lambdas et wrappers. */
+    for (size_t u = 0; u < nunits; u++) {
+        const TomModule *m = g->prog ? g->prog->modules[u] : g->module;
+        gen_use_unit(g, (TomModule *)m);
+        const TomNodeList *fns = &g->ast->root->list;
+        for (size_t i = 0; i < fns->count; i++) {
+            const TomNode *f = fns->items[i];
+            if (f->kind == TOM_N_FUNC && f->list3.count == 0) {
+                g->cur_fn = f;
+                g->cur_tparams = fn_tparams(g, f);
+                g->ret = g->ty->fn_ret[f->id];
+                char name[640];
+                unit_func_name(g, m, f, NULL, 0, name, sizeof name);
+                signature(g, f, name);
+                fputs(";\n", g->out);
+            }
+            if (f->kind == TOM_N_IMPL && f->list3.count == 0) {
+                for (size_t j = 0; j < f->list.count; j++) {
+                    const TomNode *f2 = f->list.items[j];
+                    g->cur_fn = f2;
+                    g->cur_tparams = fn_tparams(g, f2);
+                    g->ret = g->ty->fn_ret[f2->id];
+                    char name[640];
+                    unit_func_name(g, m, f2, NULL, 0, name, sizeof name);
+                    signature(g, f2, name);
+                    fputs(";\n", g->out);
+                }
+            }
+        }
+    }
+    for (size_t i = 0; i < g->nspecs; i++) {
+        const TomNode *f = g->specs[i].fn;
+        gen_use_unit(g, (TomModule *)g->specs[i].mod);
+        g->cur_fn = f;
+        g->cur_tparams = fn_tparams(g, f);
+        g->spec_args = g->specs[i].args;
+        g->nspec_args = g->specs[i].nargs;
+        g->ret = subst_type(g->ty->fn_ret[f->id], g->specs[i].args, g->specs[i].nargs);
+        char name[640];
+        unit_func_name(g, g->specs[i].mod, f, g->specs[i].args, g->specs[i].nargs, name,
+                       sizeof name);
+        signature(g, f, name);
+        fputs(";\n", g->out);
+    }
+    g->cur_fn = NULL;
+    g->cur_tparams = NULL;
+    g->spec_args = NULL;
+    g->nspec_args = 0;
+    for (size_t i = 0; i < g->nlspecs; i++) {
+        gen_use_unit(g, (TomModule *)g->lspecs[i].mod);
+        const TomNode *lambda = g->lspecs[i].lambda;
+        g->cur_fn = g->lspecs[i].enclosing;
+        g->cur_tparams =
+            g->lspecs[i].enclosing ? fn_tparams(g, g->lspecs[i].enclosing) : NULL;
+        g->spec_args = g->lspecs[i].args;
+        g->nspec_args = g->lspecs[i].nargs;
+        TomType fnty = type_of(g, lambda);
+        char lamname[768], envname[768];
+        lambda_names(g, g->module, lambda, g->spec_args, g->nspec_args, lamname,
+                     sizeof lamname, envname, sizeof envname);
+        lambda_signature(g, lambda, fnty, lamname);
+        fputs(";\n", g->out);
+    }
+    g->cur_fn = NULL;
+    g->cur_tparams = NULL;
+    g->spec_args = NULL;
+    g->nspec_args = 0;
+    for (size_t i = 0; i < g->nfnrefs; i++) {
+        char name[640];
+        wrapper_signature(g, i, name, sizeof name);
+        fputs(";\n", g->out);
+    }
+    /* Définitions. */
+    for (size_t u = 0; u < nunits; u++) {
+        const TomModule *m = g->prog ? g->prog->modules[u] : g->module;
+        gen_use_unit(g, (TomModule *)m);
+        const TomNodeList *fns = &g->ast->root->list;
+        for (size_t i = 0; i < fns->count; i++) {
+            const TomNode *f = fns->items[i];
+            if (f->kind == TOM_N_FUNC && f->list3.count == 0) {
+                char name[640];
+                unit_func_name(g, m, f, NULL, 0, name, sizeof name);
+                emit_function(g, f, NULL, 0, name, m->path);
+            }
+            if (f->kind == TOM_N_IMPL && f->list3.count == 0) {
+                for (size_t j = 0; j < f->list.count; j++) {
+                    char name[640];
+                    unit_func_name(g, m, f->list.items[j], NULL, 0, name, sizeof name);
+                    emit_function(g, f->list.items[j], NULL, 0, name, m->path);
+                }
+            }
+        }
+    }
+    for (size_t i = 0; i < g->nspecs; i++) {
+        const TomNode *f = g->specs[i].fn;
+        gen_use_unit(g, (TomModule *)g->specs[i].mod);
+        char name[640];
+        unit_func_name(g, g->specs[i].mod, f, g->specs[i].args, g->specs[i].nargs, name,
+                       sizeof name);
+        emit_function(g, f, g->specs[i].args, g->specs[i].nargs, name,
+                      g->specs[i].mod->path);
+    }
+    for (size_t i = 0; i < g->nlspecs; i++) emit_lambda_function(g, i);
+    for (size_t i = 0; i < g->nfnrefs; i++) emit_wrapper(g, i);
+    /* Point d'entrée C. */
+    gen_use_unit(g, (TomModule *)entry);
+    fputs("\nint main(int argc, char **argv) {\n    tom_rt_init(argc, argv, ", g->out);
+    c_string(g->out, entry_source_name, strlen(entry_source_name));
+    fputs(");\n", g->out);
+    fprintf(g->out, "    int64_t r = tom_f_main();\n    return tom_rt_exit_code(r, %d, %d);\n}\n",
+            POS(entry->res.main_fn));
+    free(g->specs);
+    free(g->lspecs);
+    free(g->fnrefs);
+    free(g->type_emitted);
+}
+
+void tom_codegen_program(FILE *out, const TomProgram *prog, const char *runtime_src) {
+    Gen g;
+    gen_init(&g, out, prog);
+    gen_emit_all(&g, runtime_src, prog->entry, prog->entry->path);
 }
 
 void tom_codegen_c11(FILE *out, const TomAst *ast, const TomResolution *res,
                      const TomTypes *types, const char *source_name, const char *runtime_src,
                      const unsigned char *source, size_t src_len) {
+    /* Mode une unité (compatibilité) : un pseudo-programme d'une unité. */
+    TomModule m;
+    memset(&m, 0, sizeof m);
+    m.path = (char *)source_name;
+    m.src = (unsigned char *)source;
+    m.len = src_len;
+    m.ast = *ast;
+    m.res = *res;
+    m.types = (TomTypes *)types;
     Gen g;
-    memset(&g, 0, sizeof g);
-    g.out = out;
+    gen_init(&g, out, NULL);
+    g.module = &m;
     g.ast = ast;
     g.res = res;
     g.ty = types;
     g.src = source;
     g.src_len = src_len;
-    collect(&g);
-    fputs("/* Produit par tomc 0.3 (backend C11). Ne pas modifier : régénérer depuis ", out);
-    fputs("le source TOM. */\n", out);
-    fputs(runtime_src, out);
-    fputs("\n/* ---- types du programme ---- */\n", out);
-    emit_types(&g);
-    fputs("\n/* ---- retain/release ---- */\n", out);
-    emit_helpers(&g);
-    fputs("\n/* ---- programme ---- */\n\n", out);
-    const TomNodeList *fns = &ast->root->list;
-    /* Prototypes : fonctions ordinaires puis spécialisations. */
-    for (size_t i = 0; i < fns->count; i++) {
-        const TomNode *f = fns->items[i];
-        if (f->kind != TOM_N_FUNC || f->list3.count > 0) continue;
-        g.cur_fn = f;
-        g.spec_args = NULL;
-        g.nspec_args = 0;
-        g.ret = types->fn_ret[f->id];
-        char name[640];
-        snprintf(name, sizeof name, "tom_f_%.*s", (int)f->name_len, f->name);
-        signature(&g, f, name);
-        fputs(";\n", out);
-    }
-    for (size_t i = 0; i < g.nspecs; i++) {
-        const TomNode *f = g.specs[i].fn;
-        g.cur_fn = f;
-        g.spec_args = g.specs[i].args;
-        g.nspec_args = g.specs[i].nargs;
-        g.ret = subst_type(types->fn_ret[f->id], g.specs[i].args, g.specs[i].nargs);
-        char name[640];
-        func_c_name(f->name, f->name_len, g.specs[i].args, g.specs[i].nargs, name, sizeof name);
-        signature(&g, f, name);
-        fputs(";\n", out);
-    }
-    g.cur_fn = NULL;
-    g.spec_args = NULL;
-    g.nspec_args = 0;
-    /* Définitions : fonctions ordinaires puis spécialisations. */
-    for (size_t i = 0; i < fns->count; i++) {
-        const TomNode *f = fns->items[i];
-        if (f->kind != TOM_N_FUNC || f->list3.count > 0) continue;
-        char name[640];
-        snprintf(name, sizeof name, "tom_f_%.*s", (int)f->name_len, f->name);
-        emit_function(&g, f, NULL, 0, name, source_name);
-    }
-    for (size_t i = 0; i < g.nspecs; i++) {
-        const TomNode *f = g.specs[i].fn;
-        char name[640];
-        func_c_name(f->name, f->name_len, g.specs[i].args, g.specs[i].nargs, name, sizeof name);
-        emit_function(&g, f, g.specs[i].args, g.specs[i].nargs, name, source_name);
-    }
-    fputs("\nint main(int argc, char **argv) {\n    tom_rt_init(argc, argv, ", out);
-    c_string(out, source_name, strlen(source_name));
-    fputs(");\n", out);
-    fprintf(out, "    int64_t r = tom_f_main();\n    return tom_rt_exit_code(r, %d, %d);\n}\n",
-            POS(res->main_fn));
-    free(g.specs);
-    free(g.type_emitted);
+    gen_emit_all(&g, runtime_src, &m, source_name);
 }

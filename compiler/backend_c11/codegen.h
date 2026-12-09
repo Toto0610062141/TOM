@@ -18,4 +18,8 @@ void tom_codegen_c11(FILE *out, const TomAst *ast, const TomResolution *res,
                      const TomTypes *types, const char *source_name, const char *runtime_src,
                      const unsigned char *source, size_t src_len);
 
+/* 0.5 : génération d'un programme multi-modules complet (les types de
+ * toutes les unités partagent le même interning). */
+void tom_codegen_program(FILE *out, const TomProgram *prog, const char *runtime_src);
+
 #endif
