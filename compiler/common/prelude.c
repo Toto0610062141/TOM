@@ -14,10 +14,15 @@
 
 typedef struct {
     TomTypeKind kind;
-    TomType a, b;              /* OPTION / RESULT / ARRAY (a = argument unique) */
+    TomType a, b;              /* OPTION / RESULT / ARRAY (a = argument unique) ;
+                                  FUNC : a = type de retour */
     const char *uname;         /* USER : nom de la déclaration (copie possédée) */
     uint32_t uname_len;
-    TomType *args;             /* USER : arguments de type (copie possédée) */
+    const char *modname;       /* USER : module d'origine (copie possédée),
+                                  NULL si aucun (0.5, OD-070) */
+    uint32_t modname_len;
+    TomType *args;             /* USER : arguments de type (copie possédée) ;
+                                  FUNC : paramètres, dans l'ordre (copie possédée) */
     size_t nargs;
     uint32_t tp;               /* TYPE_PARAM : indice du paramètre */
     char *name;                /* nom TOM, ex. « Array[Int] », « Pile[Int] », « T » */
@@ -66,20 +71,29 @@ static bool args_equal(const TomType *x, const TomType *y, size_t n) {
     return true;
 }
 
-/* Internement général. Pour USER, uname/args sont recopiés ; pour les
- * autres kinds ils sont ignorés (NULL/0). */
+/* Internement général. Pour USER, uname/args (et le module, OD-070) sont
+ * recopiés ; pour FUNC, les paramètres sont recopiés dans args et le type
+ * de retour est dans a ; pour les autres kinds ils sont ignorés (NULL/0).
+ * Un module NULL ou de longueur 0 vaut « aucun module ». */
 static TomType intern_full(TomTypeKind kind, TomType a, TomType b, const char *uname,
-                           uint32_t uname_len, const TomType *args, size_t nargs, uint32_t tp) {
+                           uint32_t uname_len, const TomType *args, size_t nargs, uint32_t tp,
+                           const char *mod, uint32_t modlen) {
+    if (!mod) modlen = 0;
     init_types();
     for (size_t i = TOM_TY__BASE_COUNT; i < ntypes; i++) {
         TypeEntry *e = &types[i];
         if (e->kind != kind) continue;
         if (kind == TOM_TYK_USER) {
             if (e->uname_len == uname_len && memcmp(e->uname, uname, uname_len) == 0 &&
+                e->modname_len == modlen &&
+                (modlen == 0 || memcmp(e->modname, mod, modlen) == 0) &&
                 e->nargs == nargs && args_equal(e->args, args, nargs))
                 return (TomType)i;
         } else if (kind == TOM_TYK_TYPE_PARAM) {
             if (e->tp == tp) return (TomType)i;
+        } else if (kind == TOM_TYK_FUNC) {
+            if (e->a == a && e->nargs == nargs && args_equal(e->args, args, nargs))
+                return (TomType)i;
         } else if (e->a == a && e->b == b) {
             return (TomType)i;
         }
@@ -101,6 +115,10 @@ static TomType intern_full(TomTypeKind kind, TomType a, TomType b, const char *u
     if (kind == TOM_TYK_USER) {
         e->uname = dupn(uname, uname_len);
         e->uname_len = uname_len;
+        if (modlen) {
+            e->modname = dupn(mod, modlen);
+            e->modname_len = modlen;
+        }
         if (nargs) {
             e->args = malloc(nargs * sizeof *e->args);
             if (!e->args) exit(70);
@@ -109,7 +127,17 @@ static TomType intern_full(TomTypeKind kind, TomType a, TomType b, const char *u
         }
         for (size_t i = 0; i < nargs; i++)
             n += strlen(types[args[i]].name) + strlen(types[args[i]].mangle) + 4;
-        n += uname_len + 8;
+        n += uname_len + modlen + 12;
+    } else if (kind == TOM_TYK_FUNC) {
+        if (nargs) {
+            e->args = malloc(nargs * sizeof *e->args);
+            if (!e->args) exit(70);
+            memcpy(e->args, args, nargs * sizeof *e->args);
+            e->nargs = nargs;
+        }
+        for (size_t i = 0; i < nargs; i++)
+            n += strlen(types[args[i]].name) + strlen(types[args[i]].mangle) + 4;
+        n += strlen(types[a].name) + strlen(types[a].mangle) + 16;
     } else {
         n += strlen(types[a].name) + strlen(types[b].name) + strlen(types[a].mangle) +
              strlen(types[b].mangle) + 32;
@@ -145,9 +173,26 @@ static TomType intern_full(TomTypeKind kind, TomType a, TomType b, const char *u
             w = snprintf(e->name + k, n - k, "]");
             if (w > 0) k += (size_t)w;
         }
-        /* Mangle : « user__pile__int__string » ou « user__point ». */
+        /* Mangle : « user__pile__int__string » ou « user__point » ; avec
+         * module (OD-070) : « user__std_text__point » — le module est
+         * assaini (minuscules, tout caractère hors [a-z0-9] devient '_').
+         * Le nom affiché (e->name, ci-dessus) ne porte jamais le module. */
         k = 0;
-        w = snprintf(e->mangle, n, "user__%.*s", (int)uname_len, uname);
+        w = snprintf(e->mangle, n, "user__");
+        if (w > 0) k += (size_t)w;
+        if (e->modname) {
+            for (uint32_t i = 0; i < e->modname_len && k + 1 < n; i++) {
+                char ch = e->modname[i];
+                if (ch >= 'A' && ch <= 'Z') ch = (char)(ch - 'A' + 'a');
+                else if (!((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9'))) ch = '_';
+                e->mangle[k++] = ch;
+            }
+            e->mangle[k] = '\0';
+            w = snprintf(e->mangle + k, n - k, "__");
+            if (w > 0) k += (size_t)w;
+        }
+        size_t name_off = k; /* début du nom de la déclaration dans le mangle */
+        w = snprintf(e->mangle + k, n - k, "%.*s", (int)uname_len, uname);
         if (w > 0) k += (size_t)w;
         for (size_t i = 0; i < nargs; i++) {
             /* Minuscules : les noms TOM sont capitalisés, le mangle C les
@@ -157,8 +202,32 @@ static TomType intern_full(TomTypeKind kind, TomType a, TomType b, const char *u
             if (w > 0) k += (size_t)w;
         }
         /* Le nom de la déclaration dans le mangle : minuscules. */
-        for (char *p = e->mangle + 6; *p && p < e->mangle + 6 + (ptrdiff_t)uname_len; p++)
+        for (char *p = e->mangle + name_off;
+             *p && p < e->mangle + name_off + (ptrdiff_t)uname_len; p++)
             if (*p >= 'A' && *p <= 'Z') *p = (char)(*p - 'A' + 'a');
+        break;
+    }
+    case TOM_TYK_FUNC: {
+        size_t k = 0;
+        /* Nom : « fn(Int, Bool) -> String », « fn() -> Int ». */
+        int w = snprintf(e->name, n, "fn(");
+        if (w > 0) k += (size_t)w;
+        for (size_t i = 0; i < nargs; i++) {
+            w = snprintf(e->name + k, n - k, "%s%s", i ? ", " : "", types[args[i]].name);
+            if (w > 0) k += (size_t)w;
+        }
+        w = snprintf(e->name + k, n - k, ") -> %s", types[a].name);
+        if (w > 0) k += (size_t)w;
+        /* Mangle : « fn__int__bool__ret_str », « fn__ret_int ». */
+        k = 0;
+        w = snprintf(e->mangle, n, "fn");
+        if (w > 0) k += (size_t)w;
+        for (size_t i = 0; i < nargs; i++) {
+            w = snprintf(e->mangle + k, n - k, "__%s", types[args[i]].mangle);
+            if (w > 0) k += (size_t)w;
+        }
+        w = snprintf(e->mangle + k, n - k, "__ret_%s", types[a].mangle);
+        if (w > 0) k += (size_t)w;
         break;
     }
     case TOM_TYK_TYPE_PARAM: {
@@ -180,15 +249,26 @@ static TomType intern_full(TomTypeKind kind, TomType a, TomType b, const char *u
 }
 
 static TomType intern(TomTypeKind kind, TomType a, TomType b) {
-    return intern_full(kind, a, b, NULL, 0, NULL, 0, 0);
+    return intern_full(kind, a, b, NULL, 0, NULL, 0, 0, NULL, 0);
 }
 
 TomType tom_type_option(TomType elem) { return intern(TOM_TYK_OPTION, elem, 0); }
 TomType tom_type_result(TomType ok, TomType err) { return intern(TOM_TYK_RESULT, ok, err); }
 TomType tom_type_array(TomType elem) { return intern(TOM_TYK_ARRAY, elem, 0); }
 
+TomType tom_type_func(const TomType *params, size_t nparams, TomType ret) {
+    return intern_full(TOM_TYK_FUNC, ret, 0, NULL, 0, params, nparams, 0, NULL, 0);
+}
+
 TomType tom_type_user(const char *name, size_t len, const TomType *args, size_t nargs) {
-    return intern_full(TOM_TYK_USER, 0, 0, name, (uint32_t)len, args, nargs, 0);
+    return intern_full(TOM_TYK_USER, 0, 0, name, (uint32_t)len, args, nargs, 0, NULL, 0);
+}
+
+TomType tom_type_user_mod(const char *mod, size_t modlen, const char *name, size_t len,
+                          const TomType *args, size_t nargs) {
+    if (!mod || modlen == 0) return tom_type_user(name, len, args, nargs);
+    return intern_full(TOM_TYK_USER, 0, 0, name, (uint32_t)len, args, nargs, 0, mod,
+                       (uint32_t)modlen);
 }
 
 TomType tom_type_param(uint32_t index, const char *name, size_t len) {
@@ -199,9 +279,9 @@ TomType tom_type_param(uint32_t index, const char *name, size_t len) {
     if (len < sizeof buf) {
         memcpy(buf, name, len);
         buf[len] = '\0';
-        return intern_full(TOM_TYK_TYPE_PARAM, 0, 0, buf, (uint32_t)len, NULL, 0, index);
+        return intern_full(TOM_TYK_TYPE_PARAM, 0, 0, buf, (uint32_t)len, NULL, 0, index, NULL, 0);
     }
-    return intern_full(TOM_TYK_TYPE_PARAM, 0, 0, NULL, 0, NULL, 0, index);
+    return intern_full(TOM_TYK_TYPE_PARAM, 0, 0, NULL, 0, NULL, 0, index, NULL, 0);
 }
 
 TomTypeKind tom_type_kind(TomType t) {
@@ -214,11 +294,23 @@ TomType tom_type_arg(TomType t, int i) {
     if (t >= ntypes) return TOM_TY_ERROR;
     TomTypeKind k = types[t].kind;
     if (k == TOM_TYK_BASE || k == TOM_TYK_TYPE_PARAM) return TOM_TY_ERROR;
-    if (k == TOM_TYK_USER) {
+    if (k == TOM_TYK_USER || k == TOM_TYK_FUNC) {
         if (i < 0 || (size_t)i >= types[t].nargs) return TOM_TY_ERROR;
         return types[t].args[i];
     }
     return i == 0 ? types[t].a : types[t].b;
+}
+
+TomType tom_type_func_ret(TomType t) {
+    init_types();
+    if (t >= ntypes || types[t].kind != TOM_TYK_FUNC) return TOM_TY_ERROR;
+    return types[t].a;
+}
+
+size_t tom_type_nparams(TomType t) {
+    init_types();
+    if (t >= ntypes || types[t].kind != TOM_TYK_FUNC) return 0;
+    return types[t].nargs;
 }
 
 size_t tom_type_nargs(TomType t) {
@@ -235,6 +327,16 @@ const char *tom_type_user_name(TomType t, size_t *len) {
     }
     if (len) *len = types[t].uname_len;
     return types[t].uname;
+}
+
+const char *tom_type_user_module(TomType t, size_t *len) {
+    init_types();
+    if (t >= ntypes || types[t].kind != TOM_TYK_USER || !types[t].modname) {
+        if (len) *len = 0;
+        return NULL;
+    }
+    if (len) *len = types[t].modname_len;
+    return types[t].modname;
 }
 
 uint32_t tom_type_param_index(TomType t) {
@@ -354,6 +456,24 @@ void tom_prelude_init(void) {
     defg(TOM_B_ARRAY_NEW, "array_new", arr_t, 0, E, E, true);
     defg(TOM_B_ARRAY_LEN, "array_len", TOM_TY_INT, 1, arr_t, E, true);
     defg(TOM_B_ARRAY_PUSH, "array_push", arr_t, 2, arr_t, tp0, true);
+    /* Prélude 0.5 ([prelude_0_5]) : fichiers, octets des chaînes, horloge
+     * monotone. Impures : read_file, write_file, read_file_text,
+     * write_file_text, monotonic_ns ; pures : string_bytes,
+     * string_from_bytes, byte_at. */
+    TomType arr_uint = tom_type_array(TOM_TY_UINT);
+    def(TOM_B_READ_FILE, "read_file", tom_type_result(arr_uint, TOM_TY_IOERROR), 1,
+        TOM_TY_STRING, E, false);
+    def(TOM_B_WRITE_FILE, "write_file", tom_type_result(TOM_TY_UNIT, TOM_TY_IOERROR), 2,
+        TOM_TY_STRING, arr_uint, false);
+    def(TOM_B_READ_FILE_TEXT, "read_file_text", tom_type_result(TOM_TY_STRING, TOM_TY_IOERROR),
+        1, TOM_TY_STRING, E, false);
+    def(TOM_B_WRITE_FILE_TEXT, "write_file_text", tom_type_result(TOM_TY_UNIT, TOM_TY_IOERROR),
+        2, TOM_TY_STRING, TOM_TY_STRING, false);
+    def(TOM_B_STRING_BYTES, "string_bytes", arr_uint, 1, TOM_TY_STRING, E, true);
+    def(TOM_B_STRING_FROM_BYTES, "string_from_bytes",
+        tom_type_result(TOM_TY_STRING, TOM_TY_PARSEERROR), 1, arr_uint, E, true);
+    def(TOM_B_BYTE_AT, "byte_at", TOM_TY_INT, 2, TOM_TY_STRING, TOM_TY_INT, true);
+    def(TOM_B_MONOTONIC_NS, "monotonic_ns", TOM_TY_INT, 0, E, E, false);
     builtins_ready = true;
 }
 

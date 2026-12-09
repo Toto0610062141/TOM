@@ -182,6 +182,10 @@ typedef struct { bool ok; tom_unit value; tom_ioerror error; } tom_res__unit__io
 typedef struct { bool ok; tom_str value; tom_ioerror error; } tom_res__str__ioerror;
 typedef struct { bool ok; int64_t value; tom_parseerror error; } tom_res__int__parseerror;
 typedef struct { bool ok; double value; tom_parseerror error; } tom_res__float__parseerror;
+/* Résultats des primitives 0.5 : mêmes disposition et mangling
+ * (res__arr__uint__ioerror, res__str__parseerror) que les types générés. */
+typedef struct { bool ok; tom_arr value; tom_ioerror error; } tom_res__arr__uint__ioerror;
+typedef struct { bool ok; tom_str value; tom_parseerror error; } tom_res__str__parseerror;
 typedef struct { bool some; tom_str value; } tom_opt__str;
 
 static const char *tom_rt_file = "<source>";
@@ -469,6 +473,179 @@ static tom_str tom_b_concat(tom_str a, tom_str b) {
 }
 
 static inline int64_t tom_b_byte_len(tom_str s) { return s ? s->len : 0; }
+
+/* ---- Fichiers, octets et horloge monotone (0.5, [prelude_0_5]) ----
+ * Erreurs d'E/S : Result Err, code = errno (ou -2 si le contenu lu
+ * n'est pas de l'UTF-8 valide, comme tom_b_stdin_read_line). Les
+ * tableaux d'octets sont des Array[UInt] : élément uint64_t, aucun
+ * retain/release d'élément (UInt n'a pas de composante à compteur). */
+
+/* Ouvre le fichier désigné par une chaîne TOM : le chemin est recopié
+ * dans un tampon terminé par un octet nul (la chaîne peut contenir un
+ * octet nul, qui termine alors le chemin vu par le système). */
+static FILE *tom_rt_open_file(tom_str path, const char *mode, int *err) {
+    if (!path) { *err = EINVAL; return NULL; }
+    char *p = malloc((size_t)path->len + 1);
+    if (!p) { *err = ENOMEM; return NULL; }
+    if (path->len > 0) memcpy(p, path->data, (size_t)path->len);
+    p[path->len] = '\0';
+    FILE *f = fopen(p, mode);
+    if (!f) *err = errno ? errno : EIO;
+    free(p);
+    return f;
+}
+
+/* Lit tout le flux jusqu'à la fin ; en cas d'erreur, libère le tampon
+ * et rend false avec *err renseigné. */
+static bool tom_rt_read_all(FILE *f, unsigned char **out, size_t *out_len, int *err) {
+    size_t cap = 4096, n = 0;
+    unsigned char *buf = malloc(cap);
+    if (!buf) { *err = ENOMEM; return false; }
+    for (;;) {
+        if (n == cap) {
+            if (cap > SIZE_MAX / 2) { free(buf); *err = ENOMEM; return false; }
+            unsigned char *nb = realloc(buf, cap * 2);
+            if (!nb) { free(buf); *err = ENOMEM; return false; }
+            buf = nb;
+            cap *= 2;
+        }
+        size_t got = fread(buf + n, 1, cap - n, f);
+        n += got;
+        if (got == 0) {
+            if (ferror(f)) {
+                *err = errno ? errno : EIO;
+                free(buf);
+                return false;
+            }
+            break; /* fin de fichier */
+        }
+    }
+    *out = buf;
+    *out_len = n;
+    return true;
+}
+
+/* Écrit n octets dans le fichier (créé ou tronqué) ; succès : Ok(unit). */
+static tom_res__unit__ioerror tom_rt_write_all(tom_str path, const unsigned char *buf, size_t n) {
+    tom_res__unit__ioerror r = { .ok = false };
+    int err = 0;
+    FILE *f = tom_rt_open_file(path, "wb", &err);
+    if (!f) { r.error.code = err; return r; }
+    if (n > 0 && fwrite(buf, 1, n, f) != n) {
+        r.error.code = errno ? errno : EIO;
+        fclose(f);
+        return r;
+    }
+    if (fclose(f) != 0) { r.error.code = errno ? errno : EIO; return r; }
+    r.ok = true;
+    r.value = TOM_UNIT;
+    return r;
+}
+
+static tom_res__arr__uint__ioerror tom_b_read_file(tom_str path) {
+    tom_res__arr__uint__ioerror r = { .ok = false };
+    int err = 0;
+    FILE *f = tom_rt_open_file(path, "rb", &err);
+    if (!f) { r.error.code = err; return r; }
+    unsigned char *buf = NULL;
+    size_t n = 0;
+    bool good = tom_rt_read_all(f, &buf, &n, &err);
+    fclose(f);
+    if (!good) { r.error.code = err; return r; }
+    if (n > (size_t)INT64_MAX) { free(buf); r.error.code = EFBIG; return r; }
+    tom_arr a = tom_arr_new((int64_t)n, sizeof(uint64_t), NULL, NULL);
+    uint64_t *elems = (uint64_t *)a->data;
+    for (size_t i = 0; i < n; i++) elems[i] = (uint64_t)buf[i];
+    free(buf);
+    r.ok = true;
+    r.value = a;
+    return r;
+}
+
+static tom_res__unit__ioerror tom_b_write_file(tom_str path, tom_arr a) {
+    int64_t len = tom_arr_len(a);
+    if (len == 0) return tom_rt_write_all(path, NULL, 0);
+    unsigned char *buf = malloc((size_t)len);
+    if (!buf) {
+        tom_res__unit__ioerror r = { .ok = false };
+        r.error.code = ENOMEM;
+        return r;
+    }
+    const uint64_t *elems = (const uint64_t *)a->data;
+    for (int64_t i = 0; i < len; i++)
+        buf[i] = (unsigned char)(elems[i] & UINT64_C(0xFF)); /* élément modulo 256 */
+    tom_res__unit__ioerror r = tom_rt_write_all(path, buf, (size_t)len);
+    free(buf);
+    return r;
+}
+
+static tom_res__str__ioerror tom_b_read_file_text(tom_str path) {
+    tom_res__str__ioerror r = { .ok = false };
+    tom_res__arr__uint__ioerror bytes = tom_b_read_file(path);
+    if (!bytes.ok) { r.error.code = bytes.error.code; return r; }
+    tom_arr a = bytes.value;
+    int64_t n = tom_arr_len(a);
+    tom_str s = tom_str_alloc(n);
+    const uint64_t *elems = (const uint64_t *)a->data;
+    for (int64_t i = 0; i < n; i++) s->data[i] = (char)elems[i];
+    tom_arr_release(a);
+    if (!tom_rt_utf8_valid((const unsigned char *)s->data, (size_t)n)) {
+        tom_str_release(s);
+        r.error.code = -2; /* contenu non UTF-8 */
+        return r;
+    }
+    r.ok = true;
+    r.value = s;
+    return r;
+}
+
+static tom_res__unit__ioerror tom_b_write_file_text(tom_str path, tom_str s) {
+    if (!s) return tom_rt_write_all(path, NULL, 0);
+    return tom_rt_write_all(path, (const unsigned char *)s->data, (size_t)s->len);
+}
+
+static tom_arr tom_b_string_bytes(tom_str s) {
+    int64_t n = s ? s->len : 0;
+    tom_arr a = tom_arr_new(n, sizeof(uint64_t), NULL, NULL);
+    uint64_t *elems = (uint64_t *)a->data;
+    for (int64_t i = 0; i < n; i++) elems[i] = (uint64_t)(unsigned char)s->data[i];
+    return a;
+}
+
+static tom_res__str__parseerror tom_b_string_from_bytes(tom_arr a) {
+    tom_res__str__parseerror r = { .ok = false };
+    int64_t n = tom_arr_len(a);
+    tom_str s = tom_str_alloc(n);
+    if (a) {
+        const uint64_t *elems = (const uint64_t *)a->data;
+        for (int64_t i = 0; i < n; i++)
+            s->data[i] = (char)(elems[i] & UINT64_C(0xFF)); /* élément modulo 256 */
+    }
+    if (!tom_rt_utf8_valid((const unsigned char *)s->data, (size_t)n)) {
+        tom_str_release(s);
+        r.error.code = 1; /* format invalide, comme parse_int/parse_float */
+        return r;
+    }
+    r.ok = true;
+    r.value = s;
+    return r;
+}
+
+/* Octet d'indice i : hors bornes -> TOM-RUN-008, comme tom_arr_at. */
+static int64_t tom_b_byte_at(tom_str s, int64_t i, int l, int c) {
+    int64_t len = s ? s->len : 0;
+    if (i < 0 || i >= len)
+        tom_rt_fail("TOM-RUN-008", l, c, "indice %" PRId64 " hors bornes (longueur %" PRId64 ")",
+                    i, len);
+    return (int64_t)(unsigned char)s->data[i];
+}
+
+/* Horloge monotone en nanosecondes (origine arbitraire). */
+static int64_t tom_b_monotonic_ns(void) {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return 0;
+    return (int64_t)ts.tv_sec * INT64_C(1000000000) + (int64_t)ts.tv_nsec;
+}
 
 /* ---- Opérations bit à bit sur UInt (DR-05, 0.2) ---- */
 

@@ -31,17 +31,36 @@ typedef enum {
     TOM_TYK_RESULT,
     TOM_TYK_ARRAY,      /* 0.3 (DR-06) : un argument, le type élément */
     TOM_TYK_USER,       /* 0.3 (DR-02) : nom de la déclaration + arguments de type */
-    TOM_TYK_TYPE_PARAM  /* 0.3 (OD-007) : indice du paramètre dans sa déclaration */
+    TOM_TYK_TYPE_PARAM, /* 0.3 (OD-007) : indice du paramètre dans sa déclaration */
+    TOM_TYK_FUNC        /* 0.5 (OD-071) : paramètres + type de retour */
 } TomTypeKind;
 
 TomType tom_type_option(TomType elem);
 TomType tom_type_result(TomType ok, TomType err);
 TomType tom_type_array(TomType elem);
+/* Type fonction fn(P...) -> R (0.5, OD-071) ; params peut être NULL si
+ * nparams == 0. Accès : tom_type_arg(t, i) = i-ième paramètre,
+ * tom_type_func_ret(t) = type de retour, tom_type_nparams(t) = nombre
+ * de paramètres. Nom : « fn(Int, Bool) -> String » ; mangle :
+ * « fn__int__bool__ret_str » (« fn__ret_int » sans paramètre). */
+TomType tom_type_func(const TomType *params, size_t nparams, TomType ret);
+TomType tom_type_func_ret(TomType t); /* FUNC : type de retour ; autres : TOM_TY_ERROR */
+size_t tom_type_nparams(TomType t);   /* FUNC : nombre de paramètres ; autres : 0 */
 TomType tom_type_user(const char *name, size_t len, const TomType *args, size_t nargs);
+/* Variante consciente du module (0.5, OD-070) : un type utilisateur est
+ * identifié par (module, nom, args). mod == NULL ou modlen == 0 :
+ * identique à tom_type_user. Le nom affiché reste le nom simple, sans
+ * préfixe de module ; le mangle devient « user__<module assaini>__<nom> »
+ * (module assaini : minuscules, tout caractère hors [a-z0-9] -> '_'),
+ * ex. (« std.text », « Point ») -> « user__std_text__point ». */
+TomType tom_type_user_mod(const char *mod, size_t modlen, const char *name, size_t len,
+                          const TomType *args, size_t nargs);
+const char *tom_type_user_module(TomType t, size_t *len); /* USER : module, NULL si aucun */
 TomType tom_type_param(uint32_t index, const char *name, size_t len);
 TomTypeKind tom_type_kind(TomType t);
 TomType tom_type_arg(TomType t, int i); /* Option/Result/Array : 0 ; Result : 0 (ok), 1 (err) ;
-                                           USER : i-ième argument de type */
+                                           USER : i-ième argument de type ;
+                                           FUNC : i-ième paramètre */
 size_t tom_type_nargs(TomType t);       /* USER : nombre d'arguments ; autres : 0 */
 const char *tom_type_user_name(TomType t, size_t *len); /* USER : nom de la déclaration */
 uint32_t tom_type_param_index(TomType t); /* TYPE_PARAM : indice du paramètre */
@@ -93,6 +112,14 @@ typedef enum {
     TOM_B_ARRAY_NEW,  /* 0.3 (DR-06) : array_new[T]() -> Array[T], générique */
     TOM_B_ARRAY_LEN,  /* 0.3 (DR-06) : array_len[T](Array[T]) -> Int, générique */
     TOM_B_ARRAY_PUSH, /* 0.3 (DR-06) : array_push[T](Array[T], T) -> Array[T], générique */
+    TOM_B_READ_FILE,      /* 0.5 : read_file(String) -> Result[Array[UInt], IoError], impure */
+    TOM_B_WRITE_FILE,     /* 0.5 : write_file(String, Array[UInt]) -> Result[Unit, IoError], impure */
+    TOM_B_READ_FILE_TEXT, /* 0.5 : read_file_text(String) -> Result[String, IoError], impure */
+    TOM_B_WRITE_FILE_TEXT, /* 0.5 : write_file_text(String, String) -> Result[Unit, IoError], impure */
+    TOM_B_STRING_BYTES,    /* 0.5 : string_bytes(String) -> Array[UInt], pure */
+    TOM_B_STRING_FROM_BYTES, /* 0.5 : string_from_bytes(Array[UInt]) -> Result[String, ParseError], pure */
+    TOM_B_BYTE_AT,         /* 0.5 : byte_at(String, Int) -> Int, pure (TOM-RUN-008 hors bornes) */
+    TOM_B_MONOTONIC_NS,    /* 0.5 : monotonic_ns() -> Int, impure */
     TOM_B__COUNT
 } TomBuiltinId;
 
@@ -101,7 +128,9 @@ typedef struct {
     TomType ret;
     int nparams;
     TomType params[2];
-    bool pure; /* DR-01 : impurs — stdout_write, stdin_read_line, random_int */
+    bool pure; /* DR-01 : impurs — stdout_write, stdin_read_line, random_int ;
+                  0.5 : read_file, write_file, read_file_text, write_file_text,
+                  monotonic_ns */
     int ntype_params; /* 0.3 (OD-007) : 1 pour array_new, array_len, array_push ;
                          leurs paramètres et retour utilisent tom_type_param(0) */
 } TomBuiltin;
