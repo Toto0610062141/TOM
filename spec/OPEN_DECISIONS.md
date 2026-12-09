@@ -34,6 +34,26 @@ Abréviations des sources : voir `docs/AUDIT_T0.md` §0 (K = kit, D01–D06, A01
 
 Fiches OD mises à jour en conséquence : OD-004, OD-005, OD-006/OD-041, OD-007, OD-012/OD-015/OD-056, OD-014, OD-021, OD-052, OD-055, OD-057, OD-059.
 
+## Ratification OD-007 — syntaxe des génériques utilisateur (2026-12-09)
+
+**Ratifié par l'humain le 2026-12-09** (syntaxe demandée par l'agent de
+spécification du jalon 0.3, tranchée par l'humain). Enregistré par
+l'agent de spécification 0.3.
+
+- Définition : `def identite[T](x: T) -> T:` — crochets après le nom.
+- Appel : `identite[Int](42)`, avec arguments de type explicites à
+  l'appel. **Pas d'inférence inventée** : un appel sans crochets à une
+  fonction générique est rejeté (TOM-TYPE-014), de même qu'un appel avec
+  un mauvais nombre d'arguments de type.
+- Même règle pour les types : `struct Pile[T]:`, `enum ...[T]:`.
+- Paramètres de type : identifiants capitalisés (comme `Int`).
+- Aucune contrainte ni borne en 0.3 (les traits arrivent en 0.5).
+- Implémentation : monomorphisation (une spécialisation C par
+  combinaison d'arguments de type utilisée).
+- Reste ouvert : la règle d'orphelin des traits (0.5) — une seule
+  implémentation par couple (trait, type) est ratifiée, la règle
+  d'orphelin ne l'est pas.
+
 
 ## Registre initial (inchangé)
 
@@ -45,7 +65,7 @@ Fiches OD mises à jour en conséquence : OD-004, OD-005, OD-006/OD-041, OD-007,
 | OD-004 | Bitwise | Fonctions bit à bit sur UInt + littéraux `0x`/`0b` | SYBIL | LATER | **RATIFIÉ 2026-12-09** (DR-05, option B, ratifié par l'humain) — fonctions `bit_and`, `bit_or`, `bit_xor`, `bit_not`, `shl`, `shr` sur UInt ; littéraux `0x` et `0b` ; décalage ≥ 64 → erreur d'exécution ; opérateurs `& \| ^ ~ << >>` reportés (décision future si SYBIL montre que la lisibilité en souffre) |
 | OD-005 | Mutabilité/alias | Sémantique de valeur pour `Array[T]` (copie à l'affectation, comptage de références, copie à l'écriture) ; pas de cycles possibles avec des valeurs | Sûreté | TYPE | **RATIFIÉ 2026-12-09** (DR-06, option A, ratifié par l'humain) — `Array[T]` par valeur ; `for x in tableau` en lecture seule ; accès hors bornes TOM-RUN-008 |
 | OD-006 | Effets | `pure def` sur option, pureté vérifiée transitivement en passe 4 ; builtins classés (E/S et `random_int` non purs) | Pureté/E/S | TYPE | **RATIFIÉ 2026-12-09** (DR-01, option A, ratifié par l'humain) — nouveau code TOM-TYPE-013 ; voir OD-041 |
-| OD-007 | Génériques/traits | `enum` pour les sommes, `struct` pour les produits ; traits en 0.5 (une seule implémentation par couple trait/type) ; syntaxe des génériques utilisateur : **à demander à l'humain** | Typage | LATER | **RATIFIÉ 2026-12-09** (DR-02, option A, ratifié par l'humain) — conflit tranché : `enum`/`struct`, pas `type` ; monomorphisation pour les génériques utilisateur (0.3) |
+| OD-007 | Génériques/traits | `enum` pour les sommes, `struct` pour les produits ; traits en 0.5 (une seule implémentation par couple trait/type) ; syntaxe des génériques utilisateur : **ratifiée le 2026-12-09** (voir section « Ratification OD-007 » ci-dessous) | Typage | LATER | **RATIFIÉ 2026-12-09** (DR-02, option A, ratifié par l'humain) — conflit tranché : `enum`/`struct`, pas `type` ; monomorphisation pour les génériques utilisateur (0.3) ; **syntaxe ratifiée 2026-12-09, ratifié par l'humain** : crochets après le nom — `def identite[T](x: T) -> T:`, appel `identite[Int](42)` avec arguments de type explicites, `struct Pile[T]:`, `enum ...[T]:` ; paramètres de type capitalisés ; aucune borne en 0.3 ; règle d'orphelin des traits (0.5) : OUVERTE |
 | OD-008 | Héritage | Confirmer besoin et dispatch | ABI | LATER | OUVERT — GM : `class … extends`, simple ; V1 : privilégier traits |
 | OD-009 | Option/Result | Layout et conversions d'erreurs | ABI | BACK | OUVERT |
 | OD-010 | GC | Bootstrap conservateur puis précis envisagé | Runtime | BACK | **RATIFIÉ 2026-12-09** pour 0.1 — pas de GC : la mémoire est rendue à la fin du processus (limite annoncée) ; GC : OUVERT pour la suite |
@@ -221,11 +241,13 @@ Chaque fiche : constat (sources), options, proposition de travail (non normative
 - **Constat** : `stdlib-api.toml` utilise `array_new[T]()` ; la grammaire lit `f[T]` comme une indexation.
 - **Proposition de travail** : exclu de 0.1 ; les signatures génériques de la stdlib restent documentaires jusqu'à OD-007.
 - **Décision** : ✅ RATIFIÉ 2026-12-09 (auteur du langage) — proposition de travail.
+- **Complété 2026-12-09 (0.3, OD-007 ratifié par l'humain)** : l'appel générique `f[T](x)` est admis, crochets après le nom, arguments de type explicites obligatoires (TOM-TYPE-014 sinon) ; l'ambiguïté avec l'indexation est tranchée par anticipation sur le segment entre crochets (voir `spec/grammar.ebnf`).
 
 ### OD-034 — Littéraux de liste · PARSE
 - **Constat** : `[1, 2, 3]` utilisé par D05 T002 et V1 ; absent de `primary`.
 - **Proposition de travail** : exclu de 0.1 ; T002 marqué BLOCKED.
 - **Décision** : ✅ RATIFIÉ 2026-12-09 (auteur du langage) — proposition de travail.
+- **Complété 2026-12-09 (0.3, DR-06)** : le littéral de tableau `[1, 2, 3]` est admis (éléments de même type ; `[]` vide exige un type attendu, sinon TOM-TYPE-009).
 
 ### OD-035 — Constructions hors sous-ensemble · PARSE
 - **Constat** : `break`, `continue`, `match`, `|>`, `..`, `is`, `as`, `do:` sont décrits ailleurs.
@@ -293,10 +315,12 @@ Chaque fiche : constat (sources), options, proposition de travail (non normative
 - **Constat** : protocole d'itération (Iterable chez GM/S10) absent du sous-ensemble ; aucune expression itérable n'existe en 0.1.
 - **Proposition de travail** : analysé mais rejeté au typage en 0.1 (« aucun type itérable »), ou retiré.
 - **Décision** : ✅ RATIFIÉ 2026-12-09 (auteur du langage, recommandations de l'agent adoptées) — `for` analysé mais refusé au typage en 0.1 (TOM-TYPE-006).
+- **Complété 2026-12-09 (0.3, DR-06)** : `for x in tableau` accepté sur `Array[T]` ; `x` liaison immuable, tableau et longueur figés à l'entrée ; `for` sur un autre type : TOM-TYPE-001.
 
 ### OD-047 — Indexation · TYPE
 - **Constat** : `array_get` prend un `UInt` ; type de `a[i]` et comportement hors bornes (S10 : erreur E502) non fixés.
 - **Décision** : ✅ RATIFIÉ 2026-12-09 (auteur du langage, recommandations de l'agent adoptées) — indexation refusée au typage en 0.1 (TOM-TYPE-006), comme l'accès membre.
+- **Complété 2026-12-09 (0.3, DR-06, DR-02)** : indexation `a[i]` acceptée (i: Int, hors bornes TOM-RUN-008), accès membre `p.nom` accepté ; cibles d'affectation étendues à `a[i]` et `p.nom` (TOM-PARSE-002 sinon).
 
 ### OD-048 — Ordre d'évaluation · BACK
 - **Proposition de travail** : ratifier gauche → droite et court-circuit (A01, S10, GM concordent).
@@ -318,6 +342,7 @@ Chaque fiche : constat (sources), options, proposition de travail (non normative
 ### OD-052 — Modèle d'erreur · LATER
 - **Constat** : D01, D03, V1 : Result seul. GM et S10 §11 : exceptions `throw/catch/finally` en plus de Result (« invariant violé ou panne : exception »).
 - **Décision** : ✅ RATIFIÉ 2026-12-09 (ratifié par l'humain, DR-11 option A) — formaliser l'existant : erreurs prévisibles par `Result` et `Option`, violations d'invariants par une erreur d'exécution fatale (code 101). Pas d'exceptions.
+- **Complété 2026-12-09 (0.3)** : formalisation écrite dans `spec/error-model.md` (source de vérité ; table TOM-RUN-001 à TOM-RUN-010 ; contrats hors 0.3, renvoi au jalon 0.4).
 
 ### OD-053 — Dépassement : granularité · BACK
 - **Constat** : S10 : arithmétique vérifiée, ArithmeticError, sauf **option globale** de compilation wrapping. D01 : le compilateur ne doit pas choisir silencieusement entre trap et wrap ; wrapping explicite par opération. Une option globale change la sémantique observable selon la ligne de commande.
@@ -393,3 +418,10 @@ Chaque fiche : constat (sources), options, proposition de travail (non normative
 
 ### OD-067 — Source du hasard · BACK
 - **Décision** : ✅ RATIFIÉ 2026-12-09 — graine tirée de l'horloge au démarrage ; la variable d'environnement `TOM_SEED` (entier) la fixe pour rejouer une partie ou tester.
+
+### OD-007 — Génériques utilisateur : syntaxe (fiche détaillée, 0.3) · TYPE
+- **Constat** : DR-02 option A (ratifiée) prévoit `enum`/`struct` en 0.3 et la monomorphisation des génériques utilisateur, mais la syntaxe des génériques restait à demander à l'humain (OD-007, 0.3).
+- **Décision** : ✅ RATIFIÉ 2026-12-09 (ratifié par l'humain) — crochets après le nom. Définition : `def identite[T](x: T) -> T:` ; appel : `identite[Int](42)` avec arguments de type explicites à l'appel (pas d'inférence inventée : un appel sans crochets à une fonction générique est rejeté, TOM-TYPE-014) ; même règle pour les types : `struct Pile[T]:`, `enum ...[T]:`. Paramètres de type : identifiants capitalisés (comme `Int`). Aucune contrainte/borne en 0.3 (traits en 0.5). Monomorphisation : une spécialisation C par combinaison d'arguments de type utilisée.
+- **Spécification** : `spec/grammar.ebnf` (révision 0.3), `spec/types.toml` ([generics], [user_types]), `spec/diagnostics.toml` (TOM-TYPE-014, TOM-NAME-005).
+- **Tests** : `docs/milestones/0.3-plan-tests.md` §6 (GEN-*).
+- **Reste ouvert** : la règle d'orphelin des traits (0.5).

@@ -1,12 +1,25 @@
-version = "0.1.0"
+version = "0.3.0"
 revision = "2026-12-09"
 status = "catalogue-proposed"
-# Signatures DOCUMENTAIRES : la notation f[T](...) n'est pas analysable en 0.1 (OD-033).
-# Aucun import en 0.1 ; prélude ratifié (OD-058, OD-066) : voir la section prelude_0_1.
+# Signatures DOCUMENTAIRES en 0.1, analysables en 0.3 : la notation
+# f[T](...) est analysable depuis OD-007/OD-033 (appel générique).
+# Aucun import en 0.3 ; prélude ratifié (OD-058, OD-066) : voir la section prelude_0_1,
+# étendue par prelude_0_3 (DR-06).
 # Types référencés mais non spécifiés : voir types.toml [declared_only] (OD-042).
 # Écarts avec TOM_02 non encore justifiés : bit_*, popcount, trailing_zeros (OD-004).
-# Omissions justifiées : array_push, map_get, map_insert (modèle d'alias, OD-005).
-# E/S : la pureté n'est pas vérifiée en 0.1 (OD-041).
+# Omissions justifiées : map_get, map_insert (modèle d'alias, OD-005).
+# E/S : la pureté n'est pas vérifiée en 0.1 (OD-041) ; vérifiée sur option en 0.2 (DR-01).
+
+[prelude_0_3]
+status = "ratified"             # DR-06, OD-007 ; 0.3
+note = "Ajouts du prélude 0.3, disponibles sans import. Fonctions génériques : l'appel exige les crochets avec le bon nombre d'arguments de type (TOM-TYPE-014 sinon). Toutes les trois sont pures (DR-01)."
+apis = ["array_new[T]() -> Array[T]", "array_len[T](Array[T]) -> Int", "array_push[T](Array[T], T) -> Array[T]"]
+semantics = [
+  "array_new[T]() : tableau vide (longueur 0)",
+  "array_len[T](a) : nombre d'éléments, de type Int (divergence documentaire consignée sous [[module]] collections : l'ancien texte documentaire donnait UInt)",
+  "array_push[T](a, x) : rend un NOUVEAU tableau égal à a suivi de x ; a n'est pas modifié (sémantique de valeur, usage a = array_push(a, x))",
+  "l'indexation a[i] (i: Int) remplace array_get : lecture directe, hors bornes (i < 0 ou i >= longueur) : TOM-RUN-008, code 101",
+]
 
 [prelude_0_1]
 status = "ratified"             # OD-058, étendu par OD-066 et OD-067 ; DR-03 en 0.2
@@ -42,7 +55,15 @@ name = "core"
 apis = ["to_string(Int) -> String", "assert(Bool, String) -> Unit"]
 [[module]]
 name = "collections"
-apis = ["array_new[T]() -> Array[T]", "array_len[T](Array[T]) -> UInt", "array_get[T](Array[T], UInt) -> Option[T]", "map_new[K,V]() -> Map[K,V]"]
+apis = ["array_new[T]() -> Array[T]", "array_len[T](Array[T]) -> Int", "array_push[T](Array[T], T) -> Array[T]", "map_new[K,V]() -> Map[K,V]"]
+# Divergence documentaire (0.3) : le texte documentaire antérieur donnait
+# array_len[T](Array[T]) -> UInt et un array_get[T](Array[T], UInt) -> Option[T].
+# En 0.3, array_len rend Int — cohérent avec les indices Int de DR-06
+# (OD-047 : l'indice est un Int) — et array_get est RETIRÉ au profit de la
+# syntaxe a[i] (lecture directe, hors bornes = TOM-RUN-008, pas Option).
+# array_push rend un NOUVEAU tableau (sémantique de valeur) ; usage :
+# a = array_push(a, x). Les trois fonctions sont génériques : l'appel
+# exige les crochets (OD-007), ex. array_new[Int](), array_len[Int](a).
 [[module]]
 name = "text"
 apis = ["parse_int(String) -> Result[Int, ParseError]", "parse_float(String) -> Result[Float, ParseError]"]

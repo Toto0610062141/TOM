@@ -45,8 +45,61 @@ Voir `spec/OPEN_DECISIONS.md`, section « Ratifications du 2026-12-09 (DR-01 à 
 - DR-08 (option A) : `requires`/`ensures`, vérifiés à l'exécution d'abord, quatre statuts — 0.4.
 - DR-09 (option B) : IR produite en fin de passe 5 — 0.6.
 - DR-10 (option A) : tomfmt sans configuration, `--manifest` — 0.2.
-- DR-11 (option A) : `Result` et erreurs fatales, pas d'exceptions — formalisation 0.3.
+- DR-11 (option A) : `Result` et erreurs fatales, pas d'exceptions — formalisation 0.3 (`spec/error-model.md`).
+- OD-007 (syntaxe des génériques) : ratifié par l'humain le 2026-12-09 — crochets après le nom (voir `spec/OPEN_DECISIONS.md`, section « Ratification OD-007 »).
 - DR-12 : exposant des flottants, nom « TOM », identifiants de tests `<PHASE>-<NNN>`, colonne de statut dans `keywords.txt` — 0.2.
+
+## Jalon 0.3 — spécification livrée le 2026-12-09 (implémentation à venir)
+
+Spécification seule (agent de spécification) : `grammar.ebnf`,
+`types.toml`, `stdlib-api.toml`, `diagnostics.toml`, `keywords.txt`,
+`OPEN_DECISIONS.md` (OD-007), `error-model.md` (DR-11), `docs/COMPILER.md`
+(conception 0.3) et `docs/milestones/0.3-plan-tests.md` (plan de tests et
+programme de démonstration). Aucun code du compilateur n'est modifié à
+cette étape ; les 7 suites de tests sont vertes (lexer 49, parser 59,
+compilateur 77, lint 11, fmt 23, outillage 100, manifeste 15 = 334 PASS),
+mais `make test` s'arrête sur `scripts/check_keywords.sh` — attendu :
+`keywords.txt` (0.3) dit déjà `enum` / `struct` / `for` actifs alors que
+la table du lexer (code 0.2) les marque encore réservés ; première
+modification de code attendue de l'agent d'implémentation (voir
+`docs/milestones/0.3-plan-tests.md` §10).
+
+- OD-007 ratifié par l'humain le 2026-12-09 : génériques utilisateur,
+  crochets après le nom (`def identite[T](x: T) -> T:`,
+  `identite[Int](42)`, `struct Pile[T]:`, `enum ...[T]:`), arguments de
+  type explicites obligatoires à l'appel (TOM-TYPE-014), paramètres de
+  type capitalisés, aucune borne en 0.3, monomorphisation.
+- DR-02 partie 1 : `enum` (variants avec 0..n charges positionnelles,
+  constructeur = appel, variant sans charge utilisable nu) et `struct`
+  (champs `nom: Type`, constructeur positionnel, accès `p.nom`) ;
+  `match` étendu (motifs variant, struct positionnel, imbriqués,
+  littéraux, `_`) ; exhaustivité par type ; bras redondant =
+  avertissement TOM-LINT-005 (TOM-TYPE-012 ne couvre plus la branche
+  inaccessible — migration des tests existants à prévoir).
+- DR-06 : `Array[T]` par valeur (littéral `[1, 2, 3]`, `array_new[T]()`,
+  `array_len[T]() -> Int`, `array_push[T]() -> Array[T]`), indexation
+  `a[i]` (i: Int, hors bornes TOM-RUN-008), `for x in tableau`
+  (liaison immuable, tableau et longueur figés à l'entrée), comptage de
+  références et copie à l'écriture ; `array_get` retiré au profit de
+  `a[i]` ; `array_len` rend `Int` (divergence avec l'ancien texte
+  documentaire qui donnait `UInt`, consignée dans `stdlib-api.toml`).
+- Chaînes au comptage de références (ferme AUD-SEM-003) ; littéraux
+  immortels ; limite 0.3 : le compteur ne fait que croître pour les
+  temporaires, la libération par décrément des variables nommées est à
+  implémenter et à documenter comme limite si elle n'est pas complète.
+- DR-11 : modèle d'erreur formalisé dans `spec/error-model.md` (deux
+  familles, table TOM-RUN-001 à TOM-RUN-010, erreur d'exécution non
+  rattrapable, contrats hors 0.3 → jalon 0.4).
+- Nouveaux diagnostics (statut `proposed`, à passer à `registered` à
+  l'implémentation) : TOM-TYPE-014, TOM-NAME-005, TOM-PARSE-008,
+  TOM-LINT-005. Non alloués par décision : TOM-TYPE-015 (réutilisation
+  de TOM-TYPE-011/012) et TOM-TYPE-016 (type inconnu : TOM-NAME-001 ;
+  redéfinition : TOM-NAME-005). TOM-RUN-008 déjà `registered`.
+- Programme de démonstration choisi (critère de sortie) : un petit
+  interpréteur d'expressions (`enum Expr`, `struct`, `match` imbriqué,
+  `Array`) — voir `docs/milestones/0.3-plan-tests.md` §9. Le noyau
+  SYBIL de `examples/sybil-kernel` reste un placeholder (bitboards
+  seuls : il exercerait moins de fonctionnalités 0.3).
 
 ## Jalon 0.2 livré le 2026-12-09 — langage utilisable (DR-12, DR-04, DR-03, DR-01, DR-05, DR-10)
 
@@ -77,7 +130,7 @@ Compilateur complet du sous-ensemble 0.2 : `tomc` (voir `docs/COMPILER.md`).
 Audit du 2026-12-09 (`docs/audit/`) : 55 constats, 12 décisions proposées (DR-01 à DR-12, **non ratifiées**). Corrections faites sans nouvelle sémantique : garde de pile (TOM-RUN-007), `tomc lint` (TOM-LINT-001 à 004, dont le lint d'OD-032), labels secondaires, pilote sans shell et builds reproductibles.
 
 ## À ratifier
-Opérateurs bit à bit sous forme d'opérateurs (OD-004, reporté : fonctions en 0.2), wrapping explicite (OD-001), génériques utilisateur — syntaxe à demander à l'humain (OD-007, 0.3), règle d'orphelin des traits (OD-007, 0.5), concurrence (OD-013), héritage (OD-008), ABI/FFI détaillée (OD-009, OD-011), GC (OD-010, après 0.3).
+Opérateurs bit à bit sous forme d'opérateurs (OD-004, reporté : fonctions en 0.2), wrapping explicite (OD-001), règle d'orphelin des traits (OD-007, 0.5), concurrence (OD-013), héritage (OD-008), ABI/FFI détaillée (OD-009, OD-011), GC (OD-010, après 0.3). La syntaxe des génériques (OD-007, 0.3) est ratifiée depuis le 2026-12-09 et retirée de cette liste.
 
 ## Projets de test supplémentaires (hors AGENT_MISSION.md)
 

@@ -1,20 +1,45 @@
-(* TOM — grammaire du sous-ensemble 0.1                                  *)
-(* Révision 2026-12-09 (docs/AUDIT_T0.md, spec/OPEN_DECISIONS.md).       *)
+(* TOM — grammaire du sous-ensemble 0.3                                  *)
+(* Révision 2026-12-09 (jalon 0.3 ; OD-007 ratifié le 2026-12-09).       *)
 (* Décisions appliquées : OD-016 def ; OD-025 NEWLINE ; OD-026 seules    *)
 (* des déclarations au niveau fichier ; OD-027 pas de def imbriquée ;    *)
-(* OD-028 pas de bloc vide ; OD-029 cible = identifiant ; OD-031 pas de  *)
-(* ~ ; OD-033 pas d'appel générique ; OD-034 pas de liste littérale ;    *)
-(* OD-036 let mut ; OD-064 match. Priorités : operators.toml (OD-003).   *)
+(* OD-028 pas de bloc vide ; OD-029 cible = identifiant (étendue en 0.3  *)
+(* aux cibles membre et indexée) ; OD-031 pas de ~ ; OD-033 appel        *)
+(* générique f[T](...) ; OD-034 littéral de tableau [1, 2, 3] ;           *)
+(* OD-036 let mut ; OD-064 match ; DR-02 enum/struct et match étendu ;   *)
+(* DR-06 Array[T], indexation, for sur tableau ; OD-007 génériques        *)
+(* utilisateur par monomorphisation, crochets après le nom.               *)
 (* NEWLINE, INDENT, DEDENT et EOF sont émis par le lexer.                *)
 
 (* ===== Syntaxe ===== *)
 
-program          = { NEWLINE } { function_decl { NEWLINE } } EOF ;
+program          = { NEWLINE } { top_decl { NEWLINE } } EOF ;
+top_decl         = function_decl | type_decl ;
 
-function_decl    = [ "pub" ] [ "pure" ] "def" identifier "(" [ parameters ] ")"
+(* Déclarations de types (DR-02). Un type générique déclare ses paramètres
+   entre crochets après le nom : struct Pile[T]: — OD-007. Les paramètres
+   de type sont des identifiants capitalisés (vérifié en passe 3/4, pas
+   par la grammaire) ; aucune borne en 0.3 (traits en 0.5). *)
+type_decl        = enum_decl | struct_decl ;
+enum_decl        = [ "pub" ] "enum" identifier [ type_params ] ":"
+                   NEWLINE INDENT variant_decl { variant_decl } DEDENT ;
+(* Au moins un variant ; un enum sans variant est TOM-PARSE-008. *)
+variant_decl     = identifier [ "(" [ type_expr { "," type_expr } ] ")" ] NEWLINE ;
+struct_decl      = [ "pub" ] "struct" identifier [ type_params ] ":"
+                   NEWLINE INDENT field_decl { field_decl } DEDENT ;
+(* Au moins un champ ; un struct sans champ est TOM-PARSE-008. *)
+field_decl       = identifier ":" type_expr NEWLINE ;
+
+type_params      = "[" identifier { "," identifier } "]" ;
+
+function_decl    = [ "pub" ] [ "pure" ] "def" identifier [ type_params ]
+                   "(" [ parameters ] ")"
                    [ "->" type_expr ] ":" block ;
 parameters       = parameter { "," parameter } ;
 parameter        = identifier ":" type_expr ;
+(* Un nom de type suivi de crochets : Array[Int], Option[T], Pile[Int].
+   Un paramètre de type (T) s'écrit comme un nom de type simple ; le
+   resolver le rattache au paramètre de type de la déclaration englobante,
+   sinon c'est un nom inconnu (TOM-NAME-001). *)
 type_expr        = identifier [ "[" type_expr { "," type_expr } "]" ] ;
 
 block            = NEWLINE INDENT statement { statement } DEDENT ;
@@ -27,21 +52,45 @@ break_stmt       = "break" ;
 continue_stmt    = "continue" ;
 
 let_stmt         = "let" [ "mut" ] identifier [ ":" type_expr ] "=" expression ;
-assign_stmt      = identifier assign_operator expression ;
-assign_operator  = "=" | "+=" | "-=" | "*=" | "/=" ;
+(* Cibles d'affectation en 0.3 : identifiant, accès membre (p.x) ou
+   indexation (a[i]), éventuellement chaînés (a[i].x, p.f[0]) ; jamais
+   un appel, jamais « ? ». L'affectation composée (+=, -=, *=, /=, %=)
+   est admise sur ces trois formes ; la base et l'indice sont évalués
+   une seule fois, de gauche à droite (OD-048). « %= » est introduit en
+   0.3 avec les cibles indexées (OD-029 restait ouvert sur ce point). *)
+assign_stmt      = assign_target assign_operator expression ;
+assign_target    = postfix_target ;
+postfix_target   = identifier { member_suffix | index_suffix } ;
+assign_operator  = "=" | "+=" | "-=" | "*=" | "/=" | "%=" ;
 return_stmt      = "return" [ expression ] ;
 
 if_stmt          = "if" expression ":" block
                    { "elif" expression ":" block }
                    [ "else" ":" block ] ;
 while_stmt       = "while" expression ":" block ;
-(* for : analysé, refusé au typage en 0.1 (OD-046). *)
+(* for (DR-06) : accepté en 0.3 quand l'expression est un Array[T] ;
+   la variable est une liaison immuable, limitée au corps de la boucle
+   (OD-044). Sur tout autre type : TOM-TYPE-001. *)
 for_stmt         = "for" identifier "in" expression ":" block ;
 
-(* match : OD-064 ; motifs Some(x), None, Ok(x), Err(e), _ ; exhaustif. *)
+(* match étendu (DR-02, OD-064) : motifs variant, struct, imbriqués,
+   littéraux et joker. Un motif est une expression de motif, pas une
+   expression ordinaire : les identifiants minuscules lient, les
+   identifiants capitalisés désignent un variant sans charge (ou, avec
+   parenthèses, un variant / un struct avec charges). *)
 match_stmt       = "match" expression ":" NEWLINE INDENT match_arm { match_arm } DEDENT ;
 match_arm        = pattern ":" block ;
-pattern          = identifier [ "(" identifier ")" ] ;
+pattern          = wildcard_pattern | literal_pattern | binding_pattern
+                 | ctor_pattern ;
+wildcard_pattern = "_" ;
+literal_pattern  = integer_literal | float_literal | string_literal
+                 | "true" | "false" ;
+binding_pattern  = identifier ;
+(* V(x, y) : V est un variant avec charges ou un nom de struct (motif
+   struct positionnel, une sous-motif par champ, dans l'ordre) ; V nu
+   (sans parenthèses) : variant sans charge. Un identifiant minuscule
+   suivi de parenthèses est un motif invalide (TOM-TYPE-012). *)
+ctor_pattern     = identifier [ "(" [ pattern { "," pattern } ] ")" ] ;
 
 expression       = logical_or ;
 logical_or       = logical_and { "or" logical_and } ;
@@ -53,18 +102,41 @@ additive         = multiplicative { ( "+" | "-" ) multiplicative } ;
 multiplicative   = unary { ( "*" | "/" | "%" ) unary } ;
 (* + unaire : analysé, refusé au typage (OD-031). *)
 unary            = ( "not" | "-" | "+" ) unary | postfix ;
-(* . [] : refusés au typage (OD-047) ; ? : OD-065. *)
+(* . [] : accès membre et indexation acceptés en 0.3 (DR-02, DR-06) ;
+   ? : OD-065. *)
 postfix          = primary { call_suffix | member_suffix | index_suffix | "?" } ;
-call_suffix      = "(" [ arguments ] ")" ;
+(* Appel générique (OD-033, OD-007) : les arguments de type, entre
+   crochets, précèdent immédiatement la parenthèse d'appel et ne sont
+   admis que directement après l'identifiant appelé : f[T](x),
+   array_new[Int](). Un appel à une fonction générique sans crochets
+   est rejeté (TOM-TYPE-014). Ambiguïté avec l'indexation : « a[i] »
+   reste une indexation ; « f[T](...) » est un appel générique quand le
+   contenu des crochets s'analyse comme une liste de type_expr et que
+   la parenthèse d'appel suit immédiatement le « ] ». Le parser tranche
+   par anticipation (lookahead) sur le segment entre crochets, sans
+   modifier l'AST après coup. Un appel générique sur un autre callee
+   qu'un identifiant simple (membre, index) est refusé (TOM-PARSE-001).
+   Les constructeurs de types génériques admettent la même forme :
+   Pile[Int](x) ; sans crochets, le type est déduit du type attendu,
+   sinon TOM-TYPE-009. *)
+call_suffix      = [ "[" type_expr { "," type_expr } "]" ] "(" [ arguments ] ")" ;
 arguments        = expression { "," expression } ;
 member_suffix    = "." identifier ;
 index_suffix     = "[" expression "]" ;
 primary          = identifier | integer_literal | float_literal | string_literal
-                 | "true" | "false" | "(" expression ")" ;
+                 | "true" | "false" | "(" expression ")" | array_literal ;
+(* Littéral de tableau (OD-034, DR-06) : éléments de même type ;
+   « [] » vide exige un type attendu par le contexte, sinon
+   TOM-TYPE-009. Un « [ » en tête d'expression est un littéral ; après
+   une expression, c'est une indexation (index_suffix). *)
+array_literal    = "[" [ expression { "," expression } ] "]" ;
 
 (* Implémentation : assign_stmt et expression commencent tous deux par *)
 (* un identifiant ; le parser lit l'expression puis regarde si le token *)
-(* suivant est un assign_operator.                                      *)
+(* suivant est un assign_operator. Pour une cible membre/indexée, le    *)
+(* parser ne retient comme assign_stmt que les postfixes sans appel et  *)
+(* sans « ? » ; tout autre postfix suivi d'un assign_operator est       *)
+(* TOM-PARSE-002.                                                       *)
 
 (* ===== Lexique ===== *)
 
@@ -109,3 +181,5 @@ comment          = "#" { ? tout caractère sauf fin de ligne ? } ;
 (* - Pas de continuation par "\".                                        *)
 (* - À EOF : NEWLINE implicite si absent, puis les DEDENT, puis EOF.     *)
 (* - Espaces de fin de ligne ignorés.                                    *)
+(* - Les déclarations de variants et de champs suivent la même règle :  *)
+(*   un niveau d'indentation sous la ligne « enum …: » / « struct …: ».  *)

@@ -1,4 +1,4 @@
-version = "0.1.0"
+version = "0.3.0"
 revision = "2026-12-09"
 status = "partly-established"
 
@@ -29,6 +29,17 @@ status = "ratified"
 [primitive.String]
 encoding = "UTF-8"
 status = "established"
+# 0.3 (DR-06, AUD-SEM-003) : les chaînes passent au comptage de
+# références, comme les tableaux. En-tête à compteur avant les données ;
+# littéraux immortels (compteur spécial, jamais libérés) ; le compteur
+# pilote la copie à l'écriture des tableaux (les chaînes sont immuables,
+# elles n'ont pas de copie à l'écriture). Limite 0.3 : le compteur ne
+# fait que croître pour les temporaires (pas de libération complète des
+# temporaires) ; la libération par décrément pour les variables nommées
+# (réaffectation, sortie de portée, retour) est à implémenter par le
+# codegen et à documenter comme limite si elle n'est pas complète.
+# Mémoire rendue à la fin du processus, comme en 0.1 (OD-010).
+memory_0_3 = "comptage de références ; en-tête {compteur, longueur en octets} avant les données ; littéral immortel"
 
 [composite.Option]
 parameters = ["T"]
@@ -52,9 +63,9 @@ names = ["IoError", "ParseError"]
 note = "Utilisables comme type d'erreur d'un Result ; aucune opération en 0.1."
 
 [declared_only]
-names = ["Array", "Map", "Instant", "Duration"]
+names = ["Map", "Instant", "Duration"]
 status = "open"
-note = "Refusés dans les annotations en 0.1 (TOM-TYPE-006). Nom retenu : IoError. Char : ouvert (OD-022)."
+note = "Refusés dans les annotations en 0.3 (TOM-TYPE-006). Nom retenu : IoError. Char : ouvert (OD-022). Array sort de cette liste en 0.3 (voir [composite.Array])."
 
 [operators_0_1]                 # OD-048 à OD-050, OD-053, OD-002 — ratifiés
 arithmetic = "+ - * / sur Int, UInt, Float (même type) ; % sur Int, UInt"
@@ -73,3 +84,73 @@ public_signatures_explicit = true
 implicit_numeric_conversions = false
 integer_literals = "type attendu (Int ou UInt) si dans la plage, Int par défaut"  # OD-043
 status = "ratified"
+
+# ======================================================================
+# 0.3 — Données (DR-02 partie 1, DR-06, OD-007)
+# ======================================================================
+
+[user_types]
+status = "ratified-2026-12-09"   # DR-02 option A ; OD-007 (syntaxe des génériques)
+# Un nom de type utilisateur est un identifiant capitalisé, unique dans
+# le fichier ; un nom déjà pris par un type (primitif, opaque, Option,
+# Result, Array, ou un autre type utilisateur) ou par un variant est
+# refusé : TOM-NAME-005. Les noms de variants sont uniques dans tout le
+# fichier (les constructeurs se résolvent par leur seul nom) : un variant
+# déjà déclaré, dans le même enum ou un autre, est refusé : TOM-NAME-005.
+# Les champs d'un struct sont uniques dans ce struct : TOM-NAME-005.
+# Un type utilisateur peut être récursif (ex. enum Liste avec un variant
+# portant un Array[Liste] ou un autre Liste par valeur indirecte) ; la
+# récursion directe par valeur sans indirection est refusée au typage
+# (taille infinie) : TOM-TYPE-001. Les types utilisateur sont visibles
+# dans tout le fichier, comme les fonctions (OD-045).
+# == et != restent refusés sur enum, struct et Array en 0.3
+# (TOM-TYPE-001) ; l'égalité structurelle est reportée (question
+# ouverte, voir docs/milestones/0.3-plan-tests.md).
+
+[user_types.enum]
+syntax = "enum Nom: puis variants indentés ; Variant ou Variant(T1, T2) (0..n charges positionnelles)"
+variant_names = "capitalisés"
+constructor = "appel : Prendre(3) ; un variant sans charge s'utilise nu comme valeur, comme None"
+# Exemple (0.3, non compilable sous tomc 0.2) :
+#   enum Coup:
+#       Prendre(Int)
+#       Abandonner
+layout_c = "struct { int tag ; union { <charge 1> ; <charge 2> ; ... } } ; tag = indice du variant dans l'ordre de déclaration, à partir de 0 ; la charge n d'un variant est un struct anonyme de ses n charges, dans l'ordre ; un variant sans charge n'a pas de membre d'union"
+value_semantics = "par valeur (copie C du struct) ; une charge Array[T] ou String reste partagée par comptage de références, avec copie à l'écriture pour Array[T]"
+
+[user_types.struct]
+syntax = "struct Nom: puis champs indentés nom: Type"
+constructor = "positionnel, dans l'ordre des champs : Point(1, 2)"
+field_access = "p.nom (syntaxe membre, déjà dans la grammaire)"
+field_assignment = "p.nom = v et p.nom += v admis en 0.3 (cible membre, voir grammar.ebnf) ; la base est évaluée une seule fois"
+layout_c = "struct C dont les champs sont dans l'ordre de déclaration, avec le layout C du type de chaque champ"
+value_semantics = "par valeur (copie C du struct) ; un champ Array[T] ou String reste partagé par comptage de références, avec copie à l'écriture pour Array[T]"
+
+[composite.Array]               # DR-06 option A, ratifié 2026-12-09
+parameters = ["T"]
+syntax = "Array[T]"
+construction = "littéral [1, 2, 3] (éléments de même type, sinon TOM-TYPE-001) ; [] vide exige un type attendu par le contexte, sinon TOM-TYPE-009 ; array_new[T]() -> Array[T] (tableau vide)"
+indexing = "a[i], i: Int (un indice d'un autre type : TOM-TYPE-001 ; indexer autre chose qu'un Array : TOM-TYPE-001) ; lecture et affectation a[i] = v ; affectation composée a[i] += v (et -=, *=, /=, %=) admise, base et indice évalués une seule fois, de gauche à droite"
+bounds = "i < 0 ou i >= longueur : erreur d'exécution TOM-RUN-008, code 101"
+value_semantics = "sémantique de valeur : let a = b partage le stockage (compteur +1) ; a[0] = 1 ne modifie jamais b (copie à l'écriture : détachement — copie de l'en-tête et des éléments — quand le compteur est > 1, écriture sur place quand il vaut 1)"
+iteration = "for x in tableau : x liaison immuable, élément par élément, dans l'ordre ; longueur et tableau figés à l'entrée de la boucle (le tableau itéré est capturé, compteur +1) ; for sur un autre type : TOM-TYPE-001"
+layout_c = "pointeur vers un en-tête { compteur (size_t, 0 = immortel — non utilisé pour les tableaux, réservé aux littéraux de chaîne), longueur (int64), capacité (int64), éléments } suivi des éléments ; la capacité peut dépasser la longueur (croissance par array_push)"
+status = "ratified-2026-12-09"
+
+[generics]                       # OD-007, ratifié 2026-12-09
+syntax = "crochets après le nom : def identite[T](x: T) -> T: ; struct Pile[T]: ; enum ...[T]: ; appel identite[Int](42)"
+type_parameters = "identifiants capitalisés, comme Int ; aucun paramètre de type ne peut porter le nom d'un type existant (TOM-NAME-005) ; deux paramètres de même nom dans une même déclaration : TOM-NAME-002"
+bounds = "aucune contrainte ni borne en 0.3 (traits en 0.5)"
+call_rule = "un appel à une fonction générique exige les crochets avec le bon nombre d'arguments de type : sans crochets, ou avec un mauvais nombre, TOM-TYPE-014 ; les arguments de type ne sont jamais inférés à l'appel (pas d'inférence inventée)"
+constructor_rule = "un constructeur de type générique admet les crochets explicites, ex. Pile[Int](x) ; sans crochets, le type est déduit du type attendu par le contexte (annotation, type de retour, argument) ; sans type attendu ni crochets : TOM-TYPE-009"
+checking = "le corps d'une fonction générique est vérifié une fois, le paramètre de type étant un type abstrait (aucune opération n'est admise sur une valeur de type T, hors affectation, passage en argument et retour) ; chaque spécialisation est ensuite vérifiée par substitution"
+implementation = "monomorphisation : une spécialisation C par combinaison d'arguments de type effectivement utilisée (file de travail : un appel générique, y compris récursif avec de nouveaux arguments, ajoute sa spécialisation) ; nom C manglé à partir des types manglés existants, ex. identite__int, pile__int"
+status = "ratified-2026-12-09"
+
+[match_0_3]                      # DR-02, OD-064 étendu
+patterns = ["motif variant V(x, y) (charges positionnelles, une sous-motif par charge)", "variant nu V", "motif struct Point(x, y) (positionnel, une sous-motif par champ, dans l'ordre)", "motifs imbriqués", "motifs littéraux : entier, flottant, chaîne, booléen", "_ (joker et nom ignoré, ex. Err(_))"]
+binding_rule = "un identifiant minuscule en position de motif lie la valeur ; un identifiant capitalisé désigne un variant ; un identifiant minuscule suivi de parenthèses est un motif invalide (TOM-TYPE-012)"
+exhaustiveness = "enum : tous les variants couverts ou _ ; struct : motif struct ou _ ; Option/Result : inchangé (OD-065) ; un motif littéral ne couvre jamais à lui seul son type (il faut _ ou les autres bras) ; un variant n'est couvert entièrement que par un bras dont toutes les sous-motifs sont des liaisons ou _ (règle conservative : un bras à sous-motif littéral ne couvre pas le variant, _ reste exigé) ; non exhaustif : TOM-TYPE-011"
+invalid_pattern = "motif invalide : TOM-TYPE-012 (motif qui ne correspond pas au type examiné, arité de motif incorrecte, identifiant minuscule suivi de parenthèses)"
+redundant_arm = "bras redondant (motif déjà couvert par un bras précédent, ou bras après _) : AVERTISSEMENT TOM-LINT-005 (lint, non bloquant) ; TOM-TYPE-012 ne couvre plus le cas « branche inaccessible » en 0.3 (migration : les tests K existants qui attendaient TOM-TYPE-012 pour une branche inaccessible passent à TOM-LINT-005)"
+status = "ratified-2026-12-09"

@@ -1,11 +1,12 @@
-# TOM 0.1 — mots-clés (OD-017, ratifié le 2026-12-09 ; match actif : OD-064)
+# TOM 0.3 — mots-clés (OD-017, ratifié le 2026-12-09 ; match actif : OD-064 ;
+# enum/struct actifs : DR-02, OD-007 ratifié le 2026-12-09 ; for actif : DR-06)
 # Tous sont réservés : ils ne peuvent pas servir d'identifiants.
 # Format : un mot par ligne, puis le statut.
 # Statuts (DR-12, OD-059) : active (mot-clé du langage), parsed-only
 # (analysé mais rejeté par une passe ultérieure), reserved (mot réservé
 # pour une version future, diagnostic TOM-PARSE-004).
 
-# --- Actifs dans le sous-ensemble 0.1
+# --- Actifs dans le sous-ensemble 0.3
 def        active
 pub        active
 pure       active
@@ -18,6 +19,7 @@ else       active
 while      active
 break      active
 continue   active
+for        active
 in         active
 and        active
 or         active
@@ -25,11 +27,11 @@ not        active
 true       active
 false      active
 match      active
+enum       active
+struct     active
 
 # --- Analysés mais rejetés par une passe ultérieure
-# for : analysé, refusé au typage en 0.1 (OD-046, TOM-TYPE-006) ;
-# accepté en 0.3 sur les tableaux (DR-06).
-for        parsed-only
+# (aucun en 0.3 : for est accepté sur les tableaux depuis DR-06.)
 
 # --- Réservés pour une version future (diagnostic TOM-PARSE-004)
 fn         reserved
@@ -37,8 +39,6 @@ function   reserved
 type       reserved
 trait      reserved
 impl       reserved
-enum       reserved
-struct     reserved
 class      reserved
 interface  reserved
 module     reserved

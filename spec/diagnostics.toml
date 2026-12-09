@@ -1,6 +1,6 @@
-version = "0.1.0"
+version = "0.3.0"
 revision = "2026-12-09"
-status = "initial-registry"
+status = "registry-0.3"
 scheme = "TOM-<PHASE>-<NNN>"   # OD-054 ratifié ; le schéma TOM-E001… de la spec 1.0 est abandonné
 fields = ["code", "severity", "primary_span", "message", "help", "labels"]   # labels : au plus un label secondaire (audit 2026-12-09, AUD-TOOL-003)
 
@@ -57,7 +57,7 @@ status = "registered"
 [[diagnostic]]
 code = "TOM-PARSE-002"
 severity = "error"
-summary = "Cible d'affectation invalide (seul un identifiant est admis en 0.1)"
+summary = "Cible d'affectation invalide (admis en 0.3 : identifiant, accès membre, indexation, chaînés ; jamais un appel ni « ? »)"
 status = "registered"
 
 [[diagnostic]]
@@ -92,6 +92,13 @@ summary = "« break » ou « continue » hors boucle (DR-04, 0.2)"
 help = "« break » et « continue » doivent se trouver dans un « while »"
 status = "registered"
 
+[[diagnostic]]
+code = "TOM-PARSE-008"
+severity = "error"
+summary = "Déclaration enum ou struct mal formée (enum sans variant, struct sans champ, variant ou champ mal formé, paramètres de type mal formés)"
+help = "Écrire enum Nom: suivi de variants indentés, ou struct Nom: suivi de champs nom: Type indentés"
+status = "proposed"
+
 # --- Resolver
 [[diagnostic]]
 code = "TOM-NAME-001"
@@ -116,6 +123,12 @@ code = "TOM-NAME-004"
 severity = "error"
 summary = "Point d'entrée main absent"
 status = "registered"
+
+[[diagnostic]]
+code = "TOM-NAME-005"
+severity = "error"
+summary = "Nom de type utilisateur, de variant ou de champ redéfini (noms de types uniques dans le fichier, noms de variants uniques dans tout le fichier, champs uniques dans leur struct ; un paramètre de type ne peut pas porter le nom d'un type existant)"
+status = "proposed"
 
 # --- Typage
 [[diagnostic]]
@@ -152,7 +165,7 @@ status = "registered"
 [[diagnostic]]
 code = "TOM-TYPE-006"
 severity = "error"
-summary = "Construction ou opération non supportée en 0.1 (for, accès membre, index, types génériques hors Option/Result, fonction comme valeur, + unaire, - sur UInt…)"
+summary = "Construction ou opération non supportée (types génériques hors Option/Result/Array et types utilisateur en 0.1-0.2 ; fonction comme valeur, + unaire, - sur UInt…)"
 status = "registered"
 
 [[diagnostic]]
@@ -188,7 +201,7 @@ status = "registered"
 [[diagnostic]]
 code = "TOM-TYPE-012"
 severity = "error"
-summary = "Motif de match invalide ou branche inaccessible"
+summary = "Motif de match invalide (en 0.3, le cas « branche inaccessible » devient l'avertissement TOM-LINT-005)"
 status = "registered"
 
 [[diagnostic]]
@@ -197,6 +210,22 @@ severity = "error"
 summary = "Une fonction pure appelle une fonction qui n'est pas pure (DR-01, 0.2)"
 help = "Appeler une fonction pure, ou retirer « pure » de la déclaration"
 status = "registered"
+
+[[diagnostic]]
+code = "TOM-TYPE-014"
+severity = "error"
+summary = "Appel générique sans arguments de type, ou nombre d'arguments de type incorrect (OD-007 : les crochets sont obligatoires, avec le bon nombre d'arguments ; aucun argument de type n'est inféré à l'appel)"
+help = "Écrire f[T](...) avec un argument de type par paramètre de type déclaré"
+status = "proposed"
+
+# Non alloués en 0.3, par décision documentée (voir spec/types.toml
+# [match_0_3] et docs/milestones/0.3-plan-tests.md §8) :
+# - TOM-TYPE-015 : non alloué — la non-exhaustivité étendue reste
+#   TOM-TYPE-011 et le motif invalide reste TOM-TYPE-012 ; aucun cas
+#   nouveau ne justifie un code distinct.
+# - TOM-TYPE-016 : non alloué — un type utilisateur inconnu reste
+#   TOM-NAME-001 (comme K006 en 0.1) et une redéfinition de type ou de
+#   variant est TOM-NAME-005.
 
 [[diagnostic]]
 code = "TOM-MUT-001"
@@ -298,6 +327,13 @@ severity = "warning"
 summary = "not a == b se lit (not a) == b (OD-032)"
 help = "Parenthéser selon l'intention : (not a) == b ou not (a == b)"
 status = "registered"
+
+[[diagnostic]]
+code = "TOM-LINT-005"
+severity = "warning"
+summary = "Bras de match redondant : motif déjà couvert par un bras précédent, ou bras placé après « _ » (DR-02, 0.3)"
+help = "Retirer le bras, ou le déplacer avant le bras qui le couvre"
+status = "proposed"
 
 # --- Construction (tomc)
 [[diagnostic]]
