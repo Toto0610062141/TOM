@@ -1,0 +1,21 @@
+def p(n: Int):
+    let _r = stdout_write(concat(to_string(n), "\n"))
+
+def main() -> Int:
+    let vide: Array[Int] = []
+    let m = map_array[Int, Int](vide, x => 10 / (x - x))
+    p(array_len[Int](m))
+    let f = flat_map_array[Int, Int](vide, x => [10 / (x - x)])
+    p(array_len[Int](f))
+    let g = filter_array[Int](vide, x => (10 / (x - x)) > 0)
+    p(array_len[Int](g))
+    let un = [5]
+    let m1 = map_array[Int, Int](un, x => x + 1)
+    p(array_len[Int](m1))
+    p(m1[0])
+    let f1 = flat_map_array[Int, Int](un, x => [x, x])
+    p(array_len[Int](f1))
+    let g1 = filter_array[Int](un, x => x > 10)
+    p(array_len[Int](g1))
+    p(array_len[Int](un))
+    return 0

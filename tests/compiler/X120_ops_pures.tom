@@ -1,0 +1,12 @@
+pure def total(o: Option[Int], r: Result[Int, String]) -> Int:
+    return unwrap_or_option[Int](o, 0) + unwrap_or_result[Int, String](r, 0)
+
+def p(n: Int):
+    let _r = stdout_write(concat(to_string(n), "\n"))
+
+def main() -> Int:
+    p(total(Some(3), Ok(4)))
+    let e: Result[Int, String] = Err("x")
+    let n: Option[Int] = None
+    p(total(n, e))
+    return 0

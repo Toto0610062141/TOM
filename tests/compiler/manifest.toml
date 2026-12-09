@@ -1704,3 +1704,115 @@ file = "K104_module_introuvable.tom"
 mode = "REJECT"
 object = "0.5 : import d'un module inexistant : TOM-NAME-007"
 rule = "OD-070 / TOM-NAME-007"
+
+[[case]]
+id = "X111"
+alias = "RUN-141"
+file = "X111_ops_option_nominales.tom"
+mode = "RUN"
+object = "0.6 : map_option, flat_map_option, filter_option, unwrap_or_option sur Some (dont map vers String)"
+rule = "DR-13 / OD-076"
+
+[[case]]
+id = "X112"
+alias = "RUN-142"
+file = "X112_ops_result_nominales.tom"
+mode = "RUN"
+object = "0.6 : map_result, flat_map_result, map_error_result, unwrap_or_result sur Ok et Err"
+rule = "DR-13 / OD-076"
+
+[[case]]
+id = "X113"
+alias = "RUN-143"
+file = "X113_ops_tableau_nominales.tom"
+mode = "RUN"
+object = "0.6 : map_array, flat_map_array, filter_array nominaux ; tableau d'entrée inchangé ; map vers String"
+rule = "DR-13 / OD-076"
+
+[[case]]
+id = "X114"
+alias = "RUN-144"
+file = "X114_ops_non_appelees.tom"
+mode = "RUN"
+object = "0.6 : la fonction n'est pas appelée sur None (map/flat_map/filter Option), sur Err (map/flat_map Result) ni sur Ok (map_error) — vérifié par une division par zéro qui échouerait si elle était appelée"
+rule = "DR-13 / OD-076 ; stdlib-api.toml [functional_ops_0_6]"
+
+[[case]]
+id = "X115"
+alias = "RUN-145"
+file = "X115_ops_tableau_limites.tom"
+mode = "RUN"
+object = "0.6 : map/flat_map/filter sur tableau vide (fonction jamais appelée, division par zéro témoin) et sur singleton ; entrée inchangée"
+rule = "DR-13 / OD-076"
+
+[[case]]
+id = "X116"
+alias = "RUN-146"
+file = "X116_ops_compositions.tom"
+mode = "RUN"
+object = "0.6 : compositions map puis flat_map (Option, Result), filter puis map et flat_map puis filter (Array)"
+rule = "DR-13 / OD-076"
+
+[[case]]
+id = "X117"
+alias = "RUN-147"
+file = "X117_lois_option.tom"
+mode = "RUN"
+object = "0.6 : lois des monades pour Option (identité gauche, identité droite, associativité) sur 5 valeurs dont None, égalité structurelle"
+rule = "DR-13 §6 / OD-076 point 5 / OD-073"
+
+[[case]]
+id = "X118"
+alias = "RUN-148"
+file = "X118_lois_result.tom"
+mode = "RUN"
+object = "0.6 : lois des monades pour Result (identité gauche, identité droite, associativité) sur 5 valeurs dont Err, égalité structurelle"
+rule = "DR-13 §6 / OD-076 point 5 / OD-073"
+
+[[case]]
+id = "X119"
+alias = "RUN-149"
+file = "X119_lois_tableau.tom"
+mode = "RUN"
+object = "0.6 : lois des monades pour Array (identité gauche, identité droite, associativité) sur 5 valeurs dont tableau vide et singleton, égalité structurelle"
+rule = "DR-13 §6 / OD-076 point 5 / OD-073"
+
+[[case]]
+id = "X120"
+alias = "RUN-150"
+file = "X120_ops_pures.tom"
+mode = "RUN"
+object = "0.6 : unwrap_or_option et unwrap_or_result (pures) utilisables dans une pure def"
+rule = "DR-13 / OD-076 point 4"
+
+[[case]]
+id = "K105"
+alias = "TYPE-105"
+file = "K105_ops_trop_peu_args_type.tom"
+mode = "REJECT"
+object = "0.6 : map_option avec un seul argument de type au lieu de deux : TOM-TYPE-014"
+rule = "OD-076 / TOM-TYPE-014"
+
+[[case]]
+id = "K106"
+alias = "TYPE-106"
+file = "K106_ops_fonction_mauvais_type.tom"
+mode = "REJECT"
+object = "0.6 : fonction de mauvais type pour map_option (rend String au lieu de Int) : TOM-TYPE-001"
+rule = "OD-076 / TOM-TYPE-001"
+
+[[case]]
+id = "K107"
+alias = "TYPE-107"
+file = "K107_ops_impure_dans_pure.tom"
+mode = "REJECT"
+object = "0.6 : map_option (impure, elle appelle une valeur fonction) dans une pure def : TOM-TYPE-013"
+rule = "OD-076 point 4 / TOM-TYPE-013"
+
+[[case]]
+id = "K108"
+alias = "TYPE-108"
+file = "K108_ops_tableau_impure_dans_pure.tom"
+mode = "REJECT"
+object = "0.6 : filter_array (impure) dans une pure def : TOM-TYPE-013"
+rule = "OD-076 point 4 / TOM-TYPE-013"

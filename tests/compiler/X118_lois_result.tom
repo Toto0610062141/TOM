@@ -1,0 +1,22 @@
+def f_res(x: Int) -> Result[Int, String]:
+    if x < 0:
+        return Err("neg")
+    return Ok(x + 1)
+
+def g_res(x: Int) -> Result[Int, String]:
+    return Ok(x * 2)
+
+def pur_res(x: Int) -> Result[Int, String]:
+    return Ok(x)
+
+def main() -> Int:
+    let valeurs: Array[Result[Int, String]] = [Err("a"), Ok(0), Ok(1), Ok(-2), Ok(17)]
+    let xs = [-2, 0, 3]
+    let h: fn(Int) -> Result[Int, String] = x => flat_map_result[Int, Int, String](f_res(x), g_res)
+    for x in xs:
+        assert(flat_map_result[Int, Int, String](pur_res(x), f_res) == f_res(x), "identité gauche Result")
+    for m in valeurs:
+        assert(flat_map_result[Int, Int, String](m, pur_res) == m, "identité droite Result")
+        assert(flat_map_result[Int, Int, String](flat_map_result[Int, Int, String](m, f_res), g_res) == flat_map_result[Int, Int, String](m, h), "associativité Result")
+    let _r = stdout_write("lois Result ok\n")
+    return 0

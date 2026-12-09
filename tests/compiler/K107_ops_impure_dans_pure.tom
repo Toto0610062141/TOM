@@ -1,0 +1,5 @@
+pure def f(o: Option[Int]) -> Option[Int]:
+    return map_option[Int, Int](o, x => x + 1)
+
+def main() -> Int:
+    return 0

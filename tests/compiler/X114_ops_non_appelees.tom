@@ -1,0 +1,29 @@
+def boom_opt(x: Int) -> Option[Int]:
+    let z = 10 / (x - x)
+    return Some(z)
+
+def boom_str(s: String) -> String:
+    let z = 10 / (byte_len(s) - byte_len(s))
+    return s
+
+def p(n: Int):
+    let _r = stdout_write(concat(to_string(n), "\n"))
+
+def main() -> Int:
+    let n: Option[Int] = None
+    let a = map_option[Int, Int](n, x => 10 / (x - x))
+    p(unwrap_or_option[Int](a, -1))
+    let b = flat_map_option[Int, Int](n, boom_opt)
+    p(unwrap_or_option[Int](b, -2))
+    let c = filter_option[Int](n, x => (10 / (x - x)) > 0)
+    p(unwrap_or_option[Int](c, -3))
+    let e: Result[Int, String] = Err("e")
+    let d = map_result[Int, Int, String](e, x => 10 / (x - x))
+    p(unwrap_or_result[Int, String](d, -4))
+    let f2 = flat_map_result[Int, Int, String](e, x => Ok(10 / (x - x)))
+    p(unwrap_or_result[Int, String](f2, -5))
+    let ok: Result[Int, String] = Ok(9)
+    let g = map_error_result[Int, String, String](ok, boom_str)
+    p(unwrap_or_result[Int, String](g, -6))
+    let _r = stdout_write("ok\n")
+    return 0

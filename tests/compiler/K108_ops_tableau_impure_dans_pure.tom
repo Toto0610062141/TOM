@@ -1,0 +1,5 @@
+pure def f(a: Array[Int]) -> Array[Int]:
+    return filter_array[Int](a, x => x > 0)
+
+def main() -> Int:
+    return 0

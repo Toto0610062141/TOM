@@ -1,0 +1,22 @@
+def f_arr(x: Int) -> Array[Int]:
+    return [x, x + 1]
+
+def g_arr(x: Int) -> Array[Int]:
+    if x < 0:
+        return []
+    return [x * 2]
+
+def pur_arr(x: Int) -> Array[Int]:
+    return [x]
+
+def main() -> Int:
+    let valeurs: Array[Array[Int]] = [[], [0], [1, 2], [-3], [5, -5, 9]]
+    let xs = [-2, 0, 3]
+    let h: fn(Int) -> Array[Int] = x => flat_map_array[Int, Int](f_arr(x), g_arr)
+    for x in xs:
+        assert(flat_map_array[Int, Int](pur_arr(x), f_arr) == f_arr(x), "identité gauche Array")
+    for m in valeurs:
+        assert(flat_map_array[Int, Int](m, pur_arr) == m, "identité droite Array")
+        assert(flat_map_array[Int, Int](flat_map_array[Int, Int](m, f_arr), g_arr) == flat_map_array[Int, Int](m, h), "associativité Array")
+    let _r = stdout_write("lois Array ok\n")
+    return 0

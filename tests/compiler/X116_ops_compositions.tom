@@ -1,0 +1,19 @@
+def p(n: Int):
+    let _r = stdout_write(concat(to_string(n), "\n"))
+
+def main() -> Int:
+    let o: Option[Int] = Some(3)
+    let a = flat_map_option[Int, Int](map_option[Int, Int](o, x => x * 4), x => Some(x - 2))
+    p(unwrap_or_option[Int](a, -1))
+    let r: Result[Int, String] = Ok(2)
+    let b = flat_map_result[Int, Int, String](map_result[Int, Int, String](r, x => x + 1), x => Ok(x * 10))
+    p(unwrap_or_result[Int, String](b, -1))
+    let t = [1, 2, 3, 4]
+    let c = map_array[Int, Int](filter_array[Int](t, x => x % 2 == 0), x => x * 100)
+    p(array_len[Int](c))
+    p(c[0])
+    p(c[1])
+    let d = filter_array[Int](flat_map_array[Int, Int](t, x => [x, x + 10]), x => x > 10)
+    p(array_len[Int](d))
+    p(d[0])
+    return 0

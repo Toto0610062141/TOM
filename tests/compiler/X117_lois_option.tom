@@ -1,0 +1,22 @@
+def f_opt(x: Int) -> Option[Int]:
+    if x < 0:
+        return None
+    return Some(x + 1)
+
+def g_opt(x: Int) -> Option[Int]:
+    return Some(x * 2)
+
+def pur_opt(x: Int) -> Option[Int]:
+    return Some(x)
+
+def main() -> Int:
+    let valeurs: Array[Option[Int]] = [None, Some(0), Some(1), Some(-2), Some(17)]
+    let xs = [-2, 0, 3]
+    let h: fn(Int) -> Option[Int] = x => flat_map_option[Int, Int](f_opt(x), g_opt)
+    for x in xs:
+        assert(flat_map_option[Int, Int](pur_opt(x), f_opt) == f_opt(x), "identité gauche Option")
+    for m in valeurs:
+        assert(flat_map_option[Int, Int](m, pur_opt) == m, "identité droite Option")
+        assert(flat_map_option[Int, Int](flat_map_option[Int, Int](m, f_opt), g_opt) == flat_map_option[Int, Int](m, h), "associativité Option")
+    let _r = stdout_write("lois Option ok\n")
+    return 0

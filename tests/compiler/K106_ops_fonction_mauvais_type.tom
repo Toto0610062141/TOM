@@ -1,0 +1,3 @@
+def main() -> Int:
+    let a = map_option[Int, Int](Some(1), x => to_string(x))
+    return unwrap_or_option[Int](a, 0)

@@ -1,0 +1,20 @@
+def p(n: Int):
+    let _r = stdout_write(concat(to_string(n), "\n"))
+
+def main() -> Int:
+    let o: Option[Int] = Some(21)
+    let a = map_option[Int, Int](o, x => x * 2)
+    p(unwrap_or_option[Int](a, 0))
+    let b = flat_map_option[Int, Int](o, x => Some(x + 1))
+    p(unwrap_or_option[Int](b, 0))
+    let c = filter_option[Int](o, x => x > 10)
+    p(unwrap_or_option[Int](c, -1))
+    let d = filter_option[Int](o, x => x > 100)
+    p(unwrap_or_option[Int](d, -1))
+    let s = map_option[Int, String](o, x => to_string(x))
+    match s:
+        Some(t):
+            let _r = stdout_write(concat(t, "\n"))
+        None:
+            let _r = stdout_write("aucun\n")
+    return 0
