@@ -82,7 +82,7 @@ Les chaînes se comparent octet par octet. Les opérations refusées produisent 
 
 ## 3.5 Chemins de retour (OD-038)
 
-Une fonction dont le type de retour n'est pas `Unit` doit se terminer par `return` sur chaque chemin (TOM-TYPE-004). L'analyse considère qu'un bloc rend une valeur s'il contient : un `return` ; un `if` avec `else` dont toutes les branches rendent une valeur ; une boucle `while true`, qui ne se termine jamais normalement en 0.1 faute de `break`.
+Une fonction dont le type de retour n'est pas `Unit` doit se terminer par `return` sur chaque chemin (TOM-TYPE-004). L'analyse considère qu'un bloc rend une valeur s'il contient : un `return` ; un `if` avec `else` dont toutes les branches rendent une valeur ; une boucle `while true` sans `break` qui la vise, qui ne se termine jamais normalement (depuis 0.2, `break` et `continue` existent : une boucle `while true` avec `break` peut se terminer, elle ne rend donc plus une valeur à elle seule).
 
 ```tom-rejet TOM-TYPE-004
 def signe(x: Int) -> Int:

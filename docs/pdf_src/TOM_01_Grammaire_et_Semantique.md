@@ -60,12 +60,13 @@ Un mot réservé utilisé comme nom est refusé par TOM-PARSE-004 ; `fn` et `fun
 
 | Forme | Exemples | Règle |
 |---|---|---|
-| Entier décimal | `0`, `42`, `1_000` | `_` admis uniquement entre deux chiffres ; pas de préfixe `0x` ou `0b`, pas de suffixe (OD-020) |
-| Flottant | `0.5`, `3.0`, `1_000.25` | chiffres des deux côtés du point ; pas d'exposant en 0.1 (OD-021) ; `2.` se lit `2` puis `.` |
+| Entier décimal | `0`, `42`, `1_000` | `_` admis uniquement entre deux chiffres ; pas de suffixe (OD-020) |
+| Entier hexadécimal / binaire (0.2) | `0xFF`, `0b101` | préfixes `0x` et `0b` (casse mixte) ; `0o` refusé ; `_` admis entre deux chiffres (DR-05) |
+| Flottant | `0.5`, `3.0`, `1_000.25`, `1.0e-9` | chiffres des deux côtés du point ; exposant `[eE][+-]?chiffres` admis en 0.2 seulement après une partie fractionnaire (`1e3` refusé, écrire `1.0e3`) ; `2.` se lit `2` puis `.` |
 | Chaîne | `"Bonjour"`, `"a\tb"` | une seule ligne ; échappements `\\` `\"` `\n` `\r` `\t` seulement (TOM-LEX-005) ; pas d'interpolation : `#{x}` est du texte (OD-022) |
 | Booléen | `true`, `false` | en minuscules |
 
-Le signe moins n'appartient pas au littéral : c'est un opérateur. Pour permettre `-9223372036854775808`, un moins appliqué directement à un littéral entier est traité comme un littéral négatif (OD-020). Un littéral numérique collé à une lettre (`12abc`, `0x1F`, `1.5e3`) est refusé par TOM-LEX-006.
+Le signe moins n'appartient pas au littéral : c'est un opérateur. Pour permettre `-9223372036854775808`, un moins appliqué directement à un littéral entier est traité comme un littéral négatif (OD-020). Un littéral numérique collé à une lettre (`12abc`, `0o17`, `1e3`) est refusé par TOM-LEX-006.
 
 # 3. Grammaire
 

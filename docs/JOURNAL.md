@@ -37,3 +37,59 @@ Fait :
 
 Tests : gcc 219/219, clang 253/253.
 Prochaine étape : jalon 0.2, dans l'ordre DR-12, DR-04, DR-03, DR-01, DR-05, DR-10.
+
+## 2026-12-09 — Jalon 0.2 (en cours)
+
+Ordre suivi : DR-12, DR-04, DR-03, DR-01, DR-05, DR-10.
+
+DR-12 (commit e0e3212, avec DR-04) : exposant flottant après partie
+fractionnaire seulement (`1.0e-9` oui, `1e3` refusé, TOM-LEX-006) ; `for` en
+`parsed-only` dans keywords.txt. Reste : champ `alias` (voir ci-dessous).
+
+DR-04 (commit e0e3212) : `break`/`continue` (TOM-PARSE-007 hors boucle) ;
+`while true` + break n'est plus divergent (typage et lint) ; codegen un pour
+un. Tests : parser 58, compilateur 63, lint 11.
+
+DR-03 (commit a21a5ec) : 10 conversions et fonctions de chaînes
+(int_to_float, float_to_int, int_to_uint, uint_to_int, float_to_string,
+uint_to_string, bool_to_string, concat, byte_len, parse_float) ; TOM-RUN-009.
+float_to_string = plus courte représentation qui relit la même valeur.
+Compilateur 68 PASS. Différentiel : 200 programmes, graine 20261209,
+0 échec. Oracle contrôlé par mutation : break remplacé par `;` dans le
+codegen → 3 échecs / 100 détectés (probabilité break boostée).
+
+DR-01 (commit 08b3a28) : `pure def` (`[pub] [pure] def`), TOM-TYPE-013,
+vérification nominale transitive par site d'appel. Classification des
+builtins : impurs — stdout_write, stdin_read_line, random_int ; purs — tous
+les autres, y compris arg, arg_count, assert. `pure def main` admise.
+Tests : parser 59, compilateur 72 PASS.
+
+DR-05 (commit 7c10d0e) : bit_and/or/xor/not, shl, shr sur UInt ;
+littéraux 0x/0b (casse mixte, `_` entre chiffres) ; 0o toujours refusé ;
+décalage ≥ 64 → TOM-RUN-010. Deux bogues corrigés en cours de route :
+lex_based utilisait L->pos déjà avancé (valeur 0 et mauvaise aide).
+Tests : lexer 48, compilateur 76 PASS. Différentiel : 200 programmes,
+graine 20261209, 0 échec.
+
+DR-12 (fin, commit d3a88b3) : champ `alias = "<PHASE>-<NNN>"` dans chaque
+[[case]] des manifest.toml (149 alias) ; L015_hex_bin renommé L024 (L015
+déjà pris par les chaînes) ; aucun doublon d'id.
+
+Allumettes (commit d3a88b3) : main.tom réécrit avec `while true` + break
+(boucle principale et saisie) et conversions (pourcentage restant via
+int_to_float / float_to_string). Joueur automatique
+scripts/joueur_allumettes.py : dialogue avec le binaire, coups valides et
+invalides, vérification du tas, du pourcentage et du vainqueur ;
+600 parties, 0 échec ; branché dans run_compiler_tests.sh (20 parties).
+
+DR-10 (en cours, délégué à deux sous-agents) : (a) commentaires conservés
+dans le lexer (tom_lex_with_comments, TomComment/TomCommentList) — fait et
+vérifié (lexer 48 PASS) ; (b) `tomc fmt` + `fmt --check` (module
+compiler/fmt, AST + commentaires, idempotence, AST identique avant/après) ;
+(c) SHA-256 pur C11 + `tomc build --manifest` (JSON déterministe).
+
+Décisions d'interprétation (à signaler au parent dans le rapport de jalon) :
+TOM-RUN-009 dédié aux conversions, TOM-RUN-010 aux décalages (un code par
+classe d'échec) ; classification de pureté ci-dessus ; 2e paramètre de
+shl/shr : UInt ; bool_to_string = « true »/« false » ; exposant : point
+obligatoire, `_` admis ; identifiants de tests : champ alias.
