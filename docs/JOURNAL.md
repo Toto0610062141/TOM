@@ -247,3 +247,80 @@ noyau SYBIL toujours placeholder.
 Rapport : docs/milestones/0.3.md. Archive :
 ~/workspace/your_files/TOM-Developer-Kit-0.3.zip.
 Prochain jalon : 0.4 Contrats (DR-08).
+
+## 2026-12-09 — Jalon 0.4 Contrats (DR-08) : implémentation et clôture
+
+Spécification (3add2d1, amendement constructeurs génériques d8b2551) :
+`spec/contracts.toml` (source de vérité), `spec/grammar.ebnf` rév. 0.4,
+`spec/types.toml` [contracts], `spec/diagnostics.toml` 0.4.0
+(TOM-PARSE-009, TOM-TYPE-016/017/018, TOM-RUN-011, TOM-VERIFY-002
+`proposed` → `registered`), `spec/cli.toml` (`check --contracts`),
+`spec/error-model.md` §5, `spec/keywords.txt` (`requires` / `ensures`
+actifs). Implémentation : lexer 59a3089, parser 0c57af4, typage
+248d033, vérificateur/prouveur R1/R2/R3 + rapport `check --contracts`
+004017f, codegen/runtime (TOM-RUN-011) 0ad8645, 93 cas de tests 0e01220,
+différentiel + protocole de mutation 16fbfdf, correctifs 42c5a33
+(`tom_result` lié seulement si les `ensures` le mentionnent), e8ee825
++ b800570 (B001 supprimé, double emploi avec X058), dd6f957
+(STATUS/COMPILER), b9187a5 (retrait de `docs/proposals/` de l'index).
+
+Clôture : re-vérification complète des gates sur l'arbre final ;
+protocole de mutation du prouveur re-joué (`/tmp/mutate_prover.py`,
+`/tmp/mutation-report.txt`) ; contrôle de l'oracle différentiel re-joué
+(`/tmp/oracle_control.py`, `/tmp/oracle-report.txt`) ; amendements de
+spec/docs ; piège C033 (RUN-137) ajouté ; références B001 retirées ;
+7 PDF régénérés.
+
+Gates : `make CC=gcc test` 691 PASS (lexer 51, parser 87,
+compilateur 207, contrats 35, lint 13, fmt 43, outillage 240,
+manifeste 15), `make CC=clang test` 691 PASS (clang 18.1.3),
+`make sanitize` 691 PASS, `make fuzz` vert (lexer 3 000 entrées,
+parser volet A 1 500 + volet B 300 paires, différentiel 500
+programmes, 0 échec, graine 20261209), `make pdf` exit 0 (7 PDF).
+Compilation propre gcc : 33 s ; `tomc` 878 888 octets.
+
+Critère de sortie : aucun faux PROVED sur le corpus de pièges
+(19 pièges, RUN-137 ajouté en clôture). Protocole de mutation :
+13/15 détectées ; R3(c) non détectée mais justifiée (masquage sain
+par construction, clés = identifiants de symboles) ; R3(e) sans cible
+(aucun fait extrait des motifs de `match`). R2(b) (UInt traité comme
+Int) désormais détectée grâce à C033 (faux PROVED par fausse
+vacuité). Oracle différentiel : 3/3 bugs injectés détectés
+(`requires` supprimé, borne d'indexation non vérifiée, copie à
+l'écriture remplacée par un partage ; 200 programmes, graine
+20261209).
+
+Divergences réglées en clôture (spec amendée, code inchangé) :
+TYPE-082 `ensures result == Some(1)` → TOM-TYPE-006 (K019/K021) ;
+C006 / C022 / RUN-082 tels que libellés dans le plan mal typés
+(TOM-MUT-001 / TOM-TYPE-001), formes bien typées consignées dans le
+plan ; message P150 « non supporté en 0.3 » conservé tel quel
+(limite connue) ; règles [R2, R3] de C003 expliquées (la sortie
+`return 0` est prouvée par la liaison `result == 0`, fait R2, pas
+par R1).
+
+Incident de manipulation : `git add -A` a indexé
+`docs/proposals/DR-13-monades.md` (travail parallèle DR-13, hors
+périmètre) dans 59a3089 ; retiré par `git rm --cached` en b9187a5 —
+historique non réécrit, fichier sur disque intact et non suivi.
+
+Incident d'environnement : `make pdf` en échec, reportlab absent
+(VM reconstruite depuis la clôture 0.3) ; réinstallé (reportlab
+5.1.3 via pip `--break-system-packages`) et police
+DejaVuSans-Oblique.ttf absente ; réinstallée depuis le cache apt
+local (`dpkg -i fonts-dejavu-extra_2.37-8_all.deb`). Deux lignes de
+code des sources PDF dépassaient 90 caractères (TOM_04 ligne 14,
+99 caractères ; lignes `make test` après l'ajout de « contrats ») ;
+raccourcies. Clang 18.1.3 était présent (pas de réinstallation).
+
+Restes connus (voir `docs/milestones/0.4.md`) : message P150 ;
+mutation R3(c) non détectée mais justifiée ; R3(e) sans cible ;
+temporaires jamais libérés (hérité du 0.3) ; égalité structurelle
+reportée ; noyau SYBIL toujours placeholder ; non testé sous
+Windows. Les 6 questions ouvertes du plan §9 restent ouvertes pour
+l'humain.
+
+Rapport : docs/milestones/0.4.md. Archive :
+~/workspace/your_files/TOM-Developer-Kit-0.4.zip.
+Prochain jalon : 0.5 (traits / lambdas ; DR-13 monades ratifiée,
+option B). Le jalon 0.5 n'est pas commencé ici.

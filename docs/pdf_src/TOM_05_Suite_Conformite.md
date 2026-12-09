@@ -1,7 +1,7 @@
-title: TOM 0.3 — Suite de conformité
+title: TOM 0.4 — Suite de conformité
 subtitle: Organisation du corpus, modes de test, résultats exécutés, fuzzing et test différentiel.
 short: Suite de conformité
-status: **Statut.** Tous les cas décrits ici existent sur disque et sont exécutés par make test. Dernier résultat, le 9 décembre 2026 : 536 PASS, 0 FAIL, avec gcc, avec clang et sous ASan/UBSan. Les nombres cités sont des mesures, pas des objectifs.
+status: **Statut.** Tous les cas décrits ici existent sur disque et sont exécutés par make test. Dernier résultat, le 9 décembre 2026 : 691 PASS, 0 FAIL, avec gcc, avec clang et sous ASan/UBSan. Les nombres cités sont des mesures, pas des objectifs.
 
 # 1. Principes
 
@@ -18,7 +18,7 @@ status: **Statut.** Tous les cas décrits ici existent sur disque et sont exécu
 | ACCEPT | analyse sans erreur ; sortie (tokens ou AST) identique au fichier attendu | `tests/lexer`, `tests/parser`, `tests/accept` |
 | REJECT | diagnostic attendu, code de sortie 1, sans plantage | tous les corpus |
 | RUN | sortie standard, sortie d'erreur et code de sortie identiques à l'attendu ; entrée (`.stdin`) et arguments (`.args`) facultatifs, `TOM_SEED=1` | `tests/compiler` (X…), `tests/accept` |
-| BLOCKED | dépend d'une décision ouverte | `tests/blocked` |
+| BLOCKED | dépend d'une décision ouverte | — (plus aucun cas : `tests/blocked/` supprimé en 0.4 avec B001) |
 | PROPERTY | propriété vérifiée sur des entrées générées, graine enregistrée | `scripts/fuzz_*.py` |
 | DIFF | comparaison avec une implémentation de référence | `scripts/fuzz_compiler.py` |
 
@@ -27,17 +27,18 @@ status: **Statut.** Tous les cas décrits ici existent sur disque et sont exécu
 | Corpus | Contenu | Résultat |
 |---|---|---|
 | `tests/lexer` | 51 cas : indentation, fins de ligne, UTF-8, littéraux, mots-clés (dont `enum`, `struct`, `for` actifs depuis 0.3), erreurs TOM-LEX | 51 PASS |
-| `tests/parser` | 77 cas : chaque production (dont `match` étendu, `enum`/`struct`, littéral de tableau, appel générique), priorités, reprise après erreur, erreurs TOM-PARSE | 77 PASS |
-| `tests/compiler` | 156 cas : RUN (arithmétique, ordre d'évaluation, erreurs d'exécution dont l'épuisement de pile, chaînes, flottants, Option/Result, `?`, lecture au clavier, arguments, hasard, tableaux, `for`, enum/struct, génériques, interpréteur d'expressions) et REJECT (noms, types, mutabilité, `match`) | 156 PASS |
+| `tests/parser` | 87 cas : chaque production (dont `match` étendu, `enum`/`struct`, littéral de tableau, appel générique, clauses de contrats), priorités, reprise après erreur, erreurs TOM-PARSE | 87 PASS |
+| `tests/compiler` | 207 cas : RUN (arithmétique, ordre d'évaluation, erreurs d'exécution dont l'épuisement de pile, chaînes, flottants, Option/Result, `?`, lecture au clavier, arguments, hasard, tableaux, `for`, enum/struct, génériques, interpréteur d'expressions, contrats et TOM-RUN-011) et REJECT (noms, types, mutabilité, `match`, clauses de contrats) | 207 PASS |
+| `tests/contracts` | 33 cas : rapport `tomc check --contracts` (JSON et, pour 2 cas, sortie humaine), statuts PROVED / RUNTIME_CHECKED / FAILED, corpus de pièges du prouveur (19 pièges, aucun faux PROVED) | 35 PASS |
 | `tests/lint` | 13 cas : chaque règle TOM-LINT (dont le bras de `match` redondant, TOM-LINT-005) en positif et en négatif, programme qui ne compile pas ; plus un contrôle des labels en JSON | 13 PASS |
-| `tests/fmt` | 38 cas : idempotence, AST identique avant/après, commentaires conservés | 38 PASS |
-| `scripts/check_tooling.sh` | C produit compilé en mode strict par gcc et clang ; binaires reproductibles ; exécution sans shell (chemins avec espace et apostrophe, `TOM_CC` avec options, arguments transmis tels quels) | 186 PASS |
+| `tests/fmt` | 43 cas : idempotence, AST identique avant/après, commentaires conservés, clauses de contrats non réordonnées | 43 PASS |
+| `scripts/check_tooling.sh` | C produit compilé en mode strict par gcc et clang ; binaires reproductibles ; exécution sans shell (chemins avec espace et apostrophe, `TOM_CC` avec options, arguments transmis tels quels) | 240 PASS |
 | `scripts/check_manifest.sh` | manifestes de build déterministes (SHA-256) | 15 PASS |
 | Kit | A001–A003 (RUN, code 0), R001 (TOM-MUT-001), R002 (TOM-TYPE-002) | 5 PASS |
 | Exemples | hello, fizzbuzz, primes, collatz, allumettes (analysés et exécutés ; allumettes avec arguments et entrée scriptée) ; interpreteur (petit interpréteur d'expressions, 0.3) ; sybil-kernel (analysé seulement) | PASS |
-| `tests/blocked` | B001 (boucle `for` sur un littéral de tableau) : BLOCKED en 0.2, ACCEPTÉ en 0.3 (littéral de tableau et `for` sur `Array` ratifiés) — vérifié par `run_parser_tests.sh`, et exécuté avec le code 0 ; le fichier reste dans `tests/blocked/` en attendant son déplacement au jalon 0.4 | — |
+| `tests/blocked` | B001 (boucle `for` sur un littéral de tableau) : BLOCKED en 0.2, ACCEPTÉ en 0.3 (littéral de tableau et `for` sur `Array` ratifiés) — vérifié par `run_parser_tests.sh`, et exécuté avec le code 0 ; SUPPRIMÉ en 0.4 (double emploi avec X058), `tests/blocked/` n'existe plus | — |
 
-Les tests du kit et les exemples sont vérifiés par chacun des trois harnais (lexer, parser, compilateur). Total : lexer 51, parser 77, compilateur 156, lint 13, fmt 38, outillage 186, manifeste 15, soit 536.
+Les tests du kit et les exemples sont vérifiés par chacun des trois harnais (lexer, parser, compilateur). Total : lexer 51, parser 87, compilateur 207, contrats 35, lint 13, fmt 43, outillage 240, manifeste 15, soit 691.
 
 ## 3.1 Format d'un cas
 

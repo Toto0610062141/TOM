@@ -232,7 +232,7 @@ profondeur 50, deux spécialisations génériques).
 | TOM-RUN-008 | accès à un tableau hors bornes, `i < 0` ou `i >= longueur` (0.3, DR-06) |
 | TOM-RUN-009 | conversion hors plage ou non convertible (`float_to_int` sur NaN, infini ou hors Int ; `int_to_uint` négatif ; `uint_to_int` > INT64_MAX) |
 | TOM-RUN-010 | décalage bit à bit supérieur ou égal à 64 (`shl`, `shr`) |
-| TOM-RUN-011 | clause de contrat `requires` / `ensures` fausse à l'exécution — SPÉCIFIÉ en 0.4 (`spec/contracts.toml`), NON IMPLÉMENTÉ : aucun contrôle de contrat n'est émis par le codegen 0.3 |
+| TOM-RUN-011 | clause de contrat `requires` / `ensures` fausse à l'exécution — IMPLÉMENTÉ en 0.4 (`spec/contracts.toml` §4, §7 ; contrôles émis par le codegen : `requires` à l'entrée, `ensures` à chaque sortie, code 101, stdout vidée) |
 
 Format : `fichier.tom:ligne:colonne: erreur d'exécution[TOM-RUN-001]: …`, après vidage de la sortie standard.
 
@@ -264,21 +264,23 @@ Un diagnostic peut porter un label secondaire : ligne `note :` en sortie humaine
 | Vérification | Résultat |
 |---|---|
 | gcc 13 et clang 18, `-std=c11 -Wall -Wextra -Wpedantic -Wconversion -Werror`, de -O0 à -O3 | aucun avertissement |
-| `make test` (gcc, clang, ASan/UBSan) | 536 PASS : lexer 51, parser 77, compilateur 156, lint 13, fmt 38, outillage 186, manifeste 15 (gcc 13 et clang 18.1.3 ; l'outillage compte les contrôles stricts C des deux compilateurs quand ils sont présents) |
+| `make test` (gcc, clang, ASan/UBSan) | 691 PASS : lexer 51, parser 87, compilateur 207, contrats 35, lint 13, fmt 43, outillage 240, manifeste 15 (gcc 13 et clang 18.1.3 ; l'outillage compte les contrôles stricts C des deux compilateurs quand ils sont présents) |
 | Tests du kit | A001, A002, A003 : exécutés, code 0 ; R001 : TOM-MUT-001 ; R002 : TOM-TYPE-002 |
 | Test différentiel contre un interpréteur Python indépendant (`scripts/fuzz_compiler.py`) | 500 programmes générés sous ASan/UBSan, graine 20261209 : 0 écart (sorties, codes de sortie, codes d'erreur) ; 21 terminés normalement, 479 arrêtés par une erreur d'exécution (comparaison des diagnostics) |
 | Même test, programmes produits compilés sous ASan/UBSan | 500 programmes : aucun comportement indéfini dans le C produit ni dans le runtime |
 | Fuzzing lexer / parser (`make fuzz`, graine 20261209) | lexer 3 000 entrées 0 échec ; parser volet A 1 500 entrées 0 échec, volet B 300 paires 0 échec |
 | Jeu des allumettes (`examples/allumettes`) joué par un joueur automatique qui dialogue avec le programme | 600 parties (dont 300 sous ASan/UBSan) : 0 échec |
 | Contrôle du test différentiel : deux bugs injectés (reste arrondi vers le bas ; opérandes évalués de droite à gauche) | les deux détectés |
+| Contrôle du test différentiel, re-joué au jalon 0.4 : trois bugs injectés (contrôle de `requires` supprimé ; borne d'indexation non vérifiée ; copie à l'écriture remplacée par un partage) | les trois détectés (200 programmes, graine 20261209) |
+| Protocole de mutation du prouveur (jalon 0.4) : 15 mutations d'une règle (R1, R2, R3, composition) | 13 détectées par le corpus de pièges ; R3(c) non détectée mais justifiée (masquage sain par construction, clés = identifiants de symboles) ; R3(e) sans cible (aucun fait extrait des motifs de `match`) |
 | C produit compilé en `-std=c11 -pedantic -Wall -Wextra -Werror` (gcc et clang) | sans erreur |
 
 ## Contrats 0.4 — implémentés (DR-08)
 
 Spécification : `spec/contracts.toml` (source de vérité) ; plan de
 tests : `docs/milestones/0.4-plan-tests.md` ; corpus :
-`tests/contracts/` (C001–C032, RUN-101–RUN-130, RUN-135, RUN-136)
-avec `scripts/run_contract_tests.sh`.
+`tests/contracts/` (C001–C033, RUN-101–RUN-130, RUN-135, RUN-136,
+RUN-137) avec `scripts/run_contract_tests.sh`.
 
 - **Syntaxe** : clauses `requires` / `ensures` en tête du corps de
   fonction, une ou plusieurs de chaque sorte, ordre libre = ordre
@@ -307,15 +309,31 @@ avec `scripts/run_contract_tests.sh`.
   R3 (conditions d'un `if` englobant, par sortie, sans
   réaffectation ni masquage entre condition et sortie ; ni `while`
   ni `match`) ; composition `and` / `or` / `not`. Règle invariante :
-  UNKNOWN n'est jamais PROVED.
-- **Divergences spec / code** : `ensures result == Some(1)` donne
-  TOM-TYPE-006 (comme dans le corps), pas TOM-TYPE-001 comme
-  l'affirme `spec/contracts.toml` §3 ; les exemples littéraux du
-  plan pour C006, C022 et RUN-082 sont mal typés — les tests
-  utilisent les formes bien typées équivalentes (voir
-  `spec/STATUS.md`, section 0.4).
+  UNKNOWN n'est jamais PROVED. Protocole de mutation (plan §8,
+  re-joué en clôture) : 13/15 détectées ; R3(c) non détectée mais
+  justifiée (clés = identifiants de symboles) ; R3(e) sans cible.
+  Nouveau piège C033 (RUN-137) ajouté en clôture : il détecte la
+  mutation R2(b) (UInt traité comme Int) par fausse vacuité.
+- **Divergence spec / code, résolue en clôture 0.4** : `ensures result == Some(1)`
+  donne TOM-TYPE-006 (comme dans le corps, K019/K021), et non
+  TOM-TYPE-001 comme l'affirmait la première rédaction de
+  `spec/contracts.toml` §3 ; la spec a été amendée en clôture (voir
+  `spec/STATUS.md`, section 0.4). Les exemples littéraux du plan pour
+  C006, C022 et RUN-082 sont mal typés — les tests utilisent les
+  formes bien typées équivalentes (voir `docs/milestones/0.4-plan-tests.md`,
+  amendement de clôture).
 
-## Limites annoncées de la 0.3
+## Limites annoncées (0.3 et 0.4)
+
+- Message TOM-PARSE-004 pour `require` / `ensure` (singulier) : « non
+  supporté en 0.3 » — libellé conservé tel quel en 0.4 (trop de
+  snapshots en dépendent) ; c'est une limite connue, consignée dans
+  `docs/milestones/0.4.md`.
+- Prouveur : la mutation R3(c) (masquage par `let` ignoré) n'est pas
+  détectée par le corpus de pièges, mais le masquage est sain par
+  construction (clés de variables = identifiants de symboles) ;
+  R3(e) n'a pas de cible (aucun fait extrait des motifs de `match`).
+- Non testé sous Windows ; `tomc` reste POSIX.
 
 - Pas de ramasse-miettes : la mémoire des chaînes produites par `to_string` est rendue à la fin du programme (OD-010). Un détecteur de fuites la signale ; c'est attendu.
 - Limites exactes du comptage de références (0.3, voir « Comptage de références et copie à l'écriture ») : les temporaires ne sont jamais libérés ; le `return` anticipé de `?` ne libère pas les variables nommées ; `break` / `continue` sautent les releases de fin d'itération ; `ASAN_OPTIONS=detect_leaks=0` est conservé. Cap de 1024 spécialisations génériques par programme.

@@ -161,14 +161,14 @@ status = "ratified-2026-12-09"
 # ======================================================================
 # Spécification complète : spec/contracts.toml (source de vérité pour
 # les contrats ; ce qui suit en est le résumé côté typage). Statut :
-# SPÉCIFIÉ le 2026-12-09, NON IMPLÉMENTÉ (jalon 0.4, étape
-# « spécification »). Plan de tests : docs/milestones/0.4-plan-tests.md.
+# SPÉCIFIÉ le 2026-12-09, IMPLÉMENTÉ et TESTÉ (jalon 0.4, clôture
+# 2026-12-09). Plan de tests : docs/milestones/0.4-plan-tests.md.
 
 [contracts]                      # DR-08 option A, ratifié 2026-12-09
 status = "specified-2026-12-09"
 syntax = "clauses `requires <expr>` / `ensures <expr>`, une par ligne, en tête du corps de la fonction, avant toute autre instruction ; zéro, une ou plusieurs de chaque sorte, dans n'importe quel ordre ; clause mal placée : TOM-PARSE-009 (voir spec/grammar.ebnf, contract_clause)"
 clause_type = "une clause doit être Bool, sinon TOM-TYPE-016 (message : attendu : Bool, trouvé : <type>)"
-result = "`result` n'est disponible que dans une clause `ensures` (TOM-TYPE-017 dans `requires`) ; dans le corps, `result` est un identifiant ordinaire (TOM-NAME-001 s'il n'est lié par rien) ; `result` a le type de retour déclaré de la fonction ; dans une fonction `-> Unit`, `result` est de type Unit (aucune opération admise dessus, TOM-TYPE-001)"
+result = "`result` n'est disponible que dans une clause `ensures` (TOM-TYPE-017 dans `requires`) ; dans le corps, `result` est un identifiant ordinaire (TOM-NAME-001 s'il n'est lié par rien) ; `result` a le type de retour déclaré de la fonction ; dans une fonction `-> Unit`, `result` est de type Unit (aucune opération admise dessus : TOM-TYPE-001 si les opérandes sont de types incompatibles, ex. `result == 0`, K085 ; TOM-TYPE-006 pour `==` entre deux valeurs `Unit`, K019)"
 question_mark = "opérateur `?` interdit dans une clause : TOM-TYPE-018"
 scope = "une clause voit les paramètres de la fonction (+ `result` dans ensures) et les fonctions du fichier ; jamais les `let` du corps (TOM-NAME-001) ; deux clauses ne se mentionnent pas entre elles"
 purity = "les clauses font partie de la fonction pour DR-01 : dans une `pure def`, une clause ne peut appeler que des fonctions pures, sinon TOM-TYPE-013 ; dans une fonction non pure, une clause peut appeler n'importe quelle fonction"

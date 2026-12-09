@@ -302,7 +302,7 @@ Les constructions suivantes apparaissent dans les éditions antérieures mais ne
 | `match` comme expression | non ratifié | TOM-TYPE-006 ou TOM-PARSE-001 |
 | Opérateurs bit à bit et décalages (`&`, `\|`, `<<`…) | OD-004 ouvert (fonctions `bit_*` en 0.2) | TOM-LEX-001 |
 | Exceptions `try/catch` | OD-052 ouvert | TOM-PARSE-004 |
-| Contrats `requires/ensures` | OD-012, OD-056 ratifiés, spécifiés au jalon 0.4 (`spec/contracts.toml`), non implémentés | TOM-PARSE-004 tant que le jalon 0.4 n'est pas implémenté |
+| Contrats `requires/ensures` | OD-012, OD-056 ratifiés, spécifiés et implémentés au jalon 0.4 (`spec/contracts.toml`) | TOM-TYPE-016/017/018, TOM-RUN-011, TOM-VERIFY-002 |
 
 # 9. Décisions encore ouvertes
 

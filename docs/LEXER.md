@@ -47,7 +47,7 @@ part entière (`PERCENT_ASSIGN`).
 | Vérification | Résultat |
 |---|---|
 | gcc 13 et clang 18, `-std=c11 -Wall -Wextra -Wpedantic -Wconversion -Werror` | aucun avertissement |
-| Corpus lexer + kit (A001–A003, R001–R002, B001, exemples) | 50 PASS, 0 FAIL |
+| Corpus lexer + kit (A001–A003, R001–R002, exemples) | 50 PASS, 0 FAIL |
 | Même corpus sous ASan/UBSan (gcc) | 43 PASS |
 | Fuzzing sous sanitizers, propriétés P1–P6 (voir `scripts/fuzz_lexer.py`) | graines 20261209 (3 000 entrées) et 7 (20 000 entrées) : 0 échec |
 | Harnais vérifié par mutation (sortie attendue et code de sortie altérés) | échecs bien détectés |

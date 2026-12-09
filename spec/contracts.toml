@@ -2,9 +2,8 @@
 #
 # Source de vérité pour les contrats `requires` / `ensures` et pour le
 # prouveur sûr et limité de la passe 5. Statut : SPÉCIFIÉ le 2026-12-09,
-# NON IMPLÉMENTÉ (jalon 0.4, étape « spécification »). Aucune règle de
-# ce fichier n'existe dans le code tant que l'agent d'implémentation ne
-# l'a pas écrite et testée (plan : docs/milestones/0.4-plan-tests.md).
+# IMPLÉMENTÉ et TESTÉ (jalon 0.4, clôture 2026-12-09 ; voir
+# docs/milestones/0.4.md et spec/STATUS.md, section 0.4).
 #
 # Références : AGENT_MISSION.md §5 (jalon 0.4), docs/audit/DECISIONS_REQUIRED.md
 # (DR-08), spec/OPEN_DECISIONS.md (OD-012, OD-056), spec/error-model.md §5,
@@ -26,7 +25,7 @@
 
 version = "0.4.0"
 revision = "2026-12-09"
-status = "specified-not-implemented"
+status = "implemented-2026-12-09"
 
 # ======================================================================
 # 1. Syntaxe
@@ -114,12 +113,20 @@ not_expressions = "affectation, return, break, continue, match, for : ce sont de
 # - `result` a le type de retour déclaré de la fonction. Dans une
 #   fonction `-> Unit`, `result` est de type `Unit` : toute opération
 #   sur `result` y est refusée comme sur toute valeur `Unit`
-#   (TOM-TYPE-001, comme `==` sur `Unit`), sauf le passer tel quel
+#   (`result == 0` : TOM-TYPE-001, opérandes de types incompatibles ;
+#   `result == result` : TOM-TYPE-006, `==` non supporté en 0.1 pour
+#   `Unit`, OD-049 — K019, K085), sauf le passer tel quel
 #   (une clause `ensures true` ne mentionne pas `result` et reste la
 #   forme utile pour une fonction `Unit`).
-# - `==` / `!=` restent refusés sur `Option`, `Result`, `enum`, `struct`
-#   et `Array` (TOM-TYPE-001) : une clause `ensures result == Some(1)`
-#   est donc refusée au typage, comme dans le corps.
+# - `==` / `!=` restent refusés sur `enum`, `struct`, `Array` et sur
+#   les paramètres de type abstraits (TOM-TYPE-001) ; sur `Option`,
+#   `Result` et `Unit` (opérandes de même type des deux côtés), ils
+#   sont refusés avec TOM-TYPE-006 (« non supporté en 0.1 », OD-049),
+#   comme dans le corps (K019 pour `Unit`, K021 pour les
+#   constructeurs) : une clause `ensures result == Some(1)` est donc
+#   refusée avec TOM-TYPE-006, et non TOM-TYPE-001 comme l'affirmait
+#   la première rédaction de cette spécification (amendement de
+#   clôture 0.4).
 # - une clause qui appelle une fonction inexistante ou avec une mauvaise
 #   arité est refusée comme tout appel (TOM-NAME-001, TOM-TYPE-005).
 # - dans une fonction générique, les clauses sont vérifiées UNE FOIS, les

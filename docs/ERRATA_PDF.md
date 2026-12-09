@@ -18,7 +18,7 @@ Révision 2026-12-09. Les PDF ne sont pas régénérés ; ce fichier liste les c
 
 ## Erreurs internes à corriger
 - **TOM_01 §6** : `read_config` se termine par `parse_config(bytes)` sans `return`, alors que §4 exige un `return` (OD-038). Écrire `return parse_config(bytes)`.
-- **TOM_05 T002** : utilise un littéral de liste absent de la grammaire → cas BLOCKED (`tests/blocked/B001`).
+- **TOM_05 T002** : utilise un littéral de liste absent de la grammaire → cas B001, supprimé en 0.4 (double emploi avec X058 ; le littéral de tableau et le `for` sur `Array` sont acceptés depuis la 0.3).
 - **TOM_02** : nomme `IoError` ; Volume I et Annexe 02 écrivent `IOError`. Nom retenu : `IoError`.
 - **Volume I** définit ÉTABLI comme « présent dans le Grand Manuel », ce qui contredit la préséance ratifiée (OD-061).
 - **Spécification 1.0** : dépassement géré par une option globale de compilation, contraire à TOM_01 (OD-053, ouvert).

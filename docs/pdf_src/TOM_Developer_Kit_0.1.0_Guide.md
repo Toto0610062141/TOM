@@ -1,7 +1,7 @@
 title: TOM Developer Kit 0.1.0 — Prise en main
 subtitle: Construire tomc, écrire et exécuter un premier programme, s'orienter dans le kit.
 short: Guide du Developer Kit
-status: **Statut.** Le kit contient un compilateur complet du sous-ensemble 0.3 de TOM (tomc, bootstrap C11), 536 tests exécutés et la spécification ratifiée. Le langage complet n'est pas encore gelé : seules les règles ratifiées sont normatives.
+status: **Statut.** Le kit contient un compilateur complet du sous-ensemble 0.4 de TOM (tomc, bootstrap C11), 691 tests exécutés et la spécification ratifiée. Le langage complet n'est pas encore gelé : seules les règles ratifiées sont normatives.
 
 # 1. Prérequis
 
@@ -14,7 +14,7 @@ status: **Statut.** Le kit contient un compilateur complet du sous-ensemble 0.3 
 
 ```text
 make              # construit build/tomc, build/tomlex, build/tomparse
-make test         # 536 tests : lexer, parser, compilateur, lint, fmt, outillage, manifeste
+make test         # 691 tests, 8 suites (voir TOM_05)
 make sanitize     # mêmes tests sous AddressSanitizer et UBSan
 ```
 
@@ -112,7 +112,7 @@ Le programme suit l'énoncé : une boucle principale sur un tas entier, `joueur_
 
 # 9. Limites de la 0.3
 
-- Pas encore de modules ni de contrats : les contrats `requires` / `ensures` sont spécifiés au jalon 0.4 (`spec/contracts.toml`) mais non implémentés ; `tomc check --contracts` n'existe pas encore.
+- Pas encore de modules ; les contrats `requires` / `ensures` sont spécifiés et implémentés au jalon 0.4 (`spec/contracts.toml`, `tomc check --contracts`).
 - Pas de ramasse-miettes : les temporaires ne sont jamais libérés, la mémoire est rendue à la fin du programme.
 - Pas de backend LLVM ; plateforme POSIX uniquement.
 - Pas encore de `tomc test` (jalon 0.5). L'audit du 2026-12-09 (`docs/audit/`) liste les décisions à prendre pour la suite.

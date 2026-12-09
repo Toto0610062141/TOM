@@ -1,7 +1,7 @@
-title: tomc 0.3 — Architecture du compilateur
+title: tomc 0.4 — Architecture du compilateur
 subtitle: Les six passes telles qu'implémentées en C11, le backend, le runtime, la ligne de commande et le registre des diagnostics.
 short: Architecture du compilateur
-status: **Statut.** tomc 0.3 compile le sous-ensemble 0.3 complet vers un exécutable natif, en passant par du C11. Ce document décrit le code livré dans compiler/, runtime/ et tools/. Les contrats (spécifiés au jalon 0.4, `spec/contracts.toml`), les modules, le backend LLVM et l'auto-hébergement restent à venir.
+status: **Statut.** tomc 0.4 compile le sous-ensemble 0.4 complet vers un exécutable natif, en passant par du C11. Ce document décrit le code livré dans compiler/, runtime/ et tools/. Les contrats sont implémentés au jalon 0.4 (`spec/contracts.toml`) ; les modules, le backend LLVM et l'auto-hébergement restent à venir.
 
 # 1. Vue d'ensemble
 
@@ -11,7 +11,7 @@ source.tom
   2. Parser         compiler/parser/      AST avec positions et identifiants de nœuds
   3. Resolver       compiler/resolver/    portées, symboles, prélude, main
   4. Type checker   compiler/typecheck/   types, mutabilité, chemins de retour
-  5. Verifier       compiler/verifier/    contrats (passe identité en 0.3 ; spécifiés au jalon 0.4)
+  5. Verifier       compiler/verifier/    contrats (R1/R2/R3 ; rapport check --contracts)
   6. Backend C11    compiler/backend_c11/ lowering + C11 + runtime intégré
         -> compilateur C (TOM_CC ou cc, -std=c11 -O2 -lm) -> exécutable
 ```
@@ -26,7 +26,7 @@ Le langage d'implémentation du bootstrap est C11 (OD-055). Le compilateur se co
 | Parser | tokens → AST | un nœud = un identifiant unique et une étendue source ; parenthèses conservées ; au plus une erreur par instruction |
 | Resolver | AST → table des symboles et table nœud → symbole | n'écrit pas dans l'AST |
 | Type checker | AST + symboles → table nœud → type | n'écrit pas dans l'AST |
-| Verifier | — → obligations | aucune obligation en 0.3 (passe identité) ; contrats spécifiés au jalon 0.4 (`spec/contracts.toml`) : une obligation par clause, statuts PROVED / RUNTIME_CHECKED / FAILED (UNKNOWN non produit en 0.4), rapport `tomc check --contracts` |
+| Verifier | — → obligations | contrats implémentés au jalon 0.4 (`spec/contracts.toml`) : une obligation par clause, statuts PROVED / RUNTIME_CHECKED / FAILED (UNKNOWN non produit en 0.4), rapport `tomc check --contracts` |
 | Backend | AST + tables → C11 | ordre d'évaluation de gauche à droite garanti ; arithmétique entière vérifiée |
 
 Chaque passe est déterministe. Une passe ne s'exécute que si les précédentes n'ont émis aucune erreur, ce qui évite les erreurs en cascade (OD-063) ; les avertissements n'interrompent pas la chaîne.
@@ -72,7 +72,7 @@ Les programmes produits ont été compilés sous UBSan et ASan par le test diff�
 
 | Commande | Effet |
 |---|---|
-| `tomc check f.tom [--format human\|json]` | analyse complète sans produire de code ; `--contracts` affiche le rapport des obligations de contrats (jalon 0.4, spécifié, non implémenté) |
+| `tomc check f.tom [--format human\|json]` | analyse complète sans produire de code ; `--contracts` affiche le rapport des obligations de contrats (jalon 0.4, implémenté) |
 | `tomc build f.tom [-o exe] [--emit-c f.c]` | produit un exécutable ; `--emit-c` conserve le C |
 | `tomc run f.tom [-- args…]` | compile dans un répertoire temporaire, exécute avec les arguments donnés après `--`, rend le code du programme |
 | `tomc lint f.tom [--format human\|json]` | avertissements consultatifs TOM-LINT-001 à 005 ; code 0, ou 1 si le programme ne compile pas |
@@ -109,7 +109,7 @@ Registre complet, extrait de `spec/diagnostics.toml` :
 
 ```text
 make            # build/tomc, build/tomlex, build/tomparse
-make test       # 536 tests : lexer, parser, compilateur, lint, fmt, outillage, manifeste
+make test       # 691 tests, 8 suites (voir TOM_05)
 make sanitize   # mêmes tests sous ASan/UBSan
 make fuzz       # fuzzing lexer/parser + test différentiel du compilateur
 ```

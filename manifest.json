@@ -92,8 +92,6 @@
     "tests/accept/A002_square.tom",
     "tests/accept/A003.expected.toml",
     "tests/accept/A003_bool_branch.tom",
-    "tests/blocked/B001.expected.toml",
-    "tests/blocked/B001_list_sum.tom",
     "tests/compiler/K001_unknown_name.expected",
     "tests/compiler/K001_unknown_name.tom",
     "tests/compiler/K002_redeclare_let.expected",

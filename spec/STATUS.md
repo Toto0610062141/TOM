@@ -147,7 +147,11 @@ Commits : `59a3089` (lexer), `0c57af4` (parser), `248d033` (typage),
 `0ad8645` (codegen/runtime), `0e01220` (93 cas de tests),
 `16fbfdf` (différentiel + protocole de mutation), `42c5a33`
 (`tom_result` lié seulement si les `ensures` le mentionnent),
-`e8ee825` + `b800570` (B001 supprimé, double emploi avec X058).
+`e8ee825` + `b800570` (B001 supprimé, double emploi avec X058),
+`dd6f957` (STATUS/COMPILER à jour), `b9187a5` (retrait de
+`docs/proposals/` de l'index — voir l'incident ci-dessous) ; clôture :
+piège C033 (RUN-137, détecteur de la mutation R2(b)), amendements de
+spec/docs, rapport `docs/milestones/0.4.md`, PDF régénérés.
 Plan de tests : `docs/milestones/0.4-plan-tests.md`.
 
 - Spécification : `spec/contracts.toml` (nouveau, source de vérité),
@@ -199,8 +203,8 @@ Plan de tests : `docs/milestones/0.4-plan-tests.md`.
   crochets exigés partout pour les constructeurs génériques,
   TOM-TYPE-014), `for` / indexation acceptés, `enum` / `struct`,
   modèle d'erreur (TOM-RUN-001 à TOM-RUN-011) ; exemples ```tom
-  vérifiés avec le tomc 0.3 (build/tomc existant) ; PDF NON régénérés
-  (make pdf = clôture 0.4).
+  vérifiés avec le tomc 0.3 (build/tomc existant) ; PDF régénérés en
+  clôture 0.4 (`make pdf`, exit 0, 7 PDF).
 - `scripts/check_keywords.sh` est vert : `requires` / `ensures` sont
   actifs dans `compiler/lexer/lexer.c` depuis le commit `59a3089`.
   Les diagnostics `TOM-PARSE-009`, `TOM-TYPE-016/017/018`,
@@ -217,38 +221,60 @@ Plan de tests : `docs/milestones/0.4-plan-tests.md`.
   — `return`, fin implicite `Unit`, retour anticipé par `?` —
   violation TOM-RUN-011, code 101, stdout vidée) ; différentiel mis
   à jour (`scripts/fuzz_compiler.py` : Interp + Gen).
-- Gates : `make CC=gcc test` 690 PASS (lexer 51, parser 87,
-  compilateur 207, contrats 34, lint 13, fmt 43, outillage 240,
-  manifeste 15) ; `make CC=clang test` 690 PASS (clang 18.1.3) ;
-  `make sanitize` 690 PASS ; `make fuzz` vert (lexer 3 000 entrées,
+- Gates (re-jouées en clôture sur l'arbre final, avec C033) :
+  `make CC=gcc test` 691 PASS (lexer 51, parser 87, compilateur
+  207, contrats 35, lint 13, fmt 43, outillage 240, manifeste 15) ;
+  `make CC=clang test` 691 PASS (clang 18.1.3) ;
+  `make sanitize` 691 PASS ; `make fuzz` vert (lexer 3 000 entrées,
   parser volet A 1 500 entrées + volet B 300 paires, différentiel
-  500 programmes, 0 échec, graine 20261209).
-- Protocole de mutation du prouveur (plan §8) : 12/15 mutations
-  détectées par le corpus de pièges ; non détectées : R2(b) (UInt
-  traité comme Int — le prouveur ne sème jamais d'intervalles
-  depuis les types, aucun fait UInt dans le corpus) et R3(c)
-  (masquage par `let` ignoré — les clés de variables sont des
+  500 programmes, 0 échec, graine 20261209 ; 16 programmes terminés
+  normalement, 484 arrêtés par une erreur d'exécution) ; `make pdf`
+  exit 0 (7 PDF régénérés).
+- Protocole de mutation du prouveur (plan §8, re-joué en clôture,
+  scripts `/tmp/mutate_prover.py`, rapport `/tmp/mutation-report.txt`) :
+  13/15 mutations détectées par le corpus de pièges ; non détectée :
+  R3(c) (masquage par `let` ignoré — les clés de variables sont des
   identifiants de symboles, le masquage est donc sain par
-  construction) ; R3(e) sans cible naturelle (le parcours
-  n'extrait aucun fait des motifs de `match`). R2(a) et R2(d)
-  détectées par changement de statut (preuve manquée / vacuité
-  perdue), pas par faux PROVED.
-- Contrôle de l'oracle différentiel (dette 0.3) : 3 bugs injectés
-  (contrôle de `requires` supprimé, borne d'indexation non
-  vérifiée, copie à l'écriture remplacée par un partage),
-  tous les 3 détectés par le différentiel (200 programmes).
-- Divergences spec / code (à reporter en clôture) :
-  `ensures result == Some(1)` donne TOM-TYPE-006 (comme dans le
-  corps), pas TOM-TYPE-001 comme l'affirme la spec §3 ; les
-  exemples littéraux du plan pour C006 (`x = 0` sur un paramètre),
-  C022/RUN-082 (`return o?` dans `-> Option[Int]`) sont mal typés
-  (TOM-MUT-001 / TOM-TYPE-001 / TOM-TYPE-010) — les tests utilisent
-  les formes bien typées équivalentes (`let mut y`, `let y = o?`).
-- Questions laissées à l'humain : voir
-  `docs/milestones/0.4-plan-tests.md` §9 (FAILED doit-il bloquer la
-  compilation ? suppression du contrôle à l'exécution quand PROVED ?
-  `result` doit-il être un mot réservé ? égalité structurelle pour
-  les clauses sur `Array` / struct ?).
+  construction ; vérifié par lecture de `compiler/verifier/verifier.c`,
+  aucune correction possible par ajout de cas sans casser l'unicité
+  des symboles) ; R3(e) sans cible naturelle (le parcours n'extrait
+  aucun fait des motifs de `match`). R2(b) (UInt traité comme Int),
+  annoncée non détectée par l'implémentation, est désormais détectée
+  grâce au nouveau piège C033 (RUN-137, ajouté en clôture) : la
+  mutation prouve à tort `result <= 0` par fausse vacuité.
+  R2(a) et R2(d) détectées par changement de statut (preuve manquée /
+  vacuité perdue), pas par faux PROVED ; R1(a), COMP(a) et COMP(b)
+  également (statut changé, voir `docs/milestones/0.4.md`).
+- Contrôle de l'oracle différentiel (dette 0.3, re-joué en clôture,
+  script `/tmp/oracle_control.py`) : 3 bugs injectés (contrôle de
+  `requires` supprimé, borne d'indexation non vérifiée, copie à
+  l'écriture remplacée par un partage), tous les 3 détectés par le
+  différentiel (200 programmes, graine 20261209 ; arrêt à 5 échecs).
+- Divergences spec / code (résolues en clôture, voir
+  `docs/milestones/0.4.md`) : `ensures result == Some(1)` donne
+  TOM-TYPE-006 (comme dans le corps, K019/K021), pas TOM-TYPE-001
+  comme l'affirmait la première rédaction de `spec/contracts.toml` §3
+  — spec amendée ; les exemples littéraux du plan pour C006
+  (`x = 0` sur un paramètre), C022/RUN-082 (`return o?` dans
+  `-> Option[Int]`) sont mal typés (TOM-MUT-001 / TOM-TYPE-001) — les
+  tests utilisent les formes bien typées équivalentes (`let mut y`,
+  `let y = o?` + `return Some(y)`), consignées dans le plan.
+- Questions laissées à l'humain (6, voir `docs/milestones/0.4.md` et
+  `docs/milestones/0.4-plan-tests.md` §9, non tranchées) : FAILED
+  doit-il bloquer la compilation ? supprimer le contrôle à l'exécution
+  quand PROVED ? `result` doit-il être un mot réservé ? égalité
+  structurelle dans les clauses ? ordre d'affichage des niveaux
+  P0–P5 ? contrats sur les fonctions du prélude ?
+- Incident de manipulation (clôture) : `git add -A` a indexé
+  `docs/proposals/DR-13-monades.md` (travail parallèle DR-13, hors
+  périmètre) dans `59a3089` ; retiré par `git rm --cached` en
+  `b9187a5` — historique non réécrit, fichier sur disque intact et
+  non suivi. Le commit de clôture n'ajoute jamais `docs/proposals/`.
+- Limites restantes (voir `docs/milestones/0.4.md`) : message
+  TOM-PARSE-004 « non supporté en 0.3 » conservé tel quel (trop de
+  snapshots en dépendent) ; mutation R3(c) non détectée mais justifiée
+  (masquage sain par construction) ; R3(e) sans cible ; temporaires
+  jamais libérés (hérité du 0.3) ; non testé sous Windows.
 
 ## Jalon 0.2 livré le 2026-12-09 — langage utilisable (DR-12, DR-04, DR-03, DR-01, DR-05, DR-10)
 

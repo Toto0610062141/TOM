@@ -157,19 +157,22 @@ Certaines propriétés ne sont pas décidables à la compilation. TOM 0.3 les v�
 | accès à un tableau hors bornes | TOM-RUN-008 |
 | conversion hors plage ou non convertible (`float_to_int` sur NaN, infini ou hors `Int`, `int_to_uint` négatif, `uint_to_int` > INT64_MAX) | TOM-RUN-009 |
 | décalage bit à bit supérieur ou égal à 64 (`shl`, `shr`) | TOM-RUN-010 |
-| clause de contrat `requires` / `ensures` fausse | TOM-RUN-011 (spécifié au jalon 0.4, non implémenté) |
+| clause de contrat `requires` / `ensures` fausse | TOM-RUN-011 (implémenté au jalon 0.4) |
 
 Ces contrôles relèvent du statut RUNTIME_CHECKED : ils ne sont pas présentés comme des preuves. Le modèle d'erreur complet (deux familles, pas d'exceptions) est formalisé dans `spec/error-model.md`.
 
-# 6. Contrats (DR-08, ratifiés ; spécifiés au jalon 0.4, non implémentés)
+# 6. Contrats (DR-08, ratifiés ; spécifiés et implémentés au jalon 0.4)
 
 Les mots `requires` et `ensures` sont les mots-clés retenus (pluriel, OD-056) ; `require` et `ensure` (singulier) restent réservés. `result` est disponible dans `ensures` et désigne la valeur rendue. La spécification complète est `spec/contracts.toml` ; ce qui suit en est le résumé.
 
-```tom-fragment
+```tom
 def diviser(a: Int, b: Int) -> Int:
     requires b != 0
     ensures result * b + a % b == a
     return a / b
+
+def main() -> Int:
+    return diviser(7, 2)
 ```
 
 - Les clauses se placent en tête du corps de la fonction, une par ligne, avant toute autre instruction ; zéro, une ou plusieurs de chaque sorte, dans n'importe quel ordre (clause mal placée : TOM-PARSE-009).

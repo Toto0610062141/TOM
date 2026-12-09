@@ -258,3 +258,11 @@ file = "C032_ou_faux.tom"
 mode = "CONTRACT"
 object = "requires x > 0 or 1 == 2 → RUNTIME_CHECKED (ni PROVED ni FAILED : un seul côté est réfuté)"
 rule = "§6.6"
+
+[[case]]
+id = "C033"
+alias = "RUN-137"
+file = "C033_uint_fausse_vacuite.tom"
+mode = "CONTRACT"
+object = "requires u >= 18446744073709551615 (u: UInt) ; ensures result <= 0 avec return u → RUNTIME_CHECKED (PIÈGE : un prouveur qui traiterait UInt comme Int conclurait à tort à la vacuité, la borne étant ramenée à la plage Int ; détecteur de la mutation R2(b))"
+rule = "R2"
