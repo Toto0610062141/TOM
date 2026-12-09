@@ -12,6 +12,28 @@ Ratifiées par l'auteur du langage : OD-016 (`def`), OD-036 (`let mut`), OD-055 
 
 Abréviations des sources : voir `docs/AUDIT_T0.md` §0 (K = kit, D01–D06, A01–A05, V1–V3, GM = Grand Manuel, S10 = spécification 1.0, BC, RT5, ME1).
 
+## Ratifications du 2026-12-09 (DR-01 à DR-12)
+
+**Ratifié par l'humain le 2026-12-09** : toutes les recommandations de `docs/audit/DECISIONS_REQUIRED.md` sont ratifiées, options de `AGENT_MISSION.md` §4. Enregistré par l'agent coordinateur de la mission TOM 0.1 → 1.0 (étape 0).
+
+| DR | Décision ratifiée | Version visée |
+|---|---|---|
+| DR-01 | Option A : `pure def`, pureté sur option, vérifiée ; classification des builtins ; nouveau code TOM-TYPE-013 | 0.2 |
+| DR-02 | Option A : `enum` et `struct` en 0.3, traits en 0.5 ; `match` étendu aux variants utilisateur et aux motifs imbriqués | 0.3 / 0.5 |
+| DR-03 | Option A : conversions et fonctions de chaînes explicites, vérifiées (`int_to_float`, `float_to_int`, `int_to_uint`, `uint_to_int`, `float_to_string`, `uint_to_string`, `bool_to_string`, `concat`, `byte_len`, `parse_float`) ; `float_to_string` = plus courte représentation qui relit la même valeur | 0.2 |
+| DR-04 | Option A : `break` et `continue`, ciblant le `while` qui les contient lexicalement ; nouveau code TOM-PARSE-007 hors boucle ; `while true` avec `break` n'est plus divergent | 0.2 |
+| DR-05 | Option B : fonctions bit à bit sur UInt (`bit_and`, `bit_or`, `bit_xor`, `bit_not`, `shl`, `shr`) ; littéraux `0x` et `0b` ; décalage ≥ 64 → erreur d'exécution | 0.2 |
+| DR-06 | Option A : `Array[T]` par valeur ; bornes vérifiées (TOM-RUN-008) ; comptage de références ; `for x in tableau` en lecture seule | 0.3 |
+| DR-07 | Option A : un fichier = un module ; `import` ; `pub` ; noms qualifiés ; pas d'import circulaire | 0.5 |
+| DR-08 | Option A : `requires` et `ensures` (au pluriel), `result` disponible dans `ensures` ; vérifiés à l'exécution d'abord ; quatre statuts (PROVED, RUNTIME_CHECKED, UNKNOWN, FAILED) ; jamais de faux PROVED ; Unsafe après la FFI | 0.4 |
+| DR-09 | Option B : IR produite en fin de passe 5 ; backend C11 consommant l'IR | 0.6 |
+| DR-10 | Option A : tomfmt sans configuration ; `tomc fmt --check` (code 1 si changement) ; `--manifest` | 0.2 |
+| DR-11 | Option A : `Result` et erreurs fatales ; pas d'exceptions | 0.3 (formalisation) |
+| DR-12 | Les quatre petites décisions telles que proposées : exposant des flottants (`1.0e-9`), nom « TOM », identifiants de tests `<PHASE>-<NNN>` (IDs du kit conservés comme alias), colonne de statut dans `keywords.txt` (`active`, `parsed-only`, `reserved`) | 0.2 |
+
+Fiches OD mises à jour en conséquence : OD-004, OD-005, OD-006/OD-041, OD-007, OD-012/OD-015/OD-056, OD-014, OD-021, OD-052, OD-055, OD-057, OD-059.
+
+
 ## Registre initial (inchangé)
 
 | ID | Sujet | Proposition de travail | Impact | Blocage | Statut |
@@ -19,18 +41,18 @@ Abréviations des sources : voir `docs/AUDIT_T0.md` §0 (K = kit, D01–D06, A01
 | OD-001 | Overflow Int/UInt | Safe vérifié ; wrapping explicite | Sémantique | BACK | **RATIFIÉ 2026-12-09** (partie vérifiée) — dépassement = erreur d'exécution TOM-RUN-001, code 101 ; syntaxe du wrapping explicite : OUVERT |
 | OD-002 | Division et shifts | Définir zéro, signes et plages | Portabilité | BACK | **RATIFIÉ 2026-12-09** (division) — `/` et `%` tronqués vers zéro, reste du signe du dividende ; division entière par zéro TOM-RUN-002 ; `INT_MIN / -1` TOM-RUN-001 ; Float IEEE. Décalages : OD-004 |
 | OD-003 | Priorités | Table complète et associativité | Parser | **PARSE** | **RATIFIÉ 2026-12-09** — `operators.toml` tel quel pour le sous-ensemble 0.1 (bit à bit et décalages : OD-004) |
-| OD-004 | Bitwise | Opérateurs explicites sur UInt | SYBIL | LATER | OUVERT — conflit : S10 déclare `& \| ^ ~ << >>` définis, D02 propose des fonctions `bit_*` |
-| OD-005 | Mutabilité/alias | Choisir emprunts ou modèle simplifié | Sûreté | TYPE | OUVERT |
-| OD-006 | Effets | Définir syntaxe et propagation | Pureté/E/S | TYPE | OUVERT — voir OD-041 |
-| OD-007 | Génériques/traits | Syntaxe, contraintes, résolution | Typage | LATER | OUVERT — conflit `type Option[T]:` (D01) / `enum Option[T]:` (V1, GM, S10) |
+| OD-004 | Bitwise | Fonctions bit à bit sur UInt + littéraux `0x`/`0b` | SYBIL | LATER | **RATIFIÉ 2026-12-09** (DR-05, option B, ratifié par l'humain) — fonctions `bit_and`, `bit_or`, `bit_xor`, `bit_not`, `shl`, `shr` sur UInt ; littéraux `0x` et `0b` ; décalage ≥ 64 → erreur d'exécution ; opérateurs `& \| ^ ~ << >>` reportés (décision future si SYBIL montre que la lisibilité en souffre) |
+| OD-005 | Mutabilité/alias | Sémantique de valeur pour `Array[T]` (copie à l'affectation, comptage de références, copie à l'écriture) ; pas de cycles possibles avec des valeurs | Sûreté | TYPE | **RATIFIÉ 2026-12-09** (DR-06, option A, ratifié par l'humain) — `Array[T]` par valeur ; `for x in tableau` en lecture seule ; accès hors bornes TOM-RUN-008 |
+| OD-006 | Effets | `pure def` sur option, pureté vérifiée transitivement en passe 4 ; builtins classés (E/S et `random_int` non purs) | Pureté/E/S | TYPE | **RATIFIÉ 2026-12-09** (DR-01, option A, ratifié par l'humain) — nouveau code TOM-TYPE-013 ; voir OD-041 |
+| OD-007 | Génériques/traits | `enum` pour les sommes, `struct` pour les produits ; traits en 0.5 (une seule implémentation par couple trait/type) ; syntaxe des génériques utilisateur : **à demander à l'humain** | Typage | LATER | **RATIFIÉ 2026-12-09** (DR-02, option A, ratifié par l'humain) — conflit tranché : `enum`/`struct`, pas `type` ; monomorphisation pour les génériques utilisateur (0.3) |
 | OD-008 | Héritage | Confirmer besoin et dispatch | ABI | LATER | OUVERT — GM : `class … extends`, simple ; V1 : privilégier traits |
 | OD-009 | Option/Result | Layout et conversions d'erreurs | ABI | BACK | OUVERT |
 | OD-010 | GC | Bootstrap conservateur puis précis envisagé | Runtime | BACK | **RATIFIÉ 2026-12-09** pour 0.1 — pas de GC : la mémoire est rendue à la fin du processus (limite annoncée) ; GC : OUVERT pour la suite |
 | OD-011 | ABI/FFI | Appels, layout, symboles | Interop | LATER | OUVERT |
-| OD-012 | Contrats | Sous-ensemble prouvable et runtime | Vérificateur | LATER | OUVERT — D03 : 4 statuts ; V1 : niveaux P0–P5 (compatibles, à articuler) |
+| OD-012 | Contrats | `requires`/`ensures`, vérifiés à l'exécution d'abord ; quatre statuts (PROVED, RUNTIME_CHECKED, UNKNOWN, FAILED) ; niveaux P0–P5 pour la présentation seulement | Vérificateur | LATER | **RATIFIÉ 2026-12-09** (DR-08, option A, ratifié par l'humain) — règle invariante : UNKNOWN n'est jamais PROVED |
 | OD-013 | Concurrence | Modèle mémoire et data races | Sûreté | LATER | OUVERT |
-| OD-014 | Modules/CLI | Imports, configuration, codes sortie | Outils | NAME | **RATIFIÉ 2026-12-09** (codes de sortie) — 0 succès, 1 erreurs de compilation, 2 usage ou lecture, 3 échec du compilateur C ; `tomc run` rend le code du programme. Imports et configuration : OUVERT |
-| OD-015 | Safe/Unsafe | Frontière et règles d'unsafe | Garanties | LATER | OUVERT |
+| OD-014 | Modules/CLI | Un fichier = un module ; `import chemin.module` ; seuls les noms `pub` sont visibles ; pas d'import circulaire ; noms qualifiés `module.nom` | Outils | NAME | **RATIFIÉ 2026-12-09** (codes de sortie, déjà ratifié ; imports ratifiés DR-07, option A, ratifié par l'humain) — 0 succès, 1 erreurs de compilation, 2 usage ou lecture, 3 échec du compilateur C ; `tomc run` rend le code du programme |
+| OD-015 | Safe/Unsafe | Rien avant la FFI ; le moment venu, `unsafe:` en bloc, autorisé seulement dans un module déclaré non sûr | Garanties | LATER | **RATIFIÉ 2026-12-09** (DR-08, partie Safe/Unsafe, ratifié par l'humain) |
 
 ## Décisions ajoutées par l'audit T0
 
@@ -41,7 +63,7 @@ Abréviations des sources : voir `docs/AUDIT_T0.md` §0 (K = kit, D01–D06, A01
 | OD-018 | Discipline d'indentation | **LEX** | Conflit — **RATIFIÉ** |
 | OD-019 | Commentaires `/* */`, `##`, `###` | **LEX** | Conflit — **RATIFIÉ** |
 | OD-020 | Littéraux entiers (bases, `_`, INT_MIN) | **LEX** | Manquant — **RATIFIÉ** |
-| OD-021 | Littéraux flottants | **LEX** | Manquant — **RATIFIÉ** |
+| OD-021 | Littéraux flottants | **LEX** | Manquant — **RATIFIÉ** (exposant ratifié 2026-12-09, DR-12 : `1.0e-9` accepté, ratifié par l'humain) |
 | OD-022 | Chaînes : échappements, interpolation, Char | **LEX** | Conflit — **RATIFIÉ** |
 | OD-023 | Continuation de ligne | **LEX** | Proposé non repris — **RATIFIÉ** |
 | OD-024 | Fichier source : BOM, CR, EOF, Unicode des identifiants | **LEX** | Manquant — **RATIFIÉ** |
@@ -61,7 +83,7 @@ Abréviations des sources : voir `docs/AUDIT_T0.md` §0 (K = kit, D01–D06, A01
 | OD-038 | `return` explicite contre dernière expression | TYPE | Conflit — **RATIFIÉ** |
 | OD-039 | Type de retour omis | TYPE | Manquant — **RATIFIÉ** |
 | OD-040 | Signature de `main` et code de sortie | BACK | Conflit — **RATIFIÉ** |
-| OD-041 | Pureté par défaut contre E/S | TYPE | Conflit — **RATIFIÉ** |
+| OD-041 | Pureté par défaut contre E/S | TYPE | Conflit — **RATIFIÉ** (0.1 : non vérifiée) ; **complété 2026-12-09** (DR-01, option A, ratifié par l'humain) : `pure def` sur option, vérifié, TOM-TYPE-013 |
 | OD-042 | Types non déclarés (Bool, Unit, Array…) ; IoError/IOError | TYPE | Manquant — **RATIFIÉ** |
 | OD-043 | Typage des littéraux numériques | TYPE | Manquant — **RATIFIÉ** |
 | OD-044 | Masquage et redéclaration | NAME | Manquant — **RATIFIÉ** |
@@ -72,14 +94,14 @@ Abréviations des sources : voir `docs/AUDIT_T0.md` §0 (K = kit, D01–D06, A01
 | OD-049 | Égalité et ordre (Float, String, Option) | TYPE | Manquant — **RATIFIÉ** |
 | OD-050 | `+` sur String | TYPE | Conflit potentiel — **RATIFIÉ** |
 | OD-051 | Règles de `?` | TYPE | Sans sémantique — **RATIFIÉ** |
-| OD-052 | Result seul contre exceptions | LATER | Conflit majeur |
+| OD-052 | Result seul contre exceptions | LATER | Conflit majeur — **RATIFIÉ 2026-12-09** (DR-11, option A, ratifié par l'humain) : Result et erreurs fatales, pas d'exceptions |
 | OD-053 | Dépassement : option globale contre choix par opération | BACK | Conflit — **RATIFIÉ** |
 | OD-054 | Schéma des codes de diagnostic | **LEX** | Conflit — **RATIFIÉ** |
-| OD-055 | Passes et langage du bootstrap | **LEX** | Conflit + manquant — **RATIFIÉ** |
-| OD-056 | `requires/ensures` contre `require/ensure` | LATER | Conflit |
-| OD-057 | Nom « TOM » ou « Tom » | LATER | Ouvert (V1) |
+| OD-055 | Passes et langage du bootstrap | **LEX** | Conflit + manquant — **RATIFIÉ** ; **complété 2026-12-09** (DR-09, option B, ratifié par l'humain) : IR produite en fin de passe 5, backend C11 consommant l'IR |
+| OD-056 | `requires/ensures` contre `require/ensure` | LATER | Conflit — **RATIFIÉ 2026-12-09** (DR-08, option A, ratifié par l'humain) : `requires`/`ensures` (pluriel) ; `result` disponible dans `ensures` |
+| OD-057 | Nom « TOM » ou « Tom » | LATER | Ouvert (V1) — **RATIFIÉ 2026-12-09** (DR-12, ratifié par l'humain) : « TOM » partout |
 | OD-058 | Stdlib : prélude, surcharge, omissions | NAME | Manquant — **RATIFIÉ** |
-| OD-059 | Identifiants et statuts des tests | BACK | Conflit |
+| OD-059 | Identifiants et statuts des tests | BACK | Conflit — **RATIFIÉ 2026-12-09** (DR-12, ratifié par l'humain) : schéma `<PHASE>-<NNN>`, IDs du kit conservés comme alias |
 | OD-060 | PDF corrompus à régénérer | LATER | Documentation — **RATIFIÉ** (résolu le 2026-12-09 : 7 documents régénérés, éditions antérieures archivées) |
 | OD-061 | Préséance des sources | **LEX** | Manquant — **RATIFIÉ** |
 | OD-062 | Points d'interprétation du lexer | LEX | **RATIFIÉ** |
@@ -294,7 +316,7 @@ Chaque fiche : constat (sources), options, proposition de travail (non normative
 
 ### OD-052 — Modèle d'erreur · LATER
 - **Constat** : D01, D03, V1 : Result seul. GM et S10 §11 : exceptions `throw/catch/finally` en plus de Result (« invariant violé ou panne : exception »).
-- **Décision** : ☐
+- **Décision** : ✅ RATIFIÉ 2026-12-09 (ratifié par l'humain, DR-11 option A) — formaliser l'existant : erreurs prévisibles par `Result` et `Option`, violations d'invariants par une erreur d'exécution fatale (code 101). Pas d'exceptions.
 
 ### OD-053 — Dépassement : granularité · BACK
 - **Constat** : S10 : arithmétique vérifiée, ArithmeticError, sauf **option globale** de compilation wrapping. D01 : le compilateur ne doit pas choisir silencieusement entre trap et wrap ; wrapping explicite par opération. Une option globale change la sémantique observable selon la ligne de commande.
@@ -313,11 +335,11 @@ Chaque fiche : constat (sources), options, proposition de travail (non normative
 
 ### OD-056 — Mots-clés de contrats · LATER
 - `requires/ensures` (D03) contre `require/ensure` (A01, V1) ; variable `result` réservée dans les postconditions.
-- **Décision** : ☐
+- **Décision** : ✅ RATIFIÉ 2026-12-09 (ratifié par l'humain, DR-08 option A) — `requires`/`ensures` (pluriel) ; `result` disponible dans `ensures`.
 
 ### OD-057 — Nom et casse · LATER
 - « TOM » ou « Tom » (V1 §13).
-- **Décision** : ☐
+- **Décision** : ✅ RATIFIÉ 2026-12-09 (ratifié par l'humain, DR-12) — « TOM » partout.
 
 ### OD-058 — Bibliothèque standard · NAME
 - **Constat** : pas d'`import` dans la grammaire → prélude implicite non défini ; `to_string(Int)` sans règle de surcharge ; omissions non justifiées par rapport à D02 : `stdin_read_line`, `bit_*`, `popcount`, `trailing_zeros` ; `abs(Int)` sur INT_MIN.
@@ -326,7 +348,7 @@ Chaque fiche : constat (sources), options, proposition de travail (non normative
 ### OD-059 — Tests · BACK
 - **Constat** : A001/A002 (K) contre T001–T003 (D05) contre `INDENT-001`… (A05). T002 non analysable (OD-034). T003 absent du kit.
 - **Proposition de travail** : schéma `<PHASE>-<NNN>` aligné sur les diagnostics ; garder les IDs du kit comme alias ; ajouter T003 ; T002 BLOCKED.
-- **Décision** : ☐
+- **Décision** : ✅ RATIFIÉ 2026-12-09 (ratifié par l'humain, DR-12) — schéma `<PHASE>-<NNN>` ; IDs du kit conservés comme alias.
 
 ### OD-060 — Documentation · LATER
 - A01, A05, RT5 et d'autres PDF contiennent des objets ReportLab bruts ; la liste « Artefacts normatifs » d'A01 §6 est perdue. Régénérer.

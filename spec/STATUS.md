@@ -31,6 +31,29 @@ Les PDF contiennent des incohérences connues : voir `docs/ERRATA_PDF.md`.
 
 - Typage et exécution du sous-ensemble 0.1 (OD-001 partiel, OD-002, OD-010, OD-014, OD-038 à OD-043, OD-046 à OD-051, OD-053, OD-058) : erreur d'exécution = code 101 ; Result ignoré = avertissement.
 
+## Ratifié le 2026-12-09 — DR-01 à DR-12 (décisions de l'audit, ratifiées par l'humain)
+
+Voir `spec/OPEN_DECISIONS.md`, section « Ratifications du 2026-12-09 (DR-01 à DR-12) ».
+
+- DR-01 (option A) : `pure def`, pureté sur option, vérifiée (TOM-TYPE-013) — 0.2.
+- DR-02 (option A) : `enum` et `struct` en 0.3, traits en 0.5 ; `match` étendu — 0.3 / 0.5.
+- DR-03 (option A) : conversions et fonctions de chaînes explicites, vérifiées — 0.2.
+- DR-04 (option A) : `break` et `continue` (TOM-PARSE-007 hors boucle) — 0.2.
+- DR-05 (option B) : fonctions bit à bit sur UInt, littéraux `0x` et `0b` — 0.2.
+- DR-06 (option A) : `Array[T]` par valeur, bornes vérifiées (TOM-RUN-008), comptage de références — 0.3.
+- DR-07 (option A) : un fichier = un module, `import`, `pub` — 0.5.
+- DR-08 (option A) : `requires`/`ensures`, vérifiés à l'exécution d'abord, quatre statuts — 0.4.
+- DR-09 (option B) : IR produite en fin de passe 5 — 0.6.
+- DR-10 (option A) : tomfmt sans configuration, `--manifest` — 0.2.
+- DR-11 (option A) : `Result` et erreurs fatales, pas d'exceptions — formalisation 0.3.
+- DR-12 : exposant des flottants, nom « TOM », identifiants de tests `<PHASE>-<NNN>`, colonne de statut dans `keywords.txt` — 0.2.
+
+## Baseline vérifiée le 2026-12-09 (étape 0 de la mission 0.1 → 1.0)
+
+- `make CC=gcc test` : lexer 47, parser 55, compilateur 59, lint 10, outillage 48 = **219 PASS**, exit 0.
+- `make CC=clang test` : **253 PASS** (outillage 82) — clang 18.1.3 installé sur la VM le 2026-12-09 (`apt-get install clang`) ; l'écart 219/253 venait uniquement de l'absence de clang, qui faisait sauter les contrôles clang de `scripts/check_tooling.sh` (§1 et §3).
+- Dépôt git initialisé dans le kit canonique : commit baseline 0.1.0, puis `.gitignore` (`build/` hors suivi).
+
 ## Implémentation
 
 Compilateur complet du sous-ensemble 0.1 : `tomc` (voir `docs/COMPILER.md`).
@@ -38,4 +61,8 @@ Compilateur complet du sous-ensemble 0.1 : `tomc` (voir `docs/COMPILER.md`).
 Audit du 2026-12-09 (`docs/audit/`) : 55 constats, 12 décisions proposées (DR-01 à DR-12, **non ratifiées**). Corrections faites sans nouvelle sémantique : garde de pile (TOM-RUN-007), `tomc lint` (TOM-LINT-001 à 004, dont le lint d'OD-032), labels secondaires, pilote sans shell et builds reproductibles.
 
 ## À ratifier
-Opérateurs bit à bit et décalages, wrapping explicite, Option/Result manipulables (`match`, `?`), tableaux et `for`, génériques/traits/héritage, effets, aliasing, modèle d'erreur (Result seul ou exceptions), modules, ABI, GC, contrats.
+Opérateurs bit à bit sous forme d'opérateurs (OD-004, reporté : fonctions en 0.2), wrapping explicite (OD-001), génériques utilisateur — syntaxe à demander à l'humain (OD-007, 0.3), règle d'orphelin des traits (OD-007, 0.5), concurrence (OD-013), héritage (OD-008), ABI/FFI détaillée (OD-009, OD-011), GC (OD-010, après 0.3).
+
+## Projets de test supplémentaires (hors AGENT_MISSION.md)
+
+Feuille de route « 14 Projets Hors Ligne » (`~/workspace/user/files/Feuille_de_route_et_projets_de_test___Langage_TOM.pdf`, extraite le 2026-12-09) : PRJ-01 à PRJ-14, progressifs, 100 % hors ligne (calculatrice sécurisée, mots de passe, bonneteau, bâtonnets, notes, to-do, contacts/recettes, loto, morpion Minimax, chat modéré, blind test, vide-frigo, parking, tournoi). Ils exigent enum/struct, `Array`, `match` étendu, `Result`/`Option`, fonctions pures vs E/S et E/S fichiers : ils sont intégrés au plan comme corpus de validation des jalons 0.2 (PRJ-01, PRJ-02, PRJ-04), 0.3 (PRJ-03, PRJ-05 à PRJ-08) et 0.5 (PRJ-09 à PRJ-14, avec stdlib et modules). Le fichier `CAHIER-DES-CHARGES-0.2-0.4.md` fourni dans le même lot concerne le projet R-Compiler, pas TOM : sans effet sur cette mission.
