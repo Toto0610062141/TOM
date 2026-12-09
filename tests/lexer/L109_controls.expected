@@ -1,0 +1,17 @@
+1:1 IDENT "a"
+1:3 IDENT "b"
+1:4 NEWLINE
+4:1 STRING "ab"
+4:6 NEWLINE
+6:1 STRING ""
+6:4 NEWLINE
+7:1 EOF
+--- diagnostics
+L109_controls.tom:1:2: erreur[TOM-LEX-007]: CR isolé interdit
+  aide : utiliser LF ou CRLF comme fin de ligne
+L109_controls.tom:2:1: erreur[TOM-LEX-007]: caractère de contrôle U+0000 interdit dans le code
+L109_controls.tom:3:1: erreur[TOM-LEX-007]: caractère de contrôle U+000C interdit dans le code
+L109_controls.tom:4:3: erreur[TOM-LEX-007]: tabulation brute U+0009 interdite dans une chaîne
+  aide : écrire \t dans une chaîne
+L109_controls.tom:5:1: erreur[TOM-LEX-007]: caractère de contrôle U+007F interdit dans le code
+L109_controls.tom:6:2: erreur[TOM-LEX-007]: caractère de contrôle U+0085 interdit dans une chaîne

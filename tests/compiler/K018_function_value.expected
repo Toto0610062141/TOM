@@ -1,0 +1,7 @@
+--- stdout
+--- stderr
+K018_function_value.tom:4:13: erreur[TOM-TYPE-006]: non supporté en 0.1 : fonction utilisée comme valeur
+  aide : appeler la fonction avec ses arguments
+K018_function_value.tom:5:13: erreur[TOM-TYPE-006]: non supporté en 0.1 : appel d'une expression autre qu'un nom de fonction
+  aide : seules les fonctions nommées peuvent être appelées
+--- exit 1

@@ -1,0 +1,10 @@
+--- stdout
+--- stderr
+K023_annotations.tom:2:12: erreur[TOM-TYPE-006]: « Option » attend 1 argument de type
+  aide : écrire Option[T]
+K023_annotations.tom:3:12: erreur[TOM-TYPE-006]: « Result » attend 2 arguments de type
+  aide : écrire Result[T, E]
+K023_annotations.tom:4:12: erreur[TOM-TYPE-006]: « Int » ne prend pas d'argument de type
+K023_annotations.tom:5:12: erreur[TOM-TYPE-006]: type « Array » non supporté en 0.1
+  aide : types disponibles : Int, UInt, Float, Bool, String, Unit, IoError, ParseError, Option[T], Result[T, E]
+--- exit 1

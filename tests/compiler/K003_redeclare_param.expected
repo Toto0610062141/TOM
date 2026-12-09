@@ -1,0 +1,9 @@
+--- stdout
+--- stderr
+K003_redeclare_param.tom:1:15: erreur[TOM-NAME-002]: « a » est déjà déclaré dans cette portée
+  note : K003_redeclare_param.tom:1:7: première déclaration
+  aide : première déclaration en 1:7
+K003_redeclare_param.tom:2:5: erreur[TOM-NAME-002]: « a » est déjà déclaré dans cette portée
+  note : K003_redeclare_param.tom:1:7: première déclaration
+  aide : première déclaration en 1:7
+--- exit 1

@@ -1,0 +1,10 @@
+(program
+  (def h @3:1
+    (params)
+    (returns Int)
+    (body
+      (return (int 1 @4:12) @4:5)
+    ))
+)
+--- diagnostics
+P112_missing_colon.tom:1:15: erreur[TOM-PARSE-001]: attendu : « : », trouvé : une fin de ligne

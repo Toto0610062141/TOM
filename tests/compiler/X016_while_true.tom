@@ -1,0 +1,9 @@
+def premier_multiple(n: Int) -> Int:
+    let mut k = 1
+    while true:
+        if k % n == 0 and k > 100:
+            return k
+        k += 1
+def main() -> Int:
+    assert(premier_multiple(7) == 105, "while true sans fin normale")
+    return 0

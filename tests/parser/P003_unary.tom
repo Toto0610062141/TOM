@@ -1,0 +1,7 @@
+def f() -> Int:
+    let a = - - x
+    let b = -x.y
+    let c = -f(x)?
+    let d = +x
+    let e = not not t
+    return 0

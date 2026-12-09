@@ -1,0 +1,13 @@
+(program
+  (def f @1:1
+    (params)
+    (returns Int)
+    (body
+      (let s = (string "a\tb" @2:13) @2:5)
+      (let x = (float 0.5 @3:13) @3:5)
+      (let t = (bool true @4:13) @4:5)
+      (let u = (bool false @5:13) @5:5)
+      (let n = (int 9223372036854775808 @6:13) @6:5)
+      (return (int 0 @7:12) @7:5)
+    ))
+)

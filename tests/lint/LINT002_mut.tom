@@ -1,0 +1,4 @@
+# TOM-LINT-002 : let mut jamais réaffectée (mais lue).
+def main() -> Int:
+    let mut n = 0
+    return n

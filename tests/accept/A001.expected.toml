@@ -1,0 +1,4 @@
+id = "A001"
+mode = "ACCEPT"
+expected = "compile_success"
+status = "PASS"                 # exécuté par make test (scripts/run_compiler_tests.sh), 2026-12-09

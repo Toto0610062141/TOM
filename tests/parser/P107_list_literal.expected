@@ -1,0 +1,11 @@
+(program
+  (def f @1:1
+    (params)
+    (returns Int)
+    (body
+      (return (int 0 @3:12) @3:5)
+    ))
+)
+--- diagnostics
+P107_list_literal.tom:2:14: erreur[TOM-PARSE-004]: littéral de liste non supporté en 0.1
+  aide : littéraux de liste exclus du sous-ensemble 0.1 (OD-034)

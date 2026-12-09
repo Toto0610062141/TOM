@@ -1,0 +1,14 @@
+def a() -> Int:
+    stdout_write("a")
+    return 1
+def b() -> Int:
+    stdout_write("b")
+    return 2
+def c(x: Int, y: Int) -> Int:
+    stdout_write("c")
+    return x * 10 + y
+def main() -> Int:
+    let r = c(a(), b()) + c(b(), a())
+    stdout_write("\n")
+    assert(r == 33, "valeurs")
+    return 0

@@ -1,0 +1,10 @@
+def a(o: Option[Int]) -> Int:
+    return o?
+def b(r: Result[Int, String]) -> Result[Int, ParseError]:
+    let x = r?
+    return Ok(x)
+def c(r: Result[Int, String]) -> Option[Int]:
+    let x = r?
+    return Some(x)
+def main() -> Int:
+    return 0

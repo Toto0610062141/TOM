@@ -1,0 +1,8 @@
+--- stdout
+--- stderr
+K008_mismatch.tom:4:13: erreur[TOM-TYPE-001]: types incompatibles pour « + » : UInt et Int
+  aide : aucune conversion implicite entre Int, UInt et Float
+K008_mismatch.tom:5:20: erreur[TOM-TYPE-001]: types incompatibles : attendu Float, obtenu Int
+  aide : aucune conversion implicite entre Int, UInt et Float
+K008_mismatch.tom:6:19: erreur[TOM-TYPE-001]: types incompatibles : attendu Bool, obtenu Int
+--- exit 1

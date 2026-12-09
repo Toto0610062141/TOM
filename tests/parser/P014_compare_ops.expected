@@ -1,0 +1,14 @@
+(program
+  (def f @1:1
+    (params)
+    (returns Bool)
+    (body
+      (let a = (<= (+ (ident x @2:13) (int 1 @2:17) @2:13) (* (ident y @2:22) (int 2 @2:26) @2:22) @2:13) @2:5)
+      (let b = (== (ident x @3:13) (ident y @3:18) @3:13) @3:5)
+      (let c = (!= (ident x @4:13) (ident y @4:18) @4:13) @4:5)
+      (let d = (< (ident x @5:13) (ident y @5:17) @5:13) @5:5)
+      (let e = (> (ident x @6:13) (ident y @6:17) @6:13) @6:5)
+      (let g = (>= (ident x @7:13) (ident y @7:18) @7:13) @7:5)
+      (return (ident a @8:12) @8:5)
+    ))
+)

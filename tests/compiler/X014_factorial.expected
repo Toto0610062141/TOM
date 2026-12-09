@@ -1,0 +1,11 @@
+--- stdout
+2432902008176640000
+--- stderr
+X014_factorial.tom:6:5: avertissement[TOM-TYPE-007]: valeur Result ignorée
+  aide : examiner le Result avec match ou le propager avec ? (OD-065)
+X014_factorial.tom:7:5: avertissement[TOM-TYPE-007]: valeur Result ignorée
+  aide : examiner le Result avec match ou le propager avec ? (OD-065)
+X014_factorial.tom:8:5: avertissement[TOM-TYPE-007]: valeur Result ignorée
+  aide : examiner le Result avec match ou le propager avec ? (OD-065)
+X014_factorial.tom:4:12: erreur d'exécution[TOM-RUN-001]: dépassement de Int dans 21 * 2432902008176640000
+--- exit 101

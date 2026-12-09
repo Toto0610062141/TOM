@@ -1,0 +1,4 @@
+def f() -> Int:
+    return g(1,
+             2,
+        3)

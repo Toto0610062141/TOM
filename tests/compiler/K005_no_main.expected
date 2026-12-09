@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+K005_no_main.tom:1:1: erreur[TOM-NAME-004]: point d'entrée main absent
+  aide : ajouter def main() -> Int (OD-040)
+--- exit 1

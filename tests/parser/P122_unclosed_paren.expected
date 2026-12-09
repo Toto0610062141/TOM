@@ -1,0 +1,4 @@
+(program
+)
+--- diagnostics
+P122_unclosed_paren.tom:1:8: erreur[TOM-PARSE-001]: attendu : un nom de paramètre, trouvé : « -> »

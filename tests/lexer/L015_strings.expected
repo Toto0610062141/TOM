@@ -1,0 +1,8 @@
+1:1 STRING ""
+1:4 STRING "Bonjour TOM"
+1:18 STRING "\\ \" \n \r \t"
+1:35 STRING "é漢字🙂"
+1:42 STRING "#{x} n'est pas interpolé"
+1:69 STRING "/* pas un commentaire */"
+1:95 NEWLINE
+2:1 EOF

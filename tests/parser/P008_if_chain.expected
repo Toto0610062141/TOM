@@ -1,0 +1,24 @@
+(program
+  (def f @1:1
+    (params (n : Int @1:7))
+    (returns Int)
+    (body
+      (if @2:5
+        (branch (< (ident n @2:8) (int 0 @2:12) @2:8)
+          (return (int 0 @3:16) @3:9)
+        )
+        (elif (== (ident n @4:10) (int 0 @4:15) @4:10)
+          (if @5:9
+            (branch (bool true @5:12)
+              (return (int 1 @6:20) @6:13)
+            ))
+        )
+        (elif (> (ident n @7:10) (int 9 @7:14) @7:10)
+          (return (int 2 @8:16) @8:9)
+        )
+        (else
+          (return (int 3 @10:16) @10:9)
+        ))
+      (return (int 4 @11:12) @11:5)
+    ))
+)

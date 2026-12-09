@@ -1,0 +1,281 @@
+version = "0.1.0"
+revision = "2026-12-09"
+status = "initial-registry"
+scheme = "TOM-<PHASE>-<NNN>"   # OD-054 ratifié ; le schéma TOM-E001… de la spec 1.0 est abandonné
+fields = ["code", "severity", "primary_span", "message", "help", "labels"]   # labels : au plus un label secondaire (audit 2026-12-09, AUD-TOOL-003)
+
+# --- Lexer
+[[diagnostic]]
+code = "TOM-LEX-001"
+severity = "error"
+summary = "Séquence lexicale invalide"
+status = "registered"
+
+[[diagnostic]]
+code = "TOM-LEX-002"
+severity = "error"
+summary = "Indentation invalide : tabulation, largeur non multiple de 4, saut de plus d'un niveau, retour à une largeur inconnue"
+status = "registered"
+
+[[diagnostic]]
+code = "TOM-LEX-003"
+severity = "error"
+summary = "Séquence UTF-8 invalide"
+status = "registered"
+
+[[diagnostic]]
+code = "TOM-LEX-004"
+severity = "error"
+summary = "Chaîne non terminée"
+status = "registered"
+
+[[diagnostic]]
+code = "TOM-LEX-005"
+severity = "error"
+summary = "Séquence d'échappement invalide"
+status = "registered"
+
+[[diagnostic]]
+code = "TOM-LEX-006"
+severity = "error"
+summary = "Littéral numérique mal formé"
+status = "registered"
+
+[[diagnostic]]
+code = "TOM-LEX-007"
+severity = "error"
+summary = "Caractère de contrôle ou CR isolé interdit"
+status = "registered"
+
+# --- Parser
+[[diagnostic]]
+code = "TOM-PARSE-001"
+severity = "error"
+summary = "Syntaxe inattendue"
+status = "registered"
+
+[[diagnostic]]
+code = "TOM-PARSE-002"
+severity = "error"
+summary = "Cible d'affectation invalide (seul un identifiant est admis en 0.1)"
+status = "registered"
+
+[[diagnostic]]
+code = "TOM-PARSE-003"
+severity = "error"
+summary = "Comparaisons chaînées interdites"
+help = "Écrire a < b and b < c"
+status = "registered"
+
+[[diagnostic]]
+code = "TOM-PARSE-004"
+severity = "error"
+summary = "Construction ou mot-clé non supporté en 0.1"
+status = "registered"
+
+[[diagnostic]]
+code = "TOM-PARSE-005"
+severity = "error"
+summary = "Bloc indenté attendu après ':'"
+status = "registered"
+
+[[diagnostic]]
+code = "TOM-PARSE-006"
+severity = "error"
+summary = "Imbrication trop profonde (limite d'implémentation, TOM_PARSE_MAX_DEPTH = 1000)"
+status = "registered"
+
+# --- Resolver
+[[diagnostic]]
+code = "TOM-NAME-001"
+severity = "error"
+summary = "Nom non résolu"
+status = "registered"
+
+[[diagnostic]]
+code = "TOM-NAME-002"
+severity = "error"
+summary = "Redéclaration dans la même portée"
+status = "registered"
+
+[[diagnostic]]
+code = "TOM-NAME-003"
+severity = "warning"
+summary = "Masquage d'un nom d'une portée englobante"
+status = "registered"
+
+[[diagnostic]]
+code = "TOM-NAME-004"
+severity = "error"
+summary = "Point d'entrée main absent"
+status = "registered"
+
+# --- Typage
+[[diagnostic]]
+code = "TOM-TYPE-001"
+severity = "error"
+summary = "Types incompatibles"
+status = "registered"
+
+[[diagnostic]]
+code = "TOM-TYPE-002"
+severity = "error"
+summary = "Condition non Bool"
+aliases = ["TOM-TYPE-BOOL"]
+status = "registered"
+
+[[diagnostic]]
+code = "TOM-TYPE-003"
+severity = "error"
+summary = "Littéral hors plage du type"
+status = "registered"
+
+[[diagnostic]]
+code = "TOM-TYPE-004"
+severity = "error"
+summary = "Un chemin d'exécution ne retourne pas de valeur"
+status = "registered"
+
+[[diagnostic]]
+code = "TOM-TYPE-005"
+severity = "error"
+summary = "Nombre d'arguments incorrect"
+status = "registered"
+
+[[diagnostic]]
+code = "TOM-TYPE-006"
+severity = "error"
+summary = "Construction ou opération non supportée en 0.1 (for, accès membre, index, types génériques hors Option/Result, fonction comme valeur, + unaire, - sur UInt…)"
+status = "registered"
+
+[[diagnostic]]
+code = "TOM-TYPE-007"
+severity = "warning"
+summary = "Valeur Result ignorée"
+status = "registered"
+
+[[diagnostic]]
+code = "TOM-TYPE-008"
+severity = "error"
+summary = "Signature de main invalide (attendu : def main() -> Int)"
+status = "registered"
+
+[[diagnostic]]
+code = "TOM-TYPE-009"
+severity = "error"
+summary = "Type de None, Ok ou Err indéterminé : annoter la variable ou le retour"
+status = "registered"
+
+[[diagnostic]]
+code = "TOM-TYPE-010"
+severity = "error"
+summary = "Opérateur ? incompatible avec le type de retour de la fonction"
+status = "registered"
+
+[[diagnostic]]
+code = "TOM-TYPE-011"
+severity = "error"
+summary = "match non exhaustif"
+status = "registered"
+
+[[diagnostic]]
+code = "TOM-TYPE-012"
+severity = "error"
+summary = "Motif de match invalide ou branche inaccessible"
+status = "registered"
+
+[[diagnostic]]
+code = "TOM-MUT-001"
+severity = "error"
+summary = "Réaffectation d'une liaison immuable"
+status = "registered"
+
+# --- Vérificateur
+[[diagnostic]]
+code = "TOM-VERIFY-001"
+severity = "warning"
+summary = "Obligation de preuve non résolue (UNKNOWN, jamais PROVED)"
+status = "registered"
+
+# --- Exécution (runtime) : message sur la sortie d'erreur, code de sortie 101 (OD-001, OD-002, OD-040)
+[[diagnostic]]
+code = "TOM-RUN-001"
+severity = "error"
+summary = "Dépassement arithmétique (Int ou UInt)"
+status = "registered"
+
+[[diagnostic]]
+code = "TOM-RUN-002"
+severity = "error"
+summary = "Division entière par zéro"
+status = "registered"
+
+[[diagnostic]]
+code = "TOM-RUN-003"
+severity = "error"
+summary = "Assertion échouée"
+status = "registered"
+
+[[diagnostic]]
+code = "TOM-RUN-004"
+severity = "error"
+summary = "Valeur rendue par main hors de 0..255"
+status = "registered"
+
+[[diagnostic]]
+code = "TOM-RUN-005"
+severity = "error"
+summary = "Erreur interne du runtime (état jugé inatteignable par le compilateur)"
+status = "registered"
+
+[[diagnostic]]
+code = "TOM-RUN-006"
+severity = "error"
+summary = "random_int : borne inférieure supérieure à la borne supérieure"
+status = "registered"
+
+[[diagnostic]]
+code = "TOM-RUN-007"
+severity = "error"
+summary = "Pile d'appels épuisée (récursion trop profonde) ; message sans position ; POSIX uniquement (AUD-SEM-001)"
+help = "Réduire la profondeur de récursion ou la transformer en boucle while"
+status = "registered"
+
+# --- Lint (tomc lint) : avertissements consultatifs, sans effet sur check/build/run (AUD-TOOL-002)
+[[diagnostic]]
+code = "TOM-LINT-001"
+severity = "warning"
+summary = "Variable locale ou nom lié par un motif jamais lu (exemptés : noms commençant par _)"
+status = "registered"
+
+[[diagnostic]]
+code = "TOM-LINT-002"
+severity = "warning"
+summary = "Variable déclarée avec let mut mais jamais réaffectée"
+status = "registered"
+
+[[diagnostic]]
+code = "TOM-LINT-003"
+severity = "warning"
+summary = "Instruction inaccessible (après return, if/else ou match qui rendent sur toutes les branches, while true)"
+status = "registered"
+
+[[diagnostic]]
+code = "TOM-LINT-004"
+severity = "warning"
+summary = "not a == b se lit (not a) == b (OD-032)"
+help = "Parenthéser selon l'intention : (not a) == b ou not (a == b)"
+status = "registered"
+
+# --- Construction (tomc)
+[[diagnostic]]
+code = "TOM-BUILD-001"
+severity = "error"
+summary = "Échec du compilateur C ou de l'écriture des fichiers produits"
+status = "registered"
+
+[[diagnostic]]
+code = "TOM-BUILD-002"
+severity = "error"
+summary = "Backend non disponible en 0.1 (llvm)"
+status = "registered"

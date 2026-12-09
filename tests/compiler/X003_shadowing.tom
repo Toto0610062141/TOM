@@ -1,0 +1,10 @@
+def f() -> Int:
+    return 1
+def main() -> Int:
+    let x = 10
+    if true:
+        let x = x + 5
+        assert(x == 15, "masquage dans un bloc")
+    assert(x == 10, "la liaison externe est inchangée")
+    let f = 3
+    return f - 3

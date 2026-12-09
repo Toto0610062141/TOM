@@ -1,0 +1,6 @@
+def main() -> Int:
+    let ready = true
+    if ready:
+        return 0
+    else:
+        return 1

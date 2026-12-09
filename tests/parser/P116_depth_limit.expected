@@ -1,0 +1,10 @@
+(program
+  (def f @1:1
+    (params)
+    (returns Int)
+    (body
+    ))
+)
+--- diagnostics
+P116_depth_limit.tom:2:1011: erreur[TOM-PARSE-006]: imbrication trop profonde (limite d'implémentation : 1000 niveaux)
+  aide : simplifier ou découper le code

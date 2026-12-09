@@ -1,0 +1,7 @@
+1:1 STRING "漢字"
+1:6 ERROR "~"
+1:7 NEWLINE
+2:1 EOF
+--- diagnostics
+L112_columns_after_unicode.tom:1:6: erreur[TOM-LEX-001]: caractère inattendu « ~ »
+  aide : l'opérateur ~ a été retiré du sous-ensemble 0.1 (OD-031)

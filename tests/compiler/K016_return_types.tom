@@ -1,0 +1,6 @@
+def f() -> Int:
+    return
+def g():
+    return 1
+def main() -> Int:
+    return 1.5

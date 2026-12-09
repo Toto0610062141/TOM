@@ -1,0 +1,12 @@
+--- stdout
+court-circuit
+ÉVALUÉ
+fin
+--- stderr
+X005_short_circuit.tom:2:5: avertissement[TOM-TYPE-007]: valeur Result ignorée
+  aide : examiner le Result avec match ou le propager avec ? (OD-065)
+X005_short_circuit.tom:8:9: avertissement[TOM-TYPE-007]: valeur Result ignorée
+  aide : examiner le Result avec match ou le propager avec ? (OD-065)
+X005_short_circuit.tom:10:9: avertissement[TOM-TYPE-007]: valeur Result ignorée
+  aide : examiner le Result avec match ou le propager avec ? (OD-065)
+--- exit 0

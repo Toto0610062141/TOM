@@ -1,0 +1,5 @@
+def f() -> Int:
+    let a = x - y - z
+    let b = p and q and r
+    let c = p or q or r
+    return a

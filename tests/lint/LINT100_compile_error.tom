@@ -1,0 +1,3 @@
+# Erreur de compilation : lint s'arrête comme check (code 1), sans règle de lint.
+def main() -> Int:
+    return inconnu

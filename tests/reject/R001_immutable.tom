@@ -1,0 +1,4 @@
+def main() -> Int:
+    let value = 10
+    value = 11
+    return 0

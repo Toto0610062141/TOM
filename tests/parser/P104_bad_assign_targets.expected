@@ -1,0 +1,19 @@
+(program
+  (def f @1:1
+    (params)
+    (returns Int)
+    (body
+      (return (int 0 @7:12) @7:5)
+    ))
+)
+--- diagnostics
+P104_bad_assign_targets.tom:2:9: erreur[TOM-PARSE-002]: cible d'affectation invalide
+  aide : seul un nom de variable peut être affecté en 0.1 (OD-029)
+P104_bad_assign_targets.tom:3:9: erreur[TOM-PARSE-002]: cible d'affectation invalide
+  aide : seul un nom de variable peut être affecté en 0.1 (OD-029)
+P104_bad_assign_targets.tom:4:9: erreur[TOM-PARSE-002]: cible d'affectation invalide
+  aide : seul un nom de variable peut être affecté en 0.1 (OD-029)
+P104_bad_assign_targets.tom:5:10: erreur[TOM-PARSE-002]: cible d'affectation invalide
+  aide : seul un nom de variable peut être affecté en 0.1 (OD-029)
+P104_bad_assign_targets.tom:6:12: erreur[TOM-PARSE-002]: cible d'affectation invalide
+  aide : seul un nom de variable peut être affecté en 0.1 (OD-029)

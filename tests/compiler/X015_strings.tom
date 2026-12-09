@@ -1,0 +1,9 @@
+def main() -> Int:
+    let s = "é漢字🙂 \"guillemets\" \\ tab:\t."
+    stdout_write(s)
+    stdout_write("\n")
+    assert(s == "é漢字🙂 \"guillemets\" \\ tab:\t.", "égalité de chaînes")
+    assert("a" != "b" and "" == "", "inégalité")
+    assert(to_string(-9223372036854775807 - 1) == "-9223372036854775808", "to_string")
+    stdout_write("??=\n")
+    return 0

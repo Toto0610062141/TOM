@@ -1,0 +1,5 @@
+--- diagnostics
+P117_lexer_error_stops.tom:2:3: erreur[TOM-LEX-002]: largeur d'indentation de 2 espaces, non multiple de 4
+  aide : un niveau d'indentation vaut quatre espaces
+P117_lexer_error_stops.tom:2:12: erreur[TOM-LEX-001]: caractère inattendu « ~ »
+  aide : l'opérateur ~ a été retiré du sous-ensemble 0.1 (OD-031)

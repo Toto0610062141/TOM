@@ -1,0 +1,7 @@
+def f() -> Int:
+    let a = 1
+    let mut b = 2
+    let c: Int = 3
+    let mut d: Option[Int] = e
+    let r: Result[Int, IoError] = g()
+    return a

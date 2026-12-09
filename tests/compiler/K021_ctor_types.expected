@@ -1,0 +1,16 @@
+--- stdout
+--- stderr
+K021_ctor_types.tom:2:13: erreur[TOM-TYPE-009]: type de « None » indéterminé
+  aide : annoter la variable ou le type de retour : Option[T]
+K021_ctor_types.tom:3:13: erreur[TOM-TYPE-009]: type de « Ok » indéterminé
+  aide : annoter la variable ou le type de retour : Result[T, E]
+K021_ctor_types.tom:4:13: erreur[TOM-TYPE-009]: type de « Err » indéterminé
+  aide : annoter la variable ou le type de retour : Result[T, E]
+K021_ctor_types.tom:5:31: erreur[TOM-TYPE-001]: types incompatibles : attendu Int, obtenu String
+K021_ctor_types.tom:6:26: erreur[TOM-TYPE-005]: « None » attend 0 argument, 1 fourni
+  aide : écrire None, sans parenthèses
+K021_ctor_types.tom:7:13: erreur[TOM-TYPE-006]: non supporté en 0.1 : constructeur sans argument
+  aide : écrire Some(x), Ok(x) ou Err(e)
+K021_ctor_types.tom:9:12: erreur[TOM-TYPE-006]: « == » non supporté en 0.1 pour Result[Int, String]
+  aide : voir OD-049
+--- exit 1

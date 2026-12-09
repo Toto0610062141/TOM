@@ -1,0 +1,4 @@
+def main() -> Int:
+    let mut x = 9223372036854775807
+    x += 1
+    return 0

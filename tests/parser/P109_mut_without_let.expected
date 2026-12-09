@@ -1,0 +1,11 @@
+(program
+  (def f @1:1
+    (params)
+    (returns Int)
+    (body
+      (return (ident x @3:12) @3:5)
+    ))
+)
+--- diagnostics
+P109_mut_without_let.tom:2:5: erreur[TOM-PARSE-001]: « mut » doit suivre « let »
+  aide : écrire « let mut x = … » (OD-036)

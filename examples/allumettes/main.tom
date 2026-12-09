@@ -1,0 +1,127 @@
+# Jeu des allumettes (jeu de nim, variante « qui prend la dernière perd »).
+#
+# Usage : tomc run examples/allumettes/main.tom -- [maximum] [humain|ordinateur]
+#   maximum : nombre maximal d'allumettes du tas (au moins 20 ; 50 par défaut)
+#   second argument : qui commence ; s'il manque, le programme le tire au sort.
+# Le tas initial est tiré au hasard entre 20 et le maximum.
+# Pour rejouer une partie à l'identique : variable d'environnement TOM_SEED.
+
+def afficher(texte: String):
+    stdout_write(texte)
+
+def afficher_nombre(n: Int):
+    stdout_write(to_string(n))
+
+# Le tas dessiné : un « | » par allumette.
+def dessiner(tas: Int):
+    let mut i = 0
+    while i < tas:
+        afficher("|")
+        i += 1
+    afficher(" (")
+    afficher_nombre(tas)
+    afficher(")\n")
+
+# Argument n°i converti en entier ; None s'il manque ou n'est pas un entier.
+def argument_entier(i: Int) -> Option[Int]:
+    let texte = arg(i)?
+    match parse_int(texte):
+        Ok(n):
+            return Some(n)
+        Err(_):
+            return None
+
+# Rend Some(nombre saisi), Some(0) si la saisie n'est pas un entier,
+# None si l'entrée standard est fermée (aucun entier ne sert de valeur spéciale).
+def joueur_humain(tas: Int) -> Option[Int]:
+    afficher("Il reste ")
+    afficher_nombre(tas)
+    afficher(" allumette(s). Combien en retirez-vous (1 à ")
+    afficher_nombre(min(3, tas))
+    afficher(") ? ")
+    match stdin_read_line():
+        Ok(ligne):
+            match parse_int(ligne):
+                Ok(n):
+                    return Some(n)
+                Err(_):
+                    return Some(0)
+        Err(_):
+            return None
+
+def joueur_ordinateur(tas: Int) -> Int:
+    return random_int(1, min(3, tas))
+
+def coup_valide(n: Int, tas: Int) -> Bool:
+    return n >= 1 and n <= min(3, tas)
+
+def main() -> Int:
+    # --- Données du programme
+    let mut maximum = 50
+    if arg_count() >= 1:
+        match argument_entier(0):
+            Some(m):
+                maximum = m
+            None:
+                afficher("Le maximum doit être un nombre entier.\n")
+                return 2
+    if maximum < 20:
+        afficher("Le maximum doit valoir au moins 20.\n")
+        return 2
+    let mut tour_humain = random_int(0, 1) == 0
+    if arg_count() >= 2:
+        match arg(1):
+            Some(qui):
+                if qui == "humain":
+                    tour_humain = true
+                elif qui == "ordinateur":
+                    tour_humain = false
+                else:
+                    afficher("Second argument : humain ou ordinateur.\n")
+                    return 2
+            None:
+                return 2
+
+    let mut tas = random_int(20, maximum)
+    afficher("Jeu des allumettes : celui qui retire la dernière a perdu.\n")
+    afficher("Tas initial : ")
+    dessiner(tas)
+    if tour_humain:
+        afficher("Vous commencez.\n")
+    else:
+        afficher("L'ordinateur commence.\n")
+
+    # --- Boucle principale : s'arrête quand le tas est vide
+    while tas > 0:
+        let mut n = 0
+        if tour_humain:
+            let mut valide = false
+            while not valide:
+                match joueur_humain(tas):
+                    Some(saisie):
+                        n = saisie
+                    None:
+                        afficher("\nEntrée fermée : partie abandonnée.\n")
+                        return 3
+                valide = coup_valide(n, tas)
+                if not valide:
+                    afficher("Coup invalide : retirez entre 1 et ")
+                    afficher_nombre(min(3, tas))
+                    afficher(" allumette(s).\n")
+        else:
+            n = joueur_ordinateur(tas)
+            assert(coup_valide(n, tas), "l'ordinateur joue un coup valide")
+            afficher("L'ordinateur retire ")
+            afficher_nombre(n)
+            afficher(" allumette(s).\n")
+        tas -= n
+        dessiner(tas)
+        tour_humain = not tour_humain
+
+    # Celui qui vient de jouer a pris la dernière allumette : il a perdu.
+    # Le gagnant est celui qui a maintenant la main.
+    if tour_humain:
+        afficher("L'ordinateur a pris la dernière allumette : vous gagnez !\n")
+    else:
+        afficher("Vous avez pris la dernière allumette : l'ordinateur gagne.\n")
+    return 0

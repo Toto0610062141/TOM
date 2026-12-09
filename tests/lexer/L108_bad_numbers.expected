@@ -1,0 +1,29 @@
+1:1 ERROR "1_"
+1:4 ERROR "1__2"
+1:9 ERROR "0x1F"
+1:14 ERROR "0b101"
+1:20 ERROR "1.5e3"
+1:26 ERROR "12abc"
+1:32 ERROR "1_.5"
+1:37 ERROR "3_"
+1:40 DOT
+1:41 INT 5 =5
+1:42 NEWLINE
+2:1 EOF
+--- diagnostics
+L108_bad_numbers.tom:1:1: erreur[TOM-LEX-006]: littéral numérique mal formé « 1_ »
+  aide : « _ » n'est admis qu'entre deux chiffres
+L108_bad_numbers.tom:1:4: erreur[TOM-LEX-006]: littéral numérique mal formé « 1__2 »
+  aide : « _ » n'est admis qu'entre deux chiffres
+L108_bad_numbers.tom:1:9: erreur[TOM-LEX-006]: littéral numérique mal formé « 0x1F »
+  aide : les préfixes 0x, 0b et 0o ne sont pas supportés en 0.1 (OD-020)
+L108_bad_numbers.tom:1:14: erreur[TOM-LEX-006]: littéral numérique mal formé « 0b101 »
+  aide : les préfixes 0x, 0b et 0o ne sont pas supportés en 0.1 (OD-020)
+L108_bad_numbers.tom:1:20: erreur[TOM-LEX-006]: littéral numérique mal formé « 1.5e3 »
+  aide : les exposants ne sont pas supportés en 0.1 (OD-021)
+L108_bad_numbers.tom:1:26: erreur[TOM-LEX-006]: littéral numérique mal formé « 12abc »
+  aide : un nombre ne peut pas être immédiatement suivi d'une lettre ou de « _ »
+L108_bad_numbers.tom:1:32: erreur[TOM-LEX-006]: littéral numérique mal formé « 1_.5 »
+  aide : « _ » n'est admis qu'entre deux chiffres
+L108_bad_numbers.tom:1:37: erreur[TOM-LEX-006]: littéral numérique mal formé « 3_ »
+  aide : « _ » n'est admis qu'entre deux chiffres

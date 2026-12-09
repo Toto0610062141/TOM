@@ -1,0 +1,4 @@
+--- stdout
+--- stderr
+LINT100_compile_error.tom:3:12: erreur[TOM-NAME-001]: nom inconnu « inconnu »
+--- exit 1

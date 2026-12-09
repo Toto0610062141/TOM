@@ -1,0 +1,4 @@
+def f() -> Int:
+    let x
+    let 1 = 2
+    return 0

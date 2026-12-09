@@ -1,0 +1,25 @@
+(program
+  (def bad @1:1
+    (params)
+    (returns Int)
+    (body
+    ))
+  (def good @3:1
+    (params)
+    (returns Int)
+    (body
+      (if @4:5
+        (branch (ident x @4:8)
+        ))
+      (return (int 1 @6:12) @6:5)
+    ))
+  (def last @7:1
+    (params)
+    (returns Int)
+    (body
+      (return (int 2 @8:12) @8:5)
+    ))
+)
+--- diagnostics
+P115_recovery.tom:2:12: erreur[TOM-PARSE-001]: attendu : une expression, trouvé : « ) »
+P115_recovery.tom:5:19: erreur[TOM-PARSE-001]: attendu : une expression, trouvé : une fin de ligne

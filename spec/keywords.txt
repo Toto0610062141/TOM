@@ -1,0 +1,63 @@
+# TOM 0.1 — mots-clés (OD-017, ratifié le 2026-12-09 ; match actif : OD-064)
+# Tous sont réservés : ils ne peuvent pas servir d'identifiants.
+# Format : un mot par ligne, puis le statut.
+
+# --- Actifs dans le sous-ensemble 0.1
+def        active
+pub        active
+let        active
+mut        active
+return     active
+if         active
+elif       active
+else       active
+while      active
+for        active
+in         active
+and        active
+or         active
+not        active
+true       active
+false      active
+match      active
+
+# --- Réservés pour une version future (diagnostic TOM-PARSE-004)
+fn         reserved
+function   reserved
+type       reserved
+trait      reserved
+impl       reserved
+enum       reserved
+struct     reserved
+class      reserved
+interface  reserved
+module     reserved
+import     reserved
+export     reserved
+const      reserved
+pure       reserved
+unsafe     reserved
+case       reserved
+break      reserved
+continue   reserved
+do         reserved
+try        reserved
+catch      reserved
+finally    reserved
+throw      reserved
+is         reserved
+as         reserved
+extends    reserved
+override   reserved
+final      reserved
+abstract   reserved
+sealed     reserved
+private    reserved
+public     reserved
+protected  reserved
+require    reserved
+ensure     reserved
+requires   reserved
+ensures    reserved
+self       reserved
+Self       reserved

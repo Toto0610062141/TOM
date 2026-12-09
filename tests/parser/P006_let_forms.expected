@@ -1,0 +1,13 @@
+(program
+  (def f @1:1
+    (params)
+    (returns Int)
+    (body
+      (let a = (int 1 @2:13) @2:5)
+      (let mut b = (int 2 @3:17) @3:5)
+      (let c : Int = (int 3 @4:18) @4:5)
+      (let mut d : Option[Int] = (ident e @5:30) @5:5)
+      (let r : Result[Int, IoError] = (call (ident g @6:35) @6:35) @6:5)
+      (return (ident a @7:12) @7:5)
+    ))
+)

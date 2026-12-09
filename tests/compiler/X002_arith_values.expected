@@ -1,0 +1,7 @@
+--- stdout
+--- stderr
+X002_arith_values.tom:6:5: avertissement[TOM-NAME-003]: « max » masque la fonction du prélude de même nom
+  aide : renommer si le masquage n'est pas voulu
+X002_arith_values.tom:7:5: avertissement[TOM-NAME-003]: « min » masque la fonction du prélude de même nom
+  aide : renommer si le masquage n'est pas voulu
+--- exit 0

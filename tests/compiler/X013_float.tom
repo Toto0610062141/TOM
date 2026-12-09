@@ -1,0 +1,10 @@
+def main() -> Int:
+    let inf = 1.0 / 0.0
+    let nan = 0.0 / 0.0
+    assert(inf > 1000000.0, "infini IEEE")
+    assert(nan != nan, "NaN différent de lui-même")
+    assert(-0.0 == 0.0, "zéro signé")
+    assert(sqrt(16.0) == 4.0 and pow(2.0, 10.0) == 1024.0, "sqrt, pow")
+    assert(sin(0.0) == 0.0 and cos(0.0) == 1.0 and log(1.0) == 0.0, "sin, cos, log")
+    assert(0.1 + 0.2 != 0.3, "binary64")
+    return 0

@@ -1,0 +1,12 @@
+--- stdout
+--- stderr
+K015_operators.tom:2:13: erreur[TOM-TYPE-006]: « + » non supporté en 0.1 pour String
+  aide : pas de concaténation par + en 0.1 (OD-050)
+K015_operators.tom:3:13: erreur[TOM-TYPE-006]: « % » non supporté en 0.1 pour Float
+  aide : % est défini sur les entiers seulement
+K015_operators.tom:4:17: erreur[TOM-TYPE-001]: types incompatibles : attendu Bool, obtenu Int
+K015_operators.tom:5:13: erreur[TOM-TYPE-006]: « < » non supporté en 0.1 pour String
+  aide : voir OD-049
+K015_operators.tom:7:13: erreur[TOM-TYPE-006]: non supporté en 0.1 : moins unaire sur UInt
+  aide : OD-031
+--- exit 1

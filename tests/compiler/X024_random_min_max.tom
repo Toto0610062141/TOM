@@ -1,0 +1,12 @@
+def main() -> Int:
+    let mut i = 0
+    while i < 1000:
+        let r = random_int(-3, 3)
+        assert(r >= -3 and r <= 3, "bornes")
+        assert(random_int(7, 7) == 7, "intervalle d'un seul élément")
+        let x = random_int(-9223372036854775808, 9223372036854775807)
+        i += 1
+    assert(min(2, -5) == -5 and max(2, -5) == 2 and min(4, 4) == 4, "min, max")
+    stdout_write(to_string(random_int(1, 1000000)))
+    stdout_write("\n")
+    return random_int(3, 1)

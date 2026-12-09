@@ -1,0 +1,7 @@
+# Pas d'avertissement : réaffectation simple et composée.
+def main() -> Int:
+    let mut n = 3
+    let mut m = 1
+    n = n - 1
+    m += n
+    return m - 3

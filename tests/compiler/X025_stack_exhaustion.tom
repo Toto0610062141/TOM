@@ -1,0 +1,7 @@
+# Récursion non bornée : la pile s'épuise avant tout dépassement de Int.
+# Attendu : TOM-RUN-007, code de sortie 101 (AUD-SEM-001), jamais un crash.
+def profondeur(n: Int) -> Int:
+    return 1 + profondeur(n + 1)
+
+def main() -> Int:
+    return profondeur(0) - 1

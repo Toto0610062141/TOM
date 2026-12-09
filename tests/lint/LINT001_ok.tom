@@ -1,0 +1,9 @@
+# Pas d'avertissement : variables lues, préfixe « _ », motif « _ ».
+def main() -> Int:
+    let utile = 3
+    let _reserve = 4
+    match arg(1):
+        Some(_):
+            return utile - 3
+        None:
+            return 0

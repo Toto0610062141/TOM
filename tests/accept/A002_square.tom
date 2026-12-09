@@ -1,0 +1,4 @@
+def square(x: Int) -> Int:
+    return x * x
+def main() -> Int:
+    return square(12) - 144

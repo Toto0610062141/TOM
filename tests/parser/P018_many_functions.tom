@@ -1,0 +1,9 @@
+# en-tête
+
+def a() -> Int:
+    return 1
+
+# entre deux
+
+def b() -> Int:
+    return 2

@@ -1,0 +1,11 @@
+(program
+  (def f @1:1
+    (params)
+    (returns Int)
+    (body
+      (return (int 0 @3:12) @3:5)
+    ))
+)
+--- diagnostics
+P105_block_same_line.tom:2:11: erreur[TOM-PARSE-005]: bloc indenté attendu après « : »
+  aide : placer le bloc à la ligne suivante, indenté de quatre espaces

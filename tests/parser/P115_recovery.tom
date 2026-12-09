@@ -1,0 +1,8 @@
+def bad() -> Int:
+    return )
+def good() -> Int:
+    if x:
+        return 1 +
+    return 1
+def last() -> Int:
+    return 2

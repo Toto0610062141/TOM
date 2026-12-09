@@ -1,0 +1,17 @@
+def etapes(depart: UInt) -> UInt:
+    let mut n = depart
+    let mut k: UInt = 0
+    while n != 1:
+        if n % 2 == 0:
+            n = n / 2
+        else:
+            n = 3 * n + 1
+        k += 1
+    return k
+def main() -> Int:
+    assert(etapes(27) == 111, "Syracuse")
+    let big: UInt = 18446744073709551615
+    assert(big / 3 == 6148914691236517205, "UInt maximal")
+    let u: UInt = 0
+    let v = u - 1
+    return 0

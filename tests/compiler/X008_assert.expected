@@ -1,0 +1,4 @@
+--- stdout
+--- stderr
+X008_assert.tom:2:5: erreur d'exécution[TOM-RUN-003]: assertion échouée : arithmétique
+--- exit 101

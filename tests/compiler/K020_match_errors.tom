@@ -1,0 +1,26 @@
+def f(o: Option[Int], r: Result[Int, String]) -> Int:
+    match o:
+        Some(x):
+            return x
+    match r:
+        Ok(x):
+            return x
+        Ok(y):
+            return y
+        Err(_):
+            return 0
+    match o:
+        _:
+            return 0
+        None:
+            return 1
+    match r:
+        Some(x):
+            return x
+        None:
+            return 0
+    match 3:
+        _:
+            return 0
+def main() -> Int:
+    return 0

@@ -1,0 +1,11 @@
+(program
+  (def f @1:1
+    (params)
+    (returns Int)
+    (body
+      (return (int 0 @4:12) @4:5)
+    ))
+)
+--- diagnostics
+P114_bad_let.tom:2:10: erreur[TOM-PARSE-001]: attendu : « = », trouvé : une fin de ligne
+P114_bad_let.tom:3:9: erreur[TOM-PARSE-001]: attendu : un nom de variable, trouvé : le nombre « 1 »

@@ -1,0 +1,4 @@
+def f(d: Int) -> Int:
+    return 10 / d
+def main() -> Int:
+    return f(0)

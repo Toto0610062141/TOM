@@ -1,0 +1,9 @@
+def fact(n: Int) -> Int:
+    if n <= 1:
+        return 1
+    return n * fact(n - 1)
+def main() -> Int:
+    stdout_write(to_string(fact(20)))
+    stdout_write("\n")
+    stdout_write(to_string(fact(21)))
+    return 0

@@ -1,0 +1,7 @@
+--- stdout
+--- stderr
+LINT001_unused.tom:3:5: avertissement[TOM-LINT-001]: la variable « inutile » n'est jamais lue
+  aide : supprimer la variable ou préfixer son nom par « _ »
+LINT001_unused.tom:5:14: avertissement[TOM-LINT-001]: la variable « texte » n'est jamais lue
+  aide : supprimer la variable ou préfixer son nom par « _ »
+--- exit 0

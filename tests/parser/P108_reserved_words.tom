@@ -1,0 +1,6 @@
+fn main() -> Int:
+    return 0
+def g() -> Int:
+    break
+    let case = 1
+    return x.self

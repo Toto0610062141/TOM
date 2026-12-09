@@ -1,0 +1,8 @@
+(program
+  (def pub f @1:1
+    (params (a : Int @1:11) (b : UInt @1:19) (c : Array[Float] @1:28))
+    (returns String)
+    (body
+      (return (ident s @2:12) @2:5)
+    ))
+)

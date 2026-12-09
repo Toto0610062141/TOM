@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+K019_unit_equality.tom:4:12: erreur[TOM-TYPE-006]: « == » non supporté en 0.1 pour Unit
+  aide : voir OD-049
+--- exit 1

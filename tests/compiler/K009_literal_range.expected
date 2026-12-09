@@ -1,0 +1,9 @@
+--- stdout
+--- stderr
+K009_literal_range.tom:2:13: erreur[TOM-TYPE-003]: littéral « 9223372036854775808 » hors de la plage de Int
+  aide : plage de Int : -9223372036854775808 à 9223372036854775807
+K009_literal_range.tom:3:19: erreur[TOM-TYPE-003]: littéral « 18446744073709551616 » hors de la plage de UInt
+  aide : plage de UInt : 0 à 18446744073709551615
+K009_literal_range.tom:4:14: erreur[TOM-TYPE-003]: littéral « -9223372036854775809 » hors de la plage de Int
+  aide : plage de Int : -9223372036854775808 à 9223372036854775807
+--- exit 1

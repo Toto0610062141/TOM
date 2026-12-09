@@ -1,0 +1,5 @@
+id = "R002"
+mode = "REJECT"
+expected_diagnostic = "TOM-TYPE-002"   # alias historique : TOM-TYPE-BOOL
+rule = "D01 §4 Booléens et conditions"
+status = "PASS"                 # exécuté par make test (scripts/run_compiler_tests.sh), 2026-12-09

@@ -1,0 +1,9 @@
+(program
+  (def f @1:1
+    (params)
+    (returns Int)
+    (body
+    ))
+)
+--- diagnostics
+P121_statement_after_return_same_line.tom:2:14: erreur[TOM-PARSE-001]: attendu : une fin de ligne après l'instruction, trouvé : « return »

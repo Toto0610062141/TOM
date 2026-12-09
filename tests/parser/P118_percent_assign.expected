@@ -1,0 +1,10 @@
+(program
+  (def f @1:1
+    (params)
+    (returns Int)
+    (body
+      (return (ident x @3:12) @3:5)
+    ))
+)
+--- diagnostics
+P118_percent_assign.tom:2:8: erreur[TOM-PARSE-001]: attendu : une expression, trouvé : « = »

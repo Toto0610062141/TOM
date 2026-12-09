@@ -1,0 +1,4 @@
+def main() -> Int:
+    let m = -9223372036854775807 - 1
+    let n = m / -1
+    return 0

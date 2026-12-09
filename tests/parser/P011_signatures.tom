@@ -1,0 +1,2 @@
+pub def f(a: Int, b: UInt, c: Array[Float]) -> String:
+    return s

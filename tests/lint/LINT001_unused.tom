@@ -1,0 +1,8 @@
+# TOM-LINT-001 : variable locale et nom lié par un motif jamais lus.
+def main() -> Int:
+    let inutile = 3
+    match arg(1):
+        Some(texte):
+            return 0
+        None:
+            return 1

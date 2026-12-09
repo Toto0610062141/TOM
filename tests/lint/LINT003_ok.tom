@@ -1,0 +1,11 @@
+# Pas d'avertissement : if sans else, while conditionnel.
+def f(n: Int) -> Int:
+    if n > 0:
+        return 1
+    let mut k = n
+    while k < 0:
+        k += 1
+    return k
+
+def main() -> Int:
+    return f(1) - 1

@@ -1,0 +1,27 @@
+(program
+  (def f @1:1
+    (params (o : Option[Int] @1:7))
+    (returns Int)
+    (body
+      (return (int 0 @4:12) @4:5)
+    ))
+  (def g @5:1
+    (params (o : Option[Int] @5:7))
+    (returns Int)
+    (body
+      (match (ident o @6:11) @6:5
+        (arm None @13:9
+          (return (int 2 @14:20) @14:13)
+        ))
+    ))
+)
+--- diagnostics
+P123_match_errors.tom:2:14: erreur[TOM-PARSE-005]: branches de match attendues après « : »
+  aide : placer les branches à la ligne suivante, indentées
+P123_match_errors.tom:4:5: erreur[TOM-PARSE-005]: branches de match indentées attendues
+  aide : un match contient au moins une branche (OD-064)
+P123_match_errors.tom:7:9: erreur[TOM-PARSE-004]: « case » n'est pas supporté en 0.1
+  aide : mot réservé pour une version future (spec/keywords.txt)
+P123_match_errors.tom:9:13: erreur[TOM-PARSE-001]: attendu : « ) », trouvé : « , »
+P123_match_errors.tom:11:9: erreur[TOM-PARSE-001]: motif de match attendu
+  aide : motifs admis : Some(x), None, Ok(x), Err(e), _

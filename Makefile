@@ -1,0 +1,82 @@
+# TOM — compilateur de bootstrap en C11 (OD-055).
+# Cibles :
+#   make            construit build/tomc, build/tomlex et build/tomparse
+#   make test       mots-clés + lexer + parser + compilateur + lint + outillage (253 tests)
+#   make sanitize   construit avec ASan/UBSan et relance les tests
+#   make fuzz       fuzzing lexer/parser et test différentiel du compilateur (python3), sous sanitizers
+#   make pdf        régénère docs/pdf/ (exemples vérifiés par tomc ; nécessite reportlab)
+#   make clean
+
+CC      ?= cc
+CSTD    := -std=c11
+WARN    := -Wall -Wextra -Wpedantic -Werror -Wshadow -Wconversion -Wno-sign-conversion \
+           -Wstrict-prototypes -Wmissing-prototypes
+OPT     ?= -O2
+CFLAGS  ?= $(OPT) -g
+SAN     := -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all
+
+LIB     := compiler/common/utf8.c compiler/common/prelude.c compiler/diag/diag.c \
+           compiler/lexer/lexer.c compiler/parser/parser.c compiler/resolver/resolver.c \
+           compiler/typecheck/typecheck.c compiler/verifier/verifier.c compiler/backend_c11/codegen.c \
+           compiler/lint/lint.c
+HDR     := compiler/common/utf8.h compiler/common/prelude.h compiler/diag/diag.h \
+           compiler/lexer/lexer.h compiler/parser/parser.h compiler/resolver/resolver.h \
+           compiler/typecheck/typecheck.h compiler/verifier/verifier.h compiler/backend_c11/codegen.h \
+           compiler/lint/lint.h
+
+BUILD   ?= build
+TOMLEX  := $(BUILD)/tomlex
+TOMPARSE:= $(BUILD)/tomparse
+TOMC    := $(BUILD)/tomc
+EMBED   := $(BUILD)/embed
+GEN     := $(BUILD)/gen/embedded.c
+
+.PHONY: all test sanitize fuzz pdf clean
+
+all: $(TOMLEX) $(TOMPARSE) $(TOMC)
+
+$(EMBED): tools/embed.c
+	@mkdir -p $(BUILD)
+	$(CC) $(CSTD) $(WARN) -O1 -o $@ tools/embed.c
+
+$(GEN): $(EMBED) runtime/tom_runtime.h spec/diagnostics.toml
+	@mkdir -p $(BUILD)/gen
+	$(EMBED) tom_embedded_runtime runtime/tom_runtime.h > $@.tmp
+	$(EMBED) tom_embedded_diagnostics spec/diagnostics.toml >> $@.tmp
+	mv $@.tmp $@
+
+$(TOMC): $(LIB) $(HDR) compiler/driver/tomc.c compiler/driver/embedded.h $(GEN)
+	@mkdir -p $(BUILD)
+	$(CC) $(CSTD) $(WARN) $(CFLAGS) $(EXTRA) -o $@ $(LIB) compiler/driver/tomc.c $(GEN)
+
+$(TOMLEX): $(LIB) $(HDR) tools/tomlex.c
+	@mkdir -p $(BUILD)
+	$(CC) $(CSTD) $(WARN) $(CFLAGS) $(EXTRA) -o $@ $(LIB) tools/tomlex.c
+
+$(TOMPARSE): $(LIB) $(HDR) tools/tomparse.c
+	@mkdir -p $(BUILD)
+	$(CC) $(CSTD) $(WARN) $(CFLAGS) $(EXTRA) -o $@ $(LIB) tools/tomparse.c
+
+test: $(TOMLEX) $(TOMPARSE) $(TOMC)
+	sh scripts/check_keywords.sh
+	sh scripts/run_lexer_tests.sh $(TOMLEX)
+	sh scripts/run_parser_tests.sh $(TOMPARSE)
+	sh scripts/run_compiler_tests.sh $(TOMC)
+	sh scripts/run_lint_tests.sh $(TOMC)
+	sh scripts/check_tooling.sh $(TOMC)
+
+sanitize:
+	$(MAKE) BUILD=build-san EXTRA="$(SAN)" OPT=-O1 test
+
+fuzz:
+	$(MAKE) BUILD=build-san EXTRA="$(SAN)" OPT=-O1 build-san/tomlex build-san/tomparse
+	python3 scripts/fuzz_lexer.py build-san/tomlex
+	python3 scripts/fuzz_parser.py build-san/tomparse
+	$(MAKE) BUILD=build-san EXTRA="$(SAN)" OPT=-O1 build-san/tomc
+	ASAN_OPTIONS=detect_leaks=0 TOM_CC="$(CC) $(SAN)" python3 scripts/fuzz_compiler.py build-san/tomc 500
+
+pdf: $(TOMC)
+	python3 scripts/build_pdfs.py $(TOMC)
+
+clean:
+	rm -rf build build-san

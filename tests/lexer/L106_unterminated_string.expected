@@ -1,0 +1,12 @@
+1:1 ERROR "\"abc"
+1:5 NEWLINE
+2:1 IDENT "x"
+2:2 NEWLINE
+3:1 ERROR "\"fin"
+3:5 NEWLINE
+3:5 EOF
+--- diagnostics
+L106_unterminated_string.tom:1:1: erreur[TOM-LEX-004]: chaîne non terminée
+  aide : fermer la chaîne par " sur la même ligne
+L106_unterminated_string.tom:3:1: erreur[TOM-LEX-004]: chaîne non terminée
+  aide : fermer la chaîne par " sur la même ligne

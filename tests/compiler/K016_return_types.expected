@@ -1,0 +1,7 @@
+--- stdout
+--- stderr
+K016_return_types.tom:2:5: erreur[TOM-TYPE-001]: « return » sans valeur dans une fonction Int
+K016_return_types.tom:4:12: erreur[TOM-TYPE-001]: types incompatibles : attendu Unit, obtenu Int
+K016_return_types.tom:6:12: erreur[TOM-TYPE-001]: types incompatibles : attendu Int, obtenu Float
+  aide : aucune conversion implicite entre Int, UInt et Float
+--- exit 1

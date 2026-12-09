@@ -1,0 +1,7 @@
+--- stdout
+--- stderr
+K017_conditions.tom:2:11: erreur[TOM-TYPE-002]: condition de type Int, Bool attendu
+  aide : aucune conversion implicite vers Bool (D01 §4)
+K017_conditions.tom:4:8: erreur[TOM-TYPE-002]: condition de type String, Bool attendu
+  aide : aucune conversion implicite vers Bool (D01 §4)
+--- exit 1

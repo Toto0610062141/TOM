@@ -1,0 +1,11 @@
+1:1 IDENT "_"
+1:3 IDENT "_x"
+1:6 IDENT "x1"
+1:9 IDENT "Def"
+1:13 IDENT "DEF"
+1:17 IDENT "letter"
+1:24 IDENT "defx"
+1:29 IDENT "camelCase"
+1:39 IDENT "snake_case"
+1:49 NEWLINE
+2:1 EOF

@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+K013_bad_main.tom:1:1: erreur[TOM-TYPE-008]: signature de main invalide
+  aide : signature attendue : def main() -> Int (OD-040)
+--- exit 1

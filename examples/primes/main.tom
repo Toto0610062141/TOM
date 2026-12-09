@@ -1,0 +1,34 @@
+# Nombres premiers inférieurs à 100 (division d'essai) et récursion mutuelle.
+def est_premier(n: Int) -> Bool:
+    if n < 2:
+        return false
+    let mut d = 2
+    while d * d <= n:
+        if n % d == 0:
+            return false
+        d += 1
+    return true
+
+def pair(n: Int) -> Bool:
+    if n == 0:
+        return true
+    return impair(n - 1)
+
+def impair(n: Int) -> Bool:
+    if n == 0:
+        return false
+    return pair(n - 1)
+
+def main() -> Int:
+    let mut n = 2
+    let mut total = 0
+    while n < 100:
+        if est_premier(n):
+            stdout_write(to_string(n))
+            stdout_write(" ")
+            total += 1
+        n += 1
+    stdout_write("\n")
+    assert(total == 25, "il y a 25 nombres premiers sous 100")
+    assert(pair(10) and impair(7), "récursion mutuelle")
+    return 0

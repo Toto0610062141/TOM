@@ -1,0 +1,56 @@
+version = "0.1.0"
+revision = "2026-12-09"
+status = "catalogue-proposed"
+# Signatures DOCUMENTAIRES : la notation f[T](...) n'est pas analysable en 0.1 (OD-033).
+# Aucun import en 0.1 ; prélude ratifié (OD-058, OD-066) : voir la section prelude_0_1.
+# Types référencés mais non spécifiés : voir types.toml [declared_only] (OD-042).
+# Écarts avec TOM_02 non encore justifiés : bit_*, popcount, trailing_zeros (OD-004).
+# Omissions justifiées : array_push, map_get, map_insert (modèle d'alias, OD-005).
+# E/S : la pureté n'est pas vérifiée en 0.1 (OD-041).
+
+[prelude_0_1]
+status = "ratified"             # OD-058, étendu par OD-066 et OD-067
+note = "Fonctions disponibles sans import. Pas de surcharge. Un Result ignoré produit TOM-TYPE-007."
+apis = ["to_string(Int) -> String", "assert(Bool, String) -> Unit", "stdout_write(String) -> Result[Unit, IoError]", "abs(Int) -> Int", "sqrt(Float) -> Float", "sin(Float) -> Float", "cos(Float) -> Float", "log(Float) -> Float", "pow(Float, Float) -> Float", "stdin_read_line() -> Result[String, IoError]", "parse_int(String) -> Result[Int, ParseError]", "arg_count() -> Int", "arg(Int) -> Option[String]", "random_int(Int, Int) -> Int", "min(Int, Int) -> Int", "max(Int, Int) -> Int"]
+semantics = [
+  "assert faux : TOM-RUN-003, message affiché",
+  "abs(INT_MIN) : TOM-RUN-001",
+  "sqrt, log, pow : IEEE-754 (NaN, inf)",
+  "stdout_write : écriture sans fin de ligne ajoutée ; sortie vidée à la fin du programme",
+  "stdin_read_line : vide d'abord la sortie standard ; lit une ligne sans sa fin (LF ou CRLF) ; fin de fichier sans caractère lu, erreur de lecture ou ligne non UTF-8 : Err",
+  "parse_int : accepte [+-]?[0-9]+ entouré d'espaces ou tabulations éventuels ; hors plage de Int ou autre texte : Err",
+  "arg_count / arg : arguments du programme, nom de l'exécutable exclu ; arg(i) rend None si i < 0 ou i >= arg_count()",
+  "random_int(a, b) : entier uniforme dans [a, b] ; a > b : TOM-RUN-006 ; graine : horloge, ou variable TOM_SEED (OD-067)",
+]
+implementation_points_to_confirm = ["espaces autour du nombre acceptés par parse_int", "ligne non UTF-8 traitée comme une erreur de lecture", "générateur : splitmix64 + tirage sans biais par rejet"]
+
+[[module]]
+name = "core"
+apis = ["to_string(Int) -> String", "assert(Bool, String) -> Unit"]
+[[module]]
+name = "collections"
+apis = ["array_new[T]() -> Array[T]", "array_len[T](Array[T]) -> UInt", "array_get[T](Array[T], UInt) -> Option[T]", "map_new[K,V]() -> Map[K,V]"]
+[[module]]
+name = "text"
+apis = ["parse_int(String) -> Result[Int, ParseError]", "parse_float(String) -> Result[Float, ParseError]"]
+[[module]]
+name = "io"
+apis = ["read_file(String) -> Result[Array[UInt], IoError]", "write_file(String, Array[UInt]) -> Result[Unit, IoError]", "stdout_write(String) -> Result[Unit, IoError]"]
+[[module]]
+name = "math"
+apis = ["abs(Int) -> Int", "sqrt(Float) -> Float", "sin(Float) -> Float", "cos(Float) -> Float", "log(Float) -> Float", "pow(Float, Float) -> Float"]
+[[module]]
+name = "time"
+apis = ["monotonic_now() -> Instant", "elapsed(Instant) -> Duration"]
+[[module]]
+name = "process"
+apis = []
+[[module]]
+name = "sync"
+apis = []
+[[module]]
+name = "net"
+apis = []
+[[module]]
+name = "crypto"
+apis = []

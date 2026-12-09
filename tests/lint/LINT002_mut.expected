@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+LINT002_mut.tom:3:5: avertissement[TOM-LINT-002]: « n » est déclarée avec let mut mais jamais réaffectée
+  aide : retirer « mut »
+--- exit 0

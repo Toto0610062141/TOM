@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+K010_missing_return.tom:1:1: erreur[TOM-TYPE-004]: la fonction « f » peut se terminer sans rendre de valeur Int
+  aide : ajouter un « return » sur chaque chemin (OD-038)
+--- exit 1

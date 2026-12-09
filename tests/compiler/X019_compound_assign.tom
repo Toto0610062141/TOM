@@ -1,0 +1,9 @@
+def main() -> Int:
+    let mut x = 100
+    x -= 1
+    x *= 2
+    x /= 3
+    let mut f = 1.5
+    f *= 2.0
+    assert(x == 66 and f == 3.0, "affectations composées")
+    return 0

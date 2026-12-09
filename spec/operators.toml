@@ -1,0 +1,44 @@
+version = "0.1.0"
+revision = "2026-12-09"
+status = "ratified"            # OD-003 ratifié le 2026-12-09 pour le sous-ensemble 0.1
+notes = "~ retiré (OD-031) ; + unaire analysé mais rejeté au typage ; comparaisons non associatives (OD-030) ; not plus prioritaire que == (OD-032)"
+
+[[precedence]]
+level = 10
+associativity = "left"
+operators = ["or"]
+short_circuit = true          # proposé, OD-048
+
+[[precedence]]
+level = 20
+associativity = "left"
+operators = ["and"]
+short_circuit = true          # proposé, OD-048
+
+[[precedence]]
+level = 30
+associativity = "non_associative"
+operators = ["==", "!=", "<", "<=", ">", ">="]
+chain_diagnostic = "TOM-PARSE-003"
+
+[[precedence]]
+level = 40
+associativity = "left"
+operators = ["+", "-"]
+
+[[precedence]]
+level = 50
+associativity = "left"
+operators = ["*", "/", "%"]
+
+[[precedence]]
+level = 60
+associativity = "right"
+operators = ["not", "unary+", "unary-"]
+
+[[precedence]]
+level = 70
+associativity = "left"
+operators = [".", "[]", "()", "?"]
+
+# Instructions, hors table d'expressions : "=", "+=", "-=", "*=", "/=" (cible = identifiant, OD-029)

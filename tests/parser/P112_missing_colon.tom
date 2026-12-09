@@ -1,0 +1,4 @@
+def g() -> Int
+    return 0
+def h() -> Int:
+    return 1

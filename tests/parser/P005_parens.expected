@@ -1,0 +1,10 @@
+(program
+  (def f @1:1
+    (params)
+    (returns Int)
+    (body
+      (let a = (* (+ (int 1 @2:14) (int 2 @2:18) parens=1 @2:13) (int 3 @2:23) @2:13) @2:5)
+      (let b = (ident x parens=2 @3:13) @3:5)
+      (return (ident a @4:12) @4:5)
+    ))
+)

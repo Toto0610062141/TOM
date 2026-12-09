@@ -1,0 +1,5 @@
+(program
+)
+--- diagnostics
+P120_indented_first_line.tom:1:5: erreur[TOM-PARSE-001]: indentation inattendue au niveau fichier
+  aide : le niveau fichier n'est pas indenté

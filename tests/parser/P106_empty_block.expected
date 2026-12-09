@@ -1,0 +1,11 @@
+(program
+  (def g @2:1
+    (params)
+    (returns Int)
+    (body
+      (return (int 0 @3:12) @3:5)
+    ))
+)
+--- diagnostics
+P106_empty_block.tom:2:1: erreur[TOM-PARSE-005]: bloc indenté attendu après « : »
+  aide : indenter le bloc de quatre espaces ; un bloc ne peut pas être vide (OD-028)

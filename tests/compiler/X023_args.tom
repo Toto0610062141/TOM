@@ -1,0 +1,14 @@
+def main() -> Int:
+    stdout_write(to_string(arg_count()))
+    stdout_write(" argument(s)\n")
+    let mut i = -1
+    while i <= arg_count():
+        match arg(i):
+            Some(a):
+                stdout_write("[")
+                stdout_write(a)
+                stdout_write("]\n")
+            None:
+                stdout_write("None\n")
+        i += 1
+    return 0

@@ -1,0 +1,9 @@
+1:1 IDENT "caf"
+1:4 ERROR "é"
+1:6 ASSIGN
+1:8 INT 1 =1
+1:9 NEWLINE
+2:1 EOF
+--- diagnostics
+L111_non_ascii_identifier.tom:1:4: erreur[TOM-LEX-001]: caractère non ASCII U+00E9 hors chaîne ou commentaire
+  aide : identifiants ASCII uniquement en 0.1 (OD-024) ; le texte non ASCII est admis dans les chaînes et les commentaires

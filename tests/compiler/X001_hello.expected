@@ -1,0 +1,6 @@
+--- stdout
+Bonjour, TOM !
+--- stderr
+X001_hello.tom:2:5: avertissement[TOM-TYPE-007]: valeur Result ignorée
+  aide : examiner le Result avec match ou le propager avec ? (OD-065)
+--- exit 0

@@ -1,0 +1,7 @@
+--- stdout
+--- stderr
+K014_assign_immutable.tom:2:5: erreur[TOM-MUT-001]: réaffectation impossible : « p » est un paramètre (immuable)
+K014_assign_immutable.tom:3:5: erreur[TOM-MUT-001]: réaffectation impossible : « f » est une fonction
+K014_assign_immutable.tom:7:5: erreur[TOM-MUT-001]: réaffectation impossible : « x » est une liaison immuable
+  aide : déclarer avec « let mut » (OD-036)
+--- exit 1

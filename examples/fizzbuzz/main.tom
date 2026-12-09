@@ -1,0 +1,18 @@
+# FizzBuzz de 1 à 20.
+def ligne(n: Int) -> String:
+    if n % 15 == 0:
+        return "FizzBuzz"
+    elif n % 3 == 0:
+        return "Fizz"
+    elif n % 5 == 0:
+        return "Buzz"
+    else:
+        return to_string(n)
+
+def main() -> Int:
+    let mut i = 1
+    while i <= 20:
+        stdout_write(ligne(i))
+        stdout_write("\n")
+        i += 1
+    return 0

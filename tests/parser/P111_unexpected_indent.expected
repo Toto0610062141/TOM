@@ -1,0 +1,12 @@
+(program
+  (def f @1:1
+    (params)
+    (returns Int)
+    (body
+      (let x = (int 1 @2:13) @2:5)
+      (return (ident x @4:12) @4:5)
+    ))
+)
+--- diagnostics
+P111_unexpected_indent.tom:3:9: erreur[TOM-PARSE-001]: indentation inattendue
+  aide : seule une ligne terminée par « : » ouvre un bloc

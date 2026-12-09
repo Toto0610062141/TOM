@@ -1,0 +1,8 @@
+(program
+  (def f @1:1
+    (params)
+    (returns Int)
+    (body
+      (return (call (ident g @2:12) (int 1 @2:14) (int 2 @3:14) (int 3 @4:9) @2:12) @2:5)
+    ))
+)

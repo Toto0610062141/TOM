@@ -1,0 +1,264 @@
+title: TOM 0.1 — Grammaire et sémantique
+subtitle: Référence du langage tel qu'il est ratifié et compilé : lexique, indentation, grammaire, priorités, règles d'exécution.
+short: Grammaire et sémantique
+status: **Statut.** Ce document décrit le sous-ensemble 0.1 de TOM, ratifié le 9 décembre 2026 et entièrement implémenté par tomc 0.1.0. Ce qui n'y figure pas n'existe pas encore dans le langage : les constructions évoquées dans les éditions antérieures (classes, traits, match, exceptions, pipeline…) restent des propositions non ratifiées. Le registre des décisions (spec/OPEN_DECISIONS.md) fait foi.
+
+# 1. Principes et lecture
+
+TOM est un langage compilé, à typage statique, dont les blocs sont délimités par l'indentation. Le sous-ensemble 0.1 est volontairement petit : il couvre les fonctions, les variables, l'arithmétique vérifiée, les conditions, les boucles `while`, `Option` et `Result` avec `match` et `?`, ainsi qu'une bibliothèque minimale (affichage, lecture au clavier, arguments, hasard). Chaque règle de ce document est implémentée et couverte par au moins un test exécuté.
+
+Conventions : « doit » exprime une règle obligatoire ; la mention OD-nnn renvoie à la décision correspondante du registre ; un code TOM-XXX-nnn désigne le diagnostic émis lorsque la règle est violée.
+
+Préséance des sources (OD-061) : une décision ratifiée l'emporte sur les fichiers de `spec/`, qui l'emportent sur les documents TOM_01 à TOM_06, puis sur les éditions antérieures, archivées comme historiques.
+
+# 2. Lexique
+
+## 2.1 Fichier source
+
+- Encodage UTF-8 strict ; une séquence invalide est refusée (TOM-LEX-003). Un BOM initial est ignoré.
+- Fins de ligne LF ou CRLF ; un CR isolé est refusé (TOM-LEX-007).
+- Les caractères de contrôle Unicode (catégorie Cc, hors tabulation, LF et CR) sont interdits partout, y compris dans les chaînes et les commentaires (TOM-LEX-007).
+- Une fin de ligne est ajoutée implicitement à la fin du fichier si elle manque.
+- Les espaces en fin de ligne sont ignorés.
+
+## 2.2 Indentation (OD-018)
+
+L'indentation est significative. Un niveau vaut exactement quatre espaces. Le lexer maintient une pile de largeurs et émet les marqueurs INDENT et DEDENT.
+
+- Seuls les espaces sont admis dans l'indentation ; une tabulation y est refusée (TOM-LEX-002).
+- La largeur doit être un multiple de 4 (TOM-LEX-002).
+- L'indentation n'augmente que d'un niveau à la fois (TOM-LEX-002).
+- Les lignes vides, d'espaces ou de commentaire seul n'affectent pas la pile.
+- Entre parenthèses ou crochets, les fins de ligne et l'indentation sont ignorées : c'est le seul mécanisme de continuation (OD-023). Il n'existe pas de continuation par `\`.
+
+```tom
+def somme(a: Int,
+          b: Int) -> Int:
+    return a + b
+
+def main() -> Int:
+    # commentaire à n'importe quelle colonne
+    return somme(1,
+        2) - 3
+```
+
+Conséquence à connaître : une parenthèse jamais fermée transforme toute la suite du fichier en une seule ligne logique, ce qui ne produit qu'une seule erreur.
+
+## 2.3 Commentaires (OD-019)
+
+Un commentaire commence par `#` et s'étend jusqu'à la fin de la ligne. `##` et `###` sont des commentaires ordinaires en 0.1. `/* … */` n'est pas un commentaire : ces caractères sont lus comme des opérateurs.
+
+## 2.4 Identifiants et mots-clés (OD-017, OD-024)
+
+Un identifiant commence par une lettre ASCII ou `_`, puis contient lettres, chiffres et `_`. La casse est significative : `Def` est un identifiant, `def` un mot-clé. Les identifiants non ASCII ne sont pas admis en 0.1 ; le texte non ASCII reste libre dans les chaînes et les commentaires.
+
+{{KEYWORDS}}
+
+Un mot réservé utilisé comme nom est refusé par TOM-PARSE-004 ; `fn` et `function` reçoivent une aide qui renvoie vers `def`.
+
+## 2.5 Littéraux
+
+| Forme | Exemples | Règle |
+|---|---|---|
+| Entier décimal | `0`, `42`, `1_000` | `_` admis uniquement entre deux chiffres ; pas de préfixe `0x` ou `0b`, pas de suffixe (OD-020) |
+| Flottant | `0.5`, `3.0`, `1_000.25` | chiffres des deux côtés du point ; pas d'exposant en 0.1 (OD-021) ; `2.` se lit `2` puis `.` |
+| Chaîne | `"Bonjour"`, `"a\tb"` | une seule ligne ; échappements `\\` `\"` `\n` `\r` `\t` seulement (TOM-LEX-005) ; pas d'interpolation : `#{x}` est du texte (OD-022) |
+| Booléen | `true`, `false` | en minuscules |
+
+Le signe moins n'appartient pas au littéral : c'est un opérateur. Pour permettre `-9223372036854775808`, un moins appliqué directement à un littéral entier est traité comme un littéral négatif (OD-020). Un littéral numérique collé à une lettre (`12abc`, `0x1F`, `1.5e3`) est refusé par TOM-LEX-006.
+
+# 3. Grammaire
+
+La grammaire suivante est celle de `spec/grammar.ebnf`, reproduite automatiquement. Les marqueurs NEWLINE, INDENT, DEDENT et EOF proviennent du lexer.
+
+{{GRAMMAR}}
+
+Points structurants :
+
+- Le niveau fichier ne contient que des déclarations de fonction (OD-026). Une instruction hors fonction est refusée (TOM-PARSE-001).
+- Une instruction par ligne, sans `;` (OD-025).
+- Un bloc n'est jamais vide ; il commence à la ligne suivant le `:` (OD-028, TOM-PARSE-005).
+- Les fonctions imbriquées sont refusées (OD-027, TOM-PARSE-004).
+- Seul un nom de variable peut recevoir une affectation (OD-029, TOM-PARSE-002) ; `%=` n'existe pas en 0.1.
+- Les littéraux de liste `[1, 2]` sont refusés (OD-034, TOM-PARSE-004).
+- `match` (OD-064) : `match expression:` puis, indentées, des branches `motif:` suivies de leur bloc ; motifs `Some(x)`, `None`, `Ok(x)`, `Err(e)`, `_` ; `case` reste réservé.
+
+```tom-rejet TOM-PARSE-005
+def main() -> Int:
+    if true: return 0
+    return 1
+```
+
+# 4. Expressions et priorités
+
+La table des priorités (OD-003) est ratifiée telle que dans `spec/operators.toml` ; le niveau le plus élevé lie le plus fort.
+
+{{PRECEDENCE}}
+
+- Les comparaisons ne s'enchaînent pas : `a < b < c` est refusé (TOM-PARSE-003) ; écrire `a < b and b < c`.
+- `not` lie plus fort que `==` : `not a == b` se lit `(not a) == b` (OD-032).
+- `&&`, `||`, `!`, `~`, `&`, `|`, `^` n'existent pas (TOM-LEX-001) ; les mots `and`, `or` et `not` les remplacent.
+
+```tom
+def main() -> Int:
+    let a = 1 + 2 * 3 - 4 / 2 % 3
+    let b = not false and 1 < 2 or false
+    assert(a == 5 and b, "priorités")
+    return 0
+```
+
+# 5. Déclarations et portées
+
+## 5.1 Fonctions
+
+```tom-fragment
+pub def nom(p1: Type1, p2: Type2) -> TypeRetour:
+    corps
+```
+
+- Les types des paramètres sont obligatoires. Un type de retour omis vaut `Unit` (OD-039).
+- Les paramètres sont immuables.
+- `pub` est accepté mais sans effet en 0.1 : il n'y a qu'un fichier et pas de modules.
+- Toutes les fonctions du fichier sont visibles partout, avant comme après leur déclaration : la récursion mutuelle est permise (OD-045).
+
+## 5.2 Variables
+
+`let x = valeur` crée une liaison immuable ; `let mut x = valeur` une liaison réassignable (OD-036). Une annotation de type est facultative : `let x: UInt = 3`.
+
+```tom-rejet TOM-MUT-001
+def main() -> Int:
+    let value = 10
+    value = 11
+    return 0
+```
+
+## 5.3 Portées (OD-044, OD-045)
+
+- Chaque bloc (`if`, `elif`, `else`, `while`, branche de `match`) ouvre une portée ; le nom lié par un motif n'existe que dans sa branche. Les paramètres et le corps d'une fonction forment une seule portée.
+- Une variable est visible à partir de l'instruction qui suit sa déclaration. Dans `let x = x + 1`, le `x` de droite désigne donc une liaison englobante.
+- Déclarer deux fois un nom dans la même portée est une erreur (TOM-NAME-002), y compris un `let` qui reprend un paramètre.
+- Masquer un nom d'une portée englobante, y compris une fonction ou une fonction de la bibliothèque, produit un avertissement (TOM-NAME-003).
+
+```tom
+def main() -> Int:
+    let x = 10
+    if true:
+        let x = x + 5
+        assert(x == 15, "x interne")
+    assert(x == 10, "x externe inchangé")
+    return 0
+```
+
+# 6. Instructions
+
+- `return` est explicite (OD-038). Une fonction non `Unit` doit rendre une valeur sur tous les chemins (TOM-TYPE-004). Une boucle `while true` sans fin normale satisfait cette règle.
+- Les conditions de `if`, `elif` et `while` sont de type `Bool` ; aucune conversion implicite (TOM-TYPE-002).
+- `for` est analysé mais refusé au typage en 0.1 (OD-046) : utiliser `while`.
+- `match` examine un `Option` ou un `Result` (section 6.1).
+- Une expression seule est une instruction (appel le plus souvent).
+
+```tom
+def premier_multiple(n: Int) -> Int:
+    let mut k = 1
+    while true:
+        if k % n == 0 and k > 100:
+            return k
+        k += 1
+
+def main() -> Int:
+    assert(premier_multiple(7) == 105, "105")
+    return 0
+```
+
+## 6.1 match (OD-064, OD-065)
+
+`match` est une instruction. Elle doit couvrir tous les cas (TOM-TYPE-011) : `Some` et `None` pour un `Option`, `Ok` et `Err` pour un `Result`, ou un joker `_`. Une branche qui ne peut jamais être choisie est refusée (TOM-TYPE-012). Dans un motif, `_` à la place du nom ignore la valeur : `Err(_)`.
+
+```tom
+def lire_entier() -> Option[Int]:
+    match stdin_read_line():
+        Ok(ligne):
+            match parse_int(ligne):
+                Ok(n):
+                    return Some(n)
+                Err(_):
+                    return None
+        Err(_):
+            return None
+
+def main() -> Int:
+    stdout_write("Un nombre ? ")
+    match lire_entier():
+        Some(n):
+            stdout_write(to_string(n * 2))
+        None:
+            stdout_write("ce n'est pas un entier")
+    stdout_write("\n")
+    return 0
+```
+
+```tom-rejet TOM-TYPE-011
+def f(o: Option[Int]) -> Int:
+    match o:
+        Some(x):
+            return x
+    return 0
+
+def main() -> Int:
+    return f(None)
+```
+
+# 7. Règles d'exécution
+
+## 7.1 Ordre d'évaluation (OD-048)
+
+Les arguments et les opérandes sont évalués de gauche à droite. `and` et `or` n'évaluent leur opérande droit que si nécessaire.
+
+## 7.2 Arithmétique entière (OD-001, OD-053, OD-002)
+
+- Tout dépassement de `Int` ou `UInt` arrête le programme (TOM-RUN-001). Il n'existe pas d'option globale qui changerait ce comportement ; une syntaxe de « wrapping » explicite par opération reste à définir.
+- `/` et `%` tronquent vers zéro ; le reste a le signe du dividende : `-7 / 2 == -3`, `-7 % 2 == -1`, `7 % -2 == 1`.
+- Une division ou un reste entier par zéro arrête le programme (TOM-RUN-002). `INT_MIN / -1` est un dépassement.
+- `UInt` n'a pas de moins unaire ; `0 - 1` en `UInt` est un dépassement.
+
+## 7.3 Flottants
+
+`Float` suit IEEE-754 binary64 : `1.0 / 0.0` vaut l'infini, `0.0 / 0.0` vaut NaN, `NaN != NaN`, `-0.0 == 0.0`. `%` n'est pas défini sur `Float`.
+
+## 7.4 Point d'entrée (OD-040)
+
+Un programme contient `def main() -> Int`, sans paramètre (TOM-NAME-004 s'il manque, TOM-TYPE-008 si la signature diffère). La valeur rendue devient le code de sortie du processus ; elle doit être comprise entre 0 et 255 (sinon TOM-RUN-004).
+
+## 7.5 Erreurs d'exécution
+
+Une erreur d'exécution vide la sortie standard, écrit sur la sortie d'erreur un message de la forme `fichier.tom:ligne:colonne: erreur d'exécution[TOM-RUN-00n]: …`, puis termine le processus avec le code **101**.
+
+```tom
+def fact(n: Int) -> Int:
+    if n <= 1:
+        return 1
+    return n * fact(n - 1)
+
+def main() -> Int:
+    # fact(20) tient dans Int ; fact(21) provoquerait TOM-RUN-001.
+    assert(fact(20) == 2432902008176640000, "20!")
+    return 0
+```
+
+# 8. Ce qui n'est pas dans TOM 0.1
+
+Les constructions suivantes apparaissent dans les éditions antérieures mais ne sont pas ratifiées. Le compilateur les refuse explicitement plutôt que de les interpréter.
+
+| Construction | État | Diagnostic |
+|---|---|---|
+| `case`, `break`, `continue`, classes, traits, `import`, `const`, `pure`… | mots réservés | TOM-PARSE-004 |
+| Lambdas, pipeline `\|>`, intervalles `..` | non ratifiés | TOM-LEX-001 ou TOM-PARSE-001 |
+| `for`, `.`, `[]`, génériques autres qu'Option et Result, `==` sur Option et Result | analysés, refusés au typage | TOM-TYPE-006 |
+| `match` comme expression, motifs littéraux (`match n: 3:`) | non ratifiés | TOM-TYPE-006 ou TOM-PARSE-001 |
+| Opérateurs bit à bit et décalages | OD-004 ouvert | TOM-LEX-001 |
+| Exceptions `try/catch` | OD-052 ouvert | TOM-PARSE-004 |
+| Contrats `requires/ensures` | OD-012, OD-056 ouverts | TOM-PARSE-004 |
+
+# 9. Décisions encore ouvertes
+
+{{OPEN}}

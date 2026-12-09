@@ -1,0 +1,14 @@
+--- stdout
+--- stderr
+LINT003_dead.tom:16:5: avertissement[TOM-TYPE-007]: valeur Result ignorée
+  aide : examiner le Result avec match ou le propager avec ? (OD-065)
+LINT003_dead.tom:7:5: avertissement[TOM-LINT-003]: instruction inaccessible
+  note : LINT003_dead.tom:3:5: le flot de contrôle s'arrête ici
+  aide : supprimer ce code ou revoir la condition qui le précède
+LINT003_dead.tom:12:5: avertissement[TOM-LINT-003]: instruction inaccessible
+  note : LINT003_dead.tom:10:5: le flot de contrôle s'arrête ici
+  aide : supprimer ce code ou revoir la condition qui le précède
+LINT003_dead.tom:16:5: avertissement[TOM-LINT-003]: instruction inaccessible
+  note : LINT003_dead.tom:15:5: le flot de contrôle s'arrête ici
+  aide : supprimer ce code ou revoir la condition qui le précède
+--- exit 0

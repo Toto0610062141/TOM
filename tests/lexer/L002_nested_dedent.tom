@@ -1,0 +1,7 @@
+def f() -> Int:
+    if true:
+        while false:
+            return 1
+    return 0
+def g() -> Int:
+    return 2

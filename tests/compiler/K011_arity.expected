@@ -1,0 +1,6 @@
+--- stdout
+--- stderr
+K011_arity.tom:4:13: erreur[TOM-TYPE-005]: « f » attend 1 argument, 0 fourni
+K011_arity.tom:5:13: erreur[TOM-TYPE-005]: « f » attend 1 argument, 2 fournis
+K011_arity.tom:6:13: erreur[TOM-TYPE-005]: « sqrt » attend 1 argument, 2 fournis
+--- exit 1

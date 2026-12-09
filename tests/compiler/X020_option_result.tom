@@ -1,0 +1,63 @@
+def chercher(n: Int) -> Option[Int]:
+    if n > 0:
+        return Some(n * 2)
+    return None
+
+def diviser(a: Int, b: Int) -> Result[Int, String]:
+    if b == 0:
+        return Err("division par zéro")
+    return Ok(a / b)
+
+# ? propage None ou Err vers l'appelant (OD-065)
+def double_puis_moitie(n: Int) -> Option[Int]:
+    let d = chercher(n)?
+    return Some(d / 2)
+
+def chaine(a: Int, b: Int, c: Int) -> Result[Int, String]:
+    let x = diviser(a, b)?
+    let y = diviser(x, c)?
+    return Ok(y)
+
+def afficher(r: Result[Int, String]):
+    match r:
+        Ok(v):
+            stdout_write("Ok(")
+            stdout_write(to_string(v))
+            stdout_write(")\n")
+        Err(message):
+            stdout_write("Err(")
+            stdout_write(message)
+            stdout_write(")\n")
+
+def main() -> Int:
+    match double_puis_moitie(21):
+        Some(v):
+            assert(v == 21, "Some")
+        None:
+            return 1
+    match double_puis_moitie(-1):
+        Some(_):
+            return 2
+        None:
+            stdout_write("None propagé\n")
+    afficher(chaine(100, 5, 2))
+    afficher(chaine(100, 0, 2))
+    afficher(chaine(100, 5, 0))
+    let imbrique: Option[Option[Int]] = Some(None)
+    match imbrique:
+        Some(interieur):
+            match interieur:
+                Some(_):
+                    return 3
+                None:
+                    stdout_write("Some(None)\n")
+        None:
+            return 4
+    let r: Result[Unit, IoError] = Ok(Unit_valeur())
+    match r:
+        _:
+            stdout_write("joker\n")
+    return 0
+
+def Unit_valeur():
+    return

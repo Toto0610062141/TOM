@@ -1,0 +1,10 @@
+1:1 RESERVED "fn"
+1:4 RESERVED "function"
+1:13 RESERVED "case"
+1:18 RESERVED "break"
+1:24 RESERVED "continue"
+1:33 RESERVED "public"
+1:40 RESERVED "self"
+1:45 RESERVED "Self"
+1:49 NEWLINE
+2:1 EOF

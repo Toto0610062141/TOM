@@ -1,0 +1,5 @@
+(program
+)
+--- diagnostics
+P113_bad_header.tom:1:5: erreur[TOM-PARSE-001]: attendu : « def », trouvé : « let »
+P113_bad_header.tom:2:8: erreur[TOM-PARSE-001]: attendu : « : » et le type du paramètre, trouvé : « ) »

@@ -1,0 +1,24 @@
+def main() -> Int:
+    let mut total = 0
+    let mut lignes = 0
+    let mut fini = false
+    while not fini:
+        match stdin_read_line():
+            Ok(ligne):
+                lignes += 1
+                stdout_write("<")
+                stdout_write(ligne)
+                stdout_write(">\n")
+                match parse_int(ligne):
+                    Ok(n):
+                        total += n
+                    Err(_):
+                        stdout_write("  (pas un entier)\n")
+            Err(_):
+                fini = true
+    stdout_write("lignes : ")
+    stdout_write(to_string(lignes))
+    stdout_write(", total : ")
+    stdout_write(to_string(total))
+    stdout_write("\n")
+    return 0

@@ -1,0 +1,9 @@
+--- stdout
+--- stderr
+K022_try_errors.tom:2:12: erreur[TOM-TYPE-010]: « ? » sur Option[Int] impossible dans une fonction qui rend Int
+  aide : la fonction doit rendre un Option (pour un Option) ou un Result de même type d'erreur (OD-065)
+K022_try_errors.tom:4:13: erreur[TOM-TYPE-010]: « ? » sur Result[Int, String] impossible dans une fonction qui rend Result[Int, ParseError]
+  aide : la fonction doit rendre un Option (pour un Option) ou un Result de même type d'erreur (OD-065)
+K022_try_errors.tom:7:13: erreur[TOM-TYPE-010]: « ? » sur Result[Int, String] impossible dans une fonction qui rend Option[Int]
+  aide : la fonction doit rendre un Option (pour un Option) ou un Result de même type d'erreur (OD-065)
+--- exit 1

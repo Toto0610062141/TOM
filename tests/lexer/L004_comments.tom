@@ -1,0 +1,5 @@
+# en-tete
+## doc
+### doc
+def f() -> Int:  # fin de ligne
+    return 0 # x

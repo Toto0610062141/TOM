@@ -1,0 +1,4 @@
+--- stdout
+--- stderr
+K007_self_reference.tom:2:13: erreur[TOM-NAME-001]: nom inconnu « x »
+--- exit 1

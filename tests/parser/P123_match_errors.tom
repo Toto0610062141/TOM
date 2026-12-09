@@ -1,0 +1,14 @@
+def f(o: Option[Int]) -> Int:
+    match o: Some(x)
+    match o:
+    return 0
+def g(o: Option[Int]) -> Int:
+    match o:
+        case Some(x):
+            return x
+        Ok(a, b):
+            return 0
+        3:
+            return 1
+        None:
+            return 2

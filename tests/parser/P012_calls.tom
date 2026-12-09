@@ -1,0 +1,5 @@
+def f() -> Int:
+    g()
+    h(1)
+    k(1, 2, m(3))
+    return 0

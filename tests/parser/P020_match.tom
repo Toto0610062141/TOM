@@ -1,0 +1,17 @@
+def f(r: Result[Int, ParseError]) -> Int:
+    match r:
+        Ok(v):
+            return v
+        Err(_):
+            return 0
+
+def g(o: Option[Int]) -> Int:
+    match o:
+        Some(x):
+            match parse_int("1"):
+                Ok(n):
+                    return x + n
+                _:
+                    return x
+        None:
+            return f(Ok(1))?

@@ -1,0 +1,15 @@
+1:1 STRING "ab"
+1:8 STRING "41"
+1:15 STRING ""
+1:20 STRING ""
+1:24 NEWLINE
+2:1 EOF
+--- diagnostics
+L107_bad_escape.tom:1:3: erreur[TOM-LEX-005]: séquence d'échappement invalide « \q »
+  aide : échappements admis : \\ \" \n \r \t
+L107_bad_escape.tom:1:9: erreur[TOM-LEX-005]: séquence d'échappement invalide « \x »
+  aide : échappements admis : \\ \" \n \r \t
+L107_bad_escape.tom:1:16: erreur[TOM-LEX-005]: séquence d'échappement invalide « \é »
+  aide : échappements admis : \\ \" \n \r \t
+L107_bad_escape.tom:1:21: erreur[TOM-LEX-005]: séquence d'échappement invalide « \0 »
+  aide : échappements admis : \\ \" \n \r \t

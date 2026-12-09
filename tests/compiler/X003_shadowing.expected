@@ -1,0 +1,9 @@
+--- stdout
+--- stderr
+X003_shadowing.tom:6:9: avertissement[TOM-NAME-003]: « x » masque la variable de même nom
+  note : X003_shadowing.tom:4:5: déclaration masquée
+  aide : renommer si le masquage n'est pas voulu
+X003_shadowing.tom:9:5: avertissement[TOM-NAME-003]: « f » masque la fonction de même nom
+  note : X003_shadowing.tom:1:1: déclaration masquée
+  aide : renommer si le masquage n'est pas voulu
+--- exit 0

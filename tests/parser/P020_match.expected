@@ -1,0 +1,32 @@
+(program
+  (def f @1:1
+    (params (r : Result[Int, ParseError] @1:7))
+    (returns Int)
+    (body
+      (match (ident r @2:11) @2:5
+        (arm Ok(v) @3:9
+          (return (ident v @4:20) @4:13)
+        )
+        (arm Err(_) @5:9
+          (return (int 0 @6:20) @6:13)
+        ))
+    ))
+  (def g @8:1
+    (params (o : Option[Int] @8:7))
+    (returns Int)
+    (body
+      (match (ident o @9:11) @9:5
+        (arm Some(x) @10:9
+          (match (call (ident parse_int @11:19) (string "1" @11:29) @11:19) @11:13
+            (arm Ok(n) @12:17
+              (return (+ (ident x @13:28) (ident n @13:32) @13:28) @13:21)
+            )
+            (arm _ @14:17
+              (return (ident x @15:28) @15:21)
+            ))
+        )
+        (arm None @16:9
+          (return (try (call (ident f @17:20) (call (ident Ok @17:22) (int 1 @17:25) @17:22) @17:20) @17:20) @17:13)
+        ))
+    ))
+)

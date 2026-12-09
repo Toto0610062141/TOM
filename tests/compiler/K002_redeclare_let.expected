@@ -1,0 +1,6 @@
+--- stdout
+--- stderr
+K002_redeclare_let.tom:3:5: erreur[TOM-NAME-002]: « x » est déjà déclaré dans cette portée
+  note : K002_redeclare_let.tom:2:5: première déclaration
+  aide : première déclaration en 2:5
+--- exit 1

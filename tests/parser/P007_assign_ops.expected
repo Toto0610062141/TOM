@@ -1,0 +1,14 @@
+(program
+  (def f @1:1
+    (params)
+    (returns Int)
+    (body
+      (let mut x = (int 0 @2:17) @2:5)
+      (assign = (ident x @3:5) (int 1 @3:9) @3:5)
+      (assign += (ident x @4:5) (int 2 @4:10) @4:5)
+      (assign -= (ident x @5:5) (int 3 @5:10) @5:5)
+      (assign *= (ident x @6:5) (int 4 @6:10) @6:5)
+      (assign /= (ident x @7:5) (int 5 @7:10) @7:5)
+      (return (ident x @8:12) @8:5)
+    ))
+)

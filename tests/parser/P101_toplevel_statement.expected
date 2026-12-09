@@ -1,0 +1,11 @@
+(program
+  (def main @2:1
+    (params)
+    (returns Int)
+    (body
+      (return (int 0 @3:12) @3:5)
+    ))
+)
+--- diagnostics
+P101_toplevel_statement.tom:1:1: erreur[TOM-PARSE-001]: seules des déclarations de fonction sont admises au niveau fichier
+  aide : placer le code dans une fonction, par exemple main (OD-026)

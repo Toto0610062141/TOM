@@ -1,0 +1,4 @@
+--- stdout
+--- stderr
+K001_unknown_name.tom:2:12: erreur[TOM-NAME-001]: nom inconnu « y »
+--- exit 1

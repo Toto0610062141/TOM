@@ -1,0 +1,4 @@
+# Charge de travail SYBIL illustrative.
+# Les opérations bitwise restent à ratifier.
+def placeholder(value: UInt) -> UInt:
+    return value

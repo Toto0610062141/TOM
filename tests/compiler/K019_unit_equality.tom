@@ -1,0 +1,5 @@
+def u():
+    return
+def main() -> Int:
+    assert(u() == u(), "x")
+    return 0

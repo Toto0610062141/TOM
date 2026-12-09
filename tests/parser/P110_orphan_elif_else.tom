@@ -1,0 +1,6 @@
+def f() -> Int:
+    elif x:
+        return 1
+    else:
+        return 2
+    return 0

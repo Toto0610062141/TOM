@@ -1,0 +1,11 @@
+def boom() -> Bool:
+    stdout_write("ÉVALUÉ\n")
+    return true
+def main() -> Int:
+    if false and boom():
+        return 1
+    if true or boom():
+        stdout_write("court-circuit\n")
+    if not (true and false) and (false or boom()):
+        stdout_write("fin\n")
+    return 0

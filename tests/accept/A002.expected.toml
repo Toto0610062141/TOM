@@ -1,0 +1,4 @@
+id = "A002"
+mode = "RUN"
+expected_exit_code = 0
+status = "PASS"                 # exécuté par make test (scripts/run_compiler_tests.sh), 2026-12-09

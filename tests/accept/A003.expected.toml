@@ -1,0 +1,5 @@
+id = "A003"
+mode = "RUN"
+expected_exit_code = 0
+origin = "TOM_05 T003"
+status = "PASS"                 # exécuté par make test (scripts/run_compiler_tests.sh), 2026-12-09

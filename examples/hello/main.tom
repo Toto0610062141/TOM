@@ -1,0 +1,4 @@
+# Bonjour TOM : affiche une ligne et rend le code de sortie 0.
+def main() -> Int:
+    stdout_write("Bonjour, TOM !\n")
+    return 0

@@ -1,0 +1,9 @@
+def main() -> Int:
+    assert(1 + 2 * 3 - 4 / 2 % 3 == 5, "priorités")
+    assert(-7 / 2 == -3 and -7 % 2 == -1 and 7 % -2 == 1, "troncature vers zéro")
+    assert(17 / 5 * 5 + 17 % 5 == 17, "identité de la division")
+    assert(--5 == 5 and -(2 - 7) == 5, "moins unaire")
+    let max = 9223372036854775807
+    let min = -9223372036854775808
+    assert(max + min == -1, "bornes de Int")
+    return 0

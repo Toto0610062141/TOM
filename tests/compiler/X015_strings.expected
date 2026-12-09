@@ -1,0 +1,11 @@
+--- stdout
+é漢字🙂 "guillemets" \ tab:	.
+??=
+--- stderr
+X015_strings.tom:3:5: avertissement[TOM-TYPE-007]: valeur Result ignorée
+  aide : examiner le Result avec match ou le propager avec ? (OD-065)
+X015_strings.tom:4:5: avertissement[TOM-TYPE-007]: valeur Result ignorée
+  aide : examiner le Result avec match ou le propager avec ? (OD-065)
+X015_strings.tom:8:5: avertissement[TOM-TYPE-007]: valeur Result ignorée
+  aide : examiner le Result avec match ou le propager avec ? (OD-065)
+--- exit 0

@@ -1,0 +1,20 @@
+# Suite de Syracuse : nombre d'étapes pour revenir à 1 ; arithmétique UInt et Float.
+def etapes(depart: UInt) -> UInt:
+    let mut n = depart
+    let mut k: UInt = 0
+    while n != 1:
+        if n % 2 == 0:
+            n = n / 2
+        else:
+            n = 3 * n + 1
+        k += 1
+    return k
+
+def main() -> Int:
+    let k = etapes(27)
+    stdout_write("Syracuse(27) : ")
+    if k == 111:
+        stdout_write("111 étapes\n")
+    let r = sqrt(2.0)
+    assert(r * r > 1.999 and r * r < 2.001, "racine de 2")
+    return 0

@@ -1,0 +1,4 @@
+--- stdout
+--- stderr
+X006_overflow_add.tom:3:5: erreur d'exécution[TOM-RUN-001]: dépassement de Int dans 9223372036854775807 + 1
+--- exit 101

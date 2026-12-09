@@ -1,0 +1,25 @@
+def essai(s: String):
+    stdout_write("[")
+    stdout_write(s)
+    stdout_write("] -> ")
+    match parse_int(s):
+        Ok(n):
+            stdout_write(to_string(n))
+        Err(_):
+            stdout_write("erreur")
+    stdout_write("\n")
+
+def main() -> Int:
+    essai("42")
+    essai("  -17\t")
+    essai("+7")
+    essai("-9223372036854775808")
+    essai("9223372036854775807")
+    essai("9223372036854775808")
+    essai("")
+    essai("-")
+    essai("1a")
+    essai("--1")
+    essai("1 2")
+    essai("1_000")
+    return 0

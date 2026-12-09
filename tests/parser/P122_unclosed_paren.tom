@@ -1,0 +1,4 @@
+def f( -> Int:
+    return 0
+def g() -> Int
+    return 0

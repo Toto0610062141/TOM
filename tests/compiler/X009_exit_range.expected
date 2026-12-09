@@ -1,0 +1,4 @@
+--- stdout
+--- stderr
+X009_exit_range.tom:1:1: erreur d'exécution[TOM-RUN-004]: main a rendu 300, hors de 0..255 (OD-040)
+--- exit 101

@@ -1,0 +1,4 @@
+--- stdout
+--- stderr
+X017_abs.tom:4:12: erreur d'exécution[TOM-RUN-001]: dépassement de Int dans abs(-9223372036854775808)
+--- exit 101

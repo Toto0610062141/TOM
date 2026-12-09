@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+LINT004_not.tom:3:12: avertissement[TOM-LINT-004]: « not » s'applique au seul opérande gauche de la comparaison (OD-032)
+  aide : écrire « (not a) == b » ou « not (a == b) » selon l'intention
+--- exit 0

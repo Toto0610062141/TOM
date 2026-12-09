@@ -1,0 +1,9 @@
+def dire(s: String):
+    stdout_write(s)
+def rien():
+    return
+def main() -> Int:
+    dire("un\n")
+    rien()
+    let u = rien()
+    return 0

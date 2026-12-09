@@ -1,0 +1,13 @@
+(program
+  (def f @1:1
+    (params)
+    (returns Int)
+    (body
+      (let a = (unary - (unary - (ident x @2:17) @2:15) @2:13) @2:5)
+      (let b = (unary - (member (ident x @3:14) y @3:14) @3:13) @3:5)
+      (let c = (unary - (try (call (ident f @4:14) (ident x @4:16) @4:14) @4:14) @4:13) @4:5)
+      (let d = (unary + (ident x @5:14) @5:13) @5:5)
+      (let e = (unary not (unary not (ident t @6:21) @6:17) @6:13) @6:5)
+      (return (int 0 @7:12) @7:5)
+    ))
+)

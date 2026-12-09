@@ -1,0 +1,14 @@
+(program
+  (def f @1:1
+    (params)
+    (returns -)
+    (body
+      (return @2:5)
+    ))
+  (def g @3:1
+    (params)
+    (returns Int)
+    (body
+      (return (int 1 @4:12) @4:5)
+    ))
+)

@@ -1,0 +1,7 @@
+def f(x: Int) -> Int:
+    return x
+def main() -> Int:
+    let a = f()
+    let b = f(1, 2)
+    let c = sqrt(1.0, 2.0)
+    return 0

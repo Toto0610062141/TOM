@@ -1,0 +1,4 @@
+--- stdout
+--- stderr
+X012_int_min_div.tom:3:13: erreur d'exécution[TOM-RUN-001]: dépassement de Int dans -9223372036854775808 / -1
+--- exit 101

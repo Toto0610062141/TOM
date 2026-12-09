@@ -1,0 +1,9 @@
+--- stdout
+523908
+--- stderr
+X024_random_min_max.tom:10:5: avertissement[TOM-TYPE-007]: valeur Result ignorée
+  aide : examiner le Result avec match ou le propager avec ? (OD-065)
+X024_random_min_max.tom:11:5: avertissement[TOM-TYPE-007]: valeur Result ignorée
+  aide : examiner le Result avec match ou le propager avec ? (OD-065)
+X024_random_min_max.tom:12:12: erreur d'exécution[TOM-RUN-006]: random_int(3, 1) : borne inférieure supérieure à la borne supérieure
+--- exit 101

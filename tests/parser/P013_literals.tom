@@ -1,0 +1,7 @@
+def f() -> Int:
+    let s = "a\tb"
+    let x = 0.5
+    let t = true
+    let u = false
+    let n = 9223372036854775808
+    return 0

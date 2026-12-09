@@ -1,0 +1,75 @@
+version = "0.1.0"
+revision = "2026-12-09"
+status = "partly-established"
+
+[primitive.Int]
+bits = 64
+signed = true
+representation = "two's complement"
+status = "established"
+
+[primitive.UInt]
+bits = 64
+signed = false
+status = "established"
+
+[primitive.Float]
+format = "IEEE-754 binary64"
+status = "established"
+
+[primitive.Bool]
+values = ["true", "false"]
+status = "ratified"            # OD-042
+
+[primitive.Unit]
+meaning = "absence de valeur utile"
+default_return_type = true     # OD-039
+status = "ratified"
+
+[primitive.String]
+encoding = "UTF-8"
+status = "established"
+
+[composite.Option]
+parameters = ["T"]
+variants = ["Some(T)", "None"]
+status = "established"
+
+[composite.Result]
+parameters = ["T", "E"]
+variants = ["Ok(T)", "Err(E)"]
+status = "established"
+
+# Types utilisés par stdlib-api.toml mais non spécifiés (OD-042) :
+[composite_0_1]                  # OD-065, ratifié
+usable = ["Option[T]", "Result[T, E]"]
+arguments = "types de base, IoError, ParseError, Option et Result imbriqués"
+constructors = ["Some(x)", "None", "Ok(x)", "Err(e)"]
+note = "None, Ok et Err exigent un type attendu (TOM-TYPE-009). == refusé sur Option et Result."
+
+[opaque_0_1]
+names = ["IoError", "ParseError"]
+note = "Utilisables comme type d'erreur d'un Result ; aucune opération en 0.1."
+
+[declared_only]
+names = ["Array", "Map", "Instant", "Duration"]
+status = "open"
+note = "Refusés dans les annotations en 0.1 (TOM-TYPE-006). Nom retenu : IoError. Char : ouvert (OD-022)."
+
+[operators_0_1]                 # OD-048 à OD-050, OD-053, OD-002 — ratifiés
+arithmetic = "+ - * / sur Int, UInt, Float (même type) ; % sur Int, UInt"
+integer_overflow = "erreur d'exécution TOM-RUN-001"
+integer_division = "troncature vers zéro ; reste du signe du dividende ; /0 : TOM-RUN-002"
+float = "IEEE-754 (inf, NaN, -0)"
+equality = "== != sur Int, UInt, Float, Bool, String"
+ordering = "< <= > >= sur Int, UInt, Float"
+logic = "and or (court-circuit), not sur Bool"
+unary_minus = "Int (dépassement vérifié), Float ; refusé sur UInt"
+evaluation_order = "gauche à droite"
+
+[inference]
+local_bindings = true
+public_signatures_explicit = true
+implicit_numeric_conversions = false
+integer_literals = "type attendu (Int ou UInt) si dans la plage, Int par défaut"  # OD-043
+status = "ratified"

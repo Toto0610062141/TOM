@@ -1,0 +1,4 @@
+--- stdout
+--- stderr
+X025_stack_exhaustion.tom: erreur d'exécution[TOM-RUN-007]: pile d'appels épuisée (récursion trop profonde)
+--- exit 101

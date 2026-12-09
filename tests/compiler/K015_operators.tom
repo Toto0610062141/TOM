@@ -1,0 +1,8 @@
+def main() -> Int:
+    let a = "a" + "b"
+    let b = 1.5 % 2.0
+    let c = not 1
+    let d = "a" < "b"
+    let u: UInt = 3
+    let e = -u
+    return 0

@@ -1,0 +1,9 @@
+# Récursion profonde mais bornée : aucun faux positif de TOM-RUN-007.
+def somme(n: Int) -> Int:
+    if n == 0:
+        return 0
+    return n + somme(n - 1)
+
+def main() -> Int:
+    assert(somme(10000) == 50005000, "somme de 1 à 10000")
+    return 0

@@ -1,0 +1,3 @@
+def main() -> Int:
+    stdout_write("Bonjour, TOM !\n")
+    return 0

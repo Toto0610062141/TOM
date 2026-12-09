@@ -1,0 +1,2 @@
+def f() -> Bool:
+    return a or b and not c == d

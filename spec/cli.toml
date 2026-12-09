@@ -1,0 +1,35 @@
+version = "0.1.0"
+revision = "2026-12-09 (audit)"
+status = "proposed"
+
+[exit_codes]                    # OD-014, ratifié
+success = 0
+compile_errors = 1
+usage_or_io = 2
+c_compiler_failure = 3
+run = "tomc run rend le code de sortie du programme (101 pour une erreur d'exécution)"
+
+[implementation_0_1]
+implemented = ["check", "build", "run", "lint", "explain"]
+not_implemented = ["test", "fmt"]
+build_output = "-o <exécutable> (par défaut : nom du source sans .tom) ; --emit-c <fichier.c> pour conserver le C produit"
+format = "--format human|json pour check, build et lint"
+lint = "avertissements consultatifs TOM-LINT-001 à 004 ; code 0 même avec avertissements, 1 si erreurs de compilation ; n'affecte ni check ni build (audit 2026-12-09, AUD-TOOL-002)"
+process = "le compilateur C et le programme (tomc run) sont lancés sans shell (fork/execvp) ; TOM_CC est découpé sur les blancs (AUD-BACK-003)"
+reproducibility = "le C est toujours compilé sous un nom fixe dans un répertoire temporaire : même source et même compilateur C donnent le même binaire (AUD-BACK-004)"
+c_compiler = "variable d'environnement TOM_CC, sinon cc ; options -std=c11 -O2, édition de liens avec -lm"
+platform = "POSIX (Linux, macOS) en 0.1"
+[commands.check]
+syntax = "tomc check <source.tom>"
+[commands.build]
+syntax = "tomc build <source.tom> --target native --backend c11|llvm"
+[commands.run]
+syntax = "tomc run <source.tom> [-- arguments du programme...]"
+[commands.test]
+syntax = "tomc test"
+[commands.fmt]
+syntax = "tomc fmt [--check]"
+[commands.lint]
+syntax = "tomc lint <source.tom> [--format human|json]"
+[commands.explain]
+syntax = "tomc explain <diagnostic-code>"

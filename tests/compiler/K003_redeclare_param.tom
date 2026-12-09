@@ -1,0 +1,5 @@
+def f(a: Int, a: Int) -> Int:
+    let a = 3
+    return a
+def main() -> Int:
+    return 0

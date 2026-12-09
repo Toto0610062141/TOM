@@ -1,0 +1,16 @@
+# TOM-LINT-003 : code après return, après if/else qui rendent, après while true.
+def f(n: Int) -> Int:
+    if n > 0:
+        return 1
+    else:
+        return 2
+    return 3
+
+def g() -> Int:
+    while true:
+        return 0
+    return 1
+
+def main() -> Int:
+    return f(1) + g() - 1
+    stdout_write("jamais")

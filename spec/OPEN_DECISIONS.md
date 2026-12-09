@@ -1,0 +1,371 @@
+# Décisions ouvertes
+
+Mise à jour : 2026-12-09 (audit T0, voir `docs/AUDIT_T0.md`). Les propositions de travail ne sont **pas normatives**. Une décision n'est appliquée qu'après le statut `RATIFIÉ` avec date et auteur.
+
+L'agent peut proposer une décision, mais ne doit pas trancher seul une règle qui modifie le comportement observable.
+
+**Blocage** : `LEX` = bloque le lexer (T2a) · `PARSE` = bloque le parser (T2b) · `NAME` = resolver (T3) · `TYPE` = typage (T4) · `BACK` = backend/runtime (T5) · `LATER` = après T5.
+
+## Ratifications du 2026-12-09
+
+Ratifiées par l'auteur du langage : OD-016 (`def`), OD-036 (`let mut`), OD-055 (bootstrap C11), et en bloc les propositions de travail d'OD-017 à OD-035, OD-037, OD-054, OD-061. Les sous-points marqués « Reste ouvert » dans les fiches ne sont pas ratifiés. OD-003 (table de priorité) ratifiée ensuite le même jour, telle que dans `operators.toml`.
+
+Abréviations des sources : voir `docs/AUDIT_T0.md` §0 (K = kit, D01–D06, A01–A05, V1–V3, GM = Grand Manuel, S10 = spécification 1.0, BC, RT5, ME1).
+
+## Registre initial (inchangé)
+
+| ID | Sujet | Proposition de travail | Impact | Blocage | Statut |
+|---|---|---|---|---|---|
+| OD-001 | Overflow Int/UInt | Safe vérifié ; wrapping explicite | Sémantique | BACK | **RATIFIÉ 2026-12-09** (partie vérifiée) — dépassement = erreur d'exécution TOM-RUN-001, code 101 ; syntaxe du wrapping explicite : OUVERT |
+| OD-002 | Division et shifts | Définir zéro, signes et plages | Portabilité | BACK | **RATIFIÉ 2026-12-09** (division) — `/` et `%` tronqués vers zéro, reste du signe du dividende ; division entière par zéro TOM-RUN-002 ; `INT_MIN / -1` TOM-RUN-001 ; Float IEEE. Décalages : OD-004 |
+| OD-003 | Priorités | Table complète et associativité | Parser | **PARSE** | **RATIFIÉ 2026-12-09** — `operators.toml` tel quel pour le sous-ensemble 0.1 (bit à bit et décalages : OD-004) |
+| OD-004 | Bitwise | Opérateurs explicites sur UInt | SYBIL | LATER | OUVERT — conflit : S10 déclare `& \| ^ ~ << >>` définis, D02 propose des fonctions `bit_*` |
+| OD-005 | Mutabilité/alias | Choisir emprunts ou modèle simplifié | Sûreté | TYPE | OUVERT |
+| OD-006 | Effets | Définir syntaxe et propagation | Pureté/E/S | TYPE | OUVERT — voir OD-041 |
+| OD-007 | Génériques/traits | Syntaxe, contraintes, résolution | Typage | LATER | OUVERT — conflit `type Option[T]:` (D01) / `enum Option[T]:` (V1, GM, S10) |
+| OD-008 | Héritage | Confirmer besoin et dispatch | ABI | LATER | OUVERT — GM : `class … extends`, simple ; V1 : privilégier traits |
+| OD-009 | Option/Result | Layout et conversions d'erreurs | ABI | BACK | OUVERT |
+| OD-010 | GC | Bootstrap conservateur puis précis envisagé | Runtime | BACK | **RATIFIÉ 2026-12-09** pour 0.1 — pas de GC : la mémoire est rendue à la fin du processus (limite annoncée) ; GC : OUVERT pour la suite |
+| OD-011 | ABI/FFI | Appels, layout, symboles | Interop | LATER | OUVERT |
+| OD-012 | Contrats | Sous-ensemble prouvable et runtime | Vérificateur | LATER | OUVERT — D03 : 4 statuts ; V1 : niveaux P0–P5 (compatibles, à articuler) |
+| OD-013 | Concurrence | Modèle mémoire et data races | Sûreté | LATER | OUVERT |
+| OD-014 | Modules/CLI | Imports, configuration, codes sortie | Outils | NAME | **RATIFIÉ 2026-12-09** (codes de sortie) — 0 succès, 1 erreurs de compilation, 2 usage ou lecture, 3 échec du compilateur C ; `tomc run` rend le code du programme. Imports et configuration : OUVERT |
+| OD-015 | Safe/Unsafe | Frontière et règles d'unsafe | Garanties | LATER | OUVERT |
+
+## Décisions ajoutées par l'audit T0
+
+| ID | Sujet | Blocage | Type |
+|---|---|---|---|
+| OD-016 | Mot-clé de déclaration de fonction | **LEX** | Conflit — **RATIFIÉ** |
+| OD-017 | Liste des mots-clés réservés (`keywords.txt`) | **LEX** | Manquant — **RATIFIÉ** |
+| OD-018 | Discipline d'indentation | **LEX** | Conflit — **RATIFIÉ** |
+| OD-019 | Commentaires `/* */`, `##`, `###` | **LEX** | Conflit — **RATIFIÉ** |
+| OD-020 | Littéraux entiers (bases, `_`, INT_MIN) | **LEX** | Manquant — **RATIFIÉ** |
+| OD-021 | Littéraux flottants | **LEX** | Manquant — **RATIFIÉ** |
+| OD-022 | Chaînes : échappements, interpolation, Char | **LEX** | Conflit — **RATIFIÉ** |
+| OD-023 | Continuation de ligne | **LEX** | Proposé non repris — **RATIFIÉ** |
+| OD-024 | Fichier source : BOM, CR, EOF, Unicode des identifiants | **LEX** | Manquant — **RATIFIÉ** |
+| OD-025 | Terminaison d'instruction | **PARSE** | Manquant — **RATIFIÉ** |
+| OD-026 | Instructions au niveau fichier | **PARSE** | Conflit — **RATIFIÉ** |
+| OD-027 | Fonctions imbriquées | **PARSE** | Sans sémantique — **RATIFIÉ** (sous-point tranché par OD-063) |
+| OD-028 | Bloc vide / `pass` | **PARSE** | Manquant — **RATIFIÉ** |
+| OD-029 | Cibles d'affectation, `%=` | **PARSE** | Sans sémantique — **RATIFIÉ** |
+| OD-030 | Comparaisons chaînées | **PARSE** | Confirmation — **RATIFIÉ** |
+| OD-031 | Unaires `~`, `+`, `-` sur UInt | **PARSE** | Sans sémantique — **RATIFIÉ** |
+| OD-032 | Priorité de `not` | **PARSE** | Confirmation — **RATIFIÉ** |
+| OD-033 | Appel générique `f[T]()` | **PARSE** | Ambiguïté — **RATIFIÉ** |
+| OD-034 | Littéraux de liste | **PARSE** | Manquant — **RATIFIÉ** |
+| OD-035 | `break`, `continue`, `match` hors sous-ensemble | **PARSE** | Confirmation — **RATIFIÉ** |
+| OD-036 | `mut x` contre `let mut x` | **PARSE** | Conflit — **RATIFIÉ** |
+| OD-037 | `pub` contre `public/private/module` | **PARSE** | Conflit — **RATIFIÉ** |
+| OD-038 | `return` explicite contre dernière expression | TYPE | Conflit — **RATIFIÉ** |
+| OD-039 | Type de retour omis | TYPE | Manquant — **RATIFIÉ** |
+| OD-040 | Signature de `main` et code de sortie | BACK | Conflit — **RATIFIÉ** |
+| OD-041 | Pureté par défaut contre E/S | TYPE | Conflit — **RATIFIÉ** |
+| OD-042 | Types non déclarés (Bool, Unit, Array…) ; IoError/IOError | TYPE | Manquant — **RATIFIÉ** |
+| OD-043 | Typage des littéraux numériques | TYPE | Manquant — **RATIFIÉ** |
+| OD-044 | Masquage et redéclaration | NAME | Manquant — **RATIFIÉ** |
+| OD-045 | Références anticipées, récursion mutuelle | NAME | Manquant — **RATIFIÉ** |
+| OD-046 | Sémantique de `for … in` | TYPE | Sans sémantique — **RATIFIÉ** |
+| OD-047 | Indexation : type d'indice, hors bornes | TYPE | Sans sémantique — **RATIFIÉ** |
+| OD-048 | Ordre d'évaluation, court-circuit | BACK | Proposé non ratifié — **RATIFIÉ** |
+| OD-049 | Égalité et ordre (Float, String, Option) | TYPE | Manquant — **RATIFIÉ** |
+| OD-050 | `+` sur String | TYPE | Conflit potentiel — **RATIFIÉ** |
+| OD-051 | Règles de `?` | TYPE | Sans sémantique — **RATIFIÉ** |
+| OD-052 | Result seul contre exceptions | LATER | Conflit majeur |
+| OD-053 | Dépassement : option globale contre choix par opération | BACK | Conflit — **RATIFIÉ** |
+| OD-054 | Schéma des codes de diagnostic | **LEX** | Conflit — **RATIFIÉ** |
+| OD-055 | Passes et langage du bootstrap | **LEX** | Conflit + manquant — **RATIFIÉ** |
+| OD-056 | `requires/ensures` contre `require/ensure` | LATER | Conflit |
+| OD-057 | Nom « TOM » ou « Tom » | LATER | Ouvert (V1) |
+| OD-058 | Stdlib : prélude, surcharge, omissions | NAME | Manquant — **RATIFIÉ** |
+| OD-059 | Identifiants et statuts des tests | BACK | Conflit |
+| OD-060 | PDF corrompus à régénérer | LATER | Documentation — **RATIFIÉ** (résolu le 2026-12-09 : 7 documents régénérés, éditions antérieures archivées) |
+| OD-061 | Préséance des sources | **LEX** | Manquant — **RATIFIÉ** |
+| OD-062 | Points d'interprétation du lexer | LEX | **RATIFIÉ** |
+| OD-063 | Points d'interprétation du parser | PARSE | **RATIFIÉ** |
+| OD-064 | Syntaxe de match | PARSE | **RATIFIÉ** |
+| OD-065 | Option et Result manipulables, opérateur ? | TYPE | **RATIFIÉ** |
+| OD-066 | Prélude étendu (entrées, arguments, hasard, min/max) | NAME | **RATIFIÉ** |
+| OD-067 | Source du hasard | BACK | **RATIFIÉ** |
+
+---
+
+## Ratifications du 2026-12-09 (typage et exécution)
+
+Adoptées en bloc : OD-001 (partie vérifiée), OD-002 (division), OD-010 (0.1), OD-014 (codes de sortie), OD-038 à OD-043, OD-046 à OD-051, OD-053, OD-058. Erreur d'exécution : message avec position sur la sortie d'erreur, code de sortie **101**. `Result` ignoré : **avertissement**.
+
+## Fiches détaillées
+
+Chaque fiche : constat (sources), options, proposition de travail (non normative), tests à créer, décision.
+
+### OD-016 — Mot-clé de déclaration de fonction · LEX
+- **Constat** : `fn` (K `grammar.ebnf`, D01–D05, tests) ; `function` (A01–A05, V1–V3, RT5, BC) ; `def` (GM, S10, ME1). Dans GM et S10, `fn` sert aux lambdas (`fn(x: Int) => x * k`) et aux types fonction (`fn(Int) -> Bool`).
+- **Options** : A) `fn` ; B) `function` ; C) `def`.
+- **Proposition de travail** : A, seul choix présent dans les fichiers machine `spec/` et les tests existants. Conséquence à acter : la syntaxe future des lambdas ne pourra pas réutiliser `fn` sans règle de désambiguïsation (OD-007).
+- **Tests** : `LEX-KW-*` ; `fn` accepté ; `def`/`function` traités selon OD-017.
+- **Décision** : ✅ RATIFIÉ 2026-12-09 (auteur du langage) — option C : `def`. `fn` et `function` deviennent des mots réservés (OD-017).
+
+### OD-017 — Mots-clés réservés · LEX
+- **Constat** : D06 exige `spec/keywords.txt` ; absent. Les mots utilisés par la grammaire 0.1 sont : `fn pub let mut return if elif else while for in and or not true false`. Les autres documents utilisent en plus : `type trait impl enum struct class interface module import export const pure unsafe match case break continue do try catch finally throw is as extends override final abstract sealed private public protected require ensure requires ensures self Self def function`.
+- **Options** : A) réserver seulement les 16 mots du sous-ensemble ; B) réserver aussi les mots futurs (rejet avec un diagnostic « mot réservé pour une version future »).
+- **Proposition de travail** : B, pour éviter de casser des programmes lors des ajouts. La liste exacte des mots futurs est à valider.
+- **Tests** : un REJECT par mot réservé utilisé comme identifiant.
+- **Décision** : ✅ RATIFIÉ 2026-12-09 (auteur du langage) — option B (liste dans `spec/keywords.txt`, révisable).
+
+### OD-018 — Discipline d'indentation · LEX
+- **Constat** : D01 « un niveau vaut quatre espaces » ; A01 « pile d'entiers », toute largeur supérieure émet INDENT ; V1 « largeur recommandée ».
+- **Options** : A) strict : largeur multiple de 4 et augmentation d'un seul niveau à la fois ; B) pile libre (Python) et 4 espaces imposés par `tomc fmt` seulement ; C) multiple de 4 mais sauts de plusieurs niveaux admis.
+- **Proposition de travail** : A, rejet par TOM-LEX-002 avec message distinct pour « tabulation », « largeur non multiple de 4 », « saut de plus d'un niveau », « retour à une largeur inconnue ».
+- **Tests** : 2, 4, 6, 8 espaces ; DEDENT multiple ; dédent inconnu ; tabulation.
+- **Décision** : ✅ RATIFIÉ 2026-12-09 (auteur du langage) — option A (strict).
+
+### OD-019 — Commentaires · LEX
+- **Constat** : `#` partout. `/* … */` : GM, S10 (V1 : « à confirmer »). Documentation : `###` (GM, V1) ou `##` (A01).
+- **Proposition de travail** : 0.1 = `#` uniquement. `##`/`###` sont de simples commentaires pour le lexer (aucune sémantique) en attendant l'outil de documentation. `/*` n'est pas un commentaire (produit les tokens `/` et `*`, donc une erreur de syntaxe).
+- **Décision** : ✅ RATIFIÉ 2026-12-09 (auteur du langage) — proposition de travail.
+
+### OD-020 — Littéraux entiers · LEX
+- **Constat** : `grammar.ebnf` ne définit pas `integer_literal`. D01 : décimal, moins unaire, hors plage rejeté au typage. A01 : `_` entre chiffres ; suffixes dans une « table fermée » non fournie. Bitboards SYBIL : l'hexadécimal et le binaire sont pratiquement indispensables. **Problème** : avec un moins unaire, `-9223372036854775808` contient le littéral `9223372036854775808` hors plage de `Int`.
+- **Options INT_MIN** : A) le typage traite `-` suivi d'un littéral comme un littéral négatif ; B) INT_MIN uniquement via une constante de bibliothèque ; C) littéral non typé jusqu'à l'application du moins.
+- **Proposition de travail** : 0.1 = décimal, `_` entre chiffres, pas de suffixes ; `0x`/`0b` à ratifier séparément ; INT_MIN : option A.
+- **Tests** : bornes, `_` en tête/fin (REJECT), `00` (zéros en tête : à décider).
+- **Décision** : ✅ RATIFIÉ 2026-12-09 (auteur du langage) — proposition de travail. **Restent ouverts** : `0x`/`0b`, zéros en tête.
+
+### OD-021 — Littéraux flottants · LEX
+- **Constat** : aucune grammaire. Exemples : `0.125`, `0.5`, `2.0`.
+- **Proposition de travail** : 0.1 = `chiffres "." chiffres` obligatoirement des deux côtés ; exposant à décider ; pas de littéraux `inf`/`nan`.
+- **Décision** : ✅ RATIFIÉ 2026-12-09 (auteur du langage) — proposition de travail. **Reste ouvert** : exposant (refusé en 0.1 tant que non décidé).
+
+### OD-022 — Chaînes, interpolation, Char · LEX
+- **Constat** : D01 : échappements `\\ \" \n \r \t`. GM et S10 utilisent l'interpolation `"#{x}"`. `Char` et `'…'` : OUVERT (A01, V1).
+- **Proposition de travail** : 0.1 = cinq échappements seulement ; tout autre `\x` = erreur lexicale ; pas de chaîne multiligne (NEWLINE dans une chaîne = erreur) ; `#{` est du texte littéral (pas d'interpolation) ; pas de littéral Char.
+- **Risque** : si l'interpolation est adoptée plus tard, `"#{"` changera de sens → à décider maintenant si possible.
+- **Décision** : ✅ RATIFIÉ 2026-12-09 (auteur du langage) — proposition de travail.
+
+### OD-023 — Continuation de ligne · LEX
+- **Constat** : A01 et V1 proposent : pas de NEWLINE/INDENT/DEDENT entre `(` `)` et `[` `]` ; pas de `\`. K muet.
+- **Proposition de travail** : adopter telle quelle.
+- **Décision** : ✅ RATIFIÉ 2026-12-09 (auteur du langage) — proposition de travail.
+
+### OD-024 — Fichier source et identifiants · LEX
+- **Constat** : CRLF/LF admis (D01). Rien sur BOM, CR seul, absence de NEWLINE final, espaces de fin, lignes blanches avec espaces, caractères de contrôle. Identifiants Unicode : OUVERT (A01 recommande NFC).
+- **Proposition de travail** : BOM initial ignoré ; CR seul = erreur ; NEWLINE implicite à EOF ; espaces de fin ignorés ; ligne ne contenant que des espaces = ligne vide ; caractères de contrôle hors `\t` `\n` `\r` = erreur ; **0.1 = identifiants ASCII seulement**, Unicode reporté (ajout sans rupture possible plus tard).
+- **Décision** : ✅ RATIFIÉ 2026-12-09 (auteur du langage) — proposition de travail.
+
+### OD-025 — Terminaison d'instruction · PARSE
+- **Constat** : `grammar.ebnf` ne place NEWLINE qu'avant INDENT ; A01 termine chaque instruction par NEWLINE.
+- **Proposition de travail** : chaque instruction simple se termine par NEWLINE ; une instruction par ligne ; pas de `;`.
+- **Décision** : ✅ RATIFIÉ 2026-12-09 (auteur du langage) — proposition de travail.
+
+### OD-026 — Instructions au niveau fichier · PARSE
+- **Constat** : K `program = { declaration | statement }` ; A01 `file = { newline | declaration }`. Moment d'exécution des instructions de niveau fichier non défini.
+- **Proposition de travail** : 0.1 = déclarations seulement ; une instruction au niveau fichier produit TOM-PARSE-001 (aide : « placer le code dans main »).
+- **Décision** : ✅ RATIFIÉ 2026-12-09 (auteur du langage) — proposition de travail.
+
+### OD-027 — Fonctions imbriquées · PARSE
+- **Constat** : `block` admet `declaration`. Captures et closures non ratifiées (D01 §3).
+- **Proposition de travail** : 0.1 = interdites (diagnostic dédié), ou analysées puis rejetées par le resolver. À choisir.
+- **Décision** : ✅ RATIFIÉ 2026-12-09 (auteur du langage) — interdites en 0.1. **Reste ouvert** : phase du rejet ; par défaut le parser émet TOM-PARSE-004.
+
+### OD-028 — Bloc vide · PARSE
+- **Constat** : un bloc exige au moins une ligne indentée ; aucun `pass`.
+- **Proposition de travail** : pas de bloc vide en 0.1 ; un corps Unit s'écrit `return`.
+- **Décision** : ✅ RATIFIÉ 2026-12-09 (auteur du langage) — proposition de travail.
+
+### OD-029 — Cibles d'affectation · PARSE
+- **Constat** : `assign_stmt = postfix_expression …` admet `f() = 1`, `x? = 1`, `a.b = 1`, `a[i] = 1`. `%=` absent alors que `%` existe.
+- **Proposition de travail** : 0.1 = seul un identifiant est une cible valide (nouveau code, ex. TOM-PARSE-002 « cible d'affectation invalide ») ; champs et index attendent OD-005 ; ajout de `%=` à décider.
+- **Décision** : ✅ RATIFIÉ 2026-12-09 (auteur du langage) — proposition de travail. **Reste ouvert** : `%=` (absent en 0.1).
+
+### OD-030 — Comparaisons chaînées · PARSE
+- **Constat** : non associatives dans `operators.toml` ; A01 interdit de leur donner une sémantique sans décision.
+- **Proposition de travail** : `a < b < c` rejeté avec un diagnostic dédié suggérant `a < b and b < c`.
+- **Décision** : ✅ RATIFIÉ 2026-12-09 (auteur du langage) — proposition de travail.
+
+### OD-031 — Unaires sans sémantique · PARSE
+- **Constat** : `~` et `+` unaires présents dans la grammaire et la table, sans aucune sémantique ; `-` sur UInt non défini.
+- **Options** : A) retirer `~` et `+` unaire du sous-ensemble 0.1 ; B) les analyser et les rejeter au typage (« non supporté en 0.1 »).
+- **Proposition de travail** : A pour `~` (dépend d'OD-004), B pour `+`. `-` sur UInt : rejet au typage jusqu'à OD-001.
+- **Décision** : ✅ RATIFIÉ 2026-12-09 (auteur du langage) — proposition de travail.
+
+### OD-032 — Priorité de `not` · PARSE
+- **Constat** : `not` est au niveau unaire (60), au-dessus de `==` (30) : `not a == b` vaut `(not a) == b`, contrairement à Python. GM a la même priorité.
+- **Proposition de travail** : confirmer, avec un avertissement de lint sur `not x == y`.
+- **Décision** : ✅ RATIFIÉ 2026-12-09 (auteur du langage) — proposition de travail.
+
+### OD-033 — Appel générique `f[T](x)` · PARSE
+- **Constat** : `stdlib-api.toml` utilise `array_new[T]()` ; la grammaire lit `f[T]` comme une indexation.
+- **Proposition de travail** : exclu de 0.1 ; les signatures génériques de la stdlib restent documentaires jusqu'à OD-007.
+- **Décision** : ✅ RATIFIÉ 2026-12-09 (auteur du langage) — proposition de travail.
+
+### OD-034 — Littéraux de liste · PARSE
+- **Constat** : `[1, 2, 3]` utilisé par D05 T002 et V1 ; absent de `primary`.
+- **Proposition de travail** : exclu de 0.1 ; T002 marqué BLOCKED.
+- **Décision** : ✅ RATIFIÉ 2026-12-09 (auteur du langage) — proposition de travail.
+
+### OD-035 — Constructions hors sous-ensemble · PARSE
+- **Constat** : `break`, `continue`, `match`, `|>`, `..`, `is`, `as`, `do:` sont décrits ailleurs.
+- **Proposition de travail** : confirmer leur absence en 0.1 ; mots réservés selon OD-017 ; diagnostic « construction non supportée en 0.1 » plutôt qu'une erreur de syntaxe générique.
+- **Décision** : ✅ RATIFIÉ 2026-12-09 (auteur du langage) — proposition de travail.
+
+### OD-036 — Forme de la liaison mutable · PARSE
+- **Constat** : `mut x = e` (K, D01, D05, V1) ; `let mut x = e` (GM, S10, ME1, BC). STATUS dit « `mut` réassignable » sans préciser la forme.
+- **Options** : A) `mut x = e` ; B) `let mut x = e` ; C) les deux (déconseillé : deux formes pour une règle).
+- **Proposition de travail** : A, forme du kit et des tests.
+- **Décision** : ✅ RATIFIÉ 2026-12-09 (auteur du langage) — option B : `let mut x = e`.
+
+### OD-037 — Visibilité · PARSE
+- **Constat** : `pub` (K, D01) ; `public`, `private`, `module`, `protected` (GM, S10, V1).
+- **Proposition de travail** : 0.1 = `pub` analysé ; sa sémantique attend les modules (OD-014). Visibilité par défaut à décider.
+- **Décision** : ✅ RATIFIÉ 2026-12-09 (auteur du langage) — `pub`. **Reste ouvert** : visibilité par défaut (NAME).
+
+### OD-038 — Valeur de retour · TYPE
+- **Constat** : D01 §4 et A01 : `return`, retour obligatoire sur tous les chemins. GM : la dernière expression est la valeur de retour. **D01 §6 se contredit** : `read_config` se termine par `parse_config(bytes)` sans `return`.
+- **Proposition de travail** : `return` explicite seul en 0.1 ; corriger l'exemple de D01 ; nouveau code « chemin sans retour ».
+- **Décision** : ✅ RATIFIÉ 2026-12-09 (auteur du langage, recommandations de l'agent adoptées) — `return` explicite seul ; l'exemple de TOM_01 §6 est à corriger (`docs/ERRATA_PDF.md`).
+
+### OD-039 — Type de retour omis · TYPE
+- **Proposition de travail** : `-> T` omis signifie `Unit`. Pas d'inférence du type de retour.
+- **Décision** : ✅ RATIFIÉ 2026-12-09 (auteur du langage, recommandations de l'agent adoptées) — `-> T` omis signifie `Unit` ; pas d'inférence du type de retour.
+
+### OD-040 — Point d'entrée · BACK
+- **Constat** : `main() -> Int` (K) ; `-> Unit` (S10) ; `-> Result[Int, IOError]` (A02). Correspondance Int 64 bits → code de sortie non définie.
+- **Proposition de travail** : 0.1 = `def main() -> Int` seul ; valeur hors 0–255 : comportement à décider (erreur d'exécution, troncature ou valeur fixe) ; `main` absent → diagnostic.
+- **Décision** : ✅ RATIFIÉ 2026-12-09 (auteur du langage, recommandations de l'agent adoptées) — `def main() -> Int`, sans paramètre ; la valeur rendue devient le code de sortie ; hors 0–255 : erreur d'exécution TOM-RUN-004 (code 101) ; `main` absent : TOM-NAME-004 ; signature différente : TOM-TYPE-008.
+
+### OD-041 — Pureté et E/S · TYPE
+- **Constat** : D01 : fonctions pures par défaut, effets déclarés « dans une future syntaxe ». `stdout_write` existe. Aucun programme utilisateur ne peut donc légalement écrire sur la sortie.
+- **Options** : A) 0.1 ne vérifie pas la pureté (documenté) ; B) `main` seul a le droit d'appeler des fonctions d'E/S ; C) attendre OD-006.
+- **Proposition de travail** : A, en l'annonçant comme limite ; aucun test ne revendique la pureté.
+- **Décision** : ✅ RATIFIÉ 2026-12-09 (auteur du langage, recommandations de l'agent adoptées) — option A : la pureté n'est pas vérifiée en 0.1 ; limite annoncée dans la documentation.
+
+### OD-042 — Types non déclarés · TYPE
+- **Constat** : `types.toml` omet Bool et Unit. `stdlib-api.toml` utilise Array, Map, Instant, Duration, ParseError, IoError sans les déclarer. `IoError` (K, D02) contre `IOError` (V1, A02). `read_file` renvoie `Array[UInt]` (octets en u64). Méthodes de types intégrés (`is_ok()`, D03) non listées.
+- **Proposition de travail** : ajouter Bool et Unit ; garder `IoError` ; type octet à décider avec OD-004.
+- **Décision** : ✅ RATIFIÉ 2026-12-09 (auteur du langage, recommandations de l'agent adoptées) — `Bool` et `Unit` ajoutés ; `IoError` retenu ; les autres types déclarés seulement sont refusés en 0.1 (TOM-TYPE-006).
+
+### OD-043 — Typage des littéraux · TYPE
+- **Constat** : pas de conversion implicite ; `let u: UInt = 5` non statué.
+- **Proposition de travail** : un littéral entier prend le type attendu (Int ou UInt) s'il est dans la plage, Int sinon ; jamais Float.
+- **Décision** : ✅ RATIFIÉ 2026-12-09 (auteur du langage, recommandations de l'agent adoptées) — un littéral entier prend le type attendu (Int ou UInt) s'il est dans la plage, Int par défaut ; un littéral flottant qui dépasse Float est hors plage (TOM-TYPE-003).
+
+### OD-044 — Masquage · NAME
+- **Constat** : A01 recommande d'autoriser avec avertissement configurable.
+- **Proposition de travail** : redéclaration dans la même portée = erreur ; masquage d'une portée englobante = avertissement.
+- **Décision** : ✅ RATIFIÉ 2026-12-09 (auteur du langage, sur recommandation de l'agent) :
+  - redéclaration d'un nom dans la **même portée** = erreur TOM-NAME-002 (deux `let x` dans le même bloc, deux fonctions de même nom, deux paramètres de même nom) ;
+  - les paramètres et le corps de la fonction forment **une seule portée** : `let x` qui reprend un paramètre `x` = erreur TOM-NAME-002 ;
+  - masquage d'un nom d'une **portée englobante** (bloc `if`/`while`/`for`, ou fonction de niveau fichier) = avertissement TOM-NAME-003, non bloquant ;
+  - la variable de `for` appartient à la portée du corps de la boucle.
+
+### OD-045 — Références anticipées · NAME
+- **Proposition de travail** : les fonctions de niveau fichier sont visibles dans tout le fichier (récursion mutuelle) ; les liaisons locales à partir de leur déclaration.
+- **Décision** : ✅ RATIFIÉ 2026-12-09 (auteur du langage, sur recommandation de l'agent) :
+  - les fonctions de niveau fichier sont visibles dans **tout le fichier**, avant comme après leur déclaration (récursion et récursion mutuelle permises) ;
+  - une liaison locale est visible **à partir de l'instruction suivant** sa déclaration : dans `let x = x + 1`, le `x` de droite désigne le `x` englobant (sinon TOM-NAME-001) ;
+  - un nom inconnu = TOM-NAME-001.
+
+### OD-046 — `for … in` · TYPE
+- **Constat** : protocole d'itération (Iterable chez GM/S10) absent du sous-ensemble ; aucune expression itérable n'existe en 0.1.
+- **Proposition de travail** : analysé mais rejeté au typage en 0.1 (« aucun type itérable »), ou retiré.
+- **Décision** : ✅ RATIFIÉ 2026-12-09 (auteur du langage, recommandations de l'agent adoptées) — `for` analysé mais refusé au typage en 0.1 (TOM-TYPE-006).
+
+### OD-047 — Indexation · TYPE
+- **Constat** : `array_get` prend un `UInt` ; type de `a[i]` et comportement hors bornes (S10 : erreur E502) non fixés.
+- **Décision** : ✅ RATIFIÉ 2026-12-09 (auteur du langage, recommandations de l'agent adoptées) — indexation refusée au typage en 0.1 (TOM-TYPE-006), comme l'accès membre.
+
+### OD-048 — Ordre d'évaluation · BACK
+- **Proposition de travail** : ratifier gauche → droite et court-circuit (A01, S10, GM concordent).
+- **Décision** : ✅ RATIFIÉ 2026-12-09 (auteur du langage, recommandations de l'agent adoptées) — évaluation de gauche à droite (arguments et opérandes), `and`/`or` en court-circuit.
+
+### OD-049 — Égalité et ordre · TYPE
+- Float : NaN, −0. String : comparaison par points de code ou octets. `==` sur Option/Result.
+- **Décision** : ✅ RATIFIÉ 2026-12-09 (auteur du langage, recommandations de l'agent adoptées) — `==` et `!=` sur Int, UInt, Float, Bool, String (même type des deux côtés) ; `< <= > >=` sur Int, UInt, Float ; Float suit IEEE-754 (NaN ≠ NaN, −0 = 0) ; String comparé octet par octet.
+
+### OD-050 — `+` sur String · TYPE
+- **Constat** : GM : pas de concaténation implicite. K muet.
+- **Proposition de travail** : `+` réservé aux nombres en 0.1.
+- **Décision** : ✅ RATIFIÉ 2026-12-09 (auteur du langage, recommandations de l'agent adoptées) — `+` réservé aux nombres en 0.1.
+
+### OD-051 — Opérateur `?` · TYPE
+- Option dans une fonction Option ; Result[_, E] dans une fonction Result[_, E] de même E ; tout le reste rejeté, conversions explicites (D01). À confirmer.
+- **Décision** : ✅ RATIFIÉ 2026-12-09 (auteur du langage, recommandations de l'agent adoptées) — `?` refusé au typage en 0.1 (TOM-TYPE-006) tant que Option/Result ne sont pas manipulables.
+
+### OD-052 — Modèle d'erreur · LATER
+- **Constat** : D01, D03, V1 : Result seul. GM et S10 §11 : exceptions `throw/catch/finally` en plus de Result (« invariant violé ou panne : exception »).
+- **Décision** : ☐
+
+### OD-053 — Dépassement : granularité · BACK
+- **Constat** : S10 : arithmétique vérifiée, ArithmeticError, sauf **option globale** de compilation wrapping. D01 : le compilateur ne doit pas choisir silencieusement entre trap et wrap ; wrapping explicite par opération. Une option globale change la sémantique observable selon la ligne de commande.
+- **Proposition de travail** : vérifié toujours ; wrapping uniquement par opération explicite (syntaxe : OD-001).
+- **Décision** : ✅ RATIFIÉ 2026-12-09 (auteur du langage, recommandations de l'agent adoptées) — arithmétique entière toujours vérifiée, aucune option globale ; dépassement : erreur d'exécution TOM-RUN-001, code 101. Le wrapping explicite par opération reste à définir (OD-001).
+
+### OD-054 — Schéma de diagnostics · LEX
+- **Constat** : K : `TOM-<PHASE>-<NNN>`, mais `TOM-TYPE-BOOL` n'est pas numérique. S10 : `TOM-E001…E601` (E306 = mutation immuable, équivalent de TOM-MUT-001). Codes manquants pour le sous-ensemble : chaîne non terminée, échappement invalide, UTF-8 invalide (à distinguer de LEX-001 ?), littéral hors plage, mot réservé, comparaison chaînée, cible d'affectation invalide, bloc attendu, chemin sans retour, arité, type inconnu, redéclaration, `?` incompatible, `main` absent.
+- **Proposition de travail** : garder le schéma K ; renommer `TOM-TYPE-BOOL` en code numérique avec alias de compatibilité ; abandonner `TOM-E…` ; compléter le registre avant T2a.
+- **Décision** : ✅ RATIFIÉ 2026-12-09 (auteur du langage) — proposition de travail ; nouveaux codes dans `diagnostics.toml` (statut `proposed`).
+
+### OD-055 — Passes et langage du bootstrap · LEX
+- **Constat** : K, D04 : lexer, parser, resolver, type checker, contract verifier, backend. GM : lexer, parser, resolver, typechecker, lowering (IR), codegen. L'IR typée (D04 §3) n'a pas de passe dédiée dans K. Langage d'implémentation : D04 « C11 ou langage hôte documenté » ; GM : compilateur en TOM.
+- **Proposition de travail** : garder les six passes de K ; le lowering vers l'IR est la première étape du backend ; en 0.1 le contract verifier est une passe identité documentée. **Le langage hôte doit être choisi par l'humain.**
+- **Décision** : ✅ RATIFIÉ 2026-12-09 (auteur du langage) — bootstrap en **C11** ; six passes de K, lowering vers l'IR en tête du backend, contract verifier = passe identité en 0.1.
+
+### OD-056 — Mots-clés de contrats · LATER
+- `requires/ensures` (D03) contre `require/ensure` (A01, V1) ; variable `result` réservée dans les postconditions.
+- **Décision** : ☐
+
+### OD-057 — Nom et casse · LATER
+- « TOM » ou « Tom » (V1 §13).
+- **Décision** : ☐
+
+### OD-058 — Bibliothèque standard · NAME
+- **Constat** : pas d'`import` dans la grammaire → prélude implicite non défini ; `to_string(Int)` sans règle de surcharge ; omissions non justifiées par rapport à D02 : `stdin_read_line`, `bit_*`, `popcount`, `trailing_zeros` ; `abs(Int)` sur INT_MIN.
+- **Décision** : ✅ RATIFIÉ 2026-12-09 (auteur du langage, recommandations de l'agent adoptées) — prélude 0.1 sans `import` : `to_string`, `assert`, `stdout_write`, `abs`, `sqrt`, `sin`, `cos`, `log`, `pow` ; un nom utilisateur qui en reprend un le masque (avertissement TOM-NAME-003) ; pas de surcharge en 0.1. Un `Result` ignoré dans une instruction-expression : avertissement TOM-TYPE-007.
+
+### OD-059 — Tests · BACK
+- **Constat** : A001/A002 (K) contre T001–T003 (D05) contre `INDENT-001`… (A05). T002 non analysable (OD-034). T003 absent du kit.
+- **Proposition de travail** : schéma `<PHASE>-<NNN>` aligné sur les diagnostics ; garder les IDs du kit comme alias ; ajouter T003 ; T002 BLOCKED.
+- **Décision** : ☐
+
+### OD-060 — Documentation · LATER
+- A01, A05, RT5 et d'autres PDF contiennent des objets ReportLab bruts ; la liste « Artefacts normatifs » d'A01 §6 est perdue. Régénérer.
+
+- **Décision** : ✅ RATIFIÉ 2026-12-09 — option « jeu cohérent » : TOM_01 à TOM_06 et le guide du kit sont réécrits depuis `docs/pdf_src/` (exemples vérifiés par tomc, tableaux extraits de `spec/`) ; les 14 autres PDF sont archivés dans `PDF/historique/`.
+### OD-061 — Préséance des sources · LEX
+- **Constat** : V1 définit ÉTABLI comme « présent dans le Grand Manuel », mais GM contredit le kit sur `def`, `let mut`, `public`, retour implicite, exceptions. Aucune règle écrite de préséance.
+- **Proposition de travail** : `spec/` (une fois ratifié) > D01–D06 > annexes et volumes 1.1 > S10/ME1/BC > GM (historique). À écrire dans `STATUS.md`.
+- **Décision** : ✅ RATIFIÉ 2026-12-09 (auteur du langage) — proposition de travail. Une ratification explicite prime sur cet ordre (ex. OD-016, OD-036 tirés de GM).
+
+### OD-062 — Points d'interprétation du lexer · LEX
+- **Constat** : dix cas non tranchés par la spécification ratifiée, rencontrés pendant l'implémentation du lexer (T2a). Liste détaillée dans `docs/LEXER.md` § « Points d'interprétation ».
+- **Proposition de travail** : conserver les choix implémentés. Les plus visibles pour un programmeur : tabulation brute interdite dans une chaîne (point 2), contrôles C1 interdits partout (point 3), flottant trop grand non signalé par le lexer (point 9).
+- **Tests** : couverts par `tests/lexer/` (L003, L014, L023, L105, L109) ; à modifier si un choix est infirmé.
+- **Décision** : ✅ RATIFIÉ 2026-12-09 (auteur du langage, sur recommandation de l'agent) — les dix choix de `docs/LEXER.md` sont conservés tels qu'implémentés.
+
+### OD-063 — Points d'interprétation du parser · PARSE
+- **Constat** : dix cas non tranchés ou conséquences de la grammaire ratifiée, rencontrés pendant l'implémentation du parser (T2b). Liste détaillée dans `docs/PARSER.md` § « Conséquences et choix à confirmer ».
+- **Proposition de travail** : conserver les choix implémentés. Les plus visibles : le parser ne s'exécute pas après une erreur lexicale (point 1) ; une limite d'implémentation de 1 000 niveaux d'imbrication avec le nouveau code TOM-PARSE-006 (point 2) ; les fonctions imbriquées rejetées dès le parser, ce qui tranche le sous-point ouvert d'OD-027 (point 6).
+- **Tests** : `tests/parser/` (P016, P102, P104, P110, P116, P117, P122).
+- **Décision** : ✅ RATIFIÉ 2026-12-09 (auteur du langage, sur recommandation de l'agent) — les dix choix de `docs/PARSER.md` sont conservés tels qu'implémentés ; le sous-point ouvert d'OD-027 est tranché (rejet par le parser, TOM-PARSE-004) ; TOM-PARSE-006 passe au statut `registered`.
+
+## Ratifications du 2026-12-09 (exercice « jeu des allumettes »)
+
+### OD-064 — Syntaxe de match · PARSE
+- **Constat** : V1 écrit les branches sans mot-clé (`Ok(value):`) ; GM les préfixe par `case`. Préséance OD-061 : V1 l'emporte.
+- **Décision** : ✅ RATIFIÉ 2026-12-09 — forme sans `case` :
+  `match expression:` puis, indentées, des branches `motif:` suivies d'un bloc. Motifs 0.1 : `Some(x)`, `None`, `Ok(x)`, `Err(e)`, `_` ; `_` à la place du nom ignore la valeur (`Err(_)`). `match` devient un mot-clé actif ; `case` reste réservé. `match` est une instruction (pas une expression).
+
+### OD-065 — Option et Result manipulables · TYPE
+- **Décision** : ✅ RATIFIÉ 2026-12-09 (en bloc) :
+  - types `Option[T]` et `Result[T, E]` dans les annotations, avec T et E parmi les types de base, `IoError`, `ParseError`, et des Option/Result imbriqués ;
+  - constructeurs `Some(x)`, `None`, `Ok(x)`, `Err(e)` ; `None`, `Ok` et `Err` exigent un type attendu par le contexte (sinon TOM-TYPE-009) ;
+  - `match` exhaustif (TOM-TYPE-011) ; branche inaccessible ou motif invalide : TOM-TYPE-012 ;
+  - opérateur `?` (TOM_01 §6) : sur `Option[T]` dans une fonction qui rend un `Option`, sur `Result[T, E]` dans une fonction qui rend un `Result[_, E]` de même E ; sinon TOM-TYPE-010 ;
+  - `==` reste refusé sur Option et Result en 0.1.
+
+### OD-066 — Prélude étendu · NAME
+- **Décision** : ✅ RATIFIÉ 2026-12-09 — ajout de `stdin_read_line() -> Result[String, IoError]`, `parse_int(String) -> Result[Int, ParseError]`, `arg_count() -> Int`, `arg(Int) -> Option[String]`, `random_int(Int, Int) -> Int`, `min(Int, Int) -> Int`, `max(Int, Int) -> Int`. Comportements aux limites : voir `spec/stdlib-api.toml` [prelude_0_1] (points d'implémentation à confirmer).
+
+### OD-067 — Source du hasard · BACK
+- **Décision** : ✅ RATIFIÉ 2026-12-09 — graine tirée de l'horloge au démarrage ; la variable d'environnement `TOM_SEED` (entier) la fixe pour rejouer une partie ou tester.

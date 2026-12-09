@@ -1,0 +1,6 @@
+def main() -> Int:
+    let a: Option[Int, Int] = None
+    let b: Result[Int] = Ok(1)
+    let c: Int[Bool] = 1
+    let d: Array[Int] = 1
+    return 0
