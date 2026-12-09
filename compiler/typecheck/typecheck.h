@@ -10,13 +10,17 @@
 #include "../common/prelude.h"
 #include "../resolver/resolver.h"
 
-typedef struct {
+typedef struct TomTypes {
     /* Par id de nœud : type des expressions, et type déclaré pour les
      * nœuds de déclaration LET et PARAM. TOM_TY_ERROR si non pertinent. */
     TomType *node_type;
     bool *neg_literal;     /* UNARY - appliqué directement à un littéral entier (OD-020 A) */
     TomType *fn_ret;       /* par id de nœud FUNC : type de retour */
     size_t nnodes;
+    /* 0.5 (OD-072) : résolution des appels de méthodes de trait, par id
+     * de nœud d'appel : fonction d'implémentation et son unité. */
+    const TomNode **call_impl;
+    const void **call_impl_unit; /* const TomModule * de l'implémentation */
 } TomTypes;
 
 bool tom_typecheck(const TomAst *ast, const TomResolution *res, TomTypes *types,

@@ -365,6 +365,7 @@ static bool predefined(TomType t) {
     const char *m = tom_type_mangle(t);
     return !strcmp(m, "res__unit__ioerror") || !strcmp(m, "res__str__ioerror") ||
            !strcmp(m, "res__int__parseerror") || !strcmp(m, "res__float__parseerror") ||
+           !strcmp(m, "res__arr__uint__ioerror") || !strcmp(m, "res__str__parseerror") ||
            !strcmp(m, "opt__str");
 }
 
@@ -1043,6 +1044,22 @@ static unsigned call(Gen *g, const TomNode *e) {
         case TOM_B_ARRAY_PUSH:
             fprintf(g->out, "tom_arr_push(t%u, &t%u);\n", args[0], args[1]);
             break;
+        case TOM_B_READ_FILE: fprintf(g->out, "tom_b_read_file(t%u);\n", args[0]); break;
+        case TOM_B_WRITE_FILE:
+            fprintf(g->out, "tom_b_write_file(t%u, t%u);\n", args[0], args[1]);
+            break;
+        case TOM_B_READ_FILE_TEXT: fprintf(g->out, "tom_b_read_file_text(t%u);\n", args[0]); break;
+        case TOM_B_WRITE_FILE_TEXT:
+            fprintf(g->out, "tom_b_write_file_text(t%u, t%u);\n", args[0], args[1]);
+            break;
+        case TOM_B_STRING_BYTES: fprintf(g->out, "tom_b_string_bytes(t%u);\n", args[0]); break;
+        case TOM_B_STRING_FROM_BYTES:
+            fprintf(g->out, "tom_b_string_from_bytes(t%u);\n", args[0]);
+            break;
+        case TOM_B_BYTE_AT:
+            fprintf(g->out, "tom_b_byte_at(t%u, t%u, %d, %d);\n", args[0], args[1], POS(e));
+            break;
+        case TOM_B_MONOTONIC_NS: fputs("tom_b_monotonic_ns();\n", g->out); break;
         case TOM_B__COUNT: break;
         }
         return k;

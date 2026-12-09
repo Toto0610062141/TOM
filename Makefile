@@ -41,10 +41,14 @@ $(EMBED): tools/embed.c
 	@mkdir -p $(BUILD)
 	$(CC) $(CSTD) $(WARN) -O1 -o $@ tools/embed.c
 
-$(GEN): $(EMBED) runtime/tom_runtime.h spec/diagnostics.toml
+$(GEN): $(EMBED) runtime/tom_runtime.h spec/diagnostics.toml stdlib/text.tom stdlib/collections.tom stdlib/io.tom stdlib/time.tom
 	@mkdir -p $(BUILD)/gen
 	$(EMBED) tom_embedded_runtime runtime/tom_runtime.h > $@.tmp
 	$(EMBED) tom_embedded_diagnostics spec/diagnostics.toml >> $@.tmp
+	$(EMBED) tom_embedded_std_text stdlib/text.tom >> $@.tmp
+	$(EMBED) tom_embedded_std_collections stdlib/collections.tom >> $@.tmp
+	$(EMBED) tom_embedded_std_io stdlib/io.tom >> $@.tmp
+	$(EMBED) tom_embedded_std_time stdlib/time.tom >> $@.tmp
 	mv $@.tmp $@
 
 $(TOMC): $(LIB) $(HDR) compiler/driver/tomc.c compiler/driver/embedded.h $(GEN)
@@ -64,6 +68,8 @@ test: $(TOMLEX) $(TOMPARSE) $(TOMC)
 	sh scripts/run_lexer_tests.sh $(TOMLEX)
 	sh scripts/run_parser_tests.sh $(TOMPARSE)
 	sh scripts/run_compiler_tests.sh $(TOMC)
+	sh scripts/run_module_tests.sh $(TOMC)
+	sh scripts/check_tomc_test.sh $(TOMC)
 	sh scripts/run_contract_tests.sh $(TOMC)
 	sh scripts/run_lint_tests.sh $(TOMC)
 	sh scripts/run_fmt_tests.sh $(TOMC) $(TOMPARSE)

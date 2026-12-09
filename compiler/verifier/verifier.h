@@ -29,7 +29,7 @@ typedef struct {
     char *clause_text;      /* texte source de la clause (alloué) */
 } TomObligation;
 
-typedef struct {
+typedef struct TomVerification {
     TomObligation *items;
     size_t count, cap;
     size_t obligations; /* == count */
