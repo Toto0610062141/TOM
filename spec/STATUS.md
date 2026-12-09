@@ -57,8 +57,10 @@ Voir `spec/OPEN_DECISIONS.md`, section « Ratifications du 2026-12-09 (DR-01 à 
 - DR-05 : `bit_and`, `bit_or`, `bit_xor`, `bit_not`, `shl`, `shr` sur UInt ; littéraux `0x`/`0b` (`0o` refusé) ; décalage ≥ 64 → TOM-RUN-010.
 - DR-10 : commentaires conservés dans le lexer (`tom_lex_with_comments`) ; `tomc fmt` / `fmt --check` (forme canonique sans configuration, idempotent, AST identique avant/après) ; `tomc build --manifest` (JSON déterministe, SHA-256 du source, du C et du binaire).
 - Critère de sortie : jeu des allumettes (`examples/allumettes`) réécrit avec `break` et conversions ; joueur automatique `scripts/joueur_allumettes.py` : **600 parties, 0 échec** (20 parties dans `make test`).
-- `make CC=gcc test` : lexer 48, parser 59, compilateur 77, lint 11, fmt 23, outillage 100, manifeste 15 = **333 PASS**, exit 0.
-- `make CC=clang test` : lexer 48, parser 59, compilateur 77, lint 11, fmt 23, outillage 100, manifeste 15 = **333 PASS**, exit 0 (clang 18.1.3).
+- `make CC=gcc test` : lexer 49, parser 59, compilateur 77, lint 11, fmt 23, outillage 100, manifeste 15 = **334 PASS**, exit 0.
+- `make CC=clang test` : lexer 49, parser 59, compilateur 77, lint 11, fmt 23, outillage 100, manifeste 15 = **334 PASS**, exit 0 (clang 18.1.3 ; réinstallé depuis le cache apt local le 2026-12-09 après reconstruction de la VM — voir `docs/milestones/0.2.md`).
+- `make sanitize` (ASan/UBSan) : **334 PASS**, exit 0.
+- `make fuzz` : lexer 3 000 entrées 0 échec ; parser volet A 1 500 entrées 0 échec, volet B 300 paires 0 échec ; différentiel 500 programmes 0 échec (graine 20261209).
 - Différentiel (`scripts/fuzz_compiler.py`, graine 20261209) : 200 programmes, 0 échec ; oracle contrôlé par mutation validé (3 échecs / 100 détectés).
 - Rapport : `docs/milestones/0.2.md`. Archive : `~/workspace/your_files/TOM-Developer-Kit-0.2.zip`.
 

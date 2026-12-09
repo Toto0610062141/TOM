@@ -110,9 +110,9 @@ Un diagnostic peut porter un label secondaire : ligne `note :` en sortie humaine
 | Vérification | Résultat |
 |---|---|
 | gcc 13 et clang 18, `-std=c11 -Wall -Wextra -Wpedantic -Wconversion -Werror`, de -O0 à -O3 | aucun avertissement |
-| `make test` (gcc, clang, ASan/UBSan) | 253 PASS : lexer 47, parser 55, compilateur 59, lint 10, outillage 82 |
+| `make test` (gcc, clang, ASan/UBSan) | 334 PASS : lexer 49, parser 59, compilateur 77, lint 11, fmt 23, outillage 100, manifeste 15 |
 | Tests du kit | A001, A002, A003 : exécutés, code 0 ; R001 : TOM-MUT-001 ; R002 : TOM-TYPE-002 |
-| Test différentiel contre un interpréteur Python indépendant (`scripts/fuzz_compiler.py`) | 2 360 programmes générés : 0 écart (sorties, codes de sortie, codes d'erreur) |
+| Test différentiel contre un interpréteur Python indépendant (`scripts/fuzz_compiler.py`) | 500 programmes générés sous ASan/UBSan : 0 écart (sorties, codes de sortie, codes d'erreur) ; 200 programmes, graine 20261209 : 0 écart |
 | Même test, programmes produits compilés sous ASan/UBSan | 1 500 programmes : aucun comportement indéfini dans le C produit ni dans le runtime |
 | Jeu des allumettes (`examples/allumettes`) joué par un joueur automatique qui dialogue avec le programme | 600 parties (dont 300 sous ASan/UBSan) : 0 échec |
 | Contrôle du test différentiel : deux bugs injectés (reste arrondi vers le bas ; opérandes évalués de droite à gauche) | les deux détectés |

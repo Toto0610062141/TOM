@@ -93,3 +93,35 @@ TOM-RUN-009 dédié aux conversions, TOM-RUN-010 aux décalages (un code par
 classe d'échec) ; classification de pureté ci-dessus ; 2e paramètre de
 shl/shr : UInt ; bool_to_string = « true »/« false » ; exposant : point
 obligatoire, `_` admis ; identifiants de tests : champ alias.
+
+## 2026-12-09 — Jalon 0.2 livré
+
+DR-10 (commit 4027dfa, deux sous-agents) : commentaires conservés dans le
+lexer (tom_lex_with_comments, TomComment/TomCommentList, flux de tokens
+inchangé) ; `tomc fmt` / `fmt --check` (module compiler/fmt, AST +
+commentaires, idempotent, AST identique avant/après, 23 contrôles) ;
+SHA-256 pur C11 + `tomc build --manifest` (JSON déterministe, commande C
+normalisée, 15 contrôles check_manifest.sh). `tomc fmt` ne fait que lex +
+parse ; manifeste seulement après un build réussi.
+
+Corrections révélées par les gates (commit a00d136) : tomlex --format json
+émettait le littéral `inf` (JSON invalide) pour un flottant débordé
+(1.0e999, trouvé par fuzz_lexer itération 51) → chaîne "inf", test de
+non-régression dans run_lexer_tests.sh (lexer 49 PASS) ; build_cc_command
+passé aux ajouts bornés (cmd_append) après un refus -Wformat-truncation
+sous ASan (-O1).
+
+Gates : make CC=gcc test 334 PASS, make CC=clang test 334 PASS,
+make sanitize 334 PASS, make fuzz vert (lexer 3 000, parser 1 500 + 300,
+différentiel 500 programmes 0 échec), make pdf 7 PDF régénérés.
+Joueur automatique : 600 parties, 0 échec.
+
+Incident : VM reconstruite pendant le jalon — clang, reportlab et polices
+DejaVu disparus ; réinstallés depuis le cache apt local (dpkg -i, paquets
+32 bits incompatibles retirés, 0 paquet non configuré), reportlab 5.1.3 via
+pip, fonts-dejavu-core + extra 2.37-8 téléchargées. apt-get direct bloqué
+par le verrou du rejeu d'intention système (PID 966).
+
+Rapport : docs/milestones/0.2.md. Archive :
+~/workspace/your_files/TOM-Developer-Kit-0.2.zip.
+Prochain jalon : 0.3 Données.
