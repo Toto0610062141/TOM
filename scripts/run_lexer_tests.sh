@@ -26,5 +26,13 @@ for src in tests/accept/*.tom tests/reject/*.tom tests/blocked/*.tom examples/*/
     if "$TOMLEX" --format test "$src" > /dev/null; then pass=$((pass + 1))
     else fail=$((fail + 1)); echo "FAIL corpus $src (diagnostic lexical inattendu)"; fi
 done
+# JSON : un flottant qui déborde vers l'infini (1.0e999) doit rester du
+# JSON valide (la valeur est émise comme la chaîne "inf", pas le
+# littéral inf qui n'existe pas en JSON — fuzz_lexer P2).
+inf_tom=$(mktemp --suffix=.tom)
+printf '1.0e999\n' > "$inf_tom"
+if "$TOMLEX" --format json "$inf_tom" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert [t.get("value") for t in d["tokens"] if t["kind"]=="FLOAT"]==["inf"]' 2>/dev/null; then pass=$((pass + 1))
+else fail=$((fail + 1)); echo "FAIL json infini"; fi
+rm -f "$inf_tom"
 echo "lexer : $pass PASS, $fail FAIL"
 [ "$fail" -eq 0 ]

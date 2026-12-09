@@ -248,9 +248,22 @@ static int cmd_lint(const char *path, bool json) {
     return rc;
 }
 
+/* Ajoute s à cmd (capacité cap, longueur courante *k) ; false si s ne
+ * tient pas (alors cmd est inchangé au-delà de *k). Évite snprintf ici :
+ * -Wformat-truncation refuserait le format avec %s non borné. */
+static bool cmd_append(char *cmd, size_t cap, size_t *k, const char *s) {
+    size_t n = strlen(s);
+    if (*k + n >= cap) return false;
+    memcpy(cmd + *k, s, n);
+    *k += n;
+    cmd[*k] = '\0';
+    return true;
+}
+
 /* Commande C normalisée pour le manifeste (DR-10, 0.2) : TOM_CC découpé
  * sur les blancs, puis les options fixes ; le C produit est nommé
- * « programme.c », jamais par son chemin temporaire. */
+ * « programme.c », jamais par son chemin temporaire. Le tampon (8192)
+ * tient toujours le pire cas (TOM_CC ≤ 1023, exe ≤ 4095, fixes ~40). */
 static void build_cc_command(char *cmd, size_t cap, const char *exe) {
     const char *cc_env = getenv("TOM_CC");
     if (!cc_env || !*cc_env) cc_env = "cc";
@@ -259,13 +272,12 @@ static void build_cc_command(char *cmd, size_t cap, const char *exe) {
     size_t k = 0;
     cmd[0] = '\0';
     for (char *t = strtok(ccbuf, " \t"); t; t = strtok(NULL, " \t")) {
-        if (k + 2 >= cap) break;
-        int w = snprintf(cmd + k, cap - k, k ? " %s" : "%s", t);
-        if (w < 0 || (size_t)w >= cap - k) break;
-        k += (size_t)w;
+        if (k > 0 && !cmd_append(cmd, cap, &k, " ")) break;
+        if (!cmd_append(cmd, cap, &k, t)) break;
     }
-    if (k + 2 < cap)
-        snprintf(cmd + k, cap - k, " -std=c11 -O2 -w -o %s programme.c -lm", exe);
+    cmd_append(cmd, cap, &k, " -std=c11 -O2 -w -o ");
+    cmd_append(cmd, cap, &k, exe);
+    cmd_append(cmd, cap, &k, " programme.c -lm");
 }
 
 static int cmd_build(const char *path, const char *out, const char *emit_c, const char *manifest,
@@ -326,7 +338,7 @@ static int cmd_build(const char *path, const char *out, const char *emit_c, cons
             print_diags(&u.diags, json);
             rc = EXIT_CC;
         } else {
-            char cmd[4096];
+            char cmd[8192];
             build_cc_command(cmd, sizeof cmd, exe);
             if (tom_write_manifest(manifest, TOMC_VERSION, "native", cmd, base_name(path),
                                    u.src, u.len, c_src, clen, exe_bin, elen) != 0) {

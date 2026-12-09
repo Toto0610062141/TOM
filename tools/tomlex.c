@@ -7,6 +7,7 @@
  *   test           : tokens puis diagnostics sur stdout (snapshots)
  * Codes de sortie de l'outil : 0 sans erreur, 1 erreurs lexicales,
  * 2 usage ou lecture impossible. */
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -104,7 +105,13 @@ static void print_tokens_json(FILE *out, const TomTokenList *toks) {
             if (t->int_overflow) fputs(",\"overflow_u64\":true", out);
             else fprintf(out, ",\"value\":%llu", (unsigned long long)t->int_value);
         } else if (t->kind == TOM_TK_FLOAT) {
-            fprintf(out, ",\"value\":%.17g", t->float_value);
+            /* JSON n'a pas de littéral infini ou NaN : un flottant non fini
+             * (ex. 1.0e999, débordement de strtod) est émis comme chaîne,
+             * sinon %.17g ne serait pas du JSON valide (fuzz_lexer P2). */
+            if (isnan(t->float_value)) fputs(",\"value\":\"nan\"", out);
+            else if (isinf(t->float_value))
+                fputs(t->float_value < 0 ? ",\"value\":\"-inf\"" : ",\"value\":\"inf\"", out);
+            else fprintf(out, ",\"value\":%.17g", t->float_value);
         }
         fputc('}', out);
     }

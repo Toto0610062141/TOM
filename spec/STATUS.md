@@ -48,6 +48,20 @@ Voir `spec/OPEN_DECISIONS.md`, section « Ratifications du 2026-12-09 (DR-01 à 
 - DR-11 (option A) : `Result` et erreurs fatales, pas d'exceptions — formalisation 0.3.
 - DR-12 : exposant des flottants, nom « TOM », identifiants de tests `<PHASE>-<NNN>`, colonne de statut dans `keywords.txt` — 0.2.
 
+## Jalon 0.2 livré le 2026-12-09 — langage utilisable (DR-12, DR-04, DR-03, DR-01, DR-05, DR-10)
+
+- DR-12 : exposant flottant après partie fractionnaire ; `for` en `parsed-only` ; champ `alias = "<PHASE>-<NNN>"` dans chaque `[[case]]` des manifestes (149 alias, IDs du kit conservés).
+- DR-04 : `break` / `continue` (TOM-PARSE-007 hors boucle) ; `while true` + break n'est plus divergent.
+- DR-03 : conversions et fonctions de chaînes (`int_to_float`, `float_to_int`, `int_to_uint`, `uint_to_int`, `float_to_string`, `uint_to_string`, `bool_to_string`, `concat`, `byte_len`, `parse_float`) ; TOM-RUN-009.
+- DR-01 : `pure def` (`[pub] [pure] def`), TOM-TYPE-013 ; impurs : `stdout_write`, `stdin_read_line`, `random_int` ; purs : tous les autres, y compris `arg`, `arg_count`, `assert`.
+- DR-05 : `bit_and`, `bit_or`, `bit_xor`, `bit_not`, `shl`, `shr` sur UInt ; littéraux `0x`/`0b` (`0o` refusé) ; décalage ≥ 64 → TOM-RUN-010.
+- DR-10 : commentaires conservés dans le lexer (`tom_lex_with_comments`) ; `tomc fmt` / `fmt --check` (forme canonique sans configuration, idempotent, AST identique avant/après) ; `tomc build --manifest` (JSON déterministe, SHA-256 du source, du C et du binaire).
+- Critère de sortie : jeu des allumettes (`examples/allumettes`) réécrit avec `break` et conversions ; joueur automatique `scripts/joueur_allumettes.py` : **600 parties, 0 échec** (20 parties dans `make test`).
+- `make CC=gcc test` : lexer 48, parser 59, compilateur 77, lint 11, fmt 23, outillage 100, manifeste 15 = **333 PASS**, exit 0.
+- `make CC=clang test` : lexer 48, parser 59, compilateur 77, lint 11, fmt 23, outillage 100, manifeste 15 = **333 PASS**, exit 0 (clang 18.1.3).
+- Différentiel (`scripts/fuzz_compiler.py`, graine 20261209) : 200 programmes, 0 échec ; oracle contrôlé par mutation validé (3 échecs / 100 détectés).
+- Rapport : `docs/milestones/0.2.md`. Archive : `~/workspace/your_files/TOM-Developer-Kit-0.2.zip`.
+
 ## Baseline vérifiée le 2026-12-09 (étape 0 de la mission 0.1 → 1.0)
 
 - `make CC=gcc test` : lexer 47, parser 55, compilateur 59, lint 10, outillage 48 = **219 PASS**, exit 0.
@@ -56,7 +70,7 @@ Voir `spec/OPEN_DECISIONS.md`, section « Ratifications du 2026-12-09 (DR-01 à 
 
 ## Implémentation
 
-Compilateur complet du sous-ensemble 0.1 : `tomc` (voir `docs/COMPILER.md`).
+Compilateur complet du sous-ensemble 0.2 : `tomc` (voir `docs/COMPILER.md`).
 
 Audit du 2026-12-09 (`docs/audit/`) : 55 constats, 12 décisions proposées (DR-01 à DR-12, **non ratifiées**). Corrections faites sans nouvelle sémantique : garde de pile (TOM-RUN-007), `tomc lint` (TOM-LINT-001 à 004, dont le lint d'OD-032), labels secondaires, pilote sans shell et builds reproductibles.
 
