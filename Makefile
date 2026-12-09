@@ -51,9 +51,9 @@ $(GEN): $(EMBED) runtime/tom_runtime.h spec/diagnostics.toml stdlib/text.tom std
 	$(EMBED) tom_embedded_std_time stdlib/time.tom >> $@.tmp
 	mv $@.tmp $@
 
-$(TOMC): $(LIB) $(HDR) compiler/driver/tomc.c compiler/driver/program.c compiler/driver/embedded.h $(GEN)
+$(TOMC): $(LIB) $(HDR) compiler/ir/ir.c compiler/ir/ir.h compiler/driver/tomc.c compiler/driver/program.c compiler/driver/embedded.h $(GEN)
 	@mkdir -p $(BUILD)
-	$(CC) $(CSTD) $(WARN) $(CFLAGS) $(EXTRA) -o $@ $(LIB) compiler/driver/tomc.c compiler/driver/program.c $(GEN)
+	$(CC) $(CSTD) $(WARN) $(CFLAGS) $(EXTRA) -o $@ $(LIB) compiler/ir/ir.c compiler/driver/tomc.c compiler/driver/program.c $(GEN)
 
 $(TOMLEX): $(LIB) $(HDR) tools/tomlex.c
 	@mkdir -p $(BUILD)
@@ -71,6 +71,7 @@ test: $(TOMLEX) $(TOMPARSE) $(TOMC)
 	sh scripts/run_module_tests.sh $(TOMC)
 	sh scripts/check_tomc_test.sh $(TOMC)
 	sh scripts/run_contract_tests.sh $(TOMC)
+	sh scripts/run_ir_tests.sh $(TOMC)
 	sh scripts/run_lint_tests.sh $(TOMC)
 	sh scripts/run_fmt_tests.sh $(TOMC) $(TOMPARSE)
 	sh scripts/check_tooling.sh $(TOMC)

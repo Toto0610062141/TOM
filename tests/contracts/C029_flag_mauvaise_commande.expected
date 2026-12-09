@@ -9,6 +9,7 @@ usage :
              [--manifest <fichier.json>]
   tomc run <source.tom> [-- arguments du programme...]
   tomc lint <source.tom> [--format human|json]
+  tomc ir <source.tom>
   tomc test [racine-du-projet]
   tomc fmt [--check] <fichier.tom>...
   tomc explain <code-de-diagnostic>

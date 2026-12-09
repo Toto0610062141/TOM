@@ -19,6 +19,7 @@
 #include "../backend_c11/codegen.h"
 #include "../diag/diag.h"
 #include "../fmt/fmt.h"
+#include "../ir/ir.h"
 #include "../lexer/lexer.h"
 #include "../lint/lint.h"
 #include "../parser/parser.h"
@@ -42,6 +43,7 @@ static void usage(void) {
           "             [--manifest <fichier.json>]\n"
           "  tomc run <source.tom> [-- arguments du programme...]\n"
           "  tomc lint <source.tom> [--format human|json]\n"
+          "  tomc ir <source.tom>\n"
           "  tomc test [racine-du-projet]\n"
           "  tomc fmt [--check] <fichier.tom>...\n"
           "  tomc explain <code-de-diagnostic>\n"
@@ -321,6 +323,23 @@ static int cmd_check(const char *path, bool json, bool contracts) {
     } else {
         print_diags(&pl, json);
     }
+    rc = ok ? EXIT_OK : EXIT_COMPILE;
+    tom_program_free(&pl);
+    return rc;
+}
+
+/* « tomc ir » (0.6, OD-077, spec/ir.md) : écrit la TOM-IR du
+ * programme entier sur la sortie standard. Codes de sortie comme
+ * check : 0 si le programme compile (les avertissements éventuels
+ * vont sur la sortie d'erreur), 1 si erreurs de compilation,
+ * 2 si usage ou lecture impossible. */
+static int cmd_ir(const char *path) {
+    TomProgramLoad pl;
+    bool ok = false;
+    int rc = load_prog(&pl, path, &ok);
+    if (rc) return rc;
+    print_diags(&pl, false);
+    if (ok) tom_ir_program(stdout, &pl.prog, base_name(pl.prog.entry->path));
     rc = ok ? EXIT_OK : EXIT_COMPILE;
     tom_program_free(&pl);
     return rc;
@@ -841,6 +860,10 @@ int main(int argc, char **argv) {
     if (!strcmp(cmd, "test")) {
         if (argc > 3) { usage(); return EXIT_USAGE; }
         return cmd_test(argc == 3 ? argv[2] : NULL);
+    }
+    if (!strcmp(cmd, "ir")) {
+        if (argc != 3) { usage(); return EXIT_USAGE; }
+        return cmd_ir(argv[2]);
     }
     if (!strcmp(cmd, "fmt")) return cmd_fmt(argc, argv);
     if (!strcmp(cmd, "explain")) {
