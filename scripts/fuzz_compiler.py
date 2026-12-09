@@ -34,6 +34,13 @@ règles ratifiées :
   OD-007 (0.3) génériques monomorphisées : identite[T], premier[T],
   compte[T] (récursive) ; l'oracle les interprète directement (Python est
   dynamiquement typé), le C produit les spécialise.
+  DR-08 (0.4) contrats : clauses requires (vérifiées à l'entrée, avant le
+  corps) et ensures (vérifiées à chaque sortie, avec result lié à la
+  valeur rendue, y compris sur un retour anticipé) ; violation
+  TOM-RUN-011, code 101 ; une erreur levée pendant l'évaluation d'une
+  clause garde son propre code. Le générateur produit des clauses du
+  fragment prouvable (comparaisons linéaires sur Int, constantes) et des
+  clauses hors fragment (Float, appels, multiplication).
 Comparaison : sortie standard, code de sortie, et code TOM-RUN en cas d'erreur.
 Un contre-exemple est écrit dans build/fuzz-compiler-<n>.tom.
 """
@@ -152,9 +159,21 @@ class Interp:
     def call(self, name, args):
         f = self.funcs[name]
         env = dict(zip([p for p, _ in f["params"]], args))
+        # 0.4 (DR-08) : les requires sont vérifiées à l'entrée, avant le
+        # corps, dans l'ordre du source ; une erreur levée pendant
+        # l'évaluation d'une clause garde son propre code.
+        for c in f.get("requires", []):
+            if not self.expr(c, env):
+                raise RunError("TOM-RUN-011")
         try:
             self.block(f["body"], env)
         except Return as r:
+            # Les ensures sont vérifiés à chaque sortie, avec result lié
+            # à la valeur rendue (y compris sur un retour anticipé).
+            env["result"] = r.value
+            for c in f.get("ensures", []):
+                if not self.expr(c, env):
+                    raise RunError("TOM-RUN-011")
             return r.value
         raise AssertionError("fonction sans return")
 
@@ -542,6 +561,52 @@ class Gen:
                 out.append(("return", self.expr(ret, scope, 3)))
         return out
 
+    def safe_clause(self, params, ret, is_ensures):
+        """Clause Bool vraie par construction (exerce le chemin « contrat
+        tenu ») : littéral true, ou borne toujours vraie sur un paramètre
+        (ou sur result pour un ensures)."""
+        r = self.rng
+        if r.random() < 0.5:
+            return ("lit", "Bool", True)
+        cands = [(n, t) for n, t in params]
+        if is_ensures:
+            cands.append(("result", ret))
+        if not cands:
+            return ("lit", "Bool", True)
+        n, t = r.choice(cands)
+        if t == "Int":
+            return ("cmp", ">=", ("var", "Int", n), ("lit", "Int", INT_MIN))
+        if t == "UInt":
+            return ("cmp", ">=", ("var", "UInt", n), ("lit", "UInt", 0))
+        if t == "Bool":
+            return ("cmp", "==", ("var", "Bool", n), ("var", "Bool", n))
+        return ("lit", "Bool", True)  # Float : x == x serait faux si NaN
+
+    def clause(self, params, ret, is_ensures):
+        """Une clause de contrat : 85 % sûre (vraie par construction),
+        15 % aléatoire (peut être fausse → TOM-RUN-011 des deux côtés).
+        Les clauses aléatoires mêlent le fragment prouvable (comparaisons
+        linéaires sur Int, constantes) et le hors-fragment (Float, appels,
+        multiplication) : le différentiel ne compare que l'exécution, le
+        prouveur n'y change rien."""
+        scope = {p: (t, False) for p, t in params}
+        if is_ensures:
+            scope["result"] = (ret, False)
+        if self.rng.random() < 0.85:
+            return self.safe_clause(params, ret, is_ensures)
+        return self.expr("Bool", scope, 2)
+
+    def contracts(self, params, ret):
+        """Clauses requires / ensures d'une fonction (listes éventuellement
+        vides)."""
+        r = self.rng
+        req, ens = [], []
+        if r.random() < 0.5:
+            req = [self.clause(params, ret, False) for _ in range(r.randrange(1, 3))]
+        if r.random() < 0.5:
+            ens = [self.clause(params, ret, True) for _ in range(r.randrange(1, 3))]
+        return req, ens
+
     def program(self):
         r = self.rng
         prog = []
@@ -552,13 +617,17 @@ class Gen:
             scope = {p: (t, False) for p, t in params}
             body = self.block(scope, 0, ret, 0)
             body.append(("return", self.expr(ret, scope, 3)))
-            prog.append({"name": name, "params": params, "ret": ret, "body": body})
+            req, ens = self.contracts(params, ret)
+            prog.append({"name": name, "params": params, "ret": ret, "body": body,
+                         "requires": req, "ensures": ens})
             self.funcs.append((name, [t for _, t in params], ret))
         body = self.block({}, 0, None, 0)
         body.extend(self.gen03())
         body.append(("mark", "\n"))
         body.append(("return", ("lit", "Int", r.randrange(0, 256))))
-        prog.append({"name": "main", "params": [], "ret": "Int", "body": body})
+        req, ens = self.contracts([], "Int")
+        prog.append({"name": "main", "params": [], "ret": "Int", "body": body,
+                     "requires": req, "ensures": ens})
         # Fonctions génériques (dictionnaires pour l'oracle ; le texte TOM
         # vient du préambule de to_tom, qui doit rester identique).
         prog += [
@@ -863,6 +932,10 @@ def to_tom(prog):
             continue
         params = ", ".join(f"{p}: {t}" for p, t in f["params"])
         lines.append(f"def {f['name']}({params}) -> {f['ret']}:")
+        for c in f.get("requires", []):
+            lines.append(f"    requires {show(c)}")
+        for c in f.get("ensures", []):
+            lines.append(f"    ensures {show(c)}")
         show_block(f["body"], 4, lines)
         lines.append("")
     return "\n".join(lines)
