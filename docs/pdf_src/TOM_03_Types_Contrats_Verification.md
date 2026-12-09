@@ -1,7 +1,7 @@
-title: TOM 0.3 — Types, contrats et vérification
+title: TOM 0.5 — Types, contrats et vérification
 subtitle: Système de types du sous-ensemble 0.3, règles de mutabilité, contrôles statiques et dynamiques, et ce que le compilateur garantit — ou non.
 short: Types, contrats et vérification
-status: **Statut.** Les sections 1 à 5 décrivent des règles ratifiées et implémentées en 0.3. La section 6 (contrats) décrit des règles ratifiées (DR-08) et spécifiées au jalon 0.4 (`spec/contracts.toml`) : elles ne sont pas encore implémentées.
+status: **Statut.** Les sections 1 à 5 décrivent des règles ratifiées et implémentées en 0.3. La section 6 (contrats) décrit des règles ratifiées (DR-08), spécifiées et implémentées au jalon 0.4 (`spec/contracts.toml`). Le jalon 0.5 ajoute les types fonction, les traits et l'égalité structurelle (OD-071 à OD-073) ; le prouveur ne prouve aucune égalité composite.
 
 # 1. Objectifs
 

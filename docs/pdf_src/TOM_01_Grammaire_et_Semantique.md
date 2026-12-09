@@ -1,7 +1,7 @@
-title: TOM 0.3 — Grammaire et sémantique
+title: TOM 0.5 — Grammaire et sémantique
 subtitle: Référence du langage tel qu'il est ratifié et compilé : lexique, indentation, grammaire, priorités, règles d'exécution.
 short: Grammaire et sémantique
-status: **Statut.** Ce document décrit le sous-ensemble 0.3 de TOM, ratifié le 9 décembre 2026 et entièrement implémenté par tomc 0.3. Ce qui n'y figure pas n'existe pas encore dans le langage : les constructions évoquées dans les éditions antérieures (classes, traits, modules, exceptions, pipeline…) restent des propositions non ratifiées. Le registre des décisions (spec/OPEN_DECISIONS.md) fait foi.
+status: **Statut.** Ce document décrit le sous-ensemble 0.5 de TOM, ratifié le 9 décembre 2026 et entièrement implémenté par tomc 0.5. Les modules, les traits, les lambdas et l'égalité structurelle ont été ajoutés au jalon 0.5 (OD-070 à OD-073). Ce qui n'y figure pas n'existe pas encore dans le langage : les constructions évoquées dans les éditions antérieures (classes, exceptions, pipeline…) restent des propositions non ratifiées. Le registre des décisions (spec/OPEN_DECISIONS.md) fait foi.
 
 # 1. Principes et lecture
 

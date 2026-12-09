@@ -324,3 +324,35 @@ Rapport : docs/milestones/0.4.md. Archive :
 ~/workspace/your_files/TOM-Developer-Kit-0.4.zip.
 Prochain jalon : 0.5 (traits / lambdas ; DR-13 monades ratifiée,
 option B). Le jalon 0.5 n'est pas commencé ici.
+
+## 2026-12-09 — Jalon 0.5 livré (modules, stdlib, traits)
+
+Spec d'abord : OD-068 (DR-13 ratifiée par Thomas), OD-069 (contrats,
+délégation), OD-070 à OD-073 (formes de détail, délégation — autonomie
+complète accordée par Thomas le 2026-12-09), puis OD-074 (slice/UTF-8)
+et OD-075 (secours racine projet) pendant l'implémentation.
+
+Livré : pilote multi-modules (`compiler/driver/program.c`, chargeur
+d'imports, `tom.toml`, `tomc test`), resolver/typecheck/backend
+multi-unités (fermetures `{call, env}`, traits, égalité structurelle
+`tom_eq__*`), stdlib en TOM embarquée (`std.text`, `std.collections`,
+`std.io`, `std.time`), 8 primitives runtime. Critère de sortie :
+`examples/modules/` s'exécute ; `tomc test tests/projet` : 18 PASS.
+
+Correctifs notables : helpers retain/release des types prédéfinis à
+compteur émis par le codegen (bug latent depuis le 0.1 : lier
+`stdin_read_line()` à un `let` ne liait pas) ; méthodes de trait
+distinguées par le type cible dans les noms C ; `(void)` sur les
+liaisons de motifs non lues (C strict) ; portabilité clang
+(déclaration après étiquette, `realpath`).
+
+Gates : 765 PASS sous gcc, clang et ASan/UBSan ; fuzz 3 000 + 1 500 +
+300 + différentiel 500, 0 échec ; PDF régénérés. Migrations :
+K018 (scindé), K021, K064 (RUN), K082 (ACCEPT), C029 (usage 0.5.0),
+manifeste (version 0.5.0). Nouveaux corpus : X105–X110, K093–K104,
+M001–M006, C034–C036, FMT010.
+
+Rapport : docs/milestones/0.5.md. Archive :
+~/workspace/your_files/TOM-Developer-Kit-0.5.zip.
+Prochain jalon : 0.6 (arbitrage opérations fonctionnelles DR-13 /
+IR/LLVM à son démarrage).

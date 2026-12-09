@@ -1,7 +1,7 @@
-title: tomc 0.4 — Architecture du compilateur
+title: tomc 0.5 — Architecture du compilateur
 subtitle: Les six passes telles qu'implémentées en C11, le backend, le runtime, la ligne de commande et le registre des diagnostics.
 short: Architecture du compilateur
-status: **Statut.** tomc 0.4 compile le sous-ensemble 0.4 complet vers un exécutable natif, en passant par du C11. Ce document décrit le code livré dans compiler/, runtime/ et tools/. Les contrats sont implémentés au jalon 0.4 (`spec/contracts.toml`) ; les modules, le backend LLVM et l'auto-hébergement restent à venir.
+status: **Statut.** tomc 0.5 compile le sous-ensemble 0.5 complet vers un exécutable natif, en passant par du C11. Ce document décrit le code livré dans compiler/, runtime/ et tools/. Les contrats sont implémentés au jalon 0.4 (`spec/contracts.toml`) ; les modules, la bibliothèque standard en TOM, les traits et les fermetures au jalon 0.5 (pilote `compiler/driver/program.c`, génération multi-unités) ; le backend LLVM et l'auto-hébergement restent à venir.
 
 # 1. Vue d'ensemble
 
@@ -109,7 +109,7 @@ Registre complet, extrait de `spec/diagnostics.toml` :
 
 ```text
 make            # build/tomc, build/tomlex, build/tomparse
-make test       # 691 tests, 8 suites (voir TOM_05)
+make test       # 765 tests, 10 suites (voir TOM_05)
 make sanitize   # mêmes tests sous ASan/UBSan
 make fuzz       # fuzzing lexer/parser + test différentiel du compilateur
 ```

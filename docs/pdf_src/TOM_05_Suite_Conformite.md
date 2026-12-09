@@ -1,7 +1,7 @@
-title: TOM 0.4 — Suite de conformité
+title: TOM 0.5 — Suite de conformité
 subtitle: Organisation du corpus, modes de test, résultats exécutés, fuzzing et test différentiel.
 short: Suite de conformité
-status: **Statut.** Tous les cas décrits ici existent sur disque et sont exécutés par make test. Dernier résultat, le 9 décembre 2026 : 691 PASS, 0 FAIL, avec gcc, avec clang et sous ASan/UBSan. Les nombres cités sont des mesures, pas des objectifs.
+status: **Statut.** Tous les cas décrits ici existent sur disque et sont exécutés par make test. Dernier résultat, le 9 décembre 2026 : 765 PASS, 0 FAIL, avec gcc, avec clang et sous ASan/UBSan. Les nombres cités sont des mesures, pas des objectifs.
 
 # 1. Principes
 

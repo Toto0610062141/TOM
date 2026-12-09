@@ -1,7 +1,7 @@
 title: TOM — Guide d'implémentation pour humains et agents IA
 subtitle: Gouvernance du langage, méthode de travail, règles de conduite et état d'avancement.
 short: Guide d'implémentation
-status: **Statut.** Les jalons T0 à T6 et T7a sont atteints : audit, baseline ratifiée, compilateur complet du sous-ensemble 0.1, puis Option/Result et entrées-sorties interactives, puis les jalons 0.2 (langage utilisable) et 0.3 (données : enum/struct, tableaux, génériques). Le jalon 0.4 (contrats) est spécifié (`spec/contracts.toml`) et implémenté. Ce guide décrit comment faire évoluer le langage et le compilateur sans perdre la cohérence obtenue.
+status: **Statut.** Les jalons T0 à T6 et T7a sont atteints : audit, baseline ratifiée, compilateur complet du sous-ensemble 0.1, puis Option/Result et entrées-sorties interactives, puis les jalons 0.2 (langage utilisable) et 0.3 (données : enum/struct, tableaux, génériques). Le jalon 0.4 (contrats) est spécifié (`spec/contracts.toml`) et implémenté. Le jalon 0.5 (modules, bibliothèque standard en TOM, traits, lambdas, égalité structurelle) est implémenté ; `tomc test` exécute la suite d'un projet. Ce guide décrit comment faire évoluer le langage et le compilateur sans perdre la cohérence obtenue.
 
 # 1. Gouvernance
 

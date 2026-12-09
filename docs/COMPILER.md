@@ -1,6 +1,6 @@
-# tomc 0.4 — compilateur TOM complet (sous-ensemble 0.4)
+# tomc 0.5 — compilateur TOM complet (sous-ensemble 0.5)
 
-Jalons T3 à T6, puis 0.2 (DR-12, DR-04, DR-03, DR-01, DR-05, DR-10), puis 0.3 (DR-02 partie 1, DR-06, génériques OD-007, DR-11), puis 0.4 (DR-08, contrats). `tomc` compile un fichier `.tom` en exécutable natif via C11.
+Jalons T3 à T6, puis 0.2 (DR-12, DR-04, DR-03, DR-01, DR-05, DR-10), puis 0.3 (DR-02 partie 1, DR-06, génériques OD-007, DR-11), puis 0.4 (DR-08, contrats), puis 0.5 (DR-07 modules, bibliothèque standard en TOM, DR-02 partie 2 traits, DR-13 partiel lambdas, égalité structurelle). `tomc` compile un programme multi-modules `.tom` en exécutable natif via C11.
 
 ## Utilisation
 
@@ -322,6 +322,56 @@ RUN-137) avec `scripts/run_contract_tests.sh`.
   C006, C022 et RUN-082 sont mal typés — les tests utilisent les
   formes bien typées équivalentes (voir `docs/milestones/0.4-plan-tests.md`,
   amendement de clôture).
+
+## Modules, traits et fermetures 0.5 — implémentés (DR-07, DR-02 partie 2, DR-13 partiel)
+
+Spécification : `spec/types.toml` ([modules], [function_types],
+[lambdas], [traits], [equality_0_5]), `spec/stdlib-api.toml`,
+`spec/cli.toml`, décisions OD-068 à OD-075 ; plan de tests :
+`docs/milestones/0.5-plan-tests.md` ; rapport :
+`docs/milestones/0.5.md`.
+
+- **Pilote** (`compiler/driver/program.c`) : chargeur récursif
+  d'imports — `std.*` depuis les sources embarquées, fichiers relatifs
+  au fichier important puis à la racine du projet (OD-075) ;
+  déduplication par chemin canonique ; ordre des unités = post-ordre
+  DFS (entrée en dernier) ; cycle TOM-NAME-008, module introuvable
+  TOM-NAME-007 émis par le pilote à la position de l'import.
+  `tom.toml` : champs `name`/`version`/`entry`, mal formé ou champ
+  inconnu = TOM-BUILD-003.
+- **Resolver / typecheck multi-unités** : `TomProgram` / `TomModule` ;
+  déclarations de toutes les unités, puis corps ; identité d'un type
+  utilisateur = (module, nom) ; noms étrangers toujours qualifiés ;
+  visibilité `pub` (TOM-NAME-006), alias (TOM-NAME-009). Les anciennes
+  entrées une unité construisent un programme à une unité.
+- **Traits** : signatures sans corps, `Self` contextuel, `impl[T] Nom
+  for Type:` ; une implémentation par couple (TOM-NAME-010), règle
+  d'orphelin (TOM-NAME-011) ; appel comme fonction ordinaire, résolu
+  par le type du premier argument ; bornes `[T: Trait]` vérifiées à la
+  spécialisation (TOM-TYPE-019). Affichage générique : trait
+  `Affichable` de `std.text` et `vers_chaine[T: Affichable]` — pas
+  d'interpolation (OD-022).
+- **Lambdas et types fonction** : `fn(P) -> R` ; inférence des
+  paramètres depuis le type attendu (TOM-TYPE-020 sinon) ; captures
+  lexicales par valeur, figées et immuables ; aucune capture mutable
+  en 0.5 ; appeler une valeur fonction dans une `pure def` :
+  TOM-TYPE-013. Backend : fermetures `{ call, env }`, environnements
+  alloués (jamais libérés), wrappers pour fonctions nommées et
+  builtins pris comme valeurs.
+- **Égalité structurelle** (OD-073) : `==`/`!=` récursifs sur enum,
+  struct, `Array`, `Option`, `Result` si tous les composants sont
+  comparables ; helpers C `tom_eq__<mangle>` ; le prouveur ne prouve
+  aucune égalité composite (garde explicite dans le vérificateur).
+- **`tomc test`** : fonctions `pub def test_<nom>() -> Bool` ou
+  `-> Unit` de `tests/*.tom` sous la racine du projet ; un harnais
+  synthétique et un processus par fonction ; lignes
+  `PASS`/`FAIL <module>::<fonction>` et résumé
+  `tests : N PASS, M FAIL` ; codes 0/1/2.
+- **Bibliothèque standard en TOM** (`stdlib/`, embarquée dans tomc) :
+  `std.text`, `std.collections`, `std.io`, `std.time` ; huit
+  primitives ajoutées au prélude et au runtime (fichiers, octets,
+  horloge monotone). `Instant`/`Duration` sont des struct de
+  `std.time`, plus des noms du prélude.
 
 ## Limites annoncées (0.3 et 0.4)
 

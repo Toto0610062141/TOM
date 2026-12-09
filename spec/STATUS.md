@@ -292,15 +292,41 @@ Plan de tests : `docs/milestones/0.4-plan-tests.md`.
 - Différentiel (`scripts/fuzz_compiler.py`, graine 20261209) : 200 programmes, 0 échec ; oracle contrôlé par mutation validé (3 échecs / 100 détectés).
 - Rapport : `docs/milestones/0.2.md`. Archive : `~/workspace/your_files/TOM-Developer-Kit-0.2.zip`.
 
-## Jalon 0.5 — démarrage le 2026-12-09 (en cours)
+## Jalon 0.5 livré le 2026-12-09 — Modules, bibliothèque standard, traits (DR-07, DR-02 partie 2, DR-13 partiel)
 
-Enregistrements faits avant tout code (spec d'abord) :
+Rapport : `docs/milestones/0.5.md`. Archive :
+`~/workspace/your_files/TOM-Developer-Kit-0.5.zip`. Critère de sortie
+atteint : programme multi-modules utilisant la bibliothèque standard
+(`examples/modules/`, exécuté par la suite compilateur) et `tomc test`
+exécutant sa propre suite (`tests/projet/` : 18 tests PASS).
 
-- **DR-13 (OD-068)** : option B ratifiée par Thomas — traits et opérations monadiques concrètes sans HKT ; nommage `map`/`flat_map`/`filter`/`map_error`/`unwrap_or` ; lambdas `x => expression` ; captures immuables par défaut ; **règle d'orphelin tranchée** (module du trait ou module du type — point ouvert d'OD-007 fermé). Opérations monadiques : jalon 0.6.
-- **Contrats (OD-069)** : les six questions du 0.4, décidées par Muse sur délégation de Thomas — FAILED non bloquant ; contrôle runtime conservé même quand PROVED ; `result` non réservé ; égalité structurelle partout en 0.5 ; ordre P0–P5 conservé ; pas de clauses sur le prélude.
-- **Formes de détail décidées par Muse** (autonomie complète accordée par Thomas le 2026-12-09) : modules (OD-070 : imports en tête de fichier, noms qualifiés obligatoires, `std.*` embarqué, codes TOM-NAME-006 à 009, `tom.toml`), lambdas et types fonction (OD-071 : `fn(P) -> R`, inférence depuis le type attendu, captures par valeur immuables, aucune capture mutable en 0.5), traits (OD-072 : signatures sans corps, `Self`, `impl[T] Nom for Type:`, appel comme fonction ordinaire, bornes `[T: Trait]`, affichage générique par le trait `Affichable` — pas d'interpolation, OD-022), égalité structurelle (OD-073).
-
-Périmètre du jalon : DR-07 (modules, `import`, `pub`, cycles, `tom.toml`), bibliothèque standard écrite en TOM (`std.text`, `std.collections`, `std.io`, `std.time`), `tomc test`, DR-02 partie 2 (traits), DR-13 part 0.5 (fonctions comme valeurs, lambdas, captures), égalité structurelle. Hors périmètre : opérations monadiques (0.6), IR/LLVM (0.6, arbitrage de Thomas à son démarrage), ZÊTA (touche finale).
+- **Enregistrements (spec d'abord)** : OD-068 (DR-13 ratifiée par
+  Thomas), OD-069 (six décisions de contrats, par Muse sur
+  délégation), OD-070 à OD-073 (formes de détail : modules, lambdas et
+  types fonction, traits, égalité structurelle — par Muse sur
+  délégation, autonomie complète du 2026-12-09), OD-074 (`slice` et
+  l'UTF-8 : octets d'un caractère coupé omis), OD-075 (résolution des
+  imports : secours par la racine du projet).
+- **Implémenté** : imports et visibilité `pub` (TOM-NAME-006 à 011),
+  `tom.toml` (TOM-BUILD-003), `tomc test` ; stdlib écrite en TOM
+  (`std.text` avec le trait `Affichable`, `std.collections`, `std.io`,
+  `std.time`) sur huit primitives nouvelles ; traits (signatures,
+  `Self`, `impl[T] Nom for Type:`, bornes, orphelin, conflits) ;
+  fonctions comme valeurs, lambdas à captures figées immuables, types
+  `fn(P) -> R` (TOM-TYPE-013/019/020) ; égalité structurelle récursive
+  (OD-073), jamais prouvée par le vérificateur (C034–C036).
+- **Tests** : `make CC=gcc test` et `make CC=clang test` : lexer 55,
+  parser 105, compilateur 226, modules 6, tomc test 3, contrats 38,
+  lint 13, fmt 48, outillage 256, manifeste 15 = **765 PASS**, exit 0.
+  `make sanitize` : **765 PASS**, exit 0. `make fuzz` : lexer 3 000,
+  parser 1 500 + 300, différentiel 500 programmes, 0 échec (graine
+  20261209 ; interpréteur Python étendu aux fermetures et à l'égalité
+  profonde, générateur section 0.5 ; modules et traits hors
+  générateur). PDF régénérés.
+- **Limites** : environnements de lambdas jamais libérés ; référence
+  de fonction générique comme valeur par lambda interposée ;
+  affectation d'une capture syntaxiquement inatteignable (corps de
+  lambda = expression) ; `slice` voir OD-074 ; non testé sous Windows.
 
 ## Baseline vérifiée le 2026-12-09 (étape 0 de la mission 0.1 → 1.0)
 

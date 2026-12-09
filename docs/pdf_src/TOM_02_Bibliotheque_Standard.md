@@ -1,7 +1,7 @@
-title: TOM 0.3 — Bibliothèque standard
-subtitle: Le prélude disponible en 0.3, son comportement exact, et le catalogue des modules prévus.
+title: TOM 0.5 — Bibliothèque standard
+subtitle: Le prélude disponible en 0.5, les modules de la bibliothèque standard écrite en TOM, et le catalogue des modules prévus.
 short: Bibliothèque standard
-status: **Statut.** Seul le prélude 0.3 (section 2) est ratifié (OD-058, étendu par OD-066 et OD-067, puis DR-03, DR-05 et DR-06) et implémenté. Le catalogue de la section 4 reste une proposition de conception : ces fonctions n'existent pas encore et ne doivent pas être codées avant la ratification des décisions dont elles dépendent (alias, Option/Result manipulables).
+status: **Statut.** Le prélude (section 2) est ratifié (OD-058, étendu par OD-066 et OD-067, puis DR-03, DR-05 et DR-06) et implémenté ; le jalon 0.5 y ajoute huit primitives (fichiers, octets, horloge monotone) et les modules écrits en TOM `std.text`, `std.collections`, `std.io`, `std.time` (`spec/stdlib-api.toml`). Le catalogue de la section 4 reste une proposition de conception : ces fonctions n'existent pas encore et ne doivent pas être codées avant la ratification des décisions dont elles dépendent (alias, Option/Result manipulables).
 
 # 1. Principes
 

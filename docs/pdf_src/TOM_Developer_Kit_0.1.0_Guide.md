@@ -1,7 +1,7 @@
 title: TOM Developer Kit 0.1.0 — Prise en main
 subtitle: Construire tomc, écrire et exécuter un premier programme, s'orienter dans le kit.
 short: Guide du Developer Kit
-status: **Statut.** Le kit contient un compilateur complet du sous-ensemble 0.4 de TOM (tomc, bootstrap C11), 691 tests exécutés et la spécification ratifiée. Le langage complet n'est pas encore gelé : seules les règles ratifiées sont normatives.
+status: **Statut.** Le kit contient un compilateur complet du sous-ensemble 0.5 de TOM (tomc, bootstrap C11), 765 tests exécutés et la spécification ratifiée. Le langage complet n'est pas encore gelé : seules les règles ratifiées sont normatives.
 
 # 1. Prérequis
 
