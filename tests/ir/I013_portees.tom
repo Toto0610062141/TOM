@@ -1,0 +1,13 @@
+def main() -> Int:
+    let s = "debut"
+    let mut total = byte_len(s)
+    if total > 0:
+        let t = concat(s, "-milieu")
+        total += byte_len(t)
+        if total > 10:
+            let u = concat(t, "-fin")
+            return byte_len(u)
+        total += 1
+    let a = ["un", "deux"]
+    total += byte_len(a[1])
+    return total

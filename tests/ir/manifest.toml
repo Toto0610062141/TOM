@@ -1,0 +1,109 @@
+# Corpus de conformité du format TOM-IR — « tomc ir » (0.6, OD-077, spec/ir.md).
+# IR : stdout de « tomc ir » comparée octet pour octet à <cas>.expected.
+# La stabilité (double émission identique) et les exemples sont vérifiés par le harnais.
+version = "0.6.0"
+
+[[case]]
+id = "I001"
+file = "I001_arithmetique.tom"
+mode = "IR"
+object = "iadd/isub/imul/idiv/imod et ineg vérifiés avec positions, cmp, eq, not, and/or abaissés en blocs avec emplacement temporaire"
+rule = "spec/ir.md §4 (arithmétique, comparaisons), §5 (and/or)"
+
+[[case]]
+id = "I002"
+file = "I002_chaines.tom"
+mode = "IR"
+object = "const chaîne échappée (UTF-8, guillemets, fin de ligne), call @builtin.concat/byte_len, eq sur String, release d'une liaison String en fin de portée de bloc"
+rule = "spec/ir.md §4 (const, appels builtin, retain/release)"
+
+[[case]]
+id = "I003"
+file = "I003_appels.tom"
+mode = "IR"
+object = "appels directs et générique monomorphisé, make.variant Ok/Err dans un match, builtins array_new/array_push/array_len/assert, affectations dans les bras de match"
+rule = "spec/ir.md §4 (call, make.variant), §5 (match)"
+
+[[case]]
+id = "I004"
+file = "I004_struct_enum.tom"
+mode = "IR"
+object = "déclarations type struct/enum, make.struct, make.variant, get.field, set.field, match sur enum par get.tag et chaîne de cbr"
+rule = "spec/ir.md §2 (types), §4 (make/get/set), §5 (match)"
+
+[[case]]
+id = "I005"
+file = "I005_option_result.tom"
+mode = "IR"
+object = "construction Some/None/Ok/Err, propagation par « ? » sur Option et Result (get.tag, get.field, ret de la valeur propagée)"
+rule = "spec/ir.md §4 (get.tag, get.field), §5 (?)"
+
+[[case]]
+id = "I006"
+file = "I006_controle.tom"
+mode = "IR"
+object = "while avec break/continue en br, for (tableau et longueur figés, indice par emplacement, get.index, iadd), if/elif/else en cbr et blocs de jonction"
+rule = "spec/ir.md §5 (if, while, for)"
+
+[[case]]
+id = "I007"
+file = "I007_affectations.tom"
+mode = "IR"
+object = "affectations simples et composées (+=, -=, *=, /=, %=), set.index, set.field, chemins chaînés m[1][0] et bs[0].v, libération de l'ancienne valeur"
+rule = "spec/ir.md §4 (set.field, set.index), §5 (affectations)"
+
+[[case]]
+id = "I008"
+file = "I008_motifs.tom"
+mode = "IR"
+object = "motifs littéraux (Int, String) par eq, motif struct par get.field successifs, variants imbriqués, liaisons retenues (String) dans les bras"
+rule = "spec/ir.md §5 (match : motifs littéraux et imbriqués)"
+
+[[case]]
+id = "I009"
+file = "I009_contrats.tom"
+mode = "IR"
+object = "check.contract requires à l'entrée, ensures à chaque return avec « result » en emplacement, ensures sur la propagation par « ? », ensures en fin implicite Unit"
+rule = "spec/ir.md §4 (check.contract), §5 (clauses de contrats)"
+
+[[case]]
+id = "I010"
+file = "I010_fermetures.tom"
+mode = "IR"
+object = "closure avec captures retenues, référence de fonction nommée (wrapper), call.closure, builtins map_option/map_array/filter_array recevant des fermetures"
+rule = "spec/ir.md §4 (closure, call.closure, call @builtin)"
+
+[[case]]
+id = "I011"
+file = "I011_generiques.tom"
+mode = "IR"
+object = "struct et enum génériques spécialisés (déclarations de types monomorphisées), fonction générique spécialisée, constructeurs à crochets"
+rule = "spec/ir.md §1 (monomorphisation), §2 (types spécialisés)"
+
+[[case]]
+id = "I012"
+file = "I012_traits.tom"
+mode = "IR"
+object = "méthode de trait résolue en appel direct, appel générique borné résolu à la spécialisation"
+rule = "spec/ir.md §5 (méthodes de trait déjà résolues en appels directs)"
+
+[[case]]
+id = "I013"
+file = "I013_portees.tom"
+mode = "IR"
+object = "release des liaisons nommées en fin de portée imbriquée et au return (toutes les portées vivantes, de la plus interne à la plus externe), get.index avec retain de l'élément"
+rule = "spec/ir.md §4 (retain/release : discipline de propriété du backend C11)"
+
+[[case]]
+id = "I014"
+file = "I014_flottants.tom"
+mode = "IR"
+object = "const Float en hexadécimal exact (%a), fadd/fsub/fmul/fdiv et fneg sans position, builtins sqrt/pow/float_to_string, cmp sur Float"
+rule = "spec/ir.md §4 (arithmétique Float, const)"
+
+[[case]]
+id = "I015"
+file = "I015_uint.tom"
+mode = "IR"
+object = "littéraux UInt hexadécimaux et binaires, builtins bit_and/bit_or/bit_xor/bit_not/shl/shr avec positions, umod, cmp sur UInt"
+rule = "spec/ir.md §4 (arithmétique UInt vérifiée, appels builtin)"

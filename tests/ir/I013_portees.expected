@@ -1,0 +1,92 @@
+; TOM-IR 0.6
+; source : I013_portees.tom
+
+entry @tom_f_main
+
+def @tom_f_main() -> Int:
+entry:
+    %s1 = alloc : String
+    %s2 = alloc : Int
+    %s3 = alloc : String
+    %s4 = alloc : String
+    %s5 = alloc : Array[String]
+    %t1 = const "debut" : String
+    store %s1, %t1
+    %t2 = load %s1 : String
+    retain %t2 : String
+    %t3 = call @builtin.byte_len(%t2) : Int @3:21
+    store %s2, %t3
+    %t4 = load %s2 : Int
+    %t5 = const 0 : Int
+    %t6 = cmp gt %t4, %t5 : Int -> Bool
+    cbr %t6 -> bb1, bb2
+bb1:
+    %t7 = load %s1 : String
+    retain %t7 : String
+    %t8 = const "-milieu" : String
+    %t9 = call @builtin.concat(%t7, %t8) : String @5:17
+    store %s3, %t9
+    %t10 = load %s2 : Int
+    %t11 = load %s3 : String
+    retain %t11 : String
+    %t12 = call @builtin.byte_len(%t11) : Int @6:18
+    %t13 = iadd %t10, %t12 : Int @6:9
+    store %s2, %t13
+    %t14 = load %s2 : Int
+    %t15 = const 10 : Int
+    %t16 = cmp gt %t14, %t15 : Int -> Bool
+    cbr %t16 -> bb3, bb4
+bb2:
+    br -> bb7
+bb3:
+    %t17 = load %s3 : String
+    retain %t17 : String
+    %t18 = const "-fin" : String
+    %t19 = call @builtin.concat(%t17, %t18) : String @8:21
+    store %s4, %t19
+    %t20 = load %s4 : String
+    retain %t20 : String
+    %t21 = call @builtin.byte_len(%t20) : Int @9:20
+    %t22 = load %s4 : String
+    release %t22 : String
+    %t23 = load %s3 : String
+    release %t23 : String
+    %t24 = load %s1 : String
+    release %t24 : String
+    ret %t21
+bb4:
+    br -> bb6
+bb5:
+    %t25 = load %s4 : String
+    release %t25 : String
+    br -> bb6
+bb6:
+    %t26 = load %s2 : Int
+    %t27 = const 1 : Int
+    %t28 = iadd %t26, %t27 : Int @10:9
+    store %s2, %t28
+    %t29 = load %s3 : String
+    release %t29 : String
+    br -> bb7
+bb7:
+    %t31 = const "un" : String
+    %t32 = const "deux" : String
+    %t30 = make.array [%t31, %t32] : Array[String]
+    retain %t31 : String
+    retain %t32 : String
+    store %s5, %t30
+    %t33 = load %s2 : Int
+    %t34 = load %s5 : Array[String]
+    retain %t34 : Array[String]
+    %t35 = const 1 : Int
+    %t36 = get.index %t34, %t35 : String @12:23
+    retain %t36 : String
+    %t37 = call @builtin.byte_len(%t36) : Int @12:14
+    %t38 = iadd %t33, %t37 : Int @12:5
+    store %s2, %t38
+    %t39 = load %s2 : Int
+    %t40 = load %s5 : Array[String]
+    release %t40 : Array[String]
+    %t41 = load %s1 : String
+    release %t41 : String
+    ret %t39

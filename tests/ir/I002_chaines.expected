@@ -1,0 +1,70 @@
+; TOM-IR 0.6
+; source : I002_chaines.tom
+
+entry @tom_f_main
+
+def @tom_f_main() -> Int:
+entry:
+    %s1 = alloc : String
+    %s2 = alloc : String
+    %s3 = alloc : Int
+    %s4 = alloc : String
+    %s5 = alloc : String
+    %s6 = alloc : Result[Unit, IoError]
+    %t1 = const "h\303\251llo \"monde\"\012" : String
+    store %s1, %t1
+    %t2 = load %s1 : String
+    retain %t2 : String
+    %t3 = const "!" : String
+    %t4 = call @builtin.concat(%t2, %t3) : String @3:13
+    store %s2, %t4
+    %t5 = load %s2 : String
+    retain %t5 : String
+    %t6 = call @builtin.byte_len(%t5) : Int @4:13
+    store %s3, %t6
+    %t7 = load %s2 : String
+    retain %t7 : String
+    %t8 = load %s1 : String
+    retain %t8 : String
+    %t9 = eq %t7, %t8 : String -> Bool
+    cbr %t9 -> bb1, bb2
+bb1:
+    %t10 = const 0 : Int
+    %t11 = load %s2 : String
+    release %t11 : String
+    %t12 = load %s1 : String
+    release %t12 : String
+    ret %t10
+bb2:
+    br -> bb4
+bb3:
+    br -> bb4
+bb4:
+    %t13 = const "x" : String
+    store %s4, %t13
+    %t14 = const true : Bool
+    cbr %t14 -> bb5, bb6
+bb5:
+    %t15 = load %s4 : String
+    retain %t15 : String
+    %t16 = const "y" : String
+    %t17 = call @builtin.concat(%t15, %t16) : String @9:17
+    store %s5, %t17
+    %t18 = load %s5 : String
+    retain %t18 : String
+    %t19 = call @builtin.stdout_write(%t18) : Result[Unit, IoError] @10:18
+    store %s6, %t19
+    %t20 = load %s5 : String
+    release %t20 : String
+    br -> bb7
+bb6:
+    br -> bb7
+bb7:
+    %t21 = load %s3 : Int
+    %t22 = load %s4 : String
+    release %t22 : String
+    %t23 = load %s2 : String
+    release %t23 : String
+    %t24 = load %s1 : String
+    release %t24 : String
+    ret %t21

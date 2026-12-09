@@ -1,0 +1,23 @@
+def divise(x: Int, y: Int) -> Int:
+    requires y != 0
+    ensures result <= x
+    return x / y
+
+def cherche(x: Int) -> Option[Int]:
+    ensures result != None
+    if x < 0:
+        return None
+    return Some(x)
+
+def propage(x: Int) -> Option[Int]:
+    ensures result != None
+    let v = cherche(x)?
+    return Some(v)
+
+def rien(x: Int):
+    ensures x >= 0
+    let _r = stdout_write("ok\n")
+
+def main() -> Int:
+    rien(1)
+    return divise(10, 2)

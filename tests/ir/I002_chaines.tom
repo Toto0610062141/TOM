@@ -1,0 +1,11 @@
+def main() -> Int:
+    let s = "héllo \"monde\"\n"
+    let t = concat(s, "!")
+    let n = byte_len(t)
+    if t == s:
+        return 0
+    let u = "x"
+    if true:
+        let v = concat(u, "y")
+        let _r = stdout_write(v)
+    return n

@@ -1,0 +1,25 @@
+struct Pile[T]:
+    sommet: T
+    taille: Int
+
+enum Boite[T]:
+    Pleine(T)
+    Vide
+
+def premier[T](b: Boite[T]) -> Option[T]:
+    match b:
+        Pleine(v):
+            return Some(v)
+        Vide:
+            return None
+    return None
+
+def main() -> Int:
+    let p = Pile[String]("mot", 1)
+    let b: Boite[String] = Pleine[String]("texte")
+    match premier[String](b):
+        Some(v):
+            return p.taille + byte_len(v)
+        None:
+            return 0
+    return 0

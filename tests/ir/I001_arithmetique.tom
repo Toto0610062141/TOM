@@ -1,0 +1,11 @@
+def main() -> Int:
+    let a = 40
+    let b = 2
+    let c = a + b * 3 - 10 / 2
+    let d = c % 7
+    let e = -d
+    let ok = a > b and d >= 0 or e == 0 - 5
+    let n = not ok
+    if n:
+        return 1
+    return e

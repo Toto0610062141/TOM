@@ -1,0 +1,18 @@
+def somme(a: Int, b: Int) -> Int:
+    return a + b
+
+def ident[T](x: T) -> T:
+    return x
+
+def main() -> Int:
+    let r = parse_int("42")
+    let mut total = 0
+    match r:
+        Ok(v):
+            total = v
+        Err(e):
+            total = 0 - 1
+    let a = array_new[Int]()
+    let a2 = array_push[Int](a, ident[Int](total))
+    assert(array_len[Int](a2) == 1, "un élément")
+    return somme(total, array_len[Int](a2))

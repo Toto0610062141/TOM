@@ -1,0 +1,78 @@
+; TOM-IR 0.6
+; source : I001_arithmetique.tom
+
+entry @tom_f_main
+
+def @tom_f_main() -> Int:
+entry:
+    %s1 = alloc : Int
+    %s2 = alloc : Int
+    %s3 = alloc : Int
+    %s4 = alloc : Int
+    %s5 = alloc : Int
+    %s6 = alloc : Bool
+    %s7 = alloc : Bool
+    %s8 = alloc : Bool
+    %s9 = alloc : Bool
+    %t1 = const 40 : Int
+    store %s1, %t1
+    %t2 = const 2 : Int
+    store %s2, %t2
+    %t3 = load %s1 : Int
+    %t4 = load %s2 : Int
+    %t5 = const 3 : Int
+    %t6 = imul %t4, %t5 : Int @4:17
+    %t7 = iadd %t3, %t6 : Int @4:13
+    %t8 = const 10 : Int
+    %t9 = const 2 : Int
+    %t10 = idiv %t8, %t9 : Int @4:25
+    %t11 = isub %t7, %t10 : Int @4:13
+    store %s3, %t11
+    %t12 = load %s3 : Int
+    %t13 = const 7 : Int
+    %t14 = imod %t12, %t13 : Int @5:13
+    store %s4, %t14
+    %t15 = load %s4 : Int
+    %t16 = ineg %t15 : Int @6:13
+    store %s5, %t16
+    %t17 = load %s1 : Int
+    %t18 = load %s2 : Int
+    %t19 = cmp gt %t17, %t18 : Int -> Bool
+    store %s8, %t19
+    cbr %t19 -> bb1, bb2
+bb1:
+    %t20 = load %s4 : Int
+    %t21 = const 0 : Int
+    %t22 = cmp ge %t20, %t21 : Int -> Bool
+    store %s8, %t22
+    br -> bb2
+bb2:
+    %t23 = load %s8 : Bool
+    store %s7, %t23
+    cbr %t23 -> bb4, bb3
+bb3:
+    %t24 = load %s5 : Int
+    %t25 = const 0 : Int
+    %t26 = const 5 : Int
+    %t27 = isub %t25, %t26 : Int @7:39
+    %t28 = eq %t24, %t27 : Int -> Bool
+    store %s7, %t28
+    br -> bb4
+bb4:
+    %t29 = load %s7 : Bool
+    store %s6, %t29
+    %t30 = load %s6 : Bool
+    %t31 = not %t30 : Bool
+    store %s9, %t31
+    %t32 = load %s9 : Bool
+    cbr %t32 -> bb5, bb6
+bb5:
+    %t33 = const 1 : Int
+    ret %t33
+bb6:
+    br -> bb8
+bb7:
+    br -> bb8
+bb8:
+    %t34 = load %s5 : Int
+    ret %t34

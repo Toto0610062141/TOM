@@ -1,0 +1,43 @@
+enum Forme:
+    Point
+    Segment(Int, Int)
+
+struct P:
+    x: Int
+    y: Int
+
+def classe(x: Int) -> String:
+    match x:
+        0:
+            return "zéro"
+        1:
+            return "un"
+        _:
+            return "autre"
+    return "?"
+
+def main() -> Int:
+    let f = Segment(3, 4)
+    let mut total = 0
+    match f:
+        Point:
+            total = 0
+        Segment(a, b):
+            total = a + b
+    let s = "salut"
+    match s:
+        "salut":
+            total += 1
+        _:
+            total += 2
+    let o: Option[String] = Some("mot")
+    match o:
+        Some(m):
+            total += byte_len(m)
+        None:
+            total = 0
+    let p = P(5, 6)
+    match p:
+        P(a, b):
+            total += a * b
+    return total

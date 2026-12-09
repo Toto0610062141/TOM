@@ -1,0 +1,10 @@
+def main() -> Int:
+    let a: UInt = 0b1010
+    let b: UInt = 0x0F
+    let c = bit_and(a, b)
+    let d = bit_or(c, shl(b, 2))
+    let e = bit_xor(d, bit_not(a))
+    let f = shr(e, 1)
+    if f > a:
+        return uint_to_int(f % 100)
+    return 0

@@ -1,0 +1,22 @@
+def applique(f: fn(Int) -> Int, x: Int) -> Int:
+    return f(x)
+
+def double(n: Int) -> Int:
+    return n * 2
+
+def main() -> Int:
+    let base = 10
+    let ajoute = (x: Int) => x + base
+    let a = applique(ajoute, 5)
+    let b = applique(double, 21)
+    let o: Option[Int] = Some(3)
+    let o2 = map_option[Int, Int](o, x => x * 2)
+    let arr = [1, 2, 3]
+    let arr2 = map_array[Int, Int](arr, x => x + base)
+    let arr3 = filter_array[Int](arr2, x => x > 12)
+    match o2:
+        Some(v):
+            return a + b + v + array_len[Int](arr3)
+        None:
+            return 0
+    return 0

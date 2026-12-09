@@ -1,0 +1,124 @@
+; TOM-IR 0.6
+; source : I006_controle.tom
+
+entry @tom_f_main
+
+def @tom_f_main() -> Int:
+entry:
+    %s1 = alloc : Int
+    %s2 = alloc : Int
+    %s3 = alloc : Array[Int]
+    %s4 = alloc : Array[Int]
+    %s5 = alloc : Int
+    %s6 = alloc : Int
+    %s7 = alloc : Int
+    %t1 = const 0 : Int
+    store %s1, %t1
+    %t2 = const 0 : Int
+    store %s2, %t2
+    br -> bb1
+bb1:
+    %t3 = const true : Bool
+    cbr %t3 -> bb2, bb3
+bb2:
+    %t4 = load %s1 : Int
+    %t5 = const 1 : Int
+    %t6 = iadd %t4, %t5 : Int @5:9
+    store %s1, %t6
+    %t7 = load %s1 : Int
+    %t8 = const 3 : Int
+    %t9 = eq %t7, %t8 : Int -> Bool
+    cbr %t9 -> bb4, bb5
+bb3:
+    %t17 = const 10 : Int
+    %t18 = const 20 : Int
+    %t19 = const 30 : Int
+    %t16 = make.array [%t17, %t18, %t19] : Array[Int]
+    store %s3, %t16
+    %t20 = load %s3 : Array[Int]
+    retain %t20 : Array[Int]
+    store %s4, %t20
+    %t21 = call @builtin.array_len(%t20) : Int @12:5
+    store %s5, %t21
+    %t22 = const 0 : Int
+    store %s6, %t22
+    br -> bb12
+bb4:
+    br -> bb1
+bb5:
+    br -> bb7
+bb6:
+    br -> bb7
+bb7:
+    %t10 = load %s1 : Int
+    %t11 = const 5 : Int
+    %t12 = cmp gt %t10, %t11 : Int -> Bool
+    cbr %t12 -> bb8, bb9
+bb8:
+    br -> bb3
+bb9:
+    br -> bb11
+bb10:
+    br -> bb11
+bb11:
+    %t13 = load %s2 : Int
+    %t14 = load %s1 : Int
+    %t15 = iadd %t13, %t14 : Int @10:9
+    store %s2, %t15
+    br -> bb1
+bb12:
+    %t23 = load %s6 : Int
+    %t24 = load %s5 : Int
+    %t25 = cmp lt %t23, %t24 : Int -> Bool
+    cbr %t25 -> bb13, bb15
+bb13:
+    %t26 = load %s4 : Array[Int]
+    %t27 = load %s6 : Int
+    %t28 = get.index %t26, %t27 : Int @12:5
+    store %s7, %t28
+    %t29 = load %s2 : Int
+    %t30 = load %s7 : Int
+    %t31 = iadd %t29, %t30 : Int @13:9
+    store %s2, %t31
+    br -> bb14
+bb14:
+    %t32 = load %s6 : Int
+    %t33 = const 1 : Int
+    %t34 = iadd %t32, %t33 : Int @12:5
+    store %s6, %t34
+    br -> bb12
+bb15:
+    %t35 = load %s4 : Array[Int]
+    release %t35 : Array[Int]
+    %t36 = load %s2 : Int
+    %t37 = const 0 : Int
+    %t38 = cmp lt %t36, %t37 : Int -> Bool
+    cbr %t38 -> bb16, bb17
+bb16:
+    %t39 = load %s2 : Int
+    %t40 = const 0 : Int
+    %t41 = const 1 : Int
+    %t42 = isub %t40, %t41 : Int @15:17
+    store %s2, %t42
+    br -> bb18
+bb17:
+    %t43 = load %s2 : Int
+    %t44 = const 0 : Int
+    %t45 = eq %t43, %t44 : Int -> Bool
+    cbr %t45 -> bb19, bb20
+bb18:
+    %t51 = load %s2 : Int
+    %t52 = load %s3 : Array[Int]
+    release %t52 : Array[Int]
+    ret %t51
+bb19:
+    %t46 = load %s2 : Int
+    %t47 = const 1 : Int
+    store %s2, %t47
+    br -> bb18
+bb20:
+    %t48 = load %s2 : Int
+    %t49 = const 100 : Int
+    %t50 = iadd %t48, %t49 : Int @19:9
+    store %s2, %t50
+    br -> bb18

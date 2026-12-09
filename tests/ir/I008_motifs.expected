@@ -1,0 +1,171 @@
+; TOM-IR 0.6
+; source : I008_motifs.tom
+
+type @user__i008_motifs__forme = enum { Point, Segment(Int, Int) }
+type @user__i008_motifs__p = struct { x: Int, y: Int }
+
+entry @tom_f_main
+
+def @tom_f_main() -> Int:
+entry:
+    %s1 = alloc : I008_motifs.Forme
+    %s2 = alloc : Int
+    %s3 = alloc : Int
+    %s4 = alloc : Int
+    %s5 = alloc : String
+    %s6 = alloc : Option[String]
+    %s7 = alloc : String
+    %s8 = alloc : I008_motifs.P
+    %s9 = alloc : Int
+    %s10 = alloc : Int
+    %t1 = const 3 : Int
+    %t2 = const 4 : Int
+    %t3 = make.variant <I008_motifs.Forme>, Segment(%t1, %t2) : I008_motifs.Forme
+    store %s1, %t3
+    %t4 = const 0 : Int
+    store %s2, %t4
+    %t5 = load %s1 : I008_motifs.Forme
+    %t6 = get.tag %t5 : Int
+    %t7 = const 0 : Int
+    %t8 = eq %t6, %t7 : Int -> Bool
+    cbr %t8 -> bb2, bb1
+bb1:
+    %t11 = get.tag %t5 : Int
+    %t12 = const 1 : Int
+    %t13 = eq %t11, %t12 : Int -> Bool
+    cbr %t13 -> bb5, bb4
+bb2:
+    %t9 = load %s2 : Int
+    %t10 = const 0 : Int
+    store %s2, %t10
+    br -> bb3
+bb3:
+    %t20 = const "salut" : String
+    store %s5, %t20
+    %t21 = load %s5 : String
+    retain %t21 : String
+    %t22 = const "salut" : String
+    %t23 = eq %t21, %t22 : String -> Bool
+    cbr %t23 -> bb7, bb6
+bb4:
+    unreachable @22:5
+bb5:
+    %t14 = get.field %t5, 0 : Int
+    %t15 = get.field %t5, 1 : Int
+    store %s3, %t14
+    store %s4, %t15
+    %t16 = load %s2 : Int
+    %t17 = load %s3 : Int
+    %t18 = load %s4 : Int
+    %t19 = iadd %t17, %t18 : Int @26:21
+    store %s2, %t19
+    br -> bb3
+bb6:
+    %t27 = load %s2 : Int
+    %t28 = const 2 : Int
+    %t29 = iadd %t27, %t28 : Int @32:13
+    store %s2, %t29
+    br -> bb8
+bb7:
+    %t24 = load %s2 : Int
+    %t25 = const 1 : Int
+    %t26 = iadd %t24, %t25 : Int @30:13
+    store %s2, %t26
+    br -> bb8
+bb8:
+    %t30 = const "mot" : String
+    %t31 = make.variant <Option[String]>, Some(%t30) : Option[String]
+    retain %t31 : Option[String]
+    store %s6, %t31
+    %t32 = load %s6 : Option[String]
+    retain %t32 : Option[String]
+    %t33 = get.tag %t32 : Int
+    %t34 = const 1 : Int
+    %t35 = eq %t33, %t34 : Int -> Bool
+    cbr %t35 -> bb11, bb10
+bb9:
+    unreachable @28:5
+bb10:
+    %t42 = get.tag %t32 : Int
+    %t43 = const 0 : Int
+    %t44 = eq %t42, %t43 : Int -> Bool
+    cbr %t44 -> bb14, bb13
+bb11:
+    %t36 = get.field %t32, 0 : String
+    store %s7, %t36
+    retain %t36 : String
+    %t37 = load %s2 : Int
+    %t38 = load %s7 : String
+    retain %t38 : String
+    %t39 = call @builtin.byte_len(%t38) : Int @36:22
+    %t40 = iadd %t37, %t39 : Int @36:13
+    store %s2, %t40
+    %t41 = load %s7 : String
+    release %t41 : String
+    br -> bb12
+bb12:
+    %t47 = const 5 : Int
+    %t48 = const 6 : Int
+    %t49 = make.struct @user__i008_motifs__p(%t47, %t48) : I008_motifs.P
+    store %s8, %t49
+    %t50 = load %s8 : I008_motifs.P
+    %t51 = get.field %t50, 0 : Int
+    %t52 = get.field %t50, 1 : Int
+    store %s9, %t51
+    store %s10, %t52
+    %t53 = load %s2 : Int
+    %t54 = load %s9 : Int
+    %t55 = load %s10 : Int
+    %t56 = imul %t54, %t55 : Int @42:22
+    %t57 = iadd %t53, %t56 : Int @42:13
+    store %s2, %t57
+    br -> bb16
+bb13:
+    unreachable @34:5
+bb14:
+    %t45 = load %s2 : Int
+    %t46 = const 0 : Int
+    store %s2, %t46
+    br -> bb12
+bb15:
+    unreachable @40:5
+bb16:
+    %t58 = load %s2 : Int
+    %t59 = load %s6 : Option[String]
+    release %t59 : Option[String]
+    %t60 = load %s5 : String
+    release %t60 : String
+    ret %t58
+
+def @tom_u0_tom_f_classe(%a0: Int) -> String:
+entry:
+    %s1 = alloc : Int
+    store %s1, %a0
+    %t1 = load %s1 : Int
+    %t2 = const 0 : Int
+    %t3 = eq %t1, %t2 : Int -> Bool
+    cbr %t3 -> bb2, bb1
+bb1:
+    %t5 = const 1 : Int
+    %t6 = eq %t1, %t5 : Int -> Bool
+    cbr %t6 -> bb6, bb5
+bb2:
+    %t4 = const "z\303\251ro" : String
+    ret %t4
+bb3:
+    br -> bb4
+bb4:
+    %t9 = const "?" : String
+    ret %t9
+bb5:
+    %t8 = const "autre" : String
+    ret %t8
+bb6:
+    %t7 = const "un" : String
+    ret %t7
+bb7:
+    br -> bb4
+bb8:
+    unreachable @10:5
+bb9:
+    br -> bb4

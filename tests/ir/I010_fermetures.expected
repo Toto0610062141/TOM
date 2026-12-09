@@ -1,0 +1,171 @@
+; TOM-IR 0.6
+; source : I010_fermetures.tom
+
+entry @tom_f_main
+
+def @tom_f_main() -> Int:
+entry:
+    %s1 = alloc : Int
+    %s2 = alloc : fn(Int) -> Int
+    %s3 = alloc : Int
+    %s4 = alloc : Int
+    %s5 = alloc : Option[Int]
+    %s6 = alloc : Option[Int]
+    %s7 = alloc : Array[Int]
+    %s8 = alloc : Array[Int]
+    %s9 = alloc : Array[Int]
+    %s10 = alloc : Int
+    %t1 = const 10 : Int
+    store %s1, %t1
+    %t2 = load %s1 : Int
+    %t3 = closure @tom_u0_lam_26, [%t2] : fn(Int) -> Int
+    store %s2, %t3
+    %t4 = load %s2 : fn(Int) -> Int
+    %t5 = const 5 : Int
+    %t6 = call @tom_u0_tom_f_applique(%t4, %t5) : Int @10:13
+    store %s3, %t6
+    %t7 = closure @tom_wrap_u0_double, [] : fn(Int) -> Int
+    %t8 = const 21 : Int
+    %t9 = call @tom_u0_tom_f_applique(%t7, %t8) : Int @11:13
+    store %s4, %t9
+    %t10 = const 3 : Int
+    %t11 = make.variant <Option[Int]>, Some(%t10) : Option[Int]
+    store %s5, %t11
+    %t12 = load %s5 : Option[Int]
+    %t13 = closure @tom_u0_lam_54, [] : fn(Int) -> Int
+    %t14 = call @builtin.map_option(%t12, %t13) : Option[Int] @13:14
+    store %s6, %t14
+    %t16 = const 1 : Int
+    %t17 = const 2 : Int
+    %t18 = const 3 : Int
+    %t15 = make.array [%t16, %t17, %t18] : Array[Int]
+    store %s7, %t15
+    %t19 = load %s7 : Array[Int]
+    retain %t19 : Array[Int]
+    %t20 = load %s1 : Int
+    %t21 = closure @tom_u0_lam_70, [%t20] : fn(Int) -> Int
+    %t22 = call @builtin.map_array(%t19, %t21) : Array[Int] @15:16
+    store %s8, %t22
+    %t23 = load %s8 : Array[Int]
+    retain %t23 : Array[Int]
+    %t24 = closure @tom_u0_lam_80, [] : fn(Int) -> Bool
+    %t25 = call @builtin.filter_array(%t23, %t24) : Array[Int] @16:16
+    store %s9, %t25
+    %t26 = load %s6 : Option[Int]
+    %t27 = get.tag %t26 : Int
+    %t28 = const 1 : Int
+    %t29 = eq %t27, %t28 : Int -> Bool
+    cbr %t29 -> bb2, bb1
+bb1:
+    %t42 = get.tag %t26 : Int
+    %t43 = const 0 : Int
+    %t44 = eq %t42, %t43 : Int -> Bool
+    cbr %t44 -> bb6, bb5
+bb2:
+    %t30 = get.field %t26, 0 : Int
+    store %s10, %t30
+    %t31 = load %s3 : Int
+    %t32 = load %s4 : Int
+    %t33 = iadd %t31, %t32 : Int @19:20
+    %t34 = load %s10 : Int
+    %t35 = iadd %t33, %t34 : Int @19:20
+    %t36 = load %s9 : Array[Int]
+    retain %t36 : Array[Int]
+    %t37 = call @builtin.array_len(%t36) : Int @19:32
+    %t38 = iadd %t35, %t37 : Int @19:20
+    %t39 = load %s9 : Array[Int]
+    release %t39 : Array[Int]
+    %t40 = load %s8 : Array[Int]
+    release %t40 : Array[Int]
+    %t41 = load %s7 : Array[Int]
+    release %t41 : Array[Int]
+    ret %t38
+bb3:
+    br -> bb4
+bb4:
+    %t49 = const 0 : Int
+    %t50 = load %s9 : Array[Int]
+    release %t50 : Array[Int]
+    %t51 = load %s8 : Array[Int]
+    release %t51 : Array[Int]
+    %t52 = load %s7 : Array[Int]
+    release %t52 : Array[Int]
+    ret %t49
+bb5:
+    unreachable @17:5
+bb6:
+    %t45 = const 0 : Int
+    %t46 = load %s9 : Array[Int]
+    release %t46 : Array[Int]
+    %t47 = load %s8 : Array[Int]
+    release %t47 : Array[Int]
+    %t48 = load %s7 : Array[Int]
+    release %t48 : Array[Int]
+    ret %t45
+bb7:
+    br -> bb4
+
+def @tom_u0_tom_f_applique(%a0: fn(Int) -> Int, %a1: Int) -> Int:
+entry:
+    %s1 = alloc : fn(Int) -> Int
+    %s2 = alloc : Int
+    store %s1, %a0
+    store %s2, %a1
+    %t1 = load %s1 : fn(Int) -> Int
+    %t2 = load %s2 : Int
+    %t3 = call.closure %t1(%t2) : Int @2:12
+    ret %t3
+
+def @tom_u0_tom_f_double(%a0: Int) -> Int:
+entry:
+    %s1 = alloc : Int
+    store %s1, %a0
+    %t1 = load %s1 : Int
+    %t2 = const 2 : Int
+    %t3 = imul %t1, %t2 : Int @5:12
+    ret %t3
+
+def @tom_u0_lam_26(%c0: Int, %a0: Int) -> Int:
+entry:
+    %s1 = alloc : Int
+    %s2 = alloc : Int
+    store %s1, %c0
+    store %s2, %a0
+    %t1 = load %s2 : Int
+    %t2 = load %s1 : Int
+    %t3 = iadd %t1, %t2 : Int @9:30
+    ret %t3
+
+def @tom_u0_lam_54(%a0: Int) -> Int:
+entry:
+    %s1 = alloc : Int
+    store %s1, %a0
+    %t1 = load %s1 : Int
+    %t2 = const 2 : Int
+    %t3 = imul %t1, %t2 : Int @13:43
+    ret %t3
+
+def @tom_u0_lam_70(%c0: Int, %a0: Int) -> Int:
+entry:
+    %s1 = alloc : Int
+    %s2 = alloc : Int
+    store %s1, %c0
+    store %s2, %a0
+    %t1 = load %s2 : Int
+    %t2 = load %s1 : Int
+    %t3 = iadd %t1, %t2 : Int @15:46
+    ret %t3
+
+def @tom_u0_lam_80(%a0: Int) -> Bool:
+entry:
+    %s1 = alloc : Int
+    store %s1, %a0
+    %t1 = load %s1 : Int
+    %t2 = const 12 : Int
+    %t3 = cmp gt %t1, %t2 : Int -> Bool
+    ret %t3
+
+def @tom_wrap_u0_double(%a0: Int) -> Int:
+entry:
+    %t1 = call @tom_u0_tom_f_double(%a0) : Int @0:0
+    ret %t1

@@ -1,0 +1,122 @@
+; TOM-IR 0.6
+; source : I009_contrats.tom
+
+entry @tom_f_main
+
+def @tom_f_main() -> Int:
+entry:
+    %t1 = const 1 : Int
+    %t2 = call @tom_u0_tom_f_rien(%t1) : Unit @22:5
+    %t3 = const 10 : Int
+    %t4 = const 2 : Int
+    %t5 = call @tom_u0_tom_f_divise(%t3, %t4) : Int @23:12
+    ret %t5
+
+def @tom_u0_tom_f_divise(%a0: Int, %a1: Int) -> Int:
+entry:
+    %s1 = alloc : Int
+    %s2 = alloc : Int
+    %s3 = alloc : Int
+    store %s1, %a0
+    store %s2, %a1
+    %t1 = load %s2 : Int
+    %t2 = const 0 : Int
+    %t3 = eq %t1, %t2 : Int -> Bool
+    %t4 = not %t3 : Bool
+    check.contract requires, @tom_u0_tom_f_divise, "y != 0", %t4 @2:5
+    %t5 = load %s1 : Int
+    %t6 = load %s2 : Int
+    %t7 = idiv %t5, %t6 : Int @4:12
+    store %s3, %t7
+    %t8 = load %s3 : Int
+    %t9 = load %s1 : Int
+    %t10 = cmp le %t8, %t9 : Int -> Bool
+    check.contract ensures, @tom_u0_tom_f_divise, "result <= x", %t10 @3:5
+    %t11 = load %s3 : Int
+    ret %t11
+
+def @tom_u0_tom_f_cherche(%a0: Int) -> Option[Int]:
+entry:
+    %s1 = alloc : Int
+    %s2 = alloc : Option[Int]
+    store %s1, %a0
+    %t1 = load %s1 : Int
+    %t2 = const 0 : Int
+    %t3 = cmp lt %t1, %t2 : Int -> Bool
+    cbr %t3 -> bb1, bb2
+bb1:
+    %t4 = make.variant <Option[Int]>, None() : Option[Int]
+    store %s2, %t4
+    %t5 = load %s2 : Option[Int]
+    %t6 = make.variant <Option[Int]>, None() : Option[Int]
+    %t7 = eq %t5, %t6 : Option[Int] -> Bool
+    %t8 = not %t7 : Bool
+    check.contract ensures, @tom_u0_tom_f_cherche, "result != None", %t8 @7:5
+    %t9 = load %s2 : Option[Int]
+    ret %t9
+bb2:
+    br -> bb4
+bb3:
+    br -> bb4
+bb4:
+    %t10 = load %s1 : Int
+    %t11 = make.variant <Option[Int]>, Some(%t10) : Option[Int]
+    store %s2, %t11
+    %t12 = load %s2 : Option[Int]
+    %t13 = make.variant <Option[Int]>, None() : Option[Int]
+    %t14 = eq %t12, %t13 : Option[Int] -> Bool
+    %t15 = not %t14 : Bool
+    check.contract ensures, @tom_u0_tom_f_cherche, "result != None", %t15 @7:5
+    %t16 = load %s2 : Option[Int]
+    ret %t16
+
+def @tom_u0_tom_f_propage(%a0: Int) -> Option[Int]:
+entry:
+    %s1 = alloc : Int
+    %s2 = alloc : Option[Int]
+    %s3 = alloc : Int
+    store %s1, %a0
+    %t1 = load %s1 : Int
+    %t2 = call @tom_u0_tom_f_cherche(%t1) : Option[Int] @14:13
+    %t3 = get.tag %t2 : Int
+    %t4 = const 0 : Int
+    %t5 = eq %t3, %t4 : Int -> Bool
+    cbr %t5 -> bb1, bb2
+bb1:
+    %t6 = make.variant <Option[Int]>, None() : Option[Int]
+    store %s2, %t6
+    %t7 = load %s2 : Option[Int]
+    %t8 = make.variant <Option[Int]>, None() : Option[Int]
+    %t9 = eq %t7, %t8 : Option[Int] -> Bool
+    %t10 = not %t9 : Bool
+    check.contract ensures, @tom_u0_tom_f_propage, "result != None", %t10 @13:5
+    %t11 = load %s2 : Option[Int]
+    ret %t11
+bb2:
+    %t12 = get.field %t2, 0 : Int
+    store %s3, %t12
+    %t13 = load %s3 : Int
+    %t14 = make.variant <Option[Int]>, Some(%t13) : Option[Int]
+    store %s2, %t14
+    %t15 = load %s2 : Option[Int]
+    %t16 = make.variant <Option[Int]>, None() : Option[Int]
+    %t17 = eq %t15, %t16 : Option[Int] -> Bool
+    %t18 = not %t17 : Bool
+    check.contract ensures, @tom_u0_tom_f_propage, "result != None", %t18 @13:5
+    %t19 = load %s2 : Option[Int]
+    ret %t19
+
+def @tom_u0_tom_f_rien(%a0: Int) -> Unit:
+entry:
+    %s1 = alloc : Int
+    %s2 = alloc : Unit
+    %s3 = alloc : Result[Unit, IoError]
+    store %s1, %a0
+    %t1 = const "ok\012" : String
+    %t2 = call @builtin.stdout_write(%t1) : Result[Unit, IoError] @19:14
+    store %s3, %t2
+    %t3 = load %s1 : Int
+    %t4 = const 0 : Int
+    %t5 = cmp ge %t3, %t4 : Int -> Bool
+    check.contract ensures, @tom_u0_tom_f_rien, "x >= 0", %t5 @18:5
+    ret unit

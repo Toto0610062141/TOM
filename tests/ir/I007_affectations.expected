@@ -1,0 +1,131 @@
+; TOM-IR 0.6
+; source : I007_affectations.tom
+
+type @user__i007_affectations__boite = struct { v: Int }
+
+entry @tom_f_main
+
+def @tom_f_main() -> Int:
+entry:
+    %s1 = alloc : Int
+    %s2 = alloc : Array[Int]
+    %s3 = alloc : Array[Array[Int]]
+    %s4 = alloc : Array[Int]
+    %s5 = alloc : I007_affectations.Boite
+    %s6 = alloc : Array[I007_affectations.Boite]
+    %s7 = alloc : I007_affectations.Boite
+    %t1 = const 1 : Int
+    store %s1, %t1
+    %t2 = load %s1 : Int
+    %t3 = const 5 : Int
+    %t4 = iadd %t2, %t3 : Int @6:5
+    store %s1, %t4
+    %t5 = load %s1 : Int
+    %t6 = const 2 : Int
+    %t7 = isub %t5, %t6 : Int @7:5
+    store %s1, %t7
+    %t8 = load %s1 : Int
+    %t9 = const 3 : Int
+    %t10 = imul %t8, %t9 : Int @8:5
+    store %s1, %t10
+    %t11 = load %s1 : Int
+    %t12 = const 2 : Int
+    %t13 = idiv %t11, %t12 : Int @9:5
+    store %s1, %t13
+    %t14 = load %s1 : Int
+    %t15 = const 7 : Int
+    %t16 = imod %t14, %t15 : Int @10:5
+    store %s1, %t16
+    %t18 = const 1 : Int
+    %t19 = const 2 : Int
+    %t20 = const 3 : Int
+    %t17 = make.array [%t18, %t19, %t20] : Array[Int]
+    store %s2, %t17
+    %t21 = const 0 : Int
+    %t22 = load %s2 : Array[Int]
+    %t23 = get.index %t22, %t21 : Int @12:5
+    %t24 = load %s1 : Int
+    set.index %s2, %t21, %t24 @12:5
+    %t25 = const 1 : Int
+    %t26 = load %s2 : Array[Int]
+    %t27 = get.index %t26, %t25 : Int @13:5
+    %t28 = const 10 : Int
+    %t29 = iadd %t27, %t28 : Int @13:5
+    set.index %s2, %t25, %t29 @13:5
+    %t32 = const 1 : Int
+    %t33 = const 2 : Int
+    %t31 = make.array [%t32, %t33] : Array[Int]
+    %t35 = const 3 : Int
+    %t36 = const 4 : Int
+    %t34 = make.array [%t35, %t36] : Array[Int]
+    %t30 = make.array [%t31, %t34] : Array[Array[Int]]
+    retain %t31 : Array[Int]
+    retain %t34 : Array[Int]
+    store %s3, %t30
+    %t37 = const 1 : Int
+    %t38 = const 0 : Int
+    %t39 = load %s3 : Array[Array[Int]]
+    %t40 = get.index %t39, %t37 : Array[Int] @15:5
+    %t41 = get.index %t40, %t38 : Int @15:5
+    %t42 = const 9 : Int
+    %t43 = load %s3 : Array[Array[Int]]
+    %t44 = get.index %t43, %t37 : Array[Int] @15:5
+    store %s4, %t44
+    set.index %s4, %t38, %t42 @15:5
+    %t45 = load %s4 : Array[Int]
+    set.index %s3, %t37, %t45 @15:5
+    %t46 = const 4 : Int
+    %t47 = make.struct @user__i007_affectations__boite(%t46) : I007_affectations.Boite
+    store %s5, %t47
+    %t48 = load %s5 : I007_affectations.Boite
+    %t49 = get.field %t48, 0 : Int
+    %t50 = const 1 : Int
+    %t51 = iadd %t49, %t50 : Int @17:5
+    set.field %s5, 0, %t51
+    %t53 = const 1 : Int
+    %t54 = make.struct @user__i007_affectations__boite(%t53) : I007_affectations.Boite
+    %t55 = const 2 : Int
+    %t56 = make.struct @user__i007_affectations__boite(%t55) : I007_affectations.Boite
+    %t52 = make.array [%t54, %t56] : Array[I007_affectations.Boite]
+    store %s6, %t52
+    %t57 = const 0 : Int
+    %t58 = load %s6 : Array[I007_affectations.Boite]
+    %t59 = get.index %t58, %t57 : I007_affectations.Boite @19:5
+    %t60 = get.field %t59, 0 : Int
+    %t61 = const 7 : Int
+    %t62 = load %s6 : Array[I007_affectations.Boite]
+    %t63 = get.index %t62, %t57 : I007_affectations.Boite @19:5
+    store %s7, %t63
+    set.field %s7, 0, %t61
+    %t64 = load %s7 : I007_affectations.Boite
+    set.index %s6, %t57, %t64 @19:5
+    %t65 = load %s1 : Int
+    %t66 = load %s2 : Array[Int]
+    retain %t66 : Array[Int]
+    %t67 = const 0 : Int
+    %t68 = get.index %t66, %t67 : Int @20:16
+    %t69 = iadd %t65, %t68 : Int @20:12
+    %t70 = load %s3 : Array[Array[Int]]
+    retain %t70 : Array[Array[Int]]
+    %t71 = const 1 : Int
+    %t72 = get.index %t70, %t71 : Array[Int] @20:23
+    retain %t72 : Array[Int]
+    %t73 = const 0 : Int
+    %t74 = get.index %t72, %t73 : Int @20:23
+    %t75 = iadd %t69, %t74 : Int @20:12
+    %t76 = load %s5 : I007_affectations.Boite
+    %t77 = get.field %t76, 0 : Int
+    %t78 = iadd %t75, %t77 : Int @20:12
+    %t79 = load %s6 : Array[I007_affectations.Boite]
+    retain %t79 : Array[I007_affectations.Boite]
+    %t80 = const 0 : Int
+    %t81 = get.index %t79, %t80 : I007_affectations.Boite @20:39
+    %t82 = get.field %t81, 0 : Int
+    %t83 = iadd %t78, %t82 : Int @20:12
+    %t84 = load %s6 : Array[I007_affectations.Boite]
+    release %t84 : Array[I007_affectations.Boite]
+    %t85 = load %s3 : Array[Array[Int]]
+    release %t85 : Array[Array[Int]]
+    %t86 = load %s2 : Array[Int]
+    release %t86 : Array[Int]
+    ret %t83

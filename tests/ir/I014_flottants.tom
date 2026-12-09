@@ -1,0 +1,8 @@
+def main() -> Int:
+    let x = 1.5
+    let y = -0.25
+    let z = x * y + sqrt(2.0) - pow(x, 2.0) / 3.0
+    let s = float_to_string(z)
+    if z < 0.0:
+        return byte_len(s)
+    return 0

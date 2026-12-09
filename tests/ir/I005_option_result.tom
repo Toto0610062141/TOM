@@ -1,0 +1,25 @@
+def cherche(x: Int) -> Option[Int]:
+    if x < 0:
+        return None
+    return Some(x * 2)
+
+def moitie(x: Int) -> Result[Int, String]:
+    if x % 2 == 1:
+        return Err("impair")
+    return Ok(x / 2)
+
+def utilise(x: Int) -> Option[Int]:
+    let v = cherche(x)?
+    return Some(v + 1)
+
+def utilise2(x: Int) -> Result[Int, String]:
+    let v = moitie(x)?
+    return Ok(v + 1)
+
+def main() -> Int:
+    match utilise(21):
+        Some(v):
+            return v
+        None:
+            return 0
+    return 0

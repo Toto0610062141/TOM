@@ -1,0 +1,38 @@
+; TOM-IR 0.6
+; source : I012_traits.tom
+
+type @user__i012_traits__boite = struct { cote: Int }
+
+entry @tom_f_main
+
+def @tom_f_main() -> Int:
+entry:
+    %t1 = const 5 : Int
+    %t2 = make.struct @user__i012_traits__boite(%t1) : I012_traits.Boite
+    %t3 = call @tom_u0_tom_f_total__user__i012_traits__boite(%t2) : Int @15:12
+    %t4 = const 3 : Int
+    %t5 = make.struct @user__i012_traits__boite(%t4) : I012_traits.Boite
+    %t6 = call @tom_u0_m_user__i012_traits__boite_mesure(%t5) : Int @15:37
+    %t7 = iadd %t3, %t6 : Int @15:12
+    ret %t7
+
+def @tom_u0_m_user__i012_traits__boite_mesure(%a0: I012_traits.Boite) -> Int:
+entry:
+    %s1 = alloc : I012_traits.Boite
+    store %s1, %a0
+    %t1 = load %s1 : I012_traits.Boite
+    %t2 = get.field %t1, 0 : Int
+    %t3 = load %s1 : I012_traits.Boite
+    %t4 = get.field %t3, 0 : Int
+    %t5 = imul %t2, %t4 : Int @9:16
+    ret %t5
+
+def @tom_u0_tom_f_total__user__i012_traits__boite(%a0: I012_traits.Boite) -> Int:
+entry:
+    %s1 = alloc : I012_traits.Boite
+    store %s1, %a0
+    %t1 = load %s1 : I012_traits.Boite
+    %t2 = call @tom_u0_m_user__i012_traits__boite_mesure(%t1) : Int @12:12
+    %t3 = const 1 : Int
+    %t4 = iadd %t2, %t3 : Int @12:12
+    ret %t4

@@ -1,0 +1,122 @@
+; TOM-IR 0.6
+; source : I011_generiques.tom
+
+type @user__i011_generiques__boite__str = enum { Pleine(String), Vide }
+type @user__i011_generiques__pile__str = struct { sommet: String, taille: Int }
+
+entry @tom_f_main
+
+def @tom_f_main() -> Int:
+entry:
+    %s1 = alloc : I011_generiques.Pile[String]
+    %s2 = alloc : I011_generiques.Boite[String]
+    %s3 = alloc : String
+    %t1 = const "mot" : String
+    %t2 = const 1 : Int
+    %t3 = make.struct @user__i011_generiques__pile__str(%t1, %t2) : I011_generiques.Pile[String]
+    retain %t3 : I011_generiques.Pile[String]
+    store %s1, %t3
+    %t4 = const "texte" : String
+    %t5 = make.variant <I011_generiques.Boite[String]>, Pleine(%t4) : I011_generiques.Boite[String]
+    retain %t5 : I011_generiques.Boite[String]
+    store %s2, %t5
+    %t6 = load %s2 : I011_generiques.Boite[String]
+    retain %t6 : I011_generiques.Boite[String]
+    %t7 = call @tom_u0_tom_f_premier__str(%t6) : Option[String] @20:11
+    %t8 = get.tag %t7 : Int
+    %t9 = const 1 : Int
+    %t10 = eq %t8, %t9 : Int -> Bool
+    cbr %t10 -> bb2, bb1
+bb1:
+    %t21 = get.tag %t7 : Int
+    %t22 = const 0 : Int
+    %t23 = eq %t21, %t22 : Int -> Bool
+    cbr %t23 -> bb6, bb5
+bb2:
+    %t11 = get.field %t7, 0 : String
+    store %s3, %t11
+    retain %t11 : String
+    %t12 = load %s1 : I011_generiques.Pile[String]
+    retain %t12 : I011_generiques.Pile[String]
+    %t13 = get.field %t12, 1 : Int
+    %t14 = load %s3 : String
+    retain %t14 : String
+    %t15 = call @builtin.byte_len(%t14) : Int @22:31
+    %t16 = iadd %t13, %t15 : Int @22:20
+    %t17 = load %s3 : String
+    release %t17 : String
+    %t18 = load %s2 : I011_generiques.Boite[String]
+    release %t18 : I011_generiques.Boite[String]
+    %t19 = load %s1 : I011_generiques.Pile[String]
+    release %t19 : I011_generiques.Pile[String]
+    ret %t16
+bb3:
+    %t20 = load %s3 : String
+    release %t20 : String
+    br -> bb4
+bb4:
+    %t27 = const 0 : Int
+    %t28 = load %s2 : I011_generiques.Boite[String]
+    release %t28 : I011_generiques.Boite[String]
+    %t29 = load %s1 : I011_generiques.Pile[String]
+    release %t29 : I011_generiques.Pile[String]
+    ret %t27
+bb5:
+    unreachable @20:5
+bb6:
+    %t24 = const 0 : Int
+    %t25 = load %s2 : I011_generiques.Boite[String]
+    release %t25 : I011_generiques.Boite[String]
+    %t26 = load %s1 : I011_generiques.Pile[String]
+    release %t26 : I011_generiques.Pile[String]
+    ret %t24
+bb7:
+    br -> bb4
+
+def @tom_u0_tom_f_premier__str(%a0: I011_generiques.Boite[String]) -> Option[String]:
+entry:
+    %s1 = alloc : I011_generiques.Boite[String]
+    %s2 = alloc : String
+    store %s1, %a0
+    %t1 = load %s1 : I011_generiques.Boite[String]
+    retain %t1 : I011_generiques.Boite[String]
+    %t2 = get.tag %t1 : Int
+    %t3 = const 0 : Int
+    %t4 = eq %t2, %t3 : Int -> Bool
+    cbr %t4 -> bb2, bb1
+bb1:
+    %t11 = get.tag %t1 : Int
+    %t12 = const 1 : Int
+    %t13 = eq %t11, %t12 : Int -> Bool
+    cbr %t13 -> bb6, bb5
+bb2:
+    %t5 = get.field %t1, 0 : String
+    store %s2, %t5
+    retain %t5 : String
+    %t6 = load %s2 : String
+    retain %t6 : String
+    %t7 = make.variant <Option[String]>, Some(%t6) : Option[String]
+    retain %t7 : Option[String]
+    %t8 = load %s2 : String
+    release %t8 : String
+    %t9 = load %s1 : I011_generiques.Boite[String]
+    release %t9 : I011_generiques.Boite[String]
+    ret %t7
+bb3:
+    %t10 = load %s2 : String
+    release %t10 : String
+    br -> bb4
+bb4:
+    %t16 = make.variant <Option[String]>, None() : Option[String]
+    %t17 = load %s1 : I011_generiques.Boite[String]
+    release %t17 : I011_generiques.Boite[String]
+    ret %t16
+bb5:
+    unreachable @10:5
+bb6:
+    %t14 = make.variant <Option[String]>, None() : Option[String]
+    %t15 = load %s1 : I011_generiques.Boite[String]
+    release %t15 : I011_generiques.Boite[String]
+    ret %t14
+bb7:
+    br -> bb4

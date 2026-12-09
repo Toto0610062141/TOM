@@ -1,0 +1,52 @@
+; TOM-IR 0.6
+; source : I014_flottants.tom
+
+entry @tom_f_main
+
+def @tom_f_main() -> Int:
+entry:
+    %s1 = alloc : Float
+    %s2 = alloc : Float
+    %s3 = alloc : Float
+    %s4 = alloc : String
+    %t1 = const 0x1.8p+0 : Float
+    store %s1, %t1
+    %t2 = const 0x1p-2 : Float
+    %t3 = fneg %t2 : Float
+    store %s2, %t3
+    %t4 = load %s1 : Float
+    %t5 = load %s2 : Float
+    %t6 = fmul %t4, %t5 : Float
+    %t7 = const 0x1p+1 : Float
+    %t8 = call @builtin.sqrt(%t7) : Float @4:21
+    %t9 = fadd %t6, %t8 : Float
+    %t10 = load %s1 : Float
+    %t11 = const 0x1p+1 : Float
+    %t12 = call @builtin.pow(%t10, %t11) : Float @4:33
+    %t13 = const 0x1.8p+1 : Float
+    %t14 = fdiv %t12, %t13 : Float
+    %t15 = fsub %t9, %t14 : Float
+    store %s3, %t15
+    %t16 = load %s3 : Float
+    %t17 = call @builtin.float_to_string(%t16) : String @5:13
+    store %s4, %t17
+    %t18 = load %s3 : Float
+    %t19 = const 0x0p+0 : Float
+    %t20 = cmp lt %t18, %t19 : Float -> Bool
+    cbr %t20 -> bb1, bb2
+bb1:
+    %t21 = load %s4 : String
+    retain %t21 : String
+    %t22 = call @builtin.byte_len(%t21) : Int @7:16
+    %t23 = load %s4 : String
+    release %t23 : String
+    ret %t22
+bb2:
+    br -> bb4
+bb3:
+    br -> bb4
+bb4:
+    %t24 = const 0 : Int
+    %t25 = load %s4 : String
+    release %t25 : String
+    ret %t24

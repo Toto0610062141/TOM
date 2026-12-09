@@ -1,0 +1,133 @@
+; TOM-IR 0.6
+; source : I005_option_result.tom
+
+entry @tom_f_main
+
+def @tom_f_main() -> Int:
+entry:
+    %s1 = alloc : Int
+    %t1 = const 21 : Int
+    %t2 = call @tom_u0_tom_f_utilise(%t1) : Option[Int] @20:11
+    %t3 = get.tag %t2 : Int
+    %t4 = const 1 : Int
+    %t5 = eq %t3, %t4 : Int -> Bool
+    cbr %t5 -> bb2, bb1
+bb1:
+    %t8 = get.tag %t2 : Int
+    %t9 = const 0 : Int
+    %t10 = eq %t8, %t9 : Int -> Bool
+    cbr %t10 -> bb6, bb5
+bb2:
+    %t6 = get.field %t2, 0 : Int
+    store %s1, %t6
+    %t7 = load %s1 : Int
+    ret %t7
+bb3:
+    br -> bb4
+bb4:
+    %t12 = const 0 : Int
+    ret %t12
+bb5:
+    unreachable @20:5
+bb6:
+    %t11 = const 0 : Int
+    ret %t11
+bb7:
+    br -> bb4
+
+def @tom_u0_tom_f_cherche(%a0: Int) -> Option[Int]:
+entry:
+    %s1 = alloc : Int
+    store %s1, %a0
+    %t1 = load %s1 : Int
+    %t2 = const 0 : Int
+    %t3 = cmp lt %t1, %t2 : Int -> Bool
+    cbr %t3 -> bb1, bb2
+bb1:
+    %t4 = make.variant <Option[Int]>, None() : Option[Int]
+    ret %t4
+bb2:
+    br -> bb4
+bb3:
+    br -> bb4
+bb4:
+    %t5 = load %s1 : Int
+    %t6 = const 2 : Int
+    %t7 = imul %t5, %t6 : Int @4:17
+    %t8 = make.variant <Option[Int]>, Some(%t7) : Option[Int]
+    ret %t8
+
+def @tom_u0_tom_f_moitie(%a0: Int) -> Result[Int, String]:
+entry:
+    %s1 = alloc : Int
+    store %s1, %a0
+    %t1 = load %s1 : Int
+    %t2 = const 2 : Int
+    %t3 = imod %t1, %t2 : Int @7:8
+    %t4 = const 1 : Int
+    %t5 = eq %t3, %t4 : Int -> Bool
+    cbr %t5 -> bb1, bb2
+bb1:
+    %t6 = const "impair" : String
+    %t7 = make.variant <Result[Int, String]>, Err(%t6) : Result[Int, String]
+    retain %t7 : Result[Int, String]
+    ret %t7
+bb2:
+    br -> bb4
+bb3:
+    br -> bb4
+bb4:
+    %t8 = load %s1 : Int
+    %t9 = const 2 : Int
+    %t10 = idiv %t8, %t9 : Int @9:15
+    %t11 = make.variant <Result[Int, String]>, Ok(%t10) : Result[Int, String]
+    retain %t11 : Result[Int, String]
+    ret %t11
+
+def @tom_u0_tom_f_utilise(%a0: Int) -> Option[Int]:
+entry:
+    %s1 = alloc : Int
+    %s2 = alloc : Int
+    store %s1, %a0
+    %t1 = load %s1 : Int
+    %t2 = call @tom_u0_tom_f_cherche(%t1) : Option[Int] @12:13
+    %t3 = get.tag %t2 : Int
+    %t4 = const 0 : Int
+    %t5 = eq %t3, %t4 : Int -> Bool
+    cbr %t5 -> bb1, bb2
+bb1:
+    %t6 = make.variant <Option[Int]>, None() : Option[Int]
+    ret %t6
+bb2:
+    %t7 = get.field %t2, 0 : Int
+    store %s2, %t7
+    %t8 = load %s2 : Int
+    %t9 = const 1 : Int
+    %t10 = iadd %t8, %t9 : Int @13:17
+    %t11 = make.variant <Option[Int]>, Some(%t10) : Option[Int]
+    ret %t11
+
+def @tom_u0_tom_f_utilise2(%a0: Int) -> Result[Int, String]:
+entry:
+    %s1 = alloc : Int
+    %s2 = alloc : Int
+    store %s1, %a0
+    %t1 = load %s1 : Int
+    %t2 = call @tom_u0_tom_f_moitie(%t1) : Result[Int, String] @16:13
+    %t3 = get.tag %t2 : Int
+    %t4 = const 0 : Int
+    %t5 = eq %t3, %t4 : Int -> Bool
+    cbr %t5 -> bb1, bb2
+bb1:
+    %t6 = get.field %t2, 0 : String
+    %t7 = make.variant <Result[Int, String]>, Err(%t6) : Result[Int, String]
+    ret %t7
+bb2:
+    %t8 = get.field %t2, 0 : Int
+    store %s2, %t8
+    %t9 = load %s2 : Int
+    %t10 = const 1 : Int
+    %t11 = iadd %t9, %t10 : Int @17:15
+    %t12 = make.variant <Result[Int, String]>, Ok(%t11) : Result[Int, String]
+    retain %t12 : Result[Int, String]
+    ret %t12

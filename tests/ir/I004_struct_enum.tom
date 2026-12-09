@@ -1,0 +1,25 @@
+struct Point:
+    x: Int
+    y: Int
+
+enum Forme:
+    Cercle(Int)
+    Rect(Int, Int)
+    Vide
+
+def aire(f: Forme) -> Int:
+    match f:
+        Cercle(r):
+            return 3 * r * r
+        Rect(l, h):
+            return l * h
+        Vide:
+            return 0
+    return 0 - 1
+
+def main() -> Int:
+    let mut p = Point(1, 2)
+    p.x = p.x + 10
+    p.y = 5
+    let f = Rect(3, 4)
+    return aire(f) + p.x + p.y

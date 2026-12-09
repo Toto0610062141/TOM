@@ -1,0 +1,20 @@
+def main() -> Int:
+    let mut i = 0
+    let mut total = 0
+    while true:
+        i += 1
+        if i == 3:
+            continue
+        if i > 5:
+            break
+        total += i
+    let a = [10, 20, 30]
+    for x in a:
+        total += x
+    if total < 0:
+        total = 0 - 1
+    elif total == 0:
+        total = 1
+    else:
+        total += 100
+    return total

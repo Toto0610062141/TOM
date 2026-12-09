@@ -1,0 +1,90 @@
+; TOM-IR 0.6
+; source : I003_appels.tom
+
+entry @tom_f_main
+
+def @tom_f_main() -> Int:
+entry:
+    %s1 = alloc : Result[Int, ParseError]
+    %s2 = alloc : Int
+    %s3 = alloc : Int
+    %s4 = alloc : ParseError
+    %s5 = alloc : Array[Int]
+    %s6 = alloc : Array[Int]
+    %t1 = const "42" : String
+    %t2 = call @builtin.parse_int(%t1) : Result[Int, ParseError] @8:13
+    store %s1, %t2
+    %t3 = const 0 : Int
+    store %s2, %t3
+    %t4 = load %s1 : Result[Int, ParseError]
+    %t5 = get.tag %t4 : Int
+    %t6 = const 1 : Int
+    %t7 = eq %t5, %t6 : Int -> Bool
+    cbr %t7 -> bb2, bb1
+bb1:
+    %t11 = get.tag %t4 : Int
+    %t12 = const 0 : Int
+    %t13 = eq %t11, %t12 : Int -> Bool
+    cbr %t13 -> bb5, bb4
+bb2:
+    %t8 = get.field %t4, 0 : Int
+    store %s3, %t8
+    %t9 = load %s2 : Int
+    %t10 = load %s3 : Int
+    store %s2, %t10
+    br -> bb3
+bb3:
+    %t19 = call @builtin.array_new() : Array[Int] @15:13
+    store %s5, %t19
+    %t20 = load %s5 : Array[Int]
+    retain %t20 : Array[Int]
+    %t21 = load %s2 : Int
+    %t22 = call @tom_u0_tom_f_ident__int(%t21) : Int @16:33
+    %t23 = call @builtin.array_push(%t20, %t22) : Array[Int] @16:14
+    store %s6, %t23
+    %t24 = load %s6 : Array[Int]
+    retain %t24 : Array[Int]
+    %t25 = call @builtin.array_len(%t24) : Int @17:12
+    %t26 = const 1 : Int
+    %t27 = eq %t25, %t26 : Int -> Bool
+    %t28 = const "un \303\251l\303\251ment" : String
+    %t29 = call @builtin.assert(%t27, %t28) : Unit @17:5
+    %t30 = load %s2 : Int
+    %t31 = load %s6 : Array[Int]
+    retain %t31 : Array[Int]
+    %t32 = call @builtin.array_len(%t31) : Int @18:25
+    %t33 = call @tom_u0_tom_f_somme(%t30, %t32) : Int @18:12
+    %t34 = load %s6 : Array[Int]
+    release %t34 : Array[Int]
+    %t35 = load %s5 : Array[Int]
+    release %t35 : Array[Int]
+    ret %t33
+bb4:
+    unreachable @10:5
+bb5:
+    %t14 = get.field %t4, 0 : ParseError
+    store %s4, %t14
+    %t15 = load %s2 : Int
+    %t16 = const 0 : Int
+    %t17 = const 1 : Int
+    %t18 = isub %t16, %t17 : Int @14:21
+    store %s2, %t18
+    br -> bb3
+
+def @tom_u0_tom_f_somme(%a0: Int, %a1: Int) -> Int:
+entry:
+    %s1 = alloc : Int
+    %s2 = alloc : Int
+    store %s1, %a0
+    store %s2, %a1
+    %t1 = load %s1 : Int
+    %t2 = load %s2 : Int
+    %t3 = iadd %t1, %t2 : Int @2:12
+    ret %t3
+
+def @tom_u0_tom_f_ident__int(%a0: Int) -> Int:
+entry:
+    %s1 = alloc : Int
+    store %s1, %a0
+    %t1 = load %s1 : Int
+    ret %t1

@@ -1,0 +1,97 @@
+; TOM-IR 0.6
+; source : I004_struct_enum.tom
+
+type @user__i004_struct_enum__forme = enum { Cercle(Int), Rect(Int, Int), Vide }
+type @user__i004_struct_enum__point = struct { x: Int, y: Int }
+
+entry @tom_f_main
+
+def @tom_f_main() -> Int:
+entry:
+    %s1 = alloc : I004_struct_enum.Point
+    %s2 = alloc : I004_struct_enum.Forme
+    %t1 = const 1 : Int
+    %t2 = const 2 : Int
+    %t3 = make.struct @user__i004_struct_enum__point(%t1, %t2) : I004_struct_enum.Point
+    store %s1, %t3
+    %t4 = load %s1 : I004_struct_enum.Point
+    %t5 = get.field %t4, 0 : Int
+    %t6 = load %s1 : I004_struct_enum.Point
+    %t7 = get.field %t6, 0 : Int
+    %t8 = const 10 : Int
+    %t9 = iadd %t7, %t8 : Int @22:11
+    set.field %s1, 0, %t9
+    %t10 = load %s1 : I004_struct_enum.Point
+    %t11 = get.field %t10, 1 : Int
+    %t12 = const 5 : Int
+    set.field %s1, 1, %t12
+    %t13 = const 3 : Int
+    %t14 = const 4 : Int
+    %t15 = make.variant <I004_struct_enum.Forme>, Rect(%t13, %t14) : I004_struct_enum.Forme
+    store %s2, %t15
+    %t16 = load %s2 : I004_struct_enum.Forme
+    %t17 = call @tom_u0_tom_f_aire(%t16) : Int @25:12
+    %t18 = load %s1 : I004_struct_enum.Point
+    %t19 = get.field %t18, 0 : Int
+    %t20 = iadd %t17, %t19 : Int @25:12
+    %t21 = load %s1 : I004_struct_enum.Point
+    %t22 = get.field %t21, 1 : Int
+    %t23 = iadd %t20, %t22 : Int @25:12
+    ret %t23
+
+def @tom_u0_tom_f_aire(%a0: I004_struct_enum.Forme) -> Int:
+entry:
+    %s1 = alloc : I004_struct_enum.Forme
+    %s2 = alloc : Int
+    %s3 = alloc : Int
+    %s4 = alloc : Int
+    store %s1, %a0
+    %t1 = load %s1 : I004_struct_enum.Forme
+    %t2 = get.tag %t1 : Int
+    %t3 = const 0 : Int
+    %t4 = eq %t2, %t3 : Int -> Bool
+    cbr %t4 -> bb2, bb1
+bb1:
+    %t11 = get.tag %t1 : Int
+    %t12 = const 1 : Int
+    %t13 = eq %t11, %t12 : Int -> Bool
+    cbr %t13 -> bb6, bb5
+bb2:
+    %t5 = get.field %t1, 0 : Int
+    store %s2, %t5
+    %t6 = const 3 : Int
+    %t7 = load %s2 : Int
+    %t8 = imul %t6, %t7 : Int @13:20
+    %t9 = load %s2 : Int
+    %t10 = imul %t8, %t9 : Int @13:20
+    ret %t10
+bb3:
+    br -> bb4
+bb4:
+    %t23 = const 0 : Int
+    %t24 = const 1 : Int
+    %t25 = isub %t23, %t24 : Int @18:12
+    ret %t25
+bb5:
+    %t19 = get.tag %t1 : Int
+    %t20 = const 2 : Int
+    %t21 = eq %t19, %t20 : Int -> Bool
+    cbr %t21 -> bb9, bb8
+bb6:
+    %t14 = get.field %t1, 0 : Int
+    %t15 = get.field %t1, 1 : Int
+    store %s3, %t14
+    store %s4, %t15
+    %t16 = load %s3 : Int
+    %t17 = load %s4 : Int
+    %t18 = imul %t16, %t17 : Int @15:20
+    ret %t18
+bb7:
+    br -> bb4
+bb8:
+    unreachable @11:5
+bb9:
+    %t22 = const 0 : Int
+    ret %t22
+bb10:
+    br -> bb4
