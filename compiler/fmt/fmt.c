@@ -179,6 +179,7 @@ static int expr_prec(const TomNode *n) {
     case TOM_N_MEMBER:
     case TOM_N_INDEX:
     case TOM_N_TRY: return 7;
+    case TOM_N_LAMBDA: return 0;
     default: return 8; /* atomes : identifiant, littéraux, booléens */
     }
 }
@@ -190,6 +191,22 @@ static void print_name(Fmt *f, const TomNode *n) {
 }
 
 static void print_type(Fmt *f, const TomNode *n) {
+    /* 0.5 : type fonction « fn(P…) -> R » (list = paramètres, a = retour). */
+    if (n->name_len == 2 && memcmp(n->name, "fn", 2) == 0 && n->a) {
+        sb_puts(&f->line, "fn(");
+        for (size_t i = 0; i < n->list.count; i++) {
+            if (i > 0) sb_puts(&f->line, ", ");
+            print_type(f, n->list.items[i]);
+        }
+        sb_puts(&f->line, ") -> ");
+        print_type(f, n->a);
+        return;
+    }
+    /* 0.5 : type qualifié « module.Nom ». */
+    if (n->mod) {
+        sb_putn(&f->line, n->mod, (size_t)n->mod_len);
+        sb_putc(&f->line, '.');
+    }
     sb_putn(&f->line, n->name, (size_t)n->name_len);
     if (n->list.count > 0) {
         sb_putc(&f->line, '[');
@@ -198,6 +215,20 @@ static void print_type(Fmt *f, const TomNode *n) {
             print_type(f, n->list.items[i]);
         }
         sb_putc(&f->line, ']');
+    }
+}
+
+/* Paramètre de type, avec sa borne de trait éventuelle (0.5, OD-072) :
+ * « T » ou « T: Trait » ou « T: module.Trait ». */
+static void print_tparam(Fmt *f, const TomNode *tp) {
+    sb_putn(&f->line, tp->name, (size_t)tp->name_len);
+    if (tp->name2) {
+        sb_puts(&f->line, ": ");
+        if (tp->mod) {
+            sb_putn(&f->line, tp->mod, (size_t)tp->mod_len);
+            sb_putc(&f->line, '.');
+        }
+        sb_putn(&f->line, tp->name2, (size_t)tp->name2_len);
     }
 }
 
@@ -278,6 +309,26 @@ static void print_expr(Fmt *f, const TomNode *n, int ctx) {
         print_expr(f, n->a, 7);
         sb_putc(&f->line, '?');
         break;
+    case TOM_N_LAMBDA: {
+        /* 0.5 (OD-071) : « x => e », « (x, y) => e », « () => e » ;
+         * la forme simple (un paramètre sans annotation) n'a pas de
+         * parenthèses, toutes les autres les ont. */
+        bool simple = n->list.count == 1 && !n->list.items[0]->a;
+        if (!simple) sb_putc(&f->line, '(');
+        for (size_t i = 0; i < n->list.count; i++) {
+            const TomNode *prm = n->list.items[i];
+            if (i > 0) sb_puts(&f->line, ", ");
+            print_name(f, prm);
+            if (prm->a) {
+                sb_puts(&f->line, ": ");
+                print_type(f, prm->a);
+            }
+        }
+        if (!simple) sb_putc(&f->line, ')');
+        sb_puts(&f->line, " => ");
+        print_expr(f, n->a, 0);
+        break;
+    }
     default:
         break;
     }
@@ -464,7 +515,7 @@ static void emit_type_decl(Fmt *f, const TomNode *d, bool first) {
         sb_putc(&f->line, '[');
         for (size_t i = 0; i < d->list3.count; i++) {
             if (i > 0) sb_puts(&f->line, ", ");
-            print_name(f, d->list3.items[i]);
+            print_tparam(f, d->list3.items[i]);
         }
         sb_putc(&f->line, ']');
     }
@@ -495,9 +546,7 @@ static void emit_type_decl(Fmt *f, const TomNode *d, bool first) {
 /* ------------------------------------------------------------------ */
 /* Fonctions                                                           */
 
-static void emit_function(Fmt *f, const TomNode *fn, bool first) {
-    if (!first) sb_putc(&f->out, '\n'); /* une ligne vide entre fonctions */
-    flush_standalone_before(f, fn->span.line, 0);
+static void print_func_head(Fmt *f, const TomNode *fn) {
     if (fn->is_pub) sb_puts(&f->line, "pub ");
     if (fn->is_pure) sb_puts(&f->line, "pure ");
     sb_puts(&f->line, "def ");
@@ -506,7 +555,7 @@ static void emit_function(Fmt *f, const TomNode *fn, bool first) {
         sb_putc(&f->line, '[');
         for (size_t i = 0; i < fn->list3.count; i++) {
             if (i > 0) sb_puts(&f->line, ", ");
-            print_name(f, fn->list3.items[i]);
+            print_tparam(f, fn->list3.items[i]);
         }
         sb_putc(&f->line, ']');
     }
@@ -523,9 +572,72 @@ static void emit_function(Fmt *f, const TomNode *fn, bool first) {
         sb_puts(&f->line, " -> ");
         print_type(f, fn->a);
     }
+}
+
+static void emit_function_at(Fmt *f, const TomNode *fn, bool first, int level) {
+    if (!first) sb_putc(&f->out, '\n'); /* une ligne vide entre déclarations */
+    flush_standalone_before(f, fn->span.line, level);
+    print_func_head(f, fn);
     sb_putc(&f->line, ':');
-    flush_line(f, 0, fn->span.line, fn->span.line);
-    emit_stmts(f, &fn->list2, 1);
+    flush_line(f, level, fn->span.line, fn->span.line);
+    emit_stmts(f, &fn->list2, level + 1);
+}
+
+static void emit_function(Fmt *f, const TomNode *fn, bool first) {
+    emit_function_at(f, fn, first, 0);
+}
+
+/* ------------------------------------------------------------------ */
+/* Modules, traits, implémentations (0.5)                              */
+
+static void emit_import(Fmt *f, const TomNode *d, bool first) {
+    if (!first) sb_putc(&f->out, '\n');
+    flush_standalone_before(f, d->span.line, 0);
+    sb_puts(&f->line, "import ");
+    sb_putn(&f->line, d->name, (size_t)d->name_len);
+    flush_line(f, 0, d->span.line, d->span.line);
+}
+
+static void emit_trait(Fmt *f, const TomNode *d, bool first) {
+    if (!first) sb_putc(&f->out, '\n');
+    flush_standalone_before(f, d->span.line, 0);
+    if (d->is_pub) sb_puts(&f->line, "pub ");
+    sb_puts(&f->line, "trait ");
+    print_name(f, d);
+    sb_putc(&f->line, ':');
+    flush_line(f, 0, d->span.line, d->span.line);
+    for (size_t i = 0; i < d->list.count; i++) {
+        const TomNode *sig = d->list.items[i];
+        flush_standalone_before(f, sig->span.line, 1);
+        print_func_head(f, sig);
+        flush_line(f, 1, sig->span.line, sig->span.line);
+    }
+}
+
+static void emit_impl(Fmt *f, const TomNode *d, bool first) {
+    if (!first) sb_putc(&f->out, '\n');
+    flush_standalone_before(f, d->span.line, 0);
+    sb_puts(&f->line, "impl");
+    if (d->list3.count) {
+        sb_putc(&f->line, '[');
+        for (size_t i = 0; i < d->list3.count; i++) {
+            if (i > 0) sb_puts(&f->line, ", ");
+            print_tparam(f, d->list3.items[i]);
+        }
+        sb_putc(&f->line, ']');
+    }
+    sb_putc(&f->line, ' ');
+    if (d->mod) {
+        sb_putn(&f->line, d->mod, (size_t)d->mod_len);
+        sb_putc(&f->line, '.');
+    }
+    print_name(f, d);
+    sb_puts(&f->line, " for ");
+    print_type(f, d->a);
+    sb_putc(&f->line, ':');
+    flush_line(f, 0, d->span.line, d->span.line);
+    for (size_t i = 0; i < d->list.count; i++)
+        emit_function_at(f, d->list.items[i], true, 1);
 }
 
 /* ------------------------------------------------------------------ */
@@ -567,8 +679,15 @@ bool tom_fmt(const unsigned char *src, size_t len, char **out, TomDiagList *diag
     const TomNode *root = ast.root;
     for (size_t i = 0; i < root->list.count; i++) {
         const TomNode *d = root->list.items[i];
-        if (d->kind == TOM_N_TYPE_DECL) emit_type_decl(&f, d, i == 0);
-        else emit_function(&f, d, i == 0);
+        /* Séparateur (ligne vide) entre déclarations, sauf entre deux
+         * imports consécutifs : le bloc d'en-tête reste groupé. */
+        bool first = i == 0 || (d->kind == TOM_N_IMPORT &&
+                                 root->list.items[i - 1]->kind == TOM_N_IMPORT);
+        if (d->kind == TOM_N_TYPE_DECL) emit_type_decl(&f, d, first);
+        else if (d->kind == TOM_N_IMPORT) emit_import(&f, d, first);
+        else if (d->kind == TOM_N_TRAIT) emit_trait(&f, d, first);
+        else if (d->kind == TOM_N_IMPL) emit_impl(&f, d, first);
+        else emit_function(&f, d, first);
     }
     /* Commentaires après la dernière fonction (ou fichier sans fonction). */
     while (f.next < comments.count) {

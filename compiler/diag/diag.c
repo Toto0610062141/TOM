@@ -125,6 +125,53 @@ void tom_json_string(FILE *out, const char *s, size_t len) {
     fputc('"', out);
 }
 
+static void diag_print_one_json(FILE *out, const TomDiagnostic *d, const char *file) {
+    fputs("{\"tool\":\"tomc\",\"severity\":", out);
+    tom_json_string(out, sev_json(d->severity), strlen(sev_json(d->severity)));
+    fputs(",\"code\":", out);
+    tom_json_string(out, d->code, strlen(d->code));
+    fputs(",\"message\":", out);
+    tom_json_string(out, d->message, strlen(d->message));
+    fputs(",\"primary\":{\"file\":", out);
+    tom_json_string(out, file, strlen(file));
+    fprintf(out, ",\"line\":%u,\"column\":%u,\"offset\":%u,\"end\":%u}",
+            (unsigned)d->span.line, (unsigned)d->span.column,
+            (unsigned)d->span.start, (unsigned)d->span.end);
+    fputs(",\"labels\":[", out);
+    if (d->has_label) {
+        fputs("{\"file\":", out);
+        tom_json_string(out, file, strlen(file));
+        fprintf(out, ",\"line\":%u,\"column\":%u,\"offset\":%u,\"end\":%u,\"message\":",
+                (unsigned)d->label_span.line, (unsigned)d->label_span.column,
+                (unsigned)d->label_span.start, (unsigned)d->label_span.end);
+        tom_json_string(out, d->label, strlen(d->label));
+        fputc('}', out);
+    }
+    fputc(']', out);
+    if (d->help) {
+        fputs(",\"help\":", out);
+        tom_json_string(out, d->help, strlen(d->help));
+    }
+    fputc('}', out);
+}
+
+/* 0.5 : un seul tableau JSON pour plusieurs listes (une par unité),
+ * chaque diagnostic portant le fichier de sa propre liste. */
+void tom_diag_print_json_multi(FILE *out, const TomDiagList *const *lists, size_t n) {
+    fputc('[', out);
+    bool first = true;
+    for (size_t i = 0; i < n; i++) {
+        const TomDiagList *list = lists[i];
+        const char *file = list->file ? list->file : "<entrée>";
+        for (size_t j = 0; j < list->count; j++) {
+            if (!first) fputc(',', out);
+            first = false;
+            diag_print_one_json(out, &list->items[j], file);
+        }
+    }
+    fputc(']', out);
+}
+
 void tom_diag_print_json(FILE *out, const TomDiagList *list) {
     const char *file = list->file ? list->file : "<entrée>";
     fputc('[', out);

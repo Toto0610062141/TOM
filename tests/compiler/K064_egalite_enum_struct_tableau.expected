@@ -1,6 +1,10 @@
 --- stdout
+true
+false
+true
+true
+false
+true
+true
 --- stderr
-K064_egalite_enum_struct_tableau.tom:8:8: erreur[TOM-TYPE-001]: « == » non défini pour Coup
-K064_egalite_enum_struct_tableau.tom:10:8: erreur[TOM-TYPE-001]: « == » non défini pour Point
-K064_egalite_enum_struct_tableau.tom:12:8: erreur[TOM-TYPE-001]: « == » non défini pour Array[Int]
---- exit 1
+--- exit 0

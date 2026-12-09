@@ -1146,6 +1146,19 @@ static Pr prove_expr(const TomNode *e, const PCtx *ctx, const TomResolution *res
         }
         if (!is_compare_op(e->op)) return PR_RUNTIME;
         if (const_error_in(e, ty)) return PR_RUNTIME;
+        /* 0.5 (OD-073) : le prouveur ne prouve aucune égalité
+         * composite — une comparaison ==/!= dont un opérande est de
+         * type Option, Result, Array ou utilisateur reste au mieux
+         * RUNTIME_CHECKED, même si les formes linéaires ou constantes
+         * évoluent. */
+        if (e->op == TOM_TK_EQ || e->op == TOM_TK_NE) {
+            TomTypeKind ka = tom_type_kind(ty->node_type[e->a->id]);
+            TomTypeKind kb = tom_type_kind(ty->node_type[e->b->id]);
+            if (ka == TOM_TYK_OPTION || ka == TOM_TYK_RESULT || ka == TOM_TYK_USER ||
+                ka == TOM_TYK_ARRAY || kb == TOM_TYK_OPTION || kb == TOM_TYK_RESULT ||
+                kb == TOM_TYK_USER || kb == TOM_TYK_ARRAY)
+                return PR_RUNTIME;
+        }
         {
             CVal cv = const_eval(e, ty);
             if (cv.kind == 1) {

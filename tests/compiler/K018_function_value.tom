@@ -1,6 +1,5 @@
 def f() -> Int:
     return 1
 def main() -> Int:
-    let g = f
     let h = 3(4)
     return 0

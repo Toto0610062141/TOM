@@ -11,6 +11,4 @@ K021_ctor_types.tom:6:26: erreur[TOM-TYPE-005]: « None » attend 0 argument, 1 
   aide : écrire None, sans parenthèses
 K021_ctor_types.tom:7:13: erreur[TOM-TYPE-006]: non supporté en 0.1 : constructeur sans argument
   aide : écrire Some(x), Ok(x) ou Err(e)
-K021_ctor_types.tom:9:12: erreur[TOM-TYPE-006]: « == » non supporté en 0.1 pour Result[Int, String]
-  aide : voir OD-049
 --- exit 1

@@ -386,24 +386,12 @@ bool tom_program_compile(TomProgramLoad *pl) {
 
 void tom_program_print_diags(const TomProgramLoad *pl, bool json) {
     if (json) {
-        /* Un seul tableau JSON : on concatène les diagnostics de toutes
-         * les unités (chaque liste porte le nom de son fichier). */
-        TomDiagList all;
-        tom_diag_init(&all, "");
-        for (size_t i = 0; i < pl->prog.nmodules; i++) {
-            const TomModule *m = pl->prog.modules[i];
-            for (size_t j = 0; j < m->diags.count; j++) {
-                if (all.count == all.cap) {
-                    all.cap = all.cap ? all.cap * 2 : 16;
-                    all.items = xrealloc(all.items, all.cap * sizeof *all.items);
-                }
-                all.items[all.count++] = m->diags.items[j];
-            }
-            all.error_count += m->diags.error_count;
-        }
-        tom_diag_print_json(stdout, &all);
+        const TomDiagList **lists = xmalloc((pl->prog.nmodules ? pl->prog.nmodules : 1) *
+                                            sizeof *lists);
+        for (size_t i = 0; i < pl->prog.nmodules; i++) lists[i] = &pl->prog.modules[i]->diags;
+        tom_diag_print_json_multi(stdout, lists, pl->prog.nmodules);
         fputc('\n', stdout);
-        free(all.items);
+        free(lists);
         return;
     }
     for (size_t i = 0; i < pl->prog.nmodules; i++)

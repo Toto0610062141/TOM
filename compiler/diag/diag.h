@@ -57,6 +57,7 @@ void tom_diag_label(TomDiagList *list, TomSpan span, const char *msg);
 
 void tom_diag_print_human(FILE *out, const TomDiagList *list);
 void tom_diag_print_json(FILE *out, const TomDiagList *list);
+void tom_diag_print_json_multi(FILE *out, const TomDiagList *const *lists, size_t n);
 
 /* Écrit s en chaîne JSON (avec guillemets). */
 void tom_json_string(FILE *out, const char *s, size_t len);

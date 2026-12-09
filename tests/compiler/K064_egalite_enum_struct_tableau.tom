@@ -4,13 +4,14 @@ enum Coup:
 struct Point:
     x: Int
     y: Int
-def f(c: Coup, p: Point, a: Array[Int]) -> Int:
-    if c == c:
-        return 1
-    if p == p:
-        return 2
-    if a == a:
-        return 3
-    return 0
+def affiche(b: Bool):
+    let _r = stdout_write(concat(bool_to_string(b), "\n"))
 def main() -> Int:
+    affiche(Prendre(3) == Prendre(3))
+    affiche(Prendre(3) == Prendre(4))
+    affiche(Prendre(3) != Abandonner)
+    affiche(Point(1, 2) == Point(1, 2))
+    affiche(Point(1, 2) == Point(1, 3))
+    affiche([1, 2, 3] == [1, 2, 3])
+    affiche([1, 2] != [1, 2, 3])
     return 0

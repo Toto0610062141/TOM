@@ -1,6 +1,6 @@
 --- stdout
 --- stderr
-tomc 0.1.0 — compilateur TOM (sous-ensemble 0.1)
+tomc 0.5.0 — compilateur TOM
 
 usage :
   tomc check <source.tom> [--format human|json] [--contracts]
@@ -9,6 +9,7 @@ usage :
              [--manifest <fichier.json>]
   tomc run <source.tom> [-- arguments du programme...]
   tomc lint <source.tom> [--format human|json]
+  tomc test [racine-du-projet]
   tomc fmt [--check] <fichier.tom>...
   tomc explain <code-de-diagnostic>
   tomc --version

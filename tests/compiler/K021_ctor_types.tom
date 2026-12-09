@@ -6,7 +6,7 @@ def f() -> Int:
     let e: Option[Int] = None(1)
     let g = Some
     let h: Result[Int, String] = Ok(1)
-    assert(h == h, "==")
+    let egal = h == h
     return 0
 def main() -> Int:
     return 0
