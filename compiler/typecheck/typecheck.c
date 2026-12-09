@@ -21,6 +21,15 @@ typedef struct {
     bool in_requires;       /* 0.4 : la clause courante est un `requires` */
     const TomNodeList *tparams; /* paramètres de type de la déclaration courante
                                    (fonction ou type), ou NULL */
+    /* 0.5 : programme et unité courante (NULL en mode une unité). */
+    const TomProgram *prog;
+    const TomModule *module;
+    /* 0.5 : type de « Self » dans le contexte courant (signature de
+     * trait : paramètre sentinelle ; impl : type cible ; sinon ERROR). */
+    TomType self_ty;
+    /* 0.5 : pile des lambdas en cours de vérification (captures). */
+    const TomNode *lambda_stack[32];
+    int nlambda;
 } Checker;
 
 #define NONE TOM_TY_ERROR /* « aucun type attendu » */
@@ -83,6 +92,13 @@ static TomType subst(Checker *c, TomType t, const TomType *args, size_t nargs) {
         return tom_type_result(subst(c, tom_type_arg(t, 0), args, nargs),
                                subst(c, tom_type_arg(t, 1), args, nargs));
     if (k == TOM_TYK_ARRAY) return tom_type_array(subst(c, tom_type_arg(t, 0), args, nargs));
+    if (k == TOM_TYK_FUNC) {
+        size_t n = tom_type_nparams(t);
+        TomType buf[16];
+        if (n > 16) return TOM_TY_ERROR;
+        for (size_t i = 0; i < n; i++) buf[i] = subst(c, tom_type_arg(t, (int)i), args, nargs);
+        return tom_type_func(buf, n, subst(c, tom_type_func_ret(t), args, nargs));
+    }
     if (k == TOM_TYK_USER) {
         size_t n = tom_type_nargs(t);
         TomType buf[16];
@@ -90,9 +106,41 @@ static TomType subst(Checker *c, TomType t, const TomType *args, size_t nargs) {
         for (size_t i = 0; i < n; i++) buf[i] = subst(c, tom_type_arg(t, (int)i), args, nargs);
         size_t len = 0;
         const char *nm = tom_type_user_name(t, &len);
-        return tom_type_user(nm, len, buf, n);
+        size_t mlen = 0;
+        const char *mod = tom_type_user_module(t, &mlen);
+        return tom_type_user_mod(mod, mlen, nm, len, buf, n);
     }
     return t;
+}
+
+/* Types de l'unité propriétaire d'une déclaration (les types des nœuds
+ * d'une autre unité vivent dans ses propres TomTypes). */
+static const TomTypes *types_for(Checker *c, const TomModule *m) {
+    if (!m || m == c->module) return c->ty;
+    return m->types;
+}
+
+/* Unité importée sous un alias dans l'unité « in » (ou NULL). */
+static const TomModule *alias_module_in(const TomModule *in, const char *name, uint32_t len) {
+    if (!in) return NULL;
+    const TomNodeList *items = &in->ast.root->list;
+    size_t k = 0;
+    for (size_t i = 0; i < items->count; i++) {
+        const TomNode *imp = items->items[i];
+        if (imp->kind != TOM_N_IMPORT) continue;
+        const TomModule *target = k < in->nimports ? in->imports[k] : NULL;
+        k++;
+        if (!target) continue;
+        const char *alias = imp->name;
+        uint32_t alen = imp->name_len;
+        for (uint32_t j = 0; j < imp->name_len; j++)
+            if (imp->name[j] == '.') {
+                alias = imp->name + j + 1;
+                alen = imp->name_len - j - 1;
+            }
+        if (alen == len && memcmp(alias, name, len) == 0) return target;
+    }
+    return NULL;
 }
 
 /* Déclaration de type utilisateur d'un type USER (NULL si inconnue). */
@@ -100,11 +148,54 @@ static const TomTypeInfo *user_decl_of(Checker *c, TomType t) {
     size_t len = 0;
     const char *nm = tom_type_user_name(t, &len);
     if (!nm) return NULL;
+    size_t mlen = 0;
+    const char *mod = tom_type_user_module(t, &mlen);
+    if (mod) return tom_type_decl_of_mod(c->prog, mod, (uint32_t)mlen, nm, (uint32_t)len);
     return tom_type_decl_of(c->res, nm, (uint32_t)len);
 }
 
+
 /* Type d'une annotation ; TOM_TY_ERROR (avec diagnostic) si refusée. */
 static TomType annotation(Checker *c, const TomNode *t) {
+    /* 0.5 : type fonction « fn(P…) -> R » (OD-071). */
+    if (t->name_len == 2 && memcmp(t->name, "fn", 2) == 0) {
+        TomType params[16];
+        if (t->list.count > 16) return TOM_TY_ERROR;
+        for (size_t i = 0; i < t->list.count; i++) {
+            params[i] = annotation(c, t->list.items[i]);
+            if (params[i] == TOM_TY_ERROR) return TOM_TY_ERROR;
+        }
+        TomType ret = annotation(c, t->a);
+        if (ret == TOM_TY_ERROR) return TOM_TY_ERROR;
+        return tom_type_func(params, t->list.count, ret);
+    }
+    /* 0.5 : « Self » (OD-072) — type du contexte (trait ou impl). */
+    if (t->name_len == 4 && memcmp(t->name, "Self", 4) == 0) {
+        if (t->list.count) {
+            err(c, "TOM-TYPE-006", t->span, NULL, "« Self » ne prend pas d'argument de type");
+            return TOM_TY_ERROR;
+        }
+        return c->self_ty;
+    }
+    /* 0.5 : type qualifié « alias.Type » (OD-070). */
+    if (t->mod) {
+        const TomModule *m = alias_module_in(c->module, t->mod, t->mod_len);
+        const TomTypeInfo *info = m ? tom_type_decl_of(&m->res, t->name, t->name_len) : NULL;
+        if (!info) return TOM_TY_ERROR; /* déjà signalé par le resolver */
+        if ((int)t->list.count != (int)info->ntype_params) {
+            err(c, "TOM-TYPE-006", t->span, NULL, "« %.*s » attend %u argument%s de type",
+                (int)t->name_len, t->name, info->ntype_params, info->ntype_params > 1 ? "s" : "");
+            return TOM_TY_ERROR;
+        }
+        TomType args[16];
+        if (t->list.count > 16) return TOM_TY_ERROR;
+        for (size_t i = 0; i < t->list.count; i++) {
+            args[i] = annotation(c, t->list.items[i]);
+            if (args[i] == TOM_TY_ERROR) return TOM_TY_ERROR;
+        }
+        return tom_type_user_mod(m->name, m->name_len, t->name, t->name_len, args,
+                                 t->list.count);
+    }
     /* Paramètre de type de la déclaration courante. */
     if (c->tparams) {
         for (size_t i = 0; i < c->tparams->count; i++) {
@@ -137,7 +228,9 @@ static TomType annotation(Checker *c, const TomNode *t) {
             args[i] = annotation(c, t->list.items[i]);
             if (args[i] == TOM_TY_ERROR) return TOM_TY_ERROR;
         }
-        return tom_type_user(t->name, t->name_len, args, t->list.count);
+        return tom_type_user_mod(c->module ? c->module->name : NULL,
+                                 c->module ? c->module->name_len : 0, t->name, t->name_len,
+                                 args, t->list.count);
     }
     if (k == 2) {
         err(c, "TOM-TYPE-006", t->span, "types disponibles : Int, UInt, Float, Bool, String, Unit, "
@@ -244,22 +337,47 @@ static TomType ctor_call(Checker *c, const TomNode *e, TomCtorId k, TomType expe
     return set(c, e, expected);
 }
 
+/* Informations d'une déclaration de type, par son nœud (toutes unités). */
+static const TomTypeInfo *decl_info(Checker *c, const TomNode *decl) {
+    for (size_t i = 0; i < c->res->ntypes; i++)
+        if (c->res->types[i].decl == decl) return &c->res->types[i];
+    if (c->prog) {
+        for (size_t u = 0; u < c->prog->nmodules; u++) {
+            const TomResolution *r = &c->prog->modules[u]->res;
+            for (size_t i = 0; i < r->ntypes; i++)
+                if (r->types[i].decl == decl) return &r->types[i];
+        }
+    }
+    return NULL;
+}
+
+/* Type utilisateur d'une déclaration, avec son module. */
+static TomType user_type_of_decl(Checker *c, const TomNode *decl, const TomType *args,
+                                 size_t nargs) {
+    const TomTypeInfo *info = decl_info(c, decl);
+    const TomModule *m = info ? info->module : NULL;
+    return tom_type_user_mod(m ? m->name : NULL, m ? m->name_len : 0, decl->name,
+                             decl->name_len, args, nargs);
+}
+
 /* Types des charges d'un constructeur utilisateur, après substitution des
  * arguments de type de la déclaration. charges[i] : type de la i-ième
  * charge (variant) ou du i-ième champ (struct). */
 static size_t user_ctor_charges(Checker *c, const TomSymbol *s, const TomType *targs,
                                 size_t ntargs, TomType *charges, size_t cap) {
     const TomNode *d = s->type_decl;
+    const TomTypeInfo *info = decl_info(c, d);
+    const TomTypes *dt = types_for(c, info ? info->module : NULL);
     size_t n = 0;
     if (d->is_enum) {
         const TomNode *v = d->list.items[s->ctor_index];
         n = v->list.count;
         for (size_t i = 0; i < n && i < cap; i++)
-            charges[i] = subst(c, c->ty->node_type[v->list.items[i]->id], targs, ntargs);
+            charges[i] = subst(c, dt->node_type[v->list.items[i]->id], targs, ntargs);
     } else {
         n = d->list.count;
         for (size_t i = 0; i < n && i < cap; i++)
-            charges[i] = subst(c, c->ty->node_type[d->list.items[i]->a->id], targs, ntargs);
+            charges[i] = subst(c, dt->node_type[d->list.items[i]->a->id], targs, ntargs);
     }
     return n;
 }
@@ -313,7 +431,7 @@ static TomType user_ctor_call(Checker *c, const TomNode *e, const TomSymbol *s, 
             ntp, ntp > 1 ? "s" : "");
         return set(c, e, TOM_TY_ERROR);
     }
-    TomType result = tom_type_user(d->name, d->name_len, targs, ntargs);
+    TomType result = user_type_of_decl(c, d, targs, ntargs);
     size_t ncharges = user_ctor_ncharges(s);
     if (ncharges == 0) {
         for (size_t i = 0; i < e->list.count; i++) expr(c, e->list.items[i], NONE);
@@ -358,7 +476,7 @@ static TomType user_ctor_bare(Checker *c, const TomNode *e, const TomSymbol *s, 
                     "écrire Nom(…) avec ses arguments");
         return set(c, e, TOM_TY_ERROR);
     }
-    if (ntp == 0) return set(c, e, tom_type_user(d->name, d->name_len, NULL, 0));
+    if (ntp == 0) return set(c, e, user_type_of_decl(c, d, NULL, 0));
     const TomTypeInfo *exp_info = NULL;
     if (tom_type_kind(expected) == TOM_TYK_USER) exp_info = user_decl_of(c, expected);
     if (exp_info && exp_info->decl == d) return set(c, e, expected);
@@ -392,26 +510,175 @@ static bool call_type_args(Checker *c, const TomNode *e, size_t want, TomType *o
     return ok;
 }
 
-static TomType call(Checker *c, const TomNode *e, TomType expected) {
+
+/* ------------------------------------------------------------------ */
+/* 0.5 : traits, unification, appels de valeurs fonctions (OD-071/072) */
+
+/* Type sentinelle de « Self » dans les signatures de traits. */
+static TomType self_sentinel(void) { return tom_type_param(0xFFFFFFFEu, "Self", 4); }
+
+/* Substitution de la sentinelle Self par le type cible (validation des
+ * impls) ; les autres paramètres de type sont inchangés. */
+static TomType subst_self(Checker *c, TomType t, TomType target) {
+    TomTypeKind k = tom_type_kind(t);
+    if (k == TOM_TYK_TYPE_PARAM)
+        return tom_type_param_index(t) == 0xFFFFFFFEu ? target : t;
+    if (k == TOM_TYK_OPTION) return tom_type_option(subst_self(c, tom_type_arg(t, 0), target));
+    if (k == TOM_TYK_RESULT)
+        return tom_type_result(subst_self(c, tom_type_arg(t, 0), target),
+                               subst_self(c, tom_type_arg(t, 1), target));
+    if (k == TOM_TYK_ARRAY) return tom_type_array(subst_self(c, tom_type_arg(t, 0), target));
+    if (k == TOM_TYK_FUNC) {
+        size_t n = tom_type_nparams(t);
+        TomType buf[16];
+        if (n > 16) return TOM_TY_ERROR;
+        for (size_t i = 0; i < n; i++) buf[i] = subst_self(c, tom_type_arg(t, (int)i), target);
+        return tom_type_func(buf, n, subst_self(c, tom_type_func_ret(t), target));
+    }
+    if (k == TOM_TYK_USER) {
+        size_t n = tom_type_nargs(t);
+        TomType buf[16];
+        if (n > 16) return TOM_TY_ERROR;
+        for (size_t i = 0; i < n; i++) buf[i] = subst_self(c, tom_type_arg(t, (int)i), target);
+        size_t len = 0;
+        const char *nm = tom_type_user_name(t, &len);
+        size_t mlen = 0;
+        const char *mod = tom_type_user_module(t, &mlen);
+        return tom_type_user_mod(mod, mlen, nm, len, buf, n);
+    }
+    return t;
+}
+
+/* Unification d'un type cible d'impl (motif, avec les paramètres de
+ * type de l'impl) avec un type concret : lie bind[i] pour chaque
+ * paramètre rencontré. false si les formes ne correspondent pas. */
+static bool unify(Checker *c, TomType pattern, TomType concrete, TomType *bind, bool *bound,
+                  size_t nbind) {
+    TomTypeKind pk = tom_type_kind(pattern);
+    if (pk == TOM_TYK_TYPE_PARAM) {
+        uint32_t i = tom_type_param_index(pattern);
+        if (i >= nbind) return false;
+        if (bound[i] && bind[i] != concrete) return false;
+        bind[i] = concrete;
+        bound[i] = true;
+        return true;
+    }
+    if (tom_type_kind(concrete) == TOM_TYK_TYPE_PARAM) return false;
+    if (pk != tom_type_kind(concrete)) return false;
+    switch (pk) {
+    case TOM_TYK_BASE: return pattern == concrete;
+    case TOM_TYK_OPTION:
+    case TOM_TYK_ARRAY:
+        return unify(c, tom_type_arg(pattern, 0), tom_type_arg(concrete, 0), bind, bound, nbind);
+    case TOM_TYK_RESULT:
+        return unify(c, tom_type_arg(pattern, 0), tom_type_arg(concrete, 0), bind, bound,
+                     nbind) &&
+               unify(c, tom_type_arg(pattern, 1), tom_type_arg(concrete, 1), bind, bound, nbind);
+    case TOM_TYK_FUNC: {
+        if (tom_type_nparams(pattern) != tom_type_nparams(concrete)) return false;
+        for (size_t i = 0; i < tom_type_nparams(pattern); i++)
+            if (!unify(c, tom_type_arg(pattern, (int)i), tom_type_arg(concrete, (int)i), bind,
+                       bound, nbind))
+                return false;
+        return unify(c, tom_type_func_ret(pattern), tom_type_func_ret(concrete), bind, bound,
+                     nbind);
+    }
+    case TOM_TYK_USER: {
+        const TomTypeInfo *pi = user_decl_of(c, pattern);
+        const TomTypeInfo *ci = user_decl_of(c, concrete);
+        if (!pi || !ci || pi->decl != ci->decl) return false;
+        if (tom_type_nargs(pattern) != tom_type_nargs(concrete)) return false;
+        for (size_t i = 0; i < tom_type_nargs(pattern); i++)
+            if (!unify(c, tom_type_arg(pattern, (int)i), tom_type_arg(concrete, (int)i), bind,
+                       bound, nbind))
+                return false;
+        return true;
+    }
+    default: return pattern == concrete;
+    }
+}
+
+/* Trait désigné par la borne d'un paramètre de type, résolu dans le
+ * contexte de l'unité « ctx » (celle de la déclaration générique). */
+static const TomNode *trait_of_bound(const TomModule *ctx, const TomNode *tp,
+                                     const TomModule **tmod_out) {
+    *tmod_out = NULL;
+    if (!tp->name2) return NULL;
+    const TomModule *m = ctx;
+    if (tp->mod) m = alias_module_in(ctx, tp->mod, tp->mod_len);
+    if (!m) return NULL;
+    *tmod_out = m;
+    for (size_t i = 0; i < m->res.ntraits; i++)
+        if (m->res.traits[i].name_len == tp->name2_len &&
+            memcmp(m->res.traits[i].name, tp->name2, tp->name2_len) == 0)
+            return m->res.traits[i].decl;
+    return NULL;
+}
+
+/* Une implémentation du couple (trait, type concret) existe-t-elle dans
+ * le programme ? (vérification des bornes à la spécialisation) */
+static bool impl_exists_for(Checker *c, const TomNode *trait, TomType concrete) {
+    size_t n = c->prog ? c->prog->nimpls : c->res->nimpls;
+    for (size_t i = 0; i < n; i++) {
+        const TomImplReg *reg = c->prog ? &c->prog->impls[i] : &c->res->impls[i];
+        if (!reg->trait || reg->trait != trait) continue;
+        const TomTypes *rt = reg->mod ? reg->mod->types : c->ty;
+        if (!rt) continue;
+        TomType pattern = rt->impl_target[reg->impl->id];
+        if (pattern == TOM_TY_ERROR) continue;
+        TomType bind[16];
+        bool bound[16] = {false};
+        if (unify(c, pattern, concrete, bind, bound, 16)) return true;
+    }
+    return false;
+}
+
+/* Vérifie les bornes [T: Trait] d'un appel générique : pour chaque
+ * paramètre borné, une implémentation doit exister pour le type
+ * concret (ou, si le type reste un paramètre abstrait, la borne doit
+ * être la même que celle du paramètre correspondant du contexte). */
+static void check_bounds(Checker *c, const TomNode *e, const TomNode *fndecl,
+                         const TomModule *fnmod, const TomType *targs) {
+    for (size_t i = 0; i < fndecl->list3.count; i++) {
+        const TomNode *tp = fndecl->list3.items[i];
+        if (!tp->name2) continue;
+        const TomModule *tmod = NULL;
+        const TomNode *trait = trait_of_bound(fnmod, tp, &tmod);
+        if (!trait) continue; /* déjà signalé par le resolver */
+        TomType concrete = targs[i];
+        if (tom_type_kind(concrete) == TOM_TYK_TYPE_PARAM) {
+            uint32_t idx = tom_type_param_index(concrete);
+            bool ok = false;
+            if (c->tparams && idx < c->tparams->count) {
+                const TomModule *m2 = NULL;
+                const TomNode *t2 = trait_of_bound(c->module, c->tparams->items[idx], &m2);
+                ok = t2 == trait;
+            }
+            if (!ok)
+                err(c, "TOM-TYPE-019", e->span, NULL,
+                    "borne de trait non satisfaite : %s n'a pas la borne « %.*s »",
+                    tom_type_name(concrete), (int)tp->name2_len, tp->name2);
+            continue;
+        }
+        if (!impl_exists_for(c, trait, concrete))
+            err(c, "TOM-TYPE-019", e->span, NULL,
+                "borne de trait non satisfaite : aucune implémentation de « %.*s » pour %s",
+                (int)tp->name2_len, tp->name2, tom_type_name(concrete));
+    }
+}
+
+/* Appel d'une fonction nommée (prélude ou utilisateur, propre ou
+ * étrangère) : logique historique, généralisée à l'unité du symbole. */
+static TomType named_call(Checker *c, const TomNode *e, const TomSymbol *s,
+                          const TomModule *smod, TomType expected) {
+    (void)expected;
     const TomNode *callee = e->a;
-    const TomSymbol *s = callee->kind == TOM_N_IDENT && callee->parens == 0
-                             ? tom_symbol_of(c->res, callee) : NULL;
-    if (callee->kind != TOM_N_IDENT || callee->parens) {
-        for (size_t i = 0; i < e->list.count; i++) expr(c, e->list.items[i], NONE);
-        unsupported(c, callee->span, "appel d'une expression autre qu'un nom de fonction",
-                    "seules les fonctions nommées peuvent être appelées");
-        return set(c, e, TOM_TY_ERROR);
-    }
-    if (!s) { /* nom inconnu, déjà signalé */
-        for (size_t i = 0; i < e->list.count; i++) expr(c, e->list.items[i], NONE);
-        return set(c, e, TOM_TY_ERROR);
-    }
     int np;
     TomType params[64];
     TomType ret;
     const char *fname;
     char sig[64];
-    bool callee_pure = true; /* pureté déclarée de l'appelé (DR-01) */
+    bool callee_pure = true;
     if (s->kind == TOM_SYM_CTOR) return ctor_call(c, e, s->ctor, expected);
     if (s->kind == TOM_SYM_USER_CTOR) return user_ctor_call(c, e, s, expected);
     TomType targs[16];
@@ -433,6 +700,7 @@ static TomType call(Checker *c, const TomNode *e, TomType expected) {
         callee_pure = b->pure;
     } else if (s->kind == TOM_SYM_FUNC) {
         const TomNode *f = s->decl;
+        const TomTypes *ft = types_for(c, smod);
         size_t ntp = f->list3.count;
         if (ntp > 0) {
             generic_ok = call_type_args(c, e, ntp, targs);
@@ -444,13 +712,14 @@ static TomType call(Checker *c, const TomNode *e, TomType expected) {
         np = (int)f->list.count;
         if (np > 64) np = 64;
         for (int i = 0; i < np; i++) {
-            TomType raw = c->ty->node_type[f->list.items[i]->id];
+            TomType raw = ft->node_type[f->list.items[i]->id];
             params[i] = ntp > 0 ? subst(c, raw, targs, ntp) : raw;
         }
-        ret = ntp > 0 ? subst(c, c->ty->fn_ret[f->id], targs, ntp) : c->ty->fn_ret[f->id];
+        ret = ntp > 0 ? subst(c, ft->fn_ret[f->id], targs, ntp) : ft->fn_ret[f->id];
         snprintf(sig, sizeof sig, "%.*s", (int)s->name_len, s->name);
         fname = sig;
         callee_pure = f->is_pure;
+        if (ntp > 0 && generic_ok) check_bounds(c, e, f, smod, targs);
     } else {
         for (size_t i = 0; i < e->list.count; i++) expr(c, e->list.items[i], NONE);
         err(c, "TOM-TYPE-006", callee->span, "seules les fonctions peuvent être appelées",
@@ -458,9 +727,6 @@ static TomType call(Checker *c, const TomNode *e, TomType expected) {
         return set(c, e, TOM_TY_ERROR);
     }
     set(c, callee, TOM_TY_ERROR); /* le nom appelé n'a pas de type valeur */
-    /* Pureté (DR-01) : vérification nominale, transitive par site d'appel.
-     * Une fonction pure qui appelle une fonction non pure est rejetée, même
-     * si celle-ci ne fait que du calcul. */
     if (c->in_pure && !callee_pure && c->cur_fn)
         err(c, "TOM-TYPE-013", callee->span,
             "appeler une fonction pure, ou retirer « pure » de la déclaration",
@@ -478,6 +744,288 @@ static TomType call(Checker *c, const TomNode *e, TomType expected) {
         if (t != params[i]) mismatch(c, arg->span, params[i], t);
     }
     return set(c, e, ret);
+}
+
+/* Appel d'une valeur de type fonction (paramètre ou variable).
+ * pure_ok : l'appelé est une lambda littérale (OD-071). */
+static TomType value_call(Checker *c, const TomNode *e, TomType ft, bool pure_ok) {
+    const TomNode *callee = e->a;
+    if (e->list3.count > 0) {
+        for (size_t i = 0; i < e->list.count; i++) expr(c, e->list.items[i], NONE);
+        err(c, "TOM-TYPE-014", e->span, NULL,
+            "une valeur fonction n'attend pas d'argument de type");
+        return set(c, e, TOM_TY_ERROR);
+    }
+    if (c->in_pure && !pure_ok && c->cur_fn)
+        err(c, "TOM-TYPE-013", callee->span,
+            "la pureté d'une valeur fonction reçue est inconnue (OD-071)",
+            "la fonction pure « %.*s » appelle une valeur fonction",
+            (int)c->cur_fn->name_len, c->cur_fn->name);
+    size_t np = tom_type_nparams(ft);
+    if (e->list.count != np) {
+        for (size_t i = 0; i < e->list.count; i++) expr(c, e->list.items[i], NONE);
+        err(c, "TOM-TYPE-005", e->span, NULL, "la valeur fonction attend %zu argument%s, "
+            "%zu fourni%s", np, np > 1 ? "s" : "", e->list.count, e->list.count > 1 ? "s" : "");
+        return set(c, e, tom_type_func_ret(ft));
+    }
+    for (size_t i = 0; i < np; i++) {
+        TomType want = tom_type_arg(ft, (int)i);
+        TomType t = expr(c, e->list.items[i], want);
+        if (t != want) mismatch(c, e->list.items[i]->span, want, t);
+    }
+    return set(c, e, tom_type_func_ret(ft));
+}
+
+/* Appel de méthode de trait : le nom n'est pas un symbole de l'unité.
+ * Résolution par le type du premier argument (OD-072). */
+static TomType method_call(Checker *c, const TomNode *e) {
+    const TomNode *callee = e->a;
+    set(c, callee, TOM_TY_ERROR);
+    if (e->list.count == 0 || e->list3.count > 0) {
+        for (size_t i = 0; i < e->list.count; i++) expr(c, e->list.items[i], NONE);
+        err(c, "TOM-NAME-001", callee->span, NULL, "nom inconnu « %.*s »",
+            (int)callee->name_len, callee->name);
+        return set(c, e, TOM_TY_ERROR);
+    }
+    TomType argt[64];
+    size_t na = e->list.count < 64 ? e->list.count : 64;
+    for (size_t i = 0; i < na; i++) argt[i] = expr(c, e->list.items[i], NONE);
+    TomType t0 = argt[0];
+    if (t0 == TOM_TY_ERROR) return set(c, e, TOM_TY_ERROR);
+    /* Premier argument de type paramètre abstrait : la méthode vient de
+     * la borne de trait de ce paramètre (appel générique borné). */
+    if (tom_type_kind(t0) == TOM_TYK_TYPE_PARAM) {
+        uint32_t idx = tom_type_param_index(t0);
+        const TomNode *tp = NULL;
+        if (c->tparams && idx < c->tparams->count) tp = c->tparams->items[idx];
+        const TomModule *tmod = NULL;
+        const TomNode *trait = tp ? trait_of_bound(c->module, tp, &tmod) : NULL;
+        if (!trait && tp && !tp->mod && !c->module) {
+            /* Mode une unité : les traits sont ceux de la résolution. */
+            for (size_t i = 0; i < c->res->ntraits; i++)
+                if (c->res->traits[i].name_len == tp->name2_len &&
+                    memcmp(c->res->traits[i].name, tp->name2, tp->name2_len) == 0)
+                    trait = c->res->traits[i].decl;
+        }
+        const TomNode *sig = NULL;
+        if (trait) {
+            for (size_t i = 0; i < trait->list.count; i++) {
+                const TomNode *m = trait->list.items[i];
+                if (m->name_len == callee->name_len &&
+                    memcmp(m->name, callee->name, callee->name_len) == 0)
+                    sig = m;
+            }
+        }
+        if (!sig) {
+            err(c, "TOM-TYPE-019", callee->span, NULL,
+                "aucune borne de trait de %s ne fournit la méthode « %.*s »",
+                tom_type_name(t0), (int)callee->name_len, callee->name);
+            return set(c, e, TOM_TY_ERROR);
+        }
+        const TomTypes *tt = types_for(c, tmod);
+        c->ty->call_impl[e->id] = sig;
+        c->ty->call_impl_unit[e->id] = tmod;
+        c->ty->call_trait[e->id] = trait;
+        if (c->in_pure && !sig->is_pure && c->cur_fn)
+            err(c, "TOM-TYPE-013", callee->span,
+                "la signature du trait doit déclarer la méthode « pure »",
+                "la fonction pure « %.*s » appelle la méthode « %.*s », qui n'est pas pure",
+                (int)c->cur_fn->name_len, c->cur_fn->name, (int)callee->name_len, callee->name);
+        if ((int)na != (int)sig->list.count) {
+            err(c, "TOM-TYPE-005", e->span, NULL, "« %.*s » attend %zu argument%s, %zu fourni%s",
+                (int)callee->name_len, callee->name, sig->list.count,
+                sig->list.count > 1 ? "s" : "", na, na > 1 ? "s" : "");
+            return set(c, e, TOM_TY_ERROR);
+        }
+        for (size_t i = 0; i < na; i++) {
+            TomType want = subst_self(c, tt->node_type[sig->list.items[i]->id], t0);
+            if (argt[i] != want) mismatch(c, e->list.items[i]->span, want, argt[i]);
+        }
+        return set(c, e, subst_self(c, tt->fn_ret[sig->id], t0));
+    }
+    /* Type concret : recherche des implémentations applicables. Si
+     * aucun trait du programme ne déclare une méthode de ce nom, le
+     * nom est simplement inconnu (TOM-NAME-001). */
+    bool any_trait_method = false;
+    if (c->prog) {
+        for (size_t u = 0; u < c->prog->nmodules && !any_trait_method; u++) {
+            const TomResolution *r = &c->prog->modules[u]->res;
+            for (size_t i = 0; i < r->ntraits && !any_trait_method; i++)
+                for (size_t j = 0; j < r->traits[i].decl->list.count; j++)
+                    if (r->traits[i].decl->list.items[j]->name_len == callee->name_len &&
+                        memcmp(r->traits[i].decl->list.items[j]->name, callee->name,
+                               callee->name_len) == 0)
+                        any_trait_method = true;
+        }
+    } else {
+        for (size_t i = 0; i < c->res->ntraits && !any_trait_method; i++)
+            for (size_t j = 0; j < c->res->traits[i].decl->list.count; j++)
+                if (c->res->traits[i].decl->list.items[j]->name_len == callee->name_len &&
+                    memcmp(c->res->traits[i].decl->list.items[j]->name, callee->name,
+                           callee->name_len) == 0)
+                    any_trait_method = true;
+    }
+    if (!any_trait_method) {
+        err(c, "TOM-NAME-001", callee->span, NULL, "nom inconnu « %.*s »",
+            (int)callee->name_len, callee->name);
+        return set(c, e, TOM_TY_ERROR);
+    }
+    const TomImplReg *best = NULL;
+    const TomNode *best_method = NULL;
+    TomType best_bind[16];
+    int ncand = 0;
+    size_t n = c->prog ? c->prog->nimpls : c->res->nimpls;
+    for (size_t i = 0; i < n; i++) {
+        const TomImplReg *reg = c->prog ? &c->prog->impls[i] : &c->res->impls[i];
+        if (!reg->trait) continue;
+        const TomTypes *reg_types = reg->mod ? reg->mod->types : c->ty;
+        if (!reg_types) continue;
+        const TomNode *method = NULL;
+        for (size_t j = 0; j < reg->impl->list.count; j++) {
+            const TomNode *m = reg->impl->list.items[j];
+            if (m->name_len == callee->name_len &&
+                memcmp(m->name, callee->name, callee->name_len) == 0)
+                method = m;
+        }
+        if (!method) continue;
+        TomType pattern = reg_types->impl_target[reg->impl->id];
+        if (pattern == TOM_TY_ERROR) continue;
+        TomType bind[16];
+        bool bound[16] = {false};
+        if (!unify(c, pattern, t0, bind, bound, 16)) continue;
+        ncand++;
+        best = reg;
+        best_method = method;
+        for (size_t j = 0; j < 16; j++) best_bind[j] = bound[j] ? bind[j] : TOM_TY_ERROR;
+    }
+    if (ncand == 0) {
+        err(c, "TOM-TYPE-019", callee->span, NULL,
+            "aucune implémentation de trait ne fournit « %.*s » pour %s",
+            (int)callee->name_len, callee->name, tom_type_name(t0));
+        return set(c, e, TOM_TY_ERROR);
+    }
+    if (ncand > 1) {
+        err(c, "TOM-TYPE-019", callee->span, NULL,
+            "appel ambigu : plusieurs traits fournissent « %.*s » pour %s",
+            (int)callee->name_len, callee->name, tom_type_name(t0));
+        return set(c, e, TOM_TY_ERROR);
+    }
+    const TomTypes *mt = best->mod ? best->mod->types : c->ty;
+    c->ty->call_impl[e->id] = best_method;
+    c->ty->call_impl_unit[e->id] = best->mod;
+    if (c->in_pure && !best_method->is_pure && c->cur_fn)
+        err(c, "TOM-TYPE-013", callee->span,
+            "appeler une méthode pure, ou retirer « pure » de la déclaration",
+            "la fonction pure « %.*s » appelle la méthode « %.*s », qui n'est pas pure",
+            (int)c->cur_fn->name_len, c->cur_fn->name, (int)callee->name_len, callee->name);
+    size_t np = best_method->list.count;
+    if (na != np) {
+        err(c, "TOM-TYPE-005", e->span, NULL, "« %.*s » attend %zu argument%s, %zu fourni%s",
+            (int)callee->name_len, callee->name, np, np > 1 ? "s" : "", na, na > 1 ? "s" : "");
+        return set(c, e, TOM_TY_ERROR);
+    }
+    size_t nimpl_params = best->impl->list3.count;
+    for (size_t i = 0; i < na; i++) {
+        TomType raw = mt->node_type[best_method->list.items[i]->id];
+        TomType want = nimpl_params ? subst(c, raw, best_bind, nimpl_params) : raw;
+        if (argt[i] != want) mismatch(c, e->list.items[i]->span, want, argt[i]);
+    }
+    TomType raw_ret = mt->fn_ret[best_method->id];
+    return set(c, e, nimpl_params ? subst(c, raw_ret, best_bind, nimpl_params) : raw_ret);
+}
+
+static TomType call(Checker *c, const TomNode *e, TomType expected) {
+    const TomNode *callee = e->a;
+    /* Appel qualifié « alias.nom » : fonction ou constructeur étranger. */
+    if (callee->kind == TOM_N_MEMBER && callee->parens == 0) {
+        const TomModule *fm = NULL;
+        const TomSymbol *s = tom_symbol_of_x(c->res, callee, &fm);
+        if (s) return named_call(c, e, s, fm, expected);
+    }
+    if (callee->kind != TOM_N_IDENT || callee->parens) {
+        /* Appel d'une expression : seule une valeur de type fonction
+         * peut être appelée (0.5, OD-071) — par exemple le résultat
+         * d'un accès membre ou d'une indexation n'en est pas une ici :
+         * on type l'expression ; si elle est de type fn, on appelle. */
+        TomType ft = expr(c, callee, NONE);
+        if (tom_type_kind(ft) == TOM_TYK_FUNC) {
+            set(c, e, TOM_TY_ERROR);
+            return value_call(c, e, ft, callee->kind == TOM_N_LAMBDA);
+        }
+        for (size_t i = 0; i < e->list.count; i++) expr(c, e->list.items[i], NONE);
+        unsupported(c, callee->span, "appel d'une expression autre qu'un nom de fonction",
+                    "seules les fonctions nommées et les valeurs de type fonction peuvent "
+                    "être appelées");
+        return set(c, e, TOM_TY_ERROR);
+    }
+    const TomSymbol *s = tom_symbol_of(c->res, callee);
+    if (!s) return method_call(c, e); /* méthode de trait ou nom inconnu */
+    if (s->kind == TOM_SYM_PARAM || s->kind == TOM_SYM_LOCAL) {
+        TomType ft = c->ty->node_type[s->decl->id];
+        if (tom_type_kind(ft) != TOM_TYK_FUNC) {
+            for (size_t i = 0; i < e->list.count; i++) expr(c, e->list.items[i], NONE);
+            err(c, "TOM-TYPE-006", callee->span, "seules les fonctions peuvent être appelées",
+                "« %.*s » n'est pas une fonction", (int)s->name_len, s->name);
+            return set(c, e, TOM_TY_ERROR);
+        }
+        set(c, callee, ft);
+        return value_call(c, e, ft, false);
+    }
+    return named_call(c, e, s, c->module, expected);
+}
+
+/* 0.5 (OD-073) : un type est-il comparable par == / != ? Récursif sur
+ * les composants ; vis coupe les cycles des types récursifs (qui ne
+ * passent que par Array/Option/Result). */
+static bool comparable_rec(Checker *c, TomType t, TomType *vis, size_t nvis) {
+    TomTypeKind k = tom_type_kind(t);
+    switch (k) {
+    case TOM_TYK_BASE:
+        return t == TOM_TY_INT || t == TOM_TY_UINT || t == TOM_TY_FLOAT || t == TOM_TY_BOOL ||
+               t == TOM_TY_STRING || t == TOM_TY_ERROR;
+    case TOM_TYK_OPTION:
+    case TOM_TYK_ARRAY:
+        return comparable_rec(c, tom_type_arg(t, 0), vis, nvis);
+    case TOM_TYK_RESULT:
+        return comparable_rec(c, tom_type_arg(t, 0), vis, nvis) &&
+               comparable_rec(c, tom_type_arg(t, 1), vis, nvis);
+    case TOM_TYK_USER: {
+        for (size_t i = 0; i < nvis; i++)
+            if (vis[i] == t) return true; /* cycle : déjà en cours d'examen */
+        if (nvis >= 64) return false;
+        vis[nvis] = t;
+        const TomTypeInfo *info = user_decl_of(c, t);
+        if (!info) return false;
+        const TomTypes *dt = types_for(c, info->module);
+        const TomNode *d = info->decl;
+        size_t nargs = tom_type_nargs(t);
+        TomType targs[16];
+        if (nargs > 16) return false;
+        for (size_t i = 0; i < nargs; i++) targs[i] = tom_type_arg(t, (int)i);
+        if (d->is_enum) {
+            for (size_t v = 0; v < d->list.count; v++) {
+                const TomNode *var = d->list.items[v];
+                for (size_t i = 0; i < var->list.count; i++) {
+                    TomType ct = subst(c, dt->node_type[var->list.items[i]->id], targs, nargs);
+                    if (!comparable_rec(c, ct, vis, nvis + 1)) return false;
+                }
+            }
+            return true;
+        }
+        for (size_t i = 0; i < d->list.count; i++) {
+            TomType ct = subst(c, dt->node_type[d->list.items[i]->a->id], targs, nargs);
+            if (!comparable_rec(c, ct, vis, nvis + 1)) return false;
+        }
+        return true;
+    }
+    default:
+        return false; /* FUNC, TYPE_PARAM */
+    }
+}
+
+static bool comparable(Checker *c, TomType t) {
+    TomType vis[64];
+    return comparable_rec(c, t, vis, 0);
 }
 
 static TomType binary(Checker *c, const TomNode *e, TomType expected) {
@@ -510,18 +1058,25 @@ static TomType binary(Checker *c, const TomNode *e, TomType expected) {
     }
     TomTypeKind lk = tom_type_kind(l);
     if (cmp) {
-        /* 0.3 : == et != restent refusés sur enum, struct, Array et sur les
-         * paramètres de type abstraits (TOM-TYPE-001). */
+        bool eq_op = op == TOM_TK_EQ || op == TOM_TK_NE;
+        /* 0.5 (OD-073) : == et != structurels sur enum, struct, Array,
+         * Option et Result à composants comparables ; les opérateurs
+         * d'ordre restent refusés sur les composites ; un paramètre de
+         * type abstrait n'a aucune comparaison. */
         if (lk == TOM_TYK_TYPE_PARAM)
             err(c, "TOM-TYPE-001", e->span, NULL,
                 "« %s » non défini pour le paramètre de type %s", sym, tom_type_name(l));
-        else if (lk == TOM_TYK_USER || lk == TOM_TYK_ARRAY)
-            err(c, "TOM-TYPE-001", e->span, NULL, "« %s » non défini pour %s", sym,
-                tom_type_name(l));
-        else {
-            bool ok = (op == TOM_TK_EQ || op == TOM_TK_NE)
-                          ? (numeric(l) || l == TOM_TY_BOOL || l == TOM_TY_STRING)
-                          : numeric(l);
+        else if (lk == TOM_TYK_USER || lk == TOM_TYK_ARRAY || lk == TOM_TYK_OPTION ||
+                 lk == TOM_TYK_RESULT || lk == TOM_TYK_FUNC) {
+            if (!eq_op)
+                err(c, "TOM-TYPE-001", e->span, NULL, "« %s » non défini pour %s", sym,
+                    tom_type_name(l));
+            else if (!comparable(c, l))
+                err(c, "TOM-TYPE-001", e->span, NULL,
+                    "« %s » non défini pour %s : un composant n'est pas comparable", sym,
+                    tom_type_name(l));
+        } else {
+            bool ok = eq_op ? (numeric(l) || l == TOM_TY_BOOL || l == TOM_TY_STRING) : numeric(l);
             if (!ok)
                 err(c, "TOM-TYPE-006", e->span, "voir OD-049",
                     "« %s » non supporté en 0.1 pour %s", sym, tom_type_name(l));
@@ -575,7 +1130,7 @@ static TomType member_field_type(Checker *c, TomType base, const TomNode *member
         if (info && !info->is_enum) {
             const TomNode *f = find_field(info->decl, member->name, member->name_len);
             if (f) {
-                TomType ft = c->ty->node_type[f->a->id];
+                TomType ft = types_for(c, info->module)->node_type[f->a->id];
                 size_t n = tom_type_nargs(base);
                 TomType args[16];
                 if (n > 16) return set(c, member, TOM_TY_ERROR);
@@ -675,10 +1230,35 @@ static TomType expr(Checker *c, const TomNode *e, TomType expected) {
                     "« result » n'est disponible que dans une clause « ensures »");
             return set(c, e, c->in_requires ? TOM_TY_ERROR : c->ret);
         }
-        if (s->kind == TOM_SYM_FUNC || s->kind == TOM_SYM_BUILTIN) {
-            unsupported(c, e->span, "fonction utilisée comme valeur",
-                        "appeler la fonction avec ses arguments");
-            return set(c, e, TOM_TY_ERROR);
+        if (s->kind == TOM_SYM_FUNC) {
+            /* 0.5 (OD-071) : référence à une fonction nommée = valeur
+             * fonction. Une fonction générique ne peut pas être
+             * référencée sans spécialisation. */
+            const TomNode *f = s->decl;
+            if (f->list3.count > 0) {
+                err(c, "TOM-TYPE-006", e->span,
+                    "passer par une lambda : « x => f[T](x) »",
+                    "référence à la fonction générique « %.*s » sans spécialisation",
+                    (int)s->name_len, s->name);
+                return set(c, e, TOM_TY_ERROR);
+            }
+            TomType params[16];
+            if (f->list.count > 16) return set(c, e, TOM_TY_ERROR);
+            for (size_t i = 0; i < f->list.count; i++)
+                params[i] = c->ty->node_type[f->list.items[i]->id];
+            return set(c, e, tom_type_func(params, f->list.count, c->ty->fn_ret[f->id]));
+        }
+        if (s->kind == TOM_SYM_BUILTIN) {
+            const TomBuiltin *b = tom_builtin(s->builtin);
+            if (b->ntype_params > 0) {
+                err(c, "TOM-TYPE-006", e->span,
+                    "passer par une lambda : « x => f[T](x) »",
+                    "référence à la fonction générique « %s » sans spécialisation", b->name);
+                return set(c, e, TOM_TY_ERROR);
+            }
+            TomType params[2];
+            for (int i = 0; i < b->nparams; i++) params[i] = b->params[i];
+            return set(c, e, tom_type_func(params, (size_t)b->nparams, b->ret));
         }
         return set(c, e, c->ty->node_type[s->decl->id]);
     }
@@ -719,9 +1299,79 @@ static TomType expr(Checker *c, const TomNode *e, TomType expected) {
     case TOM_N_BINARY: return binary(c, e, expected);
     case TOM_N_CALL: return call(c, e, expected);
     case TOM_N_MEMBER: {
+        /* 0.5 : référence étrangère « alias.nom » (fonction ou
+         * constructeur d'une autre unité), résolue par le resolver. */
+        const TomModule *fm = NULL;
+        const TomSymbol *xs = tom_symbol_of_x(c->res, e, &fm);
+        if (xs && xs->kind == TOM_SYM_FUNC) {
+            const TomNode *f = xs->decl;
+            if (f->list3.count > 0) {
+                err(c, "TOM-TYPE-006", e->span,
+                    "passer par une lambda : « x => f[T](x) »",
+                    "référence à la fonction générique « %.*s » sans spécialisation",
+                    (int)xs->name_len, xs->name);
+                return set(c, e, TOM_TY_ERROR);
+            }
+            const TomTypes *ft2 = types_for(c, fm);
+            TomType params[16];
+            if (f->list.count > 16) return set(c, e, TOM_TY_ERROR);
+            for (size_t i = 0; i < f->list.count; i++)
+                params[i] = ft2->node_type[f->list.items[i]->id];
+            return set(c, e, tom_type_func(params, f->list.count, ft2->fn_ret[f->id]));
+        }
+        if (xs && xs->kind == TOM_SYM_USER_CTOR) return user_ctor_bare(c, e, xs, expected);
         TomType base = expr(c, e->a, NONE);
         if (base == TOM_TY_ERROR) return set(c, e, TOM_TY_ERROR);
         return member_field_type(c, base, e);
+    }
+    case TOM_N_LAMBDA: {
+        /* 0.5 (OD-071) : le type vient du contexte (type fonction
+         * attendu) et des annotations ; le corps est vérifié avec les
+         * règles de la fonction englobante (pureté comprise). */
+        bool have_exp = tom_type_kind(expected) == TOM_TYK_FUNC;
+        size_t exp_np = have_exp ? tom_type_nparams(expected) : 0;
+        TomType exp_ret = have_exp ? tom_type_func_ret(expected) : NONE;
+        if (have_exp && exp_np != e->list.count) {
+            err(c, "TOM-TYPE-001", e->span, NULL,
+                "types incompatibles : attendu %s, obtenu une lambda à %zu paramètre%s",
+                tom_type_name(expected), e->list.count, e->list.count > 1 ? "s" : "");
+            for (size_t i = 0; i < e->list.count; i++)
+                if (e->list.items[i]->a) annotation(c, e->list.items[i]->a);
+            expr(c, e->a, NONE);
+            return set(c, e, TOM_TY_ERROR);
+        }
+        TomType ptypes[16];
+        bool all_known = true;
+        if (e->list.count > 16) return set(c, e, TOM_TY_ERROR);
+        for (size_t i = 0; i < e->list.count; i++) {
+            const TomNode *prm = e->list.items[i];
+            if (prm->a) {
+                ptypes[i] = annotation(c, prm->a);
+                if (have_exp && ptypes[i] != tom_type_arg(expected, (int)i))
+                    mismatch(c, prm->span, tom_type_arg(expected, (int)i), ptypes[i]);
+            } else if (have_exp) {
+                ptypes[i] = tom_type_arg(expected, (int)i);
+            } else {
+                ptypes[i] = TOM_TY_ERROR;
+                all_known = false;
+            }
+            c->ty->node_type[prm->id] = ptypes[i];
+        }
+        if (!all_known) {
+            err(c, "TOM-TYPE-020", e->span,
+                "annoter les paramètres, ou placer la lambda là où un type fonction est "
+                "attendu (argument, annotation de « let », type de retour)",
+                "type de la lambda non inférable : aucun type attendu");
+            expr(c, e->a, NONE);
+            return set(c, e, TOM_TY_ERROR);
+        }
+        bool pushed = c->nlambda < 32;
+        if (pushed) c->lambda_stack[c->nlambda++] = e;
+        TomType body = expr(c, e->a, have_exp ? exp_ret : NONE);
+        if (pushed) c->nlambda--;
+        if (have_exp && body != TOM_TY_ERROR && body != exp_ret)
+            mismatch(c, e->a->span, exp_ret, body);
+        return set(c, e, tom_type_func(ptypes, e->list.count, body));
     }
     case TOM_N_INDEX: {
         TomType base = expr(c, e->a, NONE);
@@ -823,10 +1473,18 @@ static bool pattern_charges(Checker *c, const TomNode *pat, TomType scrut, TomTy
         return false;
     }
     if (sk != TOM_TYK_USER) return false;
-    const TomSymbol *sym = tom_user_ctor_of(c->res, pat->name, pat->name_len);
-    if (!sym) return false;
     const TomTypeInfo *info = user_decl_of(c, scrut);
-    if (!info || sym->type_decl != info->decl) return false;
+    if (!info) return false;
+    /* Le constructeur est cherché dans l'unité du type examiné (les
+     * variants d'un enum étranger y vivent). */
+    const TomSymbol *sym = NULL;
+    if (info->module && info->module != c->module)
+        sym = tom_user_ctor_of(&info->module->res, pat->name, pat->name_len);
+    else
+        sym = tom_user_ctor_of(c->res, pat->name, pat->name_len);
+    if (!sym) return false;
+    if (sym->type_decl != info->decl) return false;
+    const TomTypes *dt = types_for(c, info->module);
     if (info->is_enum) {
         const TomNode *v = info->decl->list.items[sym->ctor_index];
         *variant_index = (int)sym->ctor_index;
@@ -843,7 +1501,7 @@ static bool pattern_charges(Checker *c, const TomNode *pat, TomType scrut, TomTy
         if (nargs > 16) return false;
         for (size_t i = 0; i < nargs; i++) targs[i] = tom_type_arg(scrut, (int)i);
         for (size_t i = 0; i < n && i < cap; i++)
-            charges[i] = subst(c, c->ty->node_type[v->list.items[i]->id], targs, nargs);
+            charges[i] = subst(c, dt->node_type[v->list.items[i]->id], targs, nargs);
         return true;
     }
     /* Motif struct : une sous-motif par champ, dans l'ordre. */
@@ -856,7 +1514,7 @@ static bool pattern_charges(Checker *c, const TomNode *pat, TomType scrut, TomTy
     if (nargs > 16) return false;
     for (size_t i = 0; i < nargs; i++) targs[i] = tom_type_arg(scrut, (int)i);
     for (size_t i = 0; i < n && i < cap; i++)
-        charges[i] = subst(c, c->ty->node_type[info->decl->list.items[i]->a->id], targs, nargs);
+        charges[i] = subst(c, dt->node_type[info->decl->list.items[i]->a->id], targs, nargs);
     return true;
 }
 
@@ -1022,8 +1680,13 @@ static void check_match(Checker *c, const TomNode *n) {
         if (wild) {
             redundant = true;
         } else if (arm->b->kind == TOM_N_PAT_VARIANT) {
-            const TomSymbol *sym =
-                tom_user_ctor_of(c->res, arm->b->name, arm->b->name_len);
+            const TomTypeInfo *scrut_info = k == TOM_TYK_USER ? user_decl_of(c, t) : NULL;
+            const TomSymbol *sym = NULL;
+            if (scrut_info && scrut_info->module && scrut_info->module != c->module)
+                sym = tom_user_ctor_of(&scrut_info->module->res, arm->b->name,
+                                       arm->b->name_len);
+            else
+                sym = tom_user_ctor_of(c->res, arm->b->name, arm->b->name_len);
             int vi = -1;
             if (sym && sym->type_decl && k == TOM_TYK_USER) {
                 const TomTypeInfo *info = user_decl_of(c, t);
@@ -1160,14 +1823,31 @@ static void stmt_assign(Checker *c, const TomNode *n) {
     TargetInfo info = target_info(c, n->a);
     if (info.root_sym) {
         const TomSymbol *s = info.root_sym;
-        bool mutable_ok = s->kind == TOM_SYM_LOCAL && s->is_mut;
-        if (!mutable_ok) {
-            const char *why = s->kind == TOM_SYM_LOCAL ? "une liaison immuable"
-                              : s->kind == TOM_SYM_PARAM ? "un paramètre (immuable)"
-                                                         : "une fonction";
+        /* 0.5 (OD-071) : une capture de lambda est figée — son
+         * affectation dans la lambda est TOM-MUT-001, même si la
+         * variable d'origine est « let mut ». */
+        bool captured = false;
+        for (int li = 0; li < c->nlambda && !captured; li++) {
+            const TomCaptureList *cl = &c->res->captures[c->lambda_stack[li]->id];
+            for (size_t ci = 0; ci < cl->count; ci++)
+                if (cl->syms[ci] == s->id) captured = true;
+        }
+        if (captured) {
             err(c, "TOM-MUT-001", n->span,
-                s->kind == TOM_SYM_LOCAL ? "déclarer avec « let mut » (OD-036)" : NULL,
-                "réaffectation impossible : « %.*s » est %s", (int)s->name_len, s->name, why);
+                "une capture fige la valeur à la création de la lambda (OD-071)",
+                "réaffectation impossible : « %.*s » est une capture immuable",
+                (int)s->name_len, s->name);
+        } else {
+            bool mutable_ok = s->kind == TOM_SYM_LOCAL && s->is_mut;
+            if (!mutable_ok) {
+                const char *why = s->kind == TOM_SYM_LOCAL ? "une liaison immuable"
+                                  : s->kind == TOM_SYM_PARAM ? "un paramètre (immuable)"
+                                                             : "une fonction";
+                err(c, "TOM-MUT-001", n->span,
+                    s->kind == TOM_SYM_LOCAL ? "déclarer avec « let mut » (OD-036)" : NULL,
+                    "réaffectation impossible : « %.*s » est %s", (int)s->name_len, s->name,
+                    why);
+            }
         }
     }
     TomType target = info.type;
@@ -1373,72 +2053,297 @@ static void check_type_decl(Checker *c, const TomNode *d) {
     c->tparams = NULL;
 }
 
-bool tom_typecheck(const TomAst *ast, const TomResolution *res, TomTypes *types,
-                   TomDiagList *diags) {
-    size_t n = ast->count ? ast->count : 1;
+
+/* ------------------------------------------------------------------ */
+/* Phases du typage (0.5 : par unité, signatures d'abord)              */
+
+static void types_alloc(TomTypes *types, size_t nnodes) {
+    size_t n = nnodes ? nnodes : 1;
     memset(types, 0, sizeof *types);
-    types->nnodes = ast->count;
+    types->nnodes = nnodes;
     types->node_type = calloc(n, sizeof *types->node_type);
     types->neg_literal = calloc(n, sizeof *types->neg_literal);
     types->fn_ret = calloc(n, sizeof *types->fn_ret);
-    tom_prelude_init();
-    Checker c;
-    memset(&c, 0, sizeof c);
-    c.ast = ast;
-    c.res = res;
-    c.ty = types;
-    c.diags = diags;
-    if (!types->node_type || !types->neg_literal || !types->fn_ret) exit(70);
-    size_t errors_before = diags->error_count;
+    types->call_impl = calloc(n, sizeof *types->call_impl);
+    types->call_impl_unit = calloc(n, sizeof *types->call_impl_unit);
+    types->call_trait = calloc(n, sizeof *types->call_trait);
+    types->impl_target = calloc(n, sizeof *types->impl_target);
+    if (!types->node_type || !types->neg_literal || !types->fn_ret || !types->call_impl ||
+        !types->call_impl_unit || !types->call_trait || !types->impl_target)
+        exit(70);
+}
 
-    const TomNodeList *items = &ast->root->list;
-    /* Signatures d'abord : les appels peuvent viser une fonction plus bas (OD-045).
-     * Seuls les TOM_N_FUNC sont des fonctions (correctif segfault 0.3 : les
-     * TOM_N_TYPE_DECL ont des « paramètres » — variants/champs — dont a == NULL). */
-    for (size_t i = 0; i < items->count; i++) {
-        const TomNode *f = items->items[i];
-        if (f->kind != TOM_N_FUNC) continue;
-        c.tparams = &f->list3;
-        types->fn_ret[f->id] = f->a ? annotation(&c, f->a) : TOM_TY_UNIT;
-        for (size_t j = 0; j < f->list.count; j++) {
-            const TomNode *prm = f->list.items[j];
-            types->node_type[prm->id] = annotation(&c, prm->a);
-        }
-        c.tparams = NULL;
-    }
-    /* Déclarations de types : charges et champs, avant les corps (les
-     * constructeurs et les accès membres s'y réfèrent). */
+static void checker_init(Checker *c, const TomModule *m, const TomAst *ast,
+                         const TomResolution *res, TomTypes *types, TomDiagList *diags) {
+    memset(c, 0, sizeof *c);
+    c->ast = ast;
+    c->res = res;
+    c->ty = types;
+    c->diags = diags;
+    c->prog = res->prog;
+    c->module = m;
+    c->self_ty = TOM_TY_ERROR;
+}
+
+/* Signatures : types de retour et de paramètres des fonctions, des
+ * signatures de traits (Self = sentinelle) et des méthodes d'impls
+ * (Self = type cible, calculé et rangé dans impl_target). */
+static void signatures_phase(Checker *c) {
+    const TomNodeList *items = &c->ast->root->list;
     for (size_t i = 0; i < items->count; i++) {
         const TomNode *d = items->items[i];
-        if (d->kind != TOM_N_TYPE_DECL) continue;
-        check_type_decl(&c, d);
+        if (d->kind == TOM_N_TRAIT) {
+            c->tparams = NULL;
+            c->self_ty = self_sentinel();
+            for (size_t j = 0; j < d->list.count; j++) {
+                const TomNode *sig = d->list.items[j];
+                c->ty->fn_ret[sig->id] = sig->a ? annotation(c, sig->a) : TOM_TY_UNIT;
+                for (size_t k = 0; k < sig->list.count; k++)
+                    c->ty->node_type[sig->list.items[k]->id] =
+                        annotation(c, sig->list.items[k]->a);
+            }
+            c->self_ty = TOM_TY_ERROR;
+        } else if (d->kind == TOM_N_IMPL) {
+            c->tparams = &d->list3;
+            c->self_ty = TOM_TY_ERROR;
+            TomType target = annotation(c, d->a);
+            c->ty->impl_target[d->id] = target;
+            c->self_ty = target;
+            for (size_t j = 0; j < d->list.count; j++) {
+                const TomNode *m = d->list.items[j];
+                c->ty->fn_ret[m->id] = m->a ? annotation(c, m->a) : TOM_TY_UNIT;
+                for (size_t k = 0; k < m->list.count; k++)
+                    c->ty->node_type[m->list.items[k]->id] = annotation(c, m->list.items[k]->a);
+            }
+            c->self_ty = TOM_TY_ERROR;
+            c->tparams = NULL;
+        } else if (d->kind == TOM_N_FUNC) {
+            c->tparams = &d->list3;
+            c->ty->fn_ret[d->id] = d->a ? annotation(c, d->a) : TOM_TY_UNIT;
+            for (size_t j = 0; j < d->list.count; j++) {
+                const TomNode *prm = d->list.items[j];
+                c->ty->node_type[prm->id] = annotation(c, prm->a);
+            }
+            c->tparams = NULL;
+        }
     }
+}
+
+static void type_decls_phase(Checker *c) {
+    const TomNodeList *items = &c->ast->root->list;
     for (size_t i = 0; i < items->count; i++) {
-        const TomNode *f = items->items[i];
-        if (f->kind != TOM_N_FUNC) continue;
-        c.ret = types->fn_ret[f->id];
-        c.in_pure = f->is_pure;
-        c.cur_fn = f;
-        c.tparams = &f->list3;
-        stmts(&c, &f->list2);
-        c.tparams = NULL;
-        if (c.ret != TOM_TY_UNIT && c.ret != TOM_TY_ERROR && !list_returns(&f->list2))
-            err(&c, "TOM-TYPE-004", f->span, "ajouter un « return » sur chaque chemin (OD-038)",
-                "la fonction « %.*s » peut se terminer sans rendre de valeur %s",
-                (int)f->name_len, f->name, tom_type_name(c.ret));
+        const TomNode *d = items->items[i];
+        if (d->kind == TOM_N_TYPE_DECL) check_type_decl(c, d);
     }
-    if (res->main_fn) {
-        const TomNode *m = res->main_fn;
-        if (m->list.count != 0 || m->list3.count != 0 || types->fn_ret[m->id] != TOM_TY_INT)
-            err(&c, "TOM-TYPE-008", m->span, "signature attendue : def main() -> Int (OD-040)",
+}
+
+/* Validation des implémentations de l'unité (OD-072) : la méthode de
+ * chaque signature doit exister, avec les mêmes types après
+ * substitution de Self par le type cible ; aucune méthode en trop ;
+ * une signature « pure » exige une implémentation « pure ». */
+static void validate_impls(Checker *c) {
+    for (size_t i = 0; i < c->res->nimpls; i++) {
+        const TomImplReg *reg = &c->res->impls[i];
+        const TomNode *im = reg->impl;
+        if (!reg->trait) continue; /* trait inconnu : déjà signalé */
+        TomType target = c->ty->impl_target[im->id];
+        if (target == TOM_TY_ERROR) continue;
+        const TomTypes *tt = types_for(c, reg->trait_mod);
+        for (size_t j = 0; j < reg->trait->list.count; j++) {
+            const TomNode *sig = reg->trait->list.items[j];
+            const TomNode *m = NULL;
+            for (size_t k = 0; k < im->list.count; k++)
+                if (im->list.items[k]->name_len == sig->name_len &&
+                    memcmp(im->list.items[k]->name, sig->name, sig->name_len) == 0)
+                    m = im->list.items[k];
+            if (!m) {
+                err(c, "TOM-TYPE-019", im->span, NULL,
+                    "l'implémentation de « %.*s » ne définit pas la méthode « %.*s »",
+                    (int)reg->trait->name_len, reg->trait->name, (int)sig->name_len,
+                    sig->name);
+                continue;
+            }
+            bool bad = sig->list.count != m->list.count;
+            for (size_t k = 0; k < sig->list.count && !bad; k++) {
+                TomType want = subst_self(c, tt->node_type[sig->list.items[k]->id], target);
+                TomType got = c->ty->node_type[m->list.items[k]->id];
+                if (want != got) bad = true;
+            }
+            if (!bad) {
+                TomType want = subst_self(c, tt->fn_ret[sig->id], target);
+                if (want != c->ty->fn_ret[m->id]) bad = true;
+            }
+            if (bad)
+                err(c, "TOM-TYPE-019", m->span, NULL,
+                    "la méthode « %.*s » ne respecte pas la signature du trait « %.*s »",
+                    (int)sig->name_len, sig->name, (int)reg->trait->name_len,
+                    reg->trait->name);
+            if (sig->is_pure && !m->is_pure)
+                err(c, "TOM-TYPE-019", m->span, NULL,
+                    "la méthode « %.*s » doit être « pure » : la signature du trait "
+                    "« %.*s » l'exige",
+                    (int)sig->name_len, sig->name, (int)reg->trait->name_len,
+                    reg->trait->name);
+        }
+        for (size_t k = 0; k < im->list.count; k++) {
+            const TomNode *m = im->list.items[k];
+            bool found = false;
+            for (size_t j = 0; j < reg->trait->list.count; j++)
+                if (reg->trait->list.items[j]->name_len == m->name_len &&
+                    memcmp(reg->trait->list.items[j]->name, m->name, m->name_len) == 0)
+                    found = true;
+            if (!found)
+                err(c, "TOM-TYPE-019", m->span, NULL,
+                    "la méthode « %.*s » n'existe pas dans le trait « %.*s »",
+                    (int)m->name_len, m->name, (int)reg->trait->name_len, reg->trait->name);
+        }
+    }
+}
+
+/* Conflits de couples (trait, type) : TOM-NAME-010. La comparaison se
+ * fait sur les types cibles calculés (paramètres de type positionnels :
+ * deux motifs égaux ont le même type interné). */
+static void check_impl_conflicts(Checker *c, const TomImplReg *regs, size_t nregs) {
+    for (size_t i = 0; i < nregs; i++) {
+        if (!regs[i].trait || !regs[i].mod || !regs[i].mod->types) continue;
+        TomType ti = regs[i].mod->types->impl_target[regs[i].impl->id];
+        if (ti == TOM_TY_ERROR) continue;
+        for (size_t j = 0; j < i; j++) {
+            if (!regs[j].trait || regs[j].trait != regs[i].trait) continue;
+            if (!regs[j].mod || !regs[j].mod->types) continue;
+            TomType tj = regs[j].mod->types->impl_target[regs[j].impl->id];
+            if (tj == ti) {
+                TomDiagList *dl = &((TomModule *)regs[i].mod)->diags;
+                tom_diag_add(dl, "TOM-NAME-010", TOM_SEV_ERROR, regs[i].impl->span,
+                             "une seule implémentation par couple (trait, type)",
+                             "deux implémentations de « %.*s » pour %s",
+                             (int)regs[i].trait->name_len, regs[i].trait->name,
+                             tom_type_name(ti));
+                (void)c;
+                break;
+            }
+        }
+    }
+}
+
+/* Corps des fonctions et des méthodes d'impls, puis chemins de retour. */
+static void bodies_phase(Checker *c) {
+    const TomNodeList *items = &c->ast->root->list;
+    for (size_t i = 0; i < items->count; i++) {
+        const TomNode *d = items->items[i];
+        if (d->kind == TOM_N_FUNC) {
+            c->ret = c->ty->fn_ret[d->id];
+            c->in_pure = d->is_pure;
+            c->cur_fn = d;
+            c->tparams = &d->list3;
+            c->self_ty = TOM_TY_ERROR;
+            stmts(c, &d->list2);
+            c->tparams = NULL;
+            if (c->ret != TOM_TY_UNIT && c->ret != TOM_TY_ERROR && !list_returns(&d->list2))
+                err(c, "TOM-TYPE-004", d->span,
+                    "ajouter un « return » sur chaque chemin (OD-038)",
+                    "la fonction « %.*s » peut se terminer sans rendre de valeur %s",
+                    (int)d->name_len, d->name, tom_type_name(c->ret));
+        } else if (d->kind == TOM_N_IMPL) {
+            for (size_t j = 0; j < d->list.count; j++) {
+                const TomNode *m = d->list.items[j];
+                c->ret = c->ty->fn_ret[m->id];
+                c->in_pure = m->is_pure;
+                c->cur_fn = m;
+                c->tparams = &d->list3;
+                c->self_ty = c->ty->impl_target[d->id];
+                stmts(c, &m->list2);
+                c->tparams = NULL;
+                c->self_ty = TOM_TY_ERROR;
+                if (c->ret != TOM_TY_UNIT && c->ret != TOM_TY_ERROR &&
+                    !list_returns(&m->list2))
+                    err(c, "TOM-TYPE-004", m->span,
+                        "ajouter un « return » sur chaque chemin (OD-038)",
+                        "la méthode « %.*s » peut se terminer sans rendre de valeur %s",
+                        (int)m->name_len, m->name, tom_type_name(c->ret));
+            }
+        }
+    }
+}
+
+static void check_main(Checker *c) {
+    if (c->res->main_fn) {
+        const TomNode *m = c->res->main_fn;
+        if (m->list.count != 0 || m->list3.count != 0 || c->ty->fn_ret[m->id] != TOM_TY_INT)
+            err(c, "TOM-TYPE-008", m->span, "signature attendue : def main() -> Int (OD-040)",
                 "signature de main invalide");
     }
+}
+
+bool tom_typecheck(const TomAst *ast, const TomResolution *res, TomTypes *types,
+                   TomDiagList *diags) {
+    types_alloc(types, ast->count);
+    tom_prelude_init();
+    Checker c;
+    checker_init(&c, res->module, ast, res, types, diags);
+    size_t errors_before = diags->error_count;
+    signatures_phase(&c);
+    type_decls_phase(&c);
+    validate_impls(&c);
+    if (!c.prog) check_impl_conflicts(&c, res->impls, res->nimpls);
+    bodies_phase(&c);
+    check_main(&c);
     return diags->error_count == errors_before;
+}
+
+bool tom_typecheck_program(TomProgram *prog) {
+    tom_prelude_init();
+    bool ok = true;
+    for (size_t u = 0; u < prog->nmodules; u++) {
+        TomModule *m = prog->modules[u];
+        m->types = malloc(sizeof *m->types);
+        if (!m->types) exit(70);
+        types_alloc(m->types, m->ast.count);
+    }
+    for (size_t u = 0; u < prog->nmodules; u++) {
+        TomModule *m = prog->modules[u];
+        Checker c;
+        checker_init(&c, m, &m->ast, &m->res, m->types, &m->diags);
+        size_t before = m->diags.error_count;
+        signatures_phase(&c);
+        type_decls_phase(&c);
+        if (m->diags.error_count != before) ok = false;
+    }
+    for (size_t u = 0; u < prog->nmodules; u++) {
+        TomModule *m = prog->modules[u];
+        Checker c;
+        checker_init(&c, m, &m->ast, &m->res, m->types, &m->diags);
+        size_t before = m->diags.error_count;
+        validate_impls(&c);
+        if (m->diags.error_count != before) ok = false;
+    }
+    {
+        Checker c;
+        TomModule *e = prog->entry;
+        checker_init(&c, e, &e->ast, &e->res, e->types, &e->diags);
+        size_t before = e->diags.error_count;
+        check_impl_conflicts(&c, prog->impls, prog->nimpls);
+        if (e->diags.error_count != before) ok = false;
+    }
+    for (size_t u = 0; u < prog->nmodules; u++) {
+        TomModule *m = prog->modules[u];
+        Checker c;
+        checker_init(&c, m, &m->ast, &m->res, m->types, &m->diags);
+        size_t before = m->diags.error_count;
+        bodies_phase(&c);
+        if (m == prog->entry) check_main(&c);
+        if (m->diags.error_count != before) ok = false;
+    }
+    return ok;
 }
 
 void tom_types_free(TomTypes *types) {
     free(types->node_type);
     free(types->neg_literal);
     free(types->fn_ret);
+    free(types->call_impl);
+    free(types->call_impl_unit);
+    free(types->call_trait);
+    free(types->impl_target);
     memset(types, 0, sizeof *types);
 }

@@ -18,13 +18,24 @@ typedef struct TomTypes {
     TomType *fn_ret;       /* par id de nœud FUNC : type de retour */
     size_t nnodes;
     /* 0.5 (OD-072) : résolution des appels de méthodes de trait, par id
-     * de nœud d'appel : fonction d'implémentation et son unité. */
+     * de nœud d'appel : fonction d'implémentation et son unité. Pour un
+     * appel générique borné (premier argument de type paramètre),
+     * call_impl désigne la signature du trait et call_trait le trait :
+     * le backend résout l'implémentation à la spécialisation. */
     const TomNode **call_impl;
     const void **call_impl_unit; /* const TomModule * de l'implémentation */
+    const TomNode **call_trait;
+    /* 0.5 : type cible de chaque TOM_N_IMPL (par id de nœud), avec les
+     * paramètres de type de l'impl comme paramètres abstraits. */
+    TomType *impl_target;
 } TomTypes;
 
 bool tom_typecheck(const TomAst *ast, const TomResolution *res, TomTypes *types,
                    TomDiagList *diags);
+
+/* 0.5 : typage d'un programme entier (les TomTypes de chaque unité sont
+ * alloués et rangés dans l'unité). Renvoie true sans erreur. */
+bool tom_typecheck_program(TomProgram *prog);
 
 void tom_types_free(TomTypes *types);
 

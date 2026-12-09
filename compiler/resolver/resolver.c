@@ -492,7 +492,15 @@ static void expr(Resolver *r, const TomNode *n) {
         expr(r, n->b);
         break;
     case TOM_N_CALL:
-        expr(r, n->a);
+        /* L'appelé identificateur : s'il est inconnu, on ne signale
+         * rien ici — ce peut être une méthode de trait, que le
+         * typecheck résout (ou signale TOM-NAME-001 lui-même). */
+        if (n->a->kind == TOM_N_IDENT && n->a->parens == 0) {
+            Entry *e = table_find(&r->table, n->a->name, n->a->name_len, false);
+            if (e && e->n > 0) use(r, n->a);
+        } else {
+            expr(r, n->a);
+        }
         for (size_t i = 0; i < n->list3.count; i++) check_type(r, n->list3.items[i]);
         for (size_t i = 0; i < n->list.count; i++) expr(r, n->list.items[i]);
         break;
