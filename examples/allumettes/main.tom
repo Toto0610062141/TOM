@@ -5,6 +5,8 @@
 #   second argument : qui commence ; s'il manque, le programme le tire au sort.
 # Le tas initial est tiré au hasard entre 20 et le maximum.
 # Pour rejouer une partie à l'identique : variable d'environnement TOM_SEED.
+#
+# Réécrit en 0.2 avec break (DR-04) et conversions (DR-03).
 
 def afficher(texte: String):
     stdout_write(texte)
@@ -12,15 +14,20 @@ def afficher(texte: String):
 def afficher_nombre(n: Int):
     stdout_write(to_string(n))
 
-# Le tas dessiné : un « | » par allumette.
-def dessiner(tas: Int):
+# Le tas dessiné : un « | » par allumette, suivi du nombre restant et du
+# pourcentage du tas initial (conversions Int -> Float -> String, DR-03).
+def dessiner(tas: Int, initial: Int):
     let mut i = 0
     while i < tas:
         afficher("|")
         i += 1
     afficher(" (")
     afficher_nombre(tas)
-    afficher(")\n")
+    afficher(")")
+    let pct: Float = int_to_float(tas) / int_to_float(initial) * 100.0
+    afficher(" = ")
+    afficher(float_to_string(pct))
+    afficher(" %)\n")
 
 # Argument n°i converti en entier ; None s'il manque ou n'est pas un entier.
 def argument_entier(i: Int) -> Option[Int]:
@@ -83,31 +90,31 @@ def main() -> Int:
                 return 2
 
     let mut tas = random_int(20, maximum)
+    let initial = tas
     afficher("Jeu des allumettes : celui qui retire la dernière a perdu.\n")
     afficher("Tas initial : ")
-    dessiner(tas)
+    dessiner(tas, initial)
     if tour_humain:
         afficher("Vous commencez.\n")
     else:
         afficher("L'ordinateur commence.\n")
 
-    # --- Boucle principale : s'arrête quand le tas est vide
-    while tas > 0:
+    # --- Boucle principale : s'arrête quand le tas est vide (DR-04)
+    while true:
         let mut n = 0
         if tour_humain:
-            let mut valide = false
-            while not valide:
+            while true:
                 match joueur_humain(tas):
                     Some(saisie):
                         n = saisie
                     None:
                         afficher("\nEntrée fermée : partie abandonnée.\n")
                         return 3
-                valide = coup_valide(n, tas)
-                if not valide:
-                    afficher("Coup invalide : retirez entre 1 et ")
-                    afficher_nombre(min(3, tas))
-                    afficher(" allumette(s).\n")
+                if coup_valide(n, tas):
+                    break
+                afficher("Coup invalide : retirez entre 1 et ")
+                afficher_nombre(min(3, tas))
+                afficher(" allumette(s).\n")
         else:
             n = joueur_ordinateur(tas)
             assert(coup_valide(n, tas), "l'ordinateur joue un coup valide")
@@ -115,8 +122,10 @@ def main() -> Int:
             afficher_nombre(n)
             afficher(" allumette(s).\n")
         tas -= n
-        dessiner(tas)
+        dessiner(tas, initial)
         tour_humain = not tour_humain
+        if tas == 0:
+            break
 
     # Celui qui vient de jouer a pris la dernière allumette : il a perdu.
     # Le gagnant est celui qui a maintenant la main.

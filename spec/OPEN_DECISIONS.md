@@ -350,6 +350,7 @@ Chaque fiche : constat (sources), options, proposition de travail (non normative
 - **Constat** : A001/A002 (K) contre T001–T003 (D05) contre `INDENT-001`… (A05). T002 non analysable (OD-034). T003 absent du kit.
 - **Proposition de travail** : schéma `<PHASE>-<NNN>` aligné sur les diagnostics ; garder les IDs du kit comme alias ; ajouter T003 ; T002 BLOCKED.
 - **Décision** : ✅ RATIFIÉ 2026-12-09 (ratifié par l'humain, DR-12) — schéma `<PHASE>-<NNN>` ; IDs du kit conservés comme alias.
+- **Mise en œuvre (0.2)** : champ `alias = "<PHASE>-<NNN>"` dans chaque `[[case]]` des `manifest.toml` (lexer, parser, compilateur ; 149 alias) ; mapping L→LEX, P→PARSE, X→RUN, K→TYPE, LINT→LINT, numéro conservé (ex. L024 → LEX-024, X034 → RUN-034). Les IDs du kit restent l'`id` et le `file` (les scripts globent `L*`, `P*`, `[XK]*` et l'`awk` exige la ligne `mode` juste après la ligne `file`).
 
 ### OD-060 — Documentation · LATER
 - A01, A05, RT5 et d'autres PDF contiennent des objets ReportLab bruts ; la liste « Artefacts normatifs » d'A01 §6 est perdue. Régénérer.

@@ -3,6 +3,7 @@ version = "0.1.0"
 
 [[case]]
 id = "P001"
+alias = "PARSE-001"
 file = "P001_arith_precedence.tom"
 mode = "ACCEPT"
 object = "Priorités * / % > + -, associativité à gauche"
@@ -10,6 +11,7 @@ rule = "OD-003"
 
 [[case]]
 id = "P002"
+alias = "PARSE-002"
 file = "P002_logic_precedence.tom"
 mode = "ACCEPT"
 object = "or < and < comparaison < not (not c == d = (not c) == d)"
@@ -17,6 +19,7 @@ rule = "OD-003, OD-032"
 
 [[case]]
 id = "P003"
+alias = "PARSE-003"
 file = "P003_unary.tom"
 mode = "ACCEPT"
 object = "Unaires à droite, moins prioritaires que les suffixes"
@@ -24,6 +27,7 @@ rule = "OD-003, OD-031"
 
 [[case]]
 id = "P004"
+alias = "PARSE-004"
 file = "P004_postfix_chain.tom"
 mode = "ACCEPT"
 object = "Suffixes appel, membre, index, ? enchaînés à gauche"
@@ -31,6 +35,7 @@ rule = "OD-003"
 
 [[case]]
 id = "P005"
+alias = "PARSE-005"
 file = "P005_parens.tom"
 mode = "ACCEPT"
 object = "Parenthèses : regroupement et compteur parens"
@@ -38,6 +43,7 @@ rule = "grammar.ebnf primary"
 
 [[case]]
 id = "P006"
+alias = "PARSE-006"
 file = "P006_let_forms.tom"
 mode = "ACCEPT"
 object = "Formes de let et types génériques"
@@ -45,6 +51,7 @@ rule = "OD-036, grammar.ebnf let_stmt"
 
 [[case]]
 id = "P007"
+alias = "PARSE-007"
 file = "P007_assign_ops.tom"
 mode = "ACCEPT"
 object = "Cinq opérateurs d'affectation"
@@ -52,6 +59,7 @@ rule = "OD-029"
 
 [[case]]
 id = "P008"
+alias = "PARSE-008"
 file = "P008_if_chain.tom"
 mode = "ACCEPT"
 object = "if/elif/else et imbrication"
@@ -59,6 +67,7 @@ rule = "grammar.ebnf if_stmt"
 
 [[case]]
 id = "P009"
+alias = "PARSE-009"
 file = "P009_loops.tom"
 mode = "ACCEPT"
 object = "while et for (sémantique de for : OD-046)"
@@ -66,6 +75,7 @@ rule = "grammar.ebnf"
 
 [[case]]
 id = "P010"
+alias = "PARSE-010"
 file = "P010_return_forms.tom"
 mode = "ACCEPT"
 object = "return sans valeur ; type de retour omis"
@@ -73,6 +83,7 @@ rule = "grammar.ebnf return_stmt"
 
 [[case]]
 id = "P011"
+alias = "PARSE-011"
 file = "P011_signatures.tom"
 mode = "ACCEPT"
 object = "pub, paramètres multiples"
@@ -80,6 +91,7 @@ rule = "OD-037"
 
 [[case]]
 id = "P012"
+alias = "PARSE-012"
 file = "P012_calls.tom"
 mode = "ACCEPT"
 object = "Appels sans, avec un et plusieurs arguments ; instruction expression"
@@ -87,6 +99,7 @@ rule = "grammar.ebnf call_suffix"
 
 [[case]]
 id = "P013"
+alias = "PARSE-013"
 file = "P013_literals.tom"
 mode = "ACCEPT"
 object = "Littéraux (la plage est vérifiée au typage)"
@@ -94,6 +107,7 @@ rule = "grammar.ebnf primary"
 
 [[case]]
 id = "P014"
+alias = "PARSE-014"
 file = "P014_compare_ops.tom"
 mode = "ACCEPT"
 object = "Six comparaisons, moins prioritaires que l'arithmétique"
@@ -101,6 +115,7 @@ rule = "OD-003"
 
 [[case]]
 id = "P015"
+alias = "PARSE-015"
 file = "P015_multiline_call.tom"
 mode = "ACCEPT"
 object = "Appel sur plusieurs lignes (continuation)"
@@ -108,6 +123,7 @@ rule = "OD-023"
 
 [[case]]
 id = "P016"
+alias = "PARSE-016"
 file = "P016_generic_call_is_index.tom"
 mode = "ACCEPT"
 object = "f[T](x) est lu comme index puis appel ; rejet au typage (OD-033)"
@@ -115,6 +131,7 @@ rule = "OD-033"
 
 [[case]]
 id = "P017"
+alias = "PARSE-017"
 file = "P017_left_assoc.tom"
 mode = "ACCEPT"
 object = "Associativité à gauche"
@@ -122,6 +139,7 @@ rule = "OD-003"
 
 [[case]]
 id = "P018"
+alias = "PARSE-018"
 file = "P018_many_functions.tom"
 mode = "ACCEPT"
 object = "Plusieurs fonctions, lignes vides et commentaires"
@@ -129,6 +147,7 @@ rule = "grammar.ebnf program"
 
 [[case]]
 id = "P019"
+alias = "PARSE-019"
 file = "P019_member_on_literal.tom"
 mode = "ACCEPT"
 object = "Membre sur littéral entier (grammaire)"
@@ -136,6 +155,7 @@ rule = "grammar.ebnf postfix"
 
 [[case]]
 id = "P101"
+alias = "PARSE-101"
 file = "P101_toplevel_statement.tom"
 mode = "REJECT"
 object = "Instruction au niveau fichier"
@@ -143,6 +163,7 @@ rule = "OD-026 / TOM-PARSE-001"
 
 [[case]]
 id = "P102"
+alias = "PARSE-102"
 file = "P102_nested_def.tom"
 mode = "REJECT"
 object = "Fonction imbriquée"
@@ -150,6 +171,7 @@ rule = "OD-027 / TOM-PARSE-004"
 
 [[case]]
 id = "P103"
+alias = "PARSE-103"
 file = "P103_chained_compare.tom"
 mode = "REJECT"
 object = "Comparaison chaînée"
@@ -157,6 +179,7 @@ rule = "OD-030 / TOM-PARSE-003"
 
 [[case]]
 id = "P104"
+alias = "PARSE-104"
 file = "P104_bad_assign_targets.tom"
 mode = "REJECT"
 object = "Cibles d'affectation invalides (une erreur par ligne)"
@@ -164,6 +187,7 @@ rule = "OD-029 / TOM-PARSE-002"
 
 [[case]]
 id = "P105"
+alias = "PARSE-105"
 file = "P105_block_same_line.tom"
 mode = "REJECT"
 object = "Bloc sur la même ligne que « : »"
@@ -171,6 +195,7 @@ rule = "OD-028 / TOM-PARSE-005"
 
 [[case]]
 id = "P106"
+alias = "PARSE-106"
 file = "P106_empty_block.tom"
 mode = "REJECT"
 object = "Bloc vide"
@@ -178,6 +203,7 @@ rule = "OD-028 / TOM-PARSE-005"
 
 [[case]]
 id = "P107"
+alias = "PARSE-107"
 file = "P107_list_literal.tom"
 mode = "REJECT"
 object = "Littéral de liste"
@@ -185,6 +211,7 @@ rule = "OD-034 / TOM-PARSE-004"
 
 [[case]]
 id = "P108"
+alias = "PARSE-108"
 file = "P108_reserved_words.tom"
 mode = "REJECT"
 object = "Mots réservés"
@@ -192,6 +219,7 @@ rule = "OD-016, OD-017 / TOM-PARSE-004"
 
 [[case]]
 id = "P109"
+alias = "PARSE-109"
 file = "P109_mut_without_let.tom"
 mode = "REJECT"
 object = "« mut » sans « let »"
@@ -199,6 +227,7 @@ rule = "OD-036 / TOM-PARSE-001"
 
 [[case]]
 id = "P110"
+alias = "PARSE-110"
 file = "P110_orphan_elif_else.tom"
 mode = "REJECT"
 object = "elif et else sans if"
@@ -206,6 +235,7 @@ rule = "grammar.ebnf / TOM-PARSE-001"
 
 [[case]]
 id = "P111"
+alias = "PARSE-111"
 file = "P111_unexpected_indent.tom"
 mode = "REJECT"
 object = "Indentation inattendue dans un bloc"
@@ -213,6 +243,7 @@ rule = "TOM-PARSE-001"
 
 [[case]]
 id = "P112"
+alias = "PARSE-112"
 file = "P112_missing_colon.tom"
 mode = "REJECT"
 object = "« : » manquant après la signature ; la fonction suivante est analysée"
@@ -220,6 +251,7 @@ rule = "TOM-PARSE-001"
 
 [[case]]
 id = "P113"
+alias = "PARSE-113"
 file = "P113_bad_header.tom"
 mode = "REJECT"
 object = "pub sans def ; paramètre sans type"
@@ -227,6 +259,7 @@ rule = "TOM-PARSE-001"
 
 [[case]]
 id = "P114"
+alias = "PARSE-114"
 file = "P114_bad_let.tom"
 mode = "REJECT"
 object = "let incomplet"
@@ -234,6 +267,7 @@ rule = "TOM-PARSE-001"
 
 [[case]]
 id = "P115"
+alias = "PARSE-115"
 file = "P115_recovery.tom"
 mode = "REJECT"
 object = "Reprise : les fonctions valides restent dans l'AST"
@@ -241,6 +275,7 @@ rule = "D04 §2 (erreurs récupérables)"
 
 [[case]]
 id = "P116"
+alias = "PARSE-116"
 file = "P116_depth_limit.tom"
 mode = "REJECT"
 object = "Limite d'imbrication"
@@ -248,6 +283,7 @@ rule = "TOM-PARSE-006 (limite d'implémentation)"
 
 [[case]]
 id = "P117"
+alias = "PARSE-117"
 file = "P117_lexer_error_stops.tom"
 mode = "REJECT"
 object = "Erreur lexicale : le parser n'est pas lancé"
@@ -255,6 +291,7 @@ rule = "OD-063 / TOM-LEX-002"
 
 [[case]]
 id = "P118"
+alias = "PARSE-118"
 file = "P118_percent_assign.tom"
 mode = "REJECT"
 object = "%= absent du sous-ensemble 0.1"
@@ -262,6 +299,7 @@ rule = "OD-029 / TOM-PARSE-001"
 
 [[case]]
 id = "P119"
+alias = "PARSE-119"
 file = "P119_trailing_comma.tom"
 mode = "REJECT"
 object = "Virgule finale dans un appel"
@@ -269,6 +307,7 @@ rule = "grammar.ebnf / TOM-PARSE-001"
 
 [[case]]
 id = "P120"
+alias = "PARSE-120"
 file = "P120_indented_first_line.tom"
 mode = "REJECT"
 object = "Niveau fichier indenté"
@@ -276,6 +315,7 @@ rule = "OD-018 / TOM-PARSE-001"
 
 [[case]]
 id = "P121"
+alias = "PARSE-121"
 file = "P121_statement_after_return_same_line.tom"
 mode = "REJECT"
 object = "Deux instructions sur une ligne"
@@ -283,6 +323,7 @@ rule = "OD-025 / TOM-PARSE-001"
 
 [[case]]
 id = "P122"
+alias = "PARSE-122"
 file = "P122_unclosed_paren.tom"
 mode = "REJECT"
 object = "Parenthèse non fermée : la suite du fichier est une seule ligne logique, une seule erreur"
@@ -290,6 +331,7 @@ rule = "OD-023 / TOM-PARSE-001"
 
 [[case]]
 id = "P020"
+alias = "PARSE-020"
 file = "P020_match.tom"
 mode = "ACCEPT"
 object = "match : branches, liaison, joker, match imbriqué, ?"
@@ -297,6 +339,7 @@ rule = "OD-064"
 
 [[case]]
 id = "P123"
+alias = "PARSE-123"
 file = "P123_match_errors.tom"
 mode = "REJECT"
 object = "match : branche sur la même ligne, sans branche, case réservé, deux liaisons, motif non identifiant"
@@ -304,6 +347,7 @@ rule = "OD-064 / TOM-PARSE-005, TOM-PARSE-004, TOM-PARSE-001"
 
 [[case]]
 id = "P021"
+alias = "PARSE-021"
 file = "P021_break_continue.tom"
 mode = "ACCEPT"
 object = "break et continue : dans un while, dans un if, dans un bras de match, boucles imbriquées"
@@ -311,6 +355,7 @@ rule = "DR-04 / TOM-PARSE-007"
 
 [[case]]
 id = "P124"
+alias = "PARSE-124"
 file = "P124_continue_hors_boucle.tom"
 mode = "REJECT"
 object = "continue dans un if sans boucle englobante"
@@ -318,6 +363,7 @@ rule = "DR-04 / TOM-PARSE-007"
 
 [[case]]
 id = "P125"
+alias = "PARSE-125"
 file = "P125_break_avec_valeur.tom"
 mode = "REJECT"
 object = "break suivi d'une valeur"
@@ -325,6 +371,7 @@ rule = "DR-04 / TOM-PARSE-001"
 
 [[case]]
 id = "P022"
+alias = "PARSE-022"
 file = "P022_pure.tom"
 mode = "ACCEPT"
 object = "pure def, pub pure def, pure appelant pure"

@@ -3,6 +3,7 @@ version = "0.1.0"
 
 [[case]]
 id = "L001"
+alias = "LEX-001"
 file = "L001_minimal.tom"
 mode = "ACCEPT"
 object = "Programme minimal (A001)"
@@ -10,6 +11,7 @@ rule = "D01 §1"
 
 [[case]]
 id = "L002"
+alias = "LEX-002"
 file = "L002_nested_dedent.tom"
 mode = "ACCEPT"
 object = "Imbrication et plusieurs DEDENT d'un coup"
@@ -17,6 +19,7 @@ rule = "OD-018"
 
 [[case]]
 id = "L003"
+alias = "LEX-003"
 file = "L003_blank_and_comment_lines.tom"
 mode = "ACCEPT"
 object = "Lignes vides, d'espaces et de commentaire n'affectent pas la pile"
@@ -24,6 +27,7 @@ rule = "OD-018, A01 §2"
 
 [[case]]
 id = "L004"
+alias = "LEX-004"
 file = "L004_comments.tom"
 mode = "ACCEPT"
 object = "Commentaires #, ## et ###"
@@ -31,6 +35,7 @@ rule = "OD-019"
 
 [[case]]
 id = "L005"
+alias = "LEX-005"
 file = "L005_crlf.tom"
 mode = "ACCEPT"
 object = "Fins de ligne CRLF"
@@ -38,6 +43,7 @@ rule = "D01 §2, OD-024"
 
 [[case]]
 id = "L006"
+alias = "LEX-006"
 file = "L006_bom.tom"
 mode = "ACCEPT"
 object = "BOM initial ignoré"
@@ -45,6 +51,7 @@ rule = "OD-024"
 
 [[case]]
 id = "L007"
+alias = "LEX-007"
 file = "L007_no_final_newline.tom"
 mode = "ACCEPT"
 object = "NEWLINE implicite à EOF puis DEDENT"
@@ -52,6 +59,7 @@ rule = "OD-024"
 
 [[case]]
 id = "L008"
+alias = "LEX-008"
 file = "L008_continuation.tom"
 mode = "ACCEPT"
 object = "Fin de ligne et indentation ignorées entre ( ) et [ ]"
@@ -59,6 +67,7 @@ rule = "OD-023"
 
 [[case]]
 id = "L009"
+alias = "LEX-009"
 file = "L009_operators.tom"
 mode = "ACCEPT"
 object = "Tous les opérateurs et la ponctuation"
@@ -66,6 +75,7 @@ rule = "grammar.ebnf"
 
 [[case]]
 id = "L010"
+alias = "LEX-010"
 file = "L010_keywords_active.tom"
 mode = "ACCEPT"
 object = "Mots-clés actifs"
@@ -73,6 +83,7 @@ rule = "OD-017"
 
 [[case]]
 id = "L011"
+alias = "LEX-011"
 file = "L011_keywords_reserved.tom"
 mode = "ACCEPT"
 object = "Mots réservés : token RESERVED, rejet au parser (TOM-PARSE-004)"
@@ -80,6 +91,7 @@ rule = "OD-017"
 
 [[case]]
 id = "L012"
+alias = "LEX-012"
 file = "L012_identifiers.tom"
 mode = "ACCEPT"
 object = "Identifiants ASCII, casse significative"
@@ -87,6 +99,7 @@ rule = "OD-024"
 
 [[case]]
 id = "L013"
+alias = "LEX-013"
 file = "L013_integers.tom"
 mode = "ACCEPT"
 object = "Entiers décimaux, _, bornes ; plage vérifiée au typage"
@@ -94,6 +107,7 @@ rule = "OD-020"
 
 [[case]]
 id = "L014"
+alias = "LEX-014"
 file = "L014_floats.tom"
 mode = "ACCEPT"
 object = "Flottants ; 1.x est un accès membre"
@@ -101,6 +115,7 @@ rule = "OD-021"
 
 [[case]]
 id = "L015"
+alias = "LEX-015"
 file = "L015_strings.tom"
 mode = "ACCEPT"
 object = "Chaînes, cinq échappements, UTF-8, pas d'interpolation"
@@ -108,6 +123,7 @@ rule = "OD-022"
 
 [[case]]
 id = "L016"
+alias = "LEX-016"
 file = "L016_block_comment_not_comment.tom"
 mode = "ACCEPT"
 object = "/* */ n'est pas un commentaire : tokens / et *"
@@ -115,6 +131,7 @@ rule = "OD-019"
 
 [[case]]
 id = "L017"
+alias = "LEX-017"
 file = "L017_trailing_spaces.tom"
 mode = "ACCEPT"
 object = "Espaces et tabulation en fin de ligne ignorés"
@@ -122,6 +139,7 @@ rule = "OD-024"
 
 [[case]]
 id = "L018"
+alias = "LEX-018"
 file = "L018_tab_inside_line.tom"
 mode = "ACCEPT"
 object = "Tabulation hors indentation : séparateur"
@@ -129,6 +147,7 @@ rule = "grammar.ebnf"
 
 [[case]]
 id = "L019"
+alias = "LEX-019"
 file = "L019_empty_file.tom"
 mode = "ACCEPT"
 object = "Fichier vide"
@@ -136,6 +155,7 @@ rule = "OD-024"
 
 [[case]]
 id = "L020"
+alias = "LEX-020"
 file = "L020_comment_only_file.tom"
 mode = "ACCEPT"
 object = "Commentaire seul sans fin de ligne"
@@ -143,6 +163,7 @@ rule = "OD-024"
 
 [[case]]
 id = "L021"
+alias = "LEX-021"
 file = "L021_first_line_indented.tom"
 mode = "ACCEPT"
 object = "Première ligne indentée : INDENT émis, rejet au parser"
@@ -150,6 +171,7 @@ rule = "OD-018"
 
 [[case]]
 id = "L022"
+alias = "LEX-022"
 file = "L022_unbalanced_close.tom"
 mode = "ACCEPT"
 object = "Fermeture sans ouverture : profondeur bornée à 0"
@@ -157,6 +179,7 @@ rule = "OD-023"
 
 [[case]]
 id = "L023"
+alias = "LEX-023"
 file = "L023_unclosed_paren_eof.tom"
 mode = "ACCEPT"
 object = "Parenthèse non fermée à EOF"
@@ -164,6 +187,7 @@ rule = "OD-023"
 
 [[case]]
 id = "L101"
+alias = "LEX-101"
 file = "L101_tab_indent.tom"
 mode = "REJECT"
 object = "Tabulation dans l'indentation"
@@ -171,6 +195,7 @@ rule = "OD-018 / TOM-LEX-002"
 
 [[case]]
 id = "L102"
+alias = "LEX-102"
 file = "L102_two_spaces.tom"
 mode = "REJECT"
 object = "Largeur 2"
@@ -178,6 +203,7 @@ rule = "OD-018 / TOM-LEX-002"
 
 [[case]]
 id = "L103"
+alias = "LEX-103"
 file = "L103_jump_two_levels.tom"
 mode = "REJECT"
 object = "Saut de deux niveaux"
@@ -185,6 +211,7 @@ rule = "OD-018 / TOM-LEX-002"
 
 [[case]]
 id = "L104"
+alias = "LEX-104"
 file = "L104_dedent_non_multiple.tom"
 mode = "REJECT"
 object = "Retour à 2 espaces"
@@ -192,6 +219,7 @@ rule = "OD-018 / TOM-LEX-002"
 
 [[case]]
 id = "L105"
+alias = "LEX-105"
 file = "L105_invalid_utf8.tom"
 mode = "REJECT"
 object = "UTF-8 invalide (code, chaîne, commentaire, substitut, surlongueur)"
@@ -199,6 +227,7 @@ rule = "TOM-LEX-003"
 
 [[case]]
 id = "L106"
+alias = "LEX-106"
 file = "L106_unterminated_string.tom"
 mode = "REJECT"
 object = "Chaîne non terminée (ligne, EOF)"
@@ -206,6 +235,7 @@ rule = "TOM-LEX-004"
 
 [[case]]
 id = "L107"
+alias = "LEX-107"
 file = "L107_bad_escape.tom"
 mode = "REJECT"
 object = "Échappements invalides"
@@ -213,6 +243,7 @@ rule = "OD-022 / TOM-LEX-005"
 
 [[case]]
 id = "L108"
+alias = "LEX-108"
 file = "L108_bad_numbers.tom"
 mode = "REJECT"
 object = "Littéraux numériques mal formés"
@@ -220,6 +251,7 @@ rule = "OD-020, OD-021 / TOM-LEX-006"
 
 [[case]]
 id = "L109"
+alias = "LEX-109"
 file = "L109_controls.tom"
 mode = "REJECT"
 object = "CR isolé, NUL, FF, TAB en chaîne, DEL, C1"
@@ -227,6 +259,7 @@ rule = "OD-024 / TOM-LEX-007"
 
 [[case]]
 id = "L110"
+alias = "LEX-110"
 file = "L110_unsupported_chars.tom"
 mode = "REJECT"
 object = "Caractères hors sous-ensemble"
@@ -234,6 +267,7 @@ rule = "TOM-LEX-001"
 
 [[case]]
 id = "L111"
+alias = "LEX-111"
 file = "L111_non_ascii_identifier.tom"
 mode = "REJECT"
 object = "Identifiant non ASCII"
@@ -241,14 +275,16 @@ rule = "OD-024 / TOM-LEX-001"
 
 [[case]]
 id = "L112"
+alias = "LEX-112"
 file = "L112_columns_after_unicode.tom"
 mode = "REJECT"
 object = "Colonnes comptées en scalaires Unicode"
 rule = "A01 §1"
 
 [[case]]
-id = "L015"
-file = "L015_hex_bin.tom"
+id = "L024"
+alias = "LEX-024"
+file = "L024_hex_bin.tom"
 mode = "ACCEPT"
 object = "littéraux 0x/0b, _ entre chiffres, casse mixte"
 rule = "DR-05"

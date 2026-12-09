@@ -57,6 +57,10 @@ for ex in examples/*/main.tom; do
     if TOM_SEED=1 "$TOMC" run "$ex" -- "$@" < "$input" > /dev/null 2>&1; then pass=$((pass + 1))
     else fail=$((fail + 1)); echo "FAIL exemple $ex"; fi
 done
+joueur_out=$(python3 scripts/joueur_allumettes.py "$TOMC" --parties 20 2>&1)
+joueur_code=$?
+if [ "$joueur_code" -eq 0 ]; then pass=$((pass + 1))
+else fail=$((fail + 1)); echo "FAIL joueur automatique (allumettes) : $joueur_out"; fi
 rm -rf "$TMP"
 echo "compilateur : $pass PASS, $fail FAIL"
 [ "$fail" -eq 0 ]

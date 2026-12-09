@@ -3,6 +3,7 @@ version = "0.1.0"
 
 [[case]]
 id = "X001"
+alias = "RUN-001"
 file = "X001_hello.tom"
 mode = "RUN"
 object = "Affichage ; Result ignoré = avertissement"
@@ -10,6 +11,7 @@ rule = "OD-058 / TOM-TYPE-007"
 
 [[case]]
 id = "X002"
+alias = "RUN-002"
 file = "X002_arith_values.tom"
 mode = "RUN"
 object = "Valeurs arithmétiques Int"
@@ -17,6 +19,7 @@ rule = "OD-002, OD-003, OD-020"
 
 [[case]]
 id = "X003"
+alias = "RUN-003"
 file = "X003_shadowing.tom"
 mode = "RUN"
 object = "Masquage (avertissement), valeur de let x = x + 5"
@@ -24,6 +27,7 @@ rule = "OD-044, OD-045 / TOM-NAME-003"
 
 [[case]]
 id = "X004"
+alias = "RUN-004"
 file = "X004_eval_order.tom"
 mode = "RUN"
 object = "Évaluation de gauche à droite (arguments et opérandes)"
@@ -31,6 +35,7 @@ rule = "OD-048"
 
 [[case]]
 id = "X005"
+alias = "RUN-005"
 file = "X005_short_circuit.tom"
 mode = "RUN"
 object = "and/or en court-circuit"
@@ -38,6 +43,7 @@ rule = "OD-048"
 
 [[case]]
 id = "X006"
+alias = "RUN-006"
 file = "X006_overflow_add.tom"
 mode = "RUN"
 object = "Dépassement Int"
@@ -45,6 +51,7 @@ rule = "OD-053 / TOM-RUN-001"
 
 [[case]]
 id = "X007"
+alias = "RUN-007"
 file = "X007_div_zero.tom"
 mode = "RUN"
 object = "Division par zéro"
@@ -52,6 +59,7 @@ rule = "OD-002 / TOM-RUN-002"
 
 [[case]]
 id = "X008"
+alias = "RUN-008"
 file = "X008_assert.tom"
 mode = "RUN"
 object = "Assertion échouée"
@@ -59,6 +67,7 @@ rule = "OD-058 / TOM-RUN-003"
 
 [[case]]
 id = "X009"
+alias = "RUN-009"
 file = "X009_exit_range.tom"
 mode = "RUN"
 object = "Code de sortie hors plage"
@@ -66,6 +75,7 @@ rule = "OD-040 / TOM-RUN-004"
 
 [[case]]
 id = "X010"
+alias = "RUN-010"
 file = "X010_exit_code.tom"
 mode = "RUN"
 object = "Code de sortie rendu par main"
@@ -73,6 +83,7 @@ rule = "OD-040"
 
 [[case]]
 id = "X011"
+alias = "RUN-011"
 file = "X011_uint.tom"
 mode = "RUN"
 object = "Littéraux UInt, arithmétique, dépassement 0 - 1"
@@ -80,6 +91,7 @@ rule = "OD-043, OD-053 / TOM-RUN-001"
 
 [[case]]
 id = "X012"
+alias = "RUN-012"
 file = "X012_int_min_div.tom"
 mode = "RUN"
 object = "INT_MIN / -1"
@@ -87,6 +99,7 @@ rule = "OD-002 / TOM-RUN-001"
 
 [[case]]
 id = "X013"
+alias = "RUN-013"
 file = "X013_float.tom"
 mode = "RUN"
 object = "Float IEEE-754 et fonctions mathématiques"
@@ -94,6 +107,7 @@ rule = "OD-049, OD-058"
 
 [[case]]
 id = "X014"
+alias = "RUN-014"
 file = "X014_factorial.tom"
 mode = "RUN"
 object = "Récursion ; 21! dépasse Int"
@@ -101,6 +115,7 @@ rule = "OD-053 / TOM-RUN-001"
 
 [[case]]
 id = "X015"
+alias = "RUN-015"
 file = "X015_strings.tom"
 mode = "RUN"
 object = "Chaînes UTF-8, échappements, égalité, trigraphes neutralisés"
@@ -108,6 +123,7 @@ rule = "OD-022, OD-049"
 
 [[case]]
 id = "X016"
+alias = "RUN-016"
 file = "X016_while_true.tom"
 mode = "RUN"
 object = "while true : pas d'erreur de chemin sans return"
@@ -115,6 +131,7 @@ rule = "OD-038 / TOM-TYPE-004"
 
 [[case]]
 id = "X017"
+alias = "RUN-017"
 file = "X017_abs.tom"
 mode = "RUN"
 object = "abs(INT_MIN) dépasse"
@@ -122,6 +139,7 @@ rule = "OD-058 / TOM-RUN-001"
 
 [[case]]
 id = "X018"
+alias = "RUN-018"
 file = "X018_unit_functions.tom"
 mode = "RUN"
 object = "Fonctions Unit, return sans valeur"
@@ -129,6 +147,7 @@ rule = "OD-039"
 
 [[case]]
 id = "X019"
+alias = "RUN-019"
 file = "X019_compound_assign.tom"
 mode = "RUN"
 object = "Affectations composées Int et Float"
@@ -136,6 +155,7 @@ rule = "OD-029"
 
 [[case]]
 id = "K001"
+alias = "TYPE-001"
 file = "K001_unknown_name.tom"
 mode = "REJECT"
 object = "Nom inconnu"
@@ -143,6 +163,7 @@ rule = "TOM-NAME-001"
 
 [[case]]
 id = "K002"
+alias = "TYPE-002"
 file = "K002_redeclare_let.tom"
 mode = "REJECT"
 object = "Redéclaration dans un bloc"
@@ -150,6 +171,7 @@ rule = "OD-044 / TOM-NAME-002"
 
 [[case]]
 id = "K003"
+alias = "TYPE-003"
 file = "K003_redeclare_param.tom"
 mode = "REJECT"
 object = "Paramètre dupliqué ; let qui reprend un paramètre"
@@ -157,6 +179,7 @@ rule = "OD-044 / TOM-NAME-002"
 
 [[case]]
 id = "K004"
+alias = "TYPE-004"
 file = "K004_duplicate_function.tom"
 mode = "REJECT"
 object = "Fonction en double"
@@ -164,6 +187,7 @@ rule = "OD-044 / TOM-NAME-002"
 
 [[case]]
 id = "K005"
+alias = "TYPE-005"
 file = "K005_no_main.tom"
 mode = "REJECT"
 object = "main absent"
@@ -171,6 +195,7 @@ rule = "OD-040 / TOM-NAME-004"
 
 [[case]]
 id = "K006"
+alias = "TYPE-006"
 file = "K006_unknown_type.tom"
 mode = "REJECT"
 object = "Type inconnu"
@@ -178,6 +203,7 @@ rule = "TOM-NAME-001"
 
 [[case]]
 id = "K007"
+alias = "TYPE-007"
 file = "K007_self_reference.tom"
 mode = "REJECT"
 object = "Une liaison n'est pas visible dans sa propre valeur"
@@ -185,6 +211,7 @@ rule = "OD-045 / TOM-NAME-001"
 
 [[case]]
 id = "K008"
+alias = "TYPE-008"
 file = "K008_mismatch.tom"
 mode = "REJECT"
 object = "Types incompatibles, pas de conversion implicite"
@@ -192,6 +219,7 @@ rule = "OD-043 / TOM-TYPE-001"
 
 [[case]]
 id = "K009"
+alias = "TYPE-009"
 file = "K009_literal_range.tom"
 mode = "REJECT"
 object = "Littéraux hors plage"
@@ -199,6 +227,7 @@ rule = "OD-020, OD-043 / TOM-TYPE-003"
 
 [[case]]
 id = "K010"
+alias = "TYPE-010"
 file = "K010_missing_return.tom"
 mode = "REJECT"
 object = "Chemin sans return"
@@ -206,6 +235,7 @@ rule = "OD-038 / TOM-TYPE-004"
 
 [[case]]
 id = "K011"
+alias = "TYPE-011"
 file = "K011_arity.tom"
 mode = "REJECT"
 object = "Nombre d'arguments"
@@ -213,6 +243,7 @@ rule = "TOM-TYPE-005"
 
 [[case]]
 id = "K012"
+alias = "TYPE-012"
 file = "K012_unsupported.tom"
 mode = "REJECT"
 object = "for, membre, index, ? sur Int, types refusés, + unaire"
@@ -220,6 +251,7 @@ rule = "OD-031, OD-042, OD-046, OD-047 / TOM-TYPE-006"
 
 [[case]]
 id = "K013"
+alias = "TYPE-013"
 file = "K013_bad_main.tom"
 mode = "REJECT"
 object = "Signature de main"
@@ -227,6 +259,7 @@ rule = "OD-040 / TOM-TYPE-008"
 
 [[case]]
 id = "K014"
+alias = "TYPE-014"
 file = "K014_assign_immutable.tom"
 mode = "REJECT"
 object = "Affectation : paramètre, fonction, let"
@@ -234,6 +267,7 @@ rule = "D01 §4 / TOM-MUT-001"
 
 [[case]]
 id = "K015"
+alias = "TYPE-015"
 file = "K015_operators.tom"
 mode = "REJECT"
 object = "Opérateurs refusés selon le type"
@@ -241,6 +275,7 @@ rule = "OD-049, OD-050 / TOM-TYPE-006, TOM-TYPE-001"
 
 [[case]]
 id = "K016"
+alias = "TYPE-016"
 file = "K016_return_types.tom"
 mode = "REJECT"
 object = "return sans valeur ou de mauvais type"
@@ -248,6 +283,7 @@ rule = "OD-038, OD-039 / TOM-TYPE-001"
 
 [[case]]
 id = "K017"
+alias = "TYPE-017"
 file = "K017_conditions.tom"
 mode = "REJECT"
 object = "Conditions non Bool"
@@ -255,6 +291,7 @@ rule = "D01 §4 / TOM-TYPE-002"
 
 [[case]]
 id = "K018"
+alias = "TYPE-018"
 file = "K018_function_value.tom"
 mode = "REJECT"
 object = "Fonction comme valeur, appel d'une expression"
@@ -262,6 +299,7 @@ rule = "TOM-TYPE-006"
 
 [[case]]
 id = "K019"
+alias = "TYPE-019"
 file = "K019_unit_equality.tom"
 mode = "REJECT"
 object = "== non défini sur Unit"
@@ -269,6 +307,7 @@ rule = "OD-049 / TOM-TYPE-006"
 
 [[case]]
 id = "X020"
+alias = "RUN-020"
 file = "X020_option_result.tom"
 mode = "RUN"
 object = "Option, Result, ?, match imbriqué, joker"
@@ -276,6 +315,7 @@ rule = "OD-064, OD-065"
 
 [[case]]
 id = "X021"
+alias = "RUN-021"
 file = "X021_parse_int.tom"
 mode = "RUN"
 object = "parse_int : signes, espaces, bornes, erreurs"
@@ -283,6 +323,7 @@ rule = "OD-066"
 
 [[case]]
 id = "X022"
+alias = "RUN-022"
 file = "X022_stdin.tom"
 mode = "RUN"
 object = "stdin_read_line : lignes, CRLF, ligne vide, dernière ligne sans fin, fin de fichier"
@@ -290,6 +331,7 @@ rule = "OD-066"
 
 [[case]]
 id = "X023"
+alias = "RUN-023"
 file = "X023_args.tom"
 mode = "RUN"
 object = "arg_count, arg : indices hors bornes, espaces, apostrophes"
@@ -297,6 +339,7 @@ rule = "OD-066"
 
 [[case]]
 id = "X024"
+alias = "RUN-024"
 file = "X024_random_min_max.tom"
 mode = "RUN"
 object = "random_int (bornes, TOM_SEED reproductible, bornes inversées), min, max"
@@ -304,6 +347,7 @@ rule = "OD-066, OD-067 / TOM-RUN-006"
 
 [[case]]
 id = "K020"
+alias = "TYPE-020"
 file = "K020_match_errors.tom"
 mode = "REJECT"
 object = "match : non exhaustif, branche inaccessible, motif invalide, match sur Int"
@@ -311,6 +355,7 @@ rule = "OD-064, OD-065 / TOM-TYPE-011, TOM-TYPE-012, TOM-TYPE-006"
 
 [[case]]
 id = "K021"
+alias = "TYPE-021"
 file = "K021_ctor_types.tom"
 mode = "REJECT"
 object = "Constructeurs : type indéterminé, argument, arité, =="
@@ -318,6 +363,7 @@ rule = "OD-065 / TOM-TYPE-009, TOM-TYPE-001, TOM-TYPE-005, TOM-TYPE-006"
 
 [[case]]
 id = "K022"
+alias = "TYPE-022"
 file = "K022_try_errors.tom"
 mode = "REJECT"
 object = "? : fonction qui ne rend pas Option/Result, type d'erreur différent"
@@ -325,6 +371,7 @@ rule = "OD-065 / TOM-TYPE-010"
 
 [[case]]
 id = "K023"
+alias = "TYPE-023"
 file = "K023_annotations.tom"
 mode = "REJECT"
 object = "Annotations : nombre d'arguments de type"
@@ -332,6 +379,7 @@ rule = "OD-065 / TOM-TYPE-006"
 
 [[case]]
 id = "X025"
+alias = "RUN-025"
 file = "X025_stack_exhaustion.tom"
 mode = "RUN"
 object = "Épuisement de la pile : erreur d'exécution nommée, code 101"
@@ -339,6 +387,7 @@ rule = "AUD-SEM-001 / TOM-RUN-007"
 
 [[case]]
 id = "X026"
+alias = "RUN-026"
 file = "X026_deep_recursion_ok.tom"
 mode = "RUN"
 object = "Récursion de profondeur 10 000 : pas de faux positif"
@@ -346,6 +395,7 @@ rule = "AUD-SEM-001 / TOM-RUN-007"
 
 [[case]]
 id = "X027"
+alias = "RUN-027"
 file = "X027_break_continue.tom"
 mode = "RUN"
 object = "break et continue : somme avec saut et arrêt, while true avec break"
@@ -353,6 +403,7 @@ rule = "DR-04"
 
 [[case]]
 id = "X028"
+alias = "RUN-028"
 file = "X028_boucles_imbriquees.tom"
 mode = "RUN"
 object = "break dans une boucle interne et dans la boucle externe"
@@ -360,6 +411,7 @@ rule = "DR-04"
 
 [[case]]
 id = "K024"
+alias = "TYPE-024"
 file = "K024_while_true_break_sans_return.tom"
 mode = "REJECT"
 object = "while true avec break : la fonction peut se terminer sans return"
@@ -367,6 +419,7 @@ rule = "DR-04 / TOM-TYPE-004"
 
 [[case]]
 id = "K025"
+alias = "TYPE-025"
 file = "K025_float_exposant_hors_plage.tom"
 mode = "REJECT"
 object = "littéral flottant avec exposant hors plage de Float"
@@ -374,6 +427,7 @@ rule = "DR-12 / TOM-TYPE-003"
 
 [[case]]
 id = "X029"
+alias = "RUN-029"
 file = "X029_conversions.tom"
 mode = "RUN"
 object = "Conversions et chaînes : aller-retour, float_to_string le plus court, parse_float"
@@ -381,6 +435,7 @@ rule = "DR-03"
 
 [[case]]
 id = "X030"
+alias = "RUN-030"
 file = "X030_float_to_int_nan.tom"
 mode = "RUN"
 object = "float_to_int(NaN) : TOM-RUN-009, code 101"
@@ -388,6 +443,7 @@ rule = "DR-03 / TOM-RUN-009"
 
 [[case]]
 id = "X031"
+alias = "RUN-031"
 file = "X031_int_to_uint_negatif.tom"
 mode = "RUN"
 object = "int_to_uint(-1) : TOM-RUN-009, code 101"
@@ -395,6 +451,7 @@ rule = "DR-03 / TOM-RUN-009"
 
 [[case]]
 id = "X032"
+alias = "RUN-032"
 file = "X032_uint_to_int_trop_grand.tom"
 mode = "RUN"
 object = "uint_to_int(UINT_MAX) : TOM-RUN-009, code 101"
@@ -402,6 +459,7 @@ rule = "DR-03 / TOM-RUN-009"
 
 [[case]]
 id = "K026"
+alias = "TYPE-026"
 file = "K026_conversion_mauvais_type.tom"
 mode = "REJECT"
 object = "int_to_float avec une chaîne : types incompatibles"
@@ -409,6 +467,7 @@ rule = "DR-03 / TOM-TYPE-001"
 
 [[case]]
 id = "K027"
+alias = "TYPE-027"
 file = "K027_pure_appelle_io.tom"
 mode = "REJECT"
 object = "fonction pure appelant stdout_write"
@@ -416,6 +475,7 @@ rule = "DR-01 / TOM-TYPE-013"
 
 [[case]]
 id = "K028"
+alias = "TYPE-028"
 file = "K028_pure_appelle_non_pure.tom"
 mode = "REJECT"
 object = "fonction pure appelant une fonction non pure qui ne fait que du calcul"
@@ -423,6 +483,7 @@ rule = "DR-01 / TOM-TYPE-013"
 
 [[case]]
 id = "K029"
+alias = "TYPE-029"
 file = "K029_pure_appelle_random.tom"
 mode = "REJECT"
 object = "fonction pure appelant random_int"
@@ -430,6 +491,7 @@ rule = "DR-01 / TOM-TYPE-013"
 
 [[case]]
 id = "X033"
+alias = "RUN-033"
 file = "X033_pure_ok.tom"
 mode = "RUN"
 object = "fonctions pures qui se composent, main non pure qui affiche"
@@ -437,6 +499,7 @@ rule = "DR-01"
 
 [[case]]
 id = "X034"
+alias = "RUN-034"
 file = "X034_bit.tom"
 mode = "RUN"
 object = "bit_and/or/xor/not, shl, shr, littéraux 0x/0b, ~0 = UInt max"
@@ -444,6 +507,7 @@ rule = "DR-05"
 
 [[case]]
 id = "X035"
+alias = "RUN-035"
 file = "X035_shl_trop_grand.tom"
 mode = "RUN"
 object = "shl(1, 64) : TOM-RUN-010, exit 101"
@@ -451,6 +515,7 @@ rule = "DR-05 / TOM-RUN-010"
 
 [[case]]
 id = "K030"
+alias = "TYPE-030"
 file = "K030_bit_mauvais_type.tom"
 mode = "REJECT"
 object = "bit_and avec des Int : TOM-TYPE-001"
@@ -458,6 +523,7 @@ rule = "DR-05 / TOM-TYPE-001"
 
 [[case]]
 id = "K031"
+alias = "TYPE-031"
 file = "K031_hex_hors_plage.tom"
 mode = "REJECT"
 object = "0xFFFFFFFFFFFFFFFF dans un Int : TOM-TYPE-003"

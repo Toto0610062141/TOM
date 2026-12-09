@@ -62,6 +62,27 @@ typedef struct {
     size_t cap;
 } TomTokenList;
 
+/* Commentaire de fin de ligne (DR-10, 0.2) : le lexer les conserve pour
+ * tomc fmt. Le texte inclut le '#' et s'arrête avant '\n'. */
+typedef struct {
+    TomSpan span;      /* du '#' au dernier caractère avant '\n' */
+    const char *text;  /* tranche du source (non possédée), '#' inclus */
+    uint32_t text_len;
+} TomComment;
+
+typedef struct {
+    TomComment *items;
+    size_t count;
+    size_t cap;
+} TomCommentList;
+
+/* Comme tom_lex, en conservant en plus les commentaires dans l'ordre du
+ * source (comments peut être NULL : équivalent de tom_lex). */
+bool tom_lex_with_comments(const unsigned char *src, size_t len, TomTokenList *out,
+                           TomCommentList *comments, TomDiagList *diags);
+
+void tom_comment_list_free(TomCommentList *list);
+
 /* Analyse src[0..len). Renvoie true si aucune erreur n'a été émise.
  * Les tokens sont toujours produits (avec TOM_TK_ERROR en cas d'erreur)
  * et se terminent par TOM_TK_EOF. */

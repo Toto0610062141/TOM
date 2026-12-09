@@ -117,6 +117,7 @@ typedef struct {
     uint32_t *indents;       /* pile des largeurs */
     size_t n_indents, cap_indents;
     TomTokenList *out;
+    TomCommentList *comments; /* NULL : commentaires jetés (tom_lex) */
     TomDiagList *diags;
 } Lexer;
 
@@ -261,14 +262,28 @@ static bool consume_free_scalar(Lexer *L, Buf *b, const char *context) {
 }
 
 static void skip_comment(Lexer *L) {
+    TomSpan s = span_here(L); /* sur le '#' */
     while (L->pos < L->len) {
         unsigned char c = L->src[L->pos];
-        if (c == '\n' || c == '\r') return;
+        if (c == '\n' || c == '\r') break;
         if (c == '\t' || (c >= 0x20 && c < 0x7F)) {
             adv(L, 1);
             continue;
         }
         consume_free_scalar(L, NULL, "dans un commentaire");
+    }
+    /* Jamais de line_has_token : un commentaire seul ne produit pas de
+     * NEWLINE (le flux de tokens est inchangé). */
+    if (L->comments) {
+        TomCommentList *cl = L->comments;
+        if (cl->count == cl->cap) {
+            cl->cap = cl->cap ? cl->cap * 2 : 8;
+            cl->items = xrealloc(cl->items, cl->cap * sizeof *cl->items);
+        }
+        TomComment *cm = &cl->items[cl->count++];
+        cm->span = span_from(L, s);
+        cm->text = (const char *)L->src + s.start;
+        cm->text_len = (uint32_t)(L->pos - s.start);
     }
 }
 
@@ -602,6 +617,11 @@ static void end_of_line(Lexer *L) {
 
 bool tom_lex(const unsigned char *src, size_t len, TomTokenList *out,
              TomDiagList *diags) {
+    return tom_lex_with_comments(src, len, out, NULL, diags);
+}
+
+bool tom_lex_with_comments(const unsigned char *src, size_t len, TomTokenList *out,
+                           TomCommentList *comments, TomDiagList *diags) {
     Lexer L;
     memset(&L, 0, sizeof L);
     L.src = src;
@@ -610,6 +630,7 @@ bool tom_lex(const unsigned char *src, size_t len, TomTokenList *out,
     L.col = 1;
     L.at_line_start = true;
     L.out = out;
+    L.comments = comments;
     L.diags = diags;
     size_t errors_before = diags->error_count;
     push_indent(&L, 0);
@@ -734,6 +755,11 @@ bool tom_lex(const unsigned char *src, size_t len, TomTokenList *out,
     emit(&L, TOM_TK_EOF, end);
     free(L.indents);
     return diags->error_count == errors_before;
+}
+
+void tom_comment_list_free(TomCommentList *list) {
+    free(list->items);
+    memset(list, 0, sizeof *list);
 }
 
 void tom_token_list_free(TomTokenList *list) {
