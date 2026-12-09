@@ -33,7 +33,7 @@ enum { EXIT_OK = 0, EXIT_COMPILE = 1, EXIT_USAGE = 2, EXIT_CC = 3 };
 static void usage(void) {
     fputs("tomc " TOMC_VERSION " — compilateur TOM (sous-ensemble 0.1)\n\n"
           "usage :\n"
-          "  tomc check <source.tom> [--format human|json]\n"
+          "  tomc check <source.tom> [--format human|json] [--contracts]\n"
           "  tomc build <source.tom> [-o <exécutable>] [--emit-c <fichier.c>]\n"
           "             [--backend c11] [--target native] [--format human|json]\n"
           "             [--manifest <fichier.json>]\n"
@@ -74,15 +74,18 @@ static unsigned char *read_file(const char *path, size_t *len) {
 typedef struct {
     unsigned char *src;
     size_t len;
+    const char *path;
     TomTokenList toks;
     TomAst ast;
     TomResolution res;
     TomTypes types;
+    TomVerification ver;
     TomDiagList diags;
     bool ok;
 } Unit;
 
 static void free_unit(Unit *u) {
+    tom_verification_free(&u->ver);
     tom_types_free(&u->types);
     tom_resolution_free(&u->res);
     tom_ast_free(&u->ast);
@@ -104,6 +107,7 @@ static void print_diags(const TomDiagList *d, bool json) {
  * si les précédentes n'ont produit aucune erreur (même politique que OD-063). */
 static int load(Unit *u, const char *path) {
     memset(u, 0, sizeof *u);
+    u->path = path;
     u->src = read_file(path, &u->len);
     if (!u->src) {
         fprintf(stderr, "tomc: lecture impossible : %s\n", path);
@@ -115,8 +119,8 @@ static int load(Unit *u, const char *path) {
             tom_resolve(&u->ast, &u->res, &u->diags) &&
             tom_typecheck(&u->ast, &u->res, &u->types, &u->diags);
     if (u->ok) {
-        TomVerification v;
-        u->ok = tom_verify(&u->ast, &u->types, &v, &u->diags) != 0;
+        u->ok = tom_verify(&u->ast, &u->res, &u->types, u->src, u->len, path, &u->ver,
+                           &u->diags) != 0;
     }
     return EXIT_OK;
 }
@@ -211,11 +215,103 @@ static int emit_and_cc(Unit *u, const char *src_path, const char *c_path, const 
     return EXIT_OK;
 }
 
-static int cmd_check(const char *path, bool json) {
+static const char *proof_status_name(TomProofStatus s) {
+    switch (s) {
+    case TOM_PROOF_PROVED: return "PROVED";
+    case TOM_PROOF_RUNTIME_CHECKED: return "RUNTIME_CHECKED";
+    case TOM_PROOF_UNKNOWN: return "UNKNOWN";
+    case TOM_PROOF_FAILED: return "FAILED";
+    }
+    return "RUNTIME_CHECKED";
+}
+
+/* Rapport des obligations (spec/contracts.toml §9, spec/cli.toml) :
+ * une ligne par obligation en humain, un objet JSON normatif sinon,
+ * dans les deux cas avec les mêmes champs dans le même ordre. */
+static void print_report_human(const Unit *u) {
+    for (size_t i = 0; i < u->ver.count; i++) {
+        const TomObligation *ob = &u->ver.items[i];
+        TomSpan span = ob->clause->token ? ob->clause->token->span : ob->clause->span;
+        fprintf(stdout, "%.*s %s \"%s\" %s:%u:%u %s %s [%s]%s%s\n",
+                (int)ob->fn->name_len, ob->fn->name, ob->is_requires ? "requires" : "ensures",
+                ob->clause_text, u->path, (unsigned)span.line, (unsigned)span.column,
+                proof_status_name(ob->status), ob->level, ob->rules,
+                ob->reason[0] ? " " : "", ob->reason);
+    }
+}
+
+static void json_string(FILE *out, const char *s) {
+    fputc('"', out);
+    for (const unsigned char *p = (const unsigned char *)s; *p; p++) {
+        unsigned char c = *p;
+        if (c == '"' || c == '\\') fprintf(out, "\\%c", c);
+        else if (c == '\n') fputs("\\n", out);
+        else if (c == '\r') fputs("\\r", out);
+        else if (c == '\t') fputs("\\t", out);
+        else if (c < 0x20) fprintf(out, "\\u%04x", c);
+        else fputc(c, out);
+    }
+    fputc('"', out);
+}
+
+static void print_report_json(const Unit *u) {
+    fputs("{\"contracts\":{\"obligations\":[", stdout);
+    for (size_t i = 0; i < u->ver.count; i++) {
+        const TomObligation *ob = &u->ver.items[i];
+        TomSpan span = ob->clause->token ? ob->clause->token->span : ob->clause->span;
+        if (i) fputc(',', stdout);
+        fputs("{\"function\":", stdout);
+        char fn[640];
+        snprintf(fn, sizeof fn, "%.*s", (int)ob->fn->name_len, ob->fn->name);
+        json_string(stdout, fn);
+        fputs(",\"kind\":", stdout);
+        json_string(stdout, ob->is_requires ? "requires" : "ensures");
+        fputs(",\"clause\":", stdout);
+        json_string(stdout, ob->clause_text);
+        fprintf(stdout, ",\"position\":{\"file\":");
+        json_string(stdout, u->path);
+        fprintf(stdout, ",\"line\":%u,\"column\":%u}", (unsigned)span.line,
+                (unsigned)span.column);
+        fputs(",\"status\":", stdout);
+        json_string(stdout, proof_status_name(ob->status));
+        fputs(",\"level\":", stdout);
+        json_string(stdout, ob->level);
+        fputs(",\"rules\":[", stdout);
+        if (ob->rules[0]) {
+            char rules[16];
+            snprintf(rules, sizeof rules, "%s", ob->rules);
+            char *save = NULL;
+            char *tok = strtok_r(rules, ",", &save);
+            bool first = true;
+            while (tok) {
+                if (!first) fputc(',', stdout);
+                first = false;
+                json_string(stdout, tok);
+                tok = strtok_r(NULL, ",", &save);
+            }
+        }
+        fputs("],\"reason\":", stdout);
+        json_string(stdout, ob->reason);
+        fputc('}', stdout);
+    }
+    fputs("]}}\n", stdout);
+}
+
+static int cmd_check(const char *path, bool json, bool contracts) {
     Unit u;
     int rc = load(&u, path);
     if (rc) return rc;
-    print_diags(&u.diags, json);
+    if (contracts) {
+        /* Les diagnostics (dont TOM-VERIFY-002) vont sur stderr, en
+         * humain, pour ne pas polluer le rapport sur stdout. */
+        tom_diag_print_human(stderr, &u.diags);
+        if (u.ok) {
+            if (json) print_report_json(&u);
+            else print_report_human(&u);
+        }
+    } else {
+        print_diags(&u.diags, json);
+    }
     rc = u.ok ? EXIT_OK : EXIT_COMPILE;
     free_unit(&u);
     return rc;
@@ -535,7 +631,7 @@ int main(int argc, char **argv) {
         return EXIT_USAGE;
     }
     const char *path = NULL, *out = NULL, *emit_c = NULL, *manifest = NULL;
-    bool json = false;
+    bool json = false, contracts = false;
     int prog_argc = 0;
     char **prog_argv = NULL;
     for (int i = 2; i < argc; i++) {
@@ -550,7 +646,15 @@ int main(int argc, char **argv) {
         if (!strcmp(a, "-o") && v) { out = v; i++; }
         else if (!strcmp(a, "--emit-c") && v) { emit_c = v; i++; }
         else if (!strcmp(a, "--manifest") && v && !strcmp(cmd, "build")) { manifest = v; i++; }
-        else if (!strcmp(a, "--format") && v) {
+        else if (!strcmp(a, "--contracts")) {
+            /* --contracts n'est admis que pour check (spec/cli.toml) ;
+             * sur une autre commande, c'est une erreur d'usage (code 2). */
+            if (strcmp(cmd, "check")) {
+                usage();
+                return EXIT_USAGE;
+            }
+            contracts = true;
+        } else if (!strcmp(a, "--format") && v) {
             if (!strcmp(v, "json")) json = true;
             else if (strcmp(v, "human")) { usage(); return EXIT_USAGE; }
             i++;
@@ -575,7 +679,7 @@ int main(int argc, char **argv) {
         }
     }
     if (!path) { usage(); return EXIT_USAGE; }
-    if (!strcmp(cmd, "check")) return cmd_check(path, json);
+    if (!strcmp(cmd, "check")) return cmd_check(path, json, contracts);
     if (!strcmp(cmd, "lint")) return cmd_lint(path, json);
     if (!strcmp(cmd, "build")) return cmd_build(path, out, emit_c, manifest, json);
     return cmd_run(path, prog_argc, prog_argv);

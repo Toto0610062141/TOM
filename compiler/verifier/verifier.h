@@ -1,23 +1,48 @@
-/* TOM — passe 5 : vérificateur de contrats.
- * En 0.1, la grammaire n'a pas de syntaxe de contrat (requires/ensures :
- * OD-012, OD-056) : la passe ne produit aucune obligation. Elle existe pour
- * fixer la place de la passe dans la chaîne (OD-055). Les contrôles faits à
- * l'exécution (dépassement, division par zéro) relèvent du backend et ne sont
- * pas présentés comme des preuves (UNKNOWN n'est jamais PROVED). */
+/* TOM — passe 5 : vérificateur de contrats (DR-08, 0.4).
+ * Produit une obligation par clause de contrat (requires/ensures) et par
+ * fonction, avec le statut PROVED / RUNTIME_CHECKED / UNKNOWN / FAILED
+ * (spec/contracts.toml §5-§6). Le prouveur est sûr et limité :
+ * R1 (constantes Int/UInt/Bool), R2 (intervalles sur Int, expressions
+ * linéaires), R3 (conditions d'un `if` englobant, par sortie). En 0.4,
+ * UNKNOWN n'est jamais produit : toute obligation non prouvée et non
+ * réfutée est RUNTIME_CHECKED (vérifiée à l'exécution). PROVED ne
+ * supprime pas le contrôle à l'exécution. FAILED est signalé par
+ * l'avertissement non bloquant TOM-VERIFY-002. */
 #ifndef TOM_VERIFIER_H
 #define TOM_VERIFIER_H
 
 #include <stddef.h>
 
+#include "../resolver/resolver.h"
 #include "../typecheck/typecheck.h"
 
 typedef enum { TOM_PROOF_PROVED, TOM_PROOF_RUNTIME_CHECKED, TOM_PROOF_UNKNOWN, TOM_PROOF_FAILED } TomProofStatus;
 
 typedef struct {
-    size_t obligations; /* 0 en 0.1 */
+    const TomNode *fn;      /* fonction (TOM_N_FUNC) */
+    const TomNode *clause;  /* clause (TOM_N_CONTRACT) ; token = mot-clé */
+    bool is_requires;
+    TomProofStatus status;
+    char level[3];          /* "P0".."P5" */
+    char rules[16];         /* "R1", "R1,R2", "" si aucune */
+    char reason[256];       /* "" si RUNTIME_CHECKED */
+    char *clause_text;      /* texte source de la clause (alloué) */
+} TomObligation;
+
+typedef struct {
+    TomObligation *items;
+    size_t count, cap;
+    size_t obligations; /* == count */
 } TomVerification;
 
-/* Passe identité en 0.1 : renvoie toujours true. */
-int tom_verify(const TomAst *ast, const TomTypes *types, TomVerification *out, TomDiagList *diags);
+/* Passe 5 : produit les obligations et, pour chaque obligation FAILED,
+ * l'avertissement TOM-VERIFY-002. `src`/`src_len` servent à extraire le
+ * texte source des clauses ; `file` est le nom affiché dans le rapport.
+ * Renvoie 1 (la passe n'échoue jamais : FAILED est un avertissement). */
+int tom_verify(const TomAst *ast, const TomResolution *res, const TomTypes *types,
+               const unsigned char *src, size_t src_len, const char *file,
+               TomVerification *out, TomDiagList *diags);
+
+void tom_verification_free(TomVerification *v);
 
 #endif
