@@ -1,0 +1,12 @@
+# Module local du projet de test de « tomc test » : un struct public
+# et des fonctions publiques, exercés par tests/tests_util.tom.
+
+pub struct Etiquette:
+    nom: String
+    valeur: Int
+
+pub def double(n: Int) -> Int:
+    return n * 2
+
+pub def somme_etiquette(e: Etiquette) -> Int:
+    return e.valeur + byte_len(e.nom)

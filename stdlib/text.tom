@@ -1,0 +1,132 @@
+# Module std.text : trait Affichable et fonctions de chaînes.
+# Les chaînes sont des octets UTF-8 ; les fonctions de ce module qui
+# découpent ou transforment travaillent au niveau octet (byte_at,
+# string_bytes, string_from_bytes), comme le fixe la spécification.
+#
+# Choix documenté pour slice et l'UTF-8 : la spécification fixe les
+# bornes de slice en octets et précise que le résultat peut couper un
+# caractère UTF-8 multi-octets. Or string_from_bytes refuse (Err) des
+# octets qui ne forment pas de l'UTF-8 valide, et le prélude n'offre
+# aucune primitive pour construire une chaîne d'octets arbitraires.
+# slice reconstruit donc d'abord via string_from_bytes ; sur Err
+# (coupure au milieu d'un caractère), repli : le résultat est bâti
+# octet par octet par concat, chaque octet étant converti seul par
+# string_from_bytes ; un octet qui échoue seul appartient à un
+# caractère coupé et est omis. Le résultat de slice sur une coupure
+# invalide est ainsi la chaîne des octets formant à eux seuls des
+# caractères valides. Ce repli est un écart connu entre la
+# spécification (« le résultat peut couper un caractère ») et ce que
+# les primitives permettent ; il est signalé au coordinateur du jalon.
+
+pub trait Affichable:
+    pure def affiche(x: Self) -> String
+
+impl Affichable for Int:
+    pure def affiche(x: Int) -> String:
+        return to_string(x)
+
+impl Affichable for UInt:
+    pure def affiche(x: UInt) -> String:
+        return uint_to_string(x)
+
+impl Affichable for Float:
+    pure def affiche(x: Float) -> String:
+        return float_to_string(x)
+
+impl Affichable for Bool:
+    pure def affiche(x: Bool) -> String:
+        return bool_to_string(x)
+
+impl Affichable for String:
+    pure def affiche(x: String) -> String:
+        return x
+
+pub pure def vers_chaine[T: Affichable](x: T) -> String:
+    return affiche(x)
+
+pub pure def repeat(s: String, n: Int) -> String:
+    let mut r = ""
+    let mut i = 0
+    while i < n:
+        r = concat(r, s)
+        i += 1
+    return r
+
+pub pure def is_empty(s: String) -> Bool:
+    return byte_len(s) == 0
+
+pure def chaine_un_octet(b: UInt) -> String:
+    match string_from_bytes([b]):
+        Ok(t):
+            return t
+        Err(_):
+            return ""
+
+pure def repli_octets(octets: Array[UInt]) -> String:
+    let mut r = ""
+    for b in octets:
+        r = concat(r, chaine_un_octet(b))
+    return r
+
+pub pure def slice(s: String, debut: Int, longueur: Int) -> String:
+    let n = byte_len(s)
+    let mut d = debut
+    if d < 0:
+        d = 0
+    if d > n:
+        d = n
+    let mut f = d + longueur
+    if f < d:
+        f = d
+    if f > n:
+        f = n
+    let octets = string_bytes(s)
+    let mut sel = array_new[UInt]()
+    let mut i = d
+    while i < f:
+        sel = array_push[UInt](sel, octets[i])
+        i += 1
+    match string_from_bytes(sel):
+        Ok(t):
+            return t
+        Err(_):
+            return repli_octets(sel)
+
+pub pure def starts_with(s: String, prefixe: String) -> Bool:
+    let np = byte_len(prefixe)
+    if np > byte_len(s):
+        return false
+    let mut i = 0
+    while i < np:
+        if byte_at(s, i) != byte_at(prefixe, i):
+            return false
+        i += 1
+    return true
+
+pure def est_espace_ascii(b: Int) -> Bool:
+    return b == 32 or b == 9 or b == 10 or b == 13
+
+pub pure def trim_ascii(s: String) -> String:
+    let n = byte_len(s)
+    let mut d = 0
+    while d < n and est_espace_ascii(byte_at(s, d)):
+        d += 1
+    let mut f = n
+    while f > d and est_espace_ascii(byte_at(s, f - 1)):
+        f -= 1
+    return slice(s, d, f - d)
+
+pub pure def to_upper_ascii(s: String) -> String:
+    let octets = string_bytes(s)
+    let mut r = array_new[UInt]()
+    for b in octets:
+        let v = uint_to_int(b)
+        if v >= 97 and v <= 122:
+            r = array_push[UInt](r, int_to_uint(v - 32))
+        else:
+            r = array_push[UInt](r, b)
+    match string_from_bytes(r):
+        Ok(t):
+            return t
+        Err(_):
+            return repli_octets(r)

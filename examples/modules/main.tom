@@ -1,0 +1,35 @@
+import util
+import std.text
+import std.collections
+import std.time
+
+# Démonstration multi-modules du jalon 0.5 : imports qualifiés,
+# lambda avec capture dans un fold, affichage générique par le trait
+# Affichable (sur un Int et sur le type utilisateur util.Point),
+# égalité structurelle sur un tableau et sur un struct, et horloge
+# monotone (seule une propriété déterministe est affichée).
+# Aucun effet de bord fichier : la sortie est entièrement
+# déterministe.
+
+def ecrire(s: String):
+    let _r = stdout_write(s)
+
+def main() -> Int:
+    let facteur = 3
+    let nombres = [1, 2, 3, 4]
+    let total = collections.fold[Int, Int](nombres, 0, (acc, x) => acc + x * facteur)
+    ecrire(concat("total=", concat(text.vers_chaine[Int](total), "\n")))
+    let p = util.Point(3, 4)
+    ecrire(concat("point=", concat(text.vers_chaine[util.Point](p), "\n")))
+    ecrire(concat("somme=", concat(to_string(util.somme(p)), "\n")))
+    let memes_nombres = nombres == [1, 2, 3, 4]
+    let meme_point = util.Point(3, 4) == p
+    ecrire(concat("tableaux-egaux=", concat(bool_to_string(memes_nombres), "\n")))
+    ecrire(concat("points-egaux=", concat(bool_to_string(meme_point), "\n")))
+    let renverse = collections.reverse[Int](nombres)
+    ecrire(concat("inverse-tete=", concat(to_string(renverse[0]), "\n")))
+    ecrire(concat("repete=", concat(text.repeat("ab", 3), "\n")))
+    let debut = time.now()
+    let ecoule = time.elapsed_since(debut)
+    ecrire(concat("ecoule>=0: ", concat(bool_to_string(time.duration_ns(ecoule) >= 0), "\n")))
+    return 0

@@ -1,0 +1,23 @@
+import std.text
+
+# Module local de démonstration : un type public Point, ses fonctions
+# publiques, une implémentation du trait std.text.Affichable pour
+# Point (licite : ce module possède le type), et une fonction non
+# publique, code_interne, réservée à ce module.
+
+pub struct Point:
+    x: Int
+    y: Int
+
+pub def somme(x: Point) -> Int:
+    return x.x + x.y
+
+pub def deplace(p: Point, dx: Int, dy: Int) -> Point:
+    return Point(p.x + dx, p.y + dy)
+
+def code_interne() -> Int:
+    return 7
+
+impl text.Affichable for Point:
+    pure def affiche(x: Point) -> String:
+        return concat("(", concat(to_string(x.x), concat(", ", concat(to_string(x.y), ")"))))

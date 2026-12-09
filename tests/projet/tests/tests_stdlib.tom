@@ -1,0 +1,67 @@
+import std.text
+import std.collections
+
+# Tests Bool sur la bibliothèque standard 0.5 : vrai = succès.
+# Couverture : std.text (repeat, is_empty, slice sur ASCII,
+# starts_with, trim_ascii, to_upper_ascii, vers_chaine),
+# std.collections (fold avec lambda à capture, find, count_if,
+# reverse, concat_arrays) et égalité structurelle.
+
+pub def test_repeat() -> Bool:
+    return text.repeat("ab", 3) == "ababab"
+
+pub def test_repeat_nul() -> Bool:
+    return text.repeat("ab", 0) == "" and text.repeat("ab", -2) == ""
+
+pub def test_is_empty() -> Bool:
+    return text.is_empty("") and not text.is_empty("x")
+
+pub def test_slice_ascii() -> Bool:
+    return text.slice("bonjour", 3, 4) == "jour"
+
+pub def test_slice_bornes() -> Bool:
+    return text.slice("bonjour", -5, 3) == "bon" and text.slice("bonjour", 20, 3) == ""
+
+pub def test_starts_with() -> Bool:
+    return text.starts_with("bonjour", "bon") and not text.starts_with("bonjour", "jour")
+
+pub def test_trim_ascii() -> Bool:
+    return text.trim_ascii("  salut \n") == "salut" and text.trim_ascii("\t\r\n") == ""
+
+pub def test_to_upper_ascii() -> Bool:
+    return text.to_upper_ascii("Salut 42!") == "SALUT 42!"
+
+pub def test_vers_chaine() -> Bool:
+    return text.vers_chaine[Int](42) == "42" and text.vers_chaine[Bool](true) == "true"
+
+pub def test_fold_capture() -> Bool:
+    let k = 10
+    let r = collections.fold[Int, Int]([1, 2, 3], 0, (acc, x) => acc + x + k)
+    return r == 36
+
+pub def test_find() -> Bool:
+    match collections.find[Int]([5, 12, 7], x => x > 10):
+        Some(v):
+            return v == 12
+        None:
+            return false
+
+pub def test_find_absent() -> Bool:
+    match collections.find[Int]([1, 2], x => x > 10):
+        Some(_):
+            return false
+        None:
+            return true
+
+pub def test_count_if() -> Bool:
+    return collections.count_if[Int]([1, 2, 3, 4], x => x % 2 == 0) == 2
+
+pub def test_reverse() -> Bool:
+    return collections.reverse[Int]([1, 2, 3]) == [3, 2, 1]
+
+pub def test_concat_arrays() -> Bool:
+    return collections.concat_arrays[Int]([1, 2], [3]) == [1, 2, 3]
+
+pub def test_egalite_structurelle() -> Bool:
+    let a = [1, 2, 3]
+    return a == [1, 2, 3] and a != [1, 2, 4] and Some(3) == Some(3) and Some(3) != None

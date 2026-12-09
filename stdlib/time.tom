@@ -1,0 +1,31 @@
+# Module std.time : instants et durées sur l'horloge monotone
+# (primitive monotonic_ns du prélude, en nanosecondes).
+# now et elapsed_since lisent l'horloge : NON pures. Les autres
+# fonctions sont de l'arithmétique pure sur le champ ns.
+
+pub struct Instant:
+    ns: Int
+
+pub struct Duration:
+    ns: Int
+
+pub def now() -> Instant:
+    return Instant(monotonic_ns())
+
+pub def elapsed_since(i: Instant) -> Duration:
+    return Duration(monotonic_ns() - i.ns)
+
+pub pure def between(a: Instant, b: Instant) -> Duration:
+    return Duration(b.ns - a.ns)
+
+pub pure def duration_ms(d: Duration) -> Int:
+    return d.ns / 1000000
+
+pub pure def duration_ns(d: Duration) -> Int:
+    return d.ns
+
+pub pure def add(d1: Duration, d2: Duration) -> Duration:
+    return Duration(d1.ns + d2.ns)
+
+pub pure def sub(d1: Duration, d2: Duration) -> Duration:
+    return Duration(d1.ns - d2.ns)

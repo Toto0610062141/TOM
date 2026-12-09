@@ -1,0 +1,17 @@
+import util
+
+# Tests Unit sur le module local util : le succès est l'absence
+# d'erreur, les vérifications passent par assert.
+
+pub def test_double():
+    assert(util.double(21) == 42, "double de 21")
+    assert(util.double(0) == 0, "double de 0")
+    assert(util.double(-3) == -6, "double de -3")
+
+pub def test_etiquette():
+    let e = util.Etiquette("ab", 3)
+    assert(e.nom == "ab", "champ nom")
+    assert(e.valeur == 3, "champ valeur")
+    assert(util.somme_etiquette(e) == 5, "somme_etiquette")
+    let vide = util.Etiquette("", 7)
+    assert(util.somme_etiquette(vide) == 7, "somme_etiquette nom vide")

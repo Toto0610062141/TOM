@@ -1,0 +1,16 @@
+# Module std.io : enveloppes directes des primitives de fichiers du
+# prélude (jalon 0.5). Mêmes comportements que read_file_text,
+# write_file_text, read_file et write_file. Fonctions NON pures :
+# elles lisent et écrivent des fichiers.
+
+pub def read_text(chemin: String) -> Result[String, IoError]:
+    return read_file_text(chemin)
+
+pub def write_text(chemin: String, contenu: String) -> Result[Unit, IoError]:
+    return write_file_text(chemin, contenu)
+
+pub def read_bytes(chemin: String) -> Result[Array[UInt], IoError]:
+    return read_file(chemin)
+
+pub def write_bytes(chemin: String, octets: Array[UInt]) -> Result[Unit, IoError]:
+    return write_file(chemin, octets)
