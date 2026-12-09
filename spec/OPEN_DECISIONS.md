@@ -55,6 +55,82 @@ l'agent de spécification 0.3.
   d'orphelin ne l'est pas.
 
 
+## Spécification OD-012 / OD-056 — contrats 0.4 (2026-12-09)
+
+**Ratification déjà acquise** (DR-08, option A, ratifié par l'humain
+le 2026-12-09 ; voir section « Ratifications du 2026-12-09 (DR-01 à
+DR-12) ») : `requires` / `ensures` (pluriel), `result` disponible dans
+`ensures`, vérifiés à l'exécution d'abord, quatre statuts (PROVED,
+RUNTIME_CHECKED, UNKNOWN, FAILED), règle invariante « UNKNOWN n'est
+jamais PROVED », niveaux P0–P5 pour la présentation seulement, Unsafe
+après la FFI. **Cette section ne ratifie rien de nouveau** : elle
+consigne la spécification 0.4 (jalon 0.4, étape « spécification »),
+écrite par l'agent de spécification le 2026-12-09, en explicitant les
+décisions d'interprétation qui ne figuraient pas dans les textes
+ratifiés. Ces décisions d'interprétation sont des choix de
+spécification, pas des ratifications : si l'humain les infirme, la
+spec sera amendée avant l'implémentation.
+
+- **Syntaxe** (`spec/grammar.ebnf`, révision 0.4) : clauses en tête du
+  corps de la fonction, une par ligne, zéro, une ou plusieurs de
+  chaque sorte, dans n'importe quel ordre ; clause mal placée :
+  TOM-PARSE-009. Les clauses ne modifient pas la ligne de signature
+  (`[pub] [pure] def …:`) et ne forment pas de section séparée.
+- **Expressions** : expression ordinaire du langage ; clause de type
+  non Bool : TOM-TYPE-016 (code non alloué en 0.3, alloué ici) ;
+  `?` interdit dans une clause : TOM-TYPE-018 ; `result` seulement
+  dans `ensures` : TOM-TYPE-017 dans `requires`, identifiant ordinaire
+  dans le corps ; une clause voit les paramètres et les fonctions du
+  fichier, jamais les `let` du corps (TOM-NAME-001).
+- **Évaluation** : `requires` à l'entrée avant le corps, `ensures` à
+  chaque sortie (y compris retour anticipé par `?` et fin implicite
+  `Unit`), `result` lié à la valeur rendue ; chaque clause évaluée
+  exactement une fois par appel ; chaque activation récursive vérifie
+  ses propres contrats ; une erreur d'exécution levée pendant
+  l'évaluation d'une clause est levée avec son propre code.
+- **Violation** : code dédié **TOM-RUN-011** (TOM-RUN-003, « assert
+  faux », n'est PAS réutilisé, OD-054 ; DR-08 laissait le choix entre
+  TOM-RUN-003 et un code dédié, le code dédié est retenu pour que la
+  distinction assert/contrat soit lisible). Message : `contrat
+  « requires » violé dans « <fonction> » : <texte de la clause>`
+  (ou `« ensures »`), position = mot-clé de la clause, code 101.
+- **Pureté** : clauses soumises à TOM-TYPE-013 dans une `pure def` ;
+  appels admis dans les clauses (y compris impurs dans une fonction
+  non pure, y compris récursifs).
+- **Génériques** : clauses vérifiées une fois, paramètres de type
+  abstraits, comme le corps (`result: T`).
+- **Obligations et rapport** : une obligation par clause ; PROVED,
+  RUNTIME_CHECKED (défaut en 0.4), FAILED, UNKNOWN (non produit en
+  0.4) ; niveaux P0 FAILED, P1 UNKNOWN, P2 RUNTIME_CHECKED requires,
+  P3 RUNTIME_CHECKED ensures, P4 PROVED requires, P5 PROVED ensures
+  (présentation seulement) ; FAILED = avertissement TOM-VERIFY-002
+  non bloquant ; PROVED ne supprime pas le contrôle à l'exécution en
+  0.4 ; rapport `tomc check --contracts` (humain et JSON normatif),
+  `--contracts` refusé avec les autres commandes (code 2).
+- **Prouveur** : R1 évaluation constante (littéraux Int/UInt/Bool
+  seulement ; débordement ou division par zéro en constante : ni
+  PROVED ni FAILED), R2 intervalles sur Int (expressions linéaires
+  seulement ; pas d'UInt, pas de multiplication/division ; faits
+  contradictoires = sortie inatteignable = PROVED par vacuité,
+  explicite dans le rapport), R3 conditions d'un `if` englobant (par
+  sortie, sans réaffectation entre la condition et la sortie ; ni
+  `while` ni `match`) ; composition `and` / `or` / `not` ; ne prouve
+  JAMAIS : flottants/NaN, chaînes, tableaux, appels de fonctions,
+  effets de bord, aliasing/mutation, `while`, `match`, type `T`
+  abstrait, sortie par `?` mentionnant `result`.
+- **Spécification** : `spec/contracts.toml` (source de vérité),
+  `spec/types.toml` [contracts], `spec/error-model.md` §5,
+  `spec/cli.toml` ([commands.check] --contracts),
+  `spec/diagnostics.toml` (TOM-PARSE-009, TOM-TYPE-016/017/018,
+  TOM-RUN-011, TOM-VERIFY-002, statut `proposed`).
+- **Tests** : `docs/milestones/0.4-plan-tests.md` (corpus de pièges,
+  protocole de mutation).
+- **Reste ouvert** (questions à l'humain, plan §9) : FAILED doit-il
+  bloquer la compilation ? Supprimer le contrôle à l'exécution quand
+  PROVED ? `result` doit-il devenir un mot réservé ? Égalité
+  structurelle dans les clauses sur `Array` / struct ?
+
+
 ## Registre initial (inchangé)
 
 | ID | Sujet | Proposition de travail | Impact | Blocage | Statut |
@@ -70,7 +146,7 @@ l'agent de spécification 0.3.
 | OD-009 | Option/Result | Layout et conversions d'erreurs | ABI | BACK | OUVERT |
 | OD-010 | GC | Bootstrap conservateur puis précis envisagé | Runtime | BACK | **RATIFIÉ 2026-12-09** pour 0.1 — pas de GC : la mémoire est rendue à la fin du processus (limite annoncée) ; GC : OUVERT pour la suite |
 | OD-011 | ABI/FFI | Appels, layout, symboles | Interop | LATER | OUVERT |
-| OD-012 | Contrats | `requires`/`ensures`, vérifiés à l'exécution d'abord ; quatre statuts (PROVED, RUNTIME_CHECKED, UNKNOWN, FAILED) ; niveaux P0–P5 pour la présentation seulement | Vérificateur | LATER | **RATIFIÉ 2026-12-09** (DR-08, option A, ratifié par l'humain) — règle invariante : UNKNOWN n'est jamais PROVED |
+| OD-012 | Contrats | `requires`/`ensures`, vérifiés à l'exécution d'abord ; quatre statuts (PROVED, RUNTIME_CHECKED, UNKNOWN, FAILED) ; niveaux P0–P5 pour la présentation seulement | Vérificateur | LATER | **RATIFIÉ 2026-12-09** (DR-08, option A, ratifié par l'humain) — règle invariante : UNKNOWN n'est jamais PROVED ; **spécifié au jalon 0.4 le 2026-12-09** (voir section « Spécification OD-012 / OD-056 — contrats 0.4 ») : `spec/contracts.toml`, TOM-RUN-011, TOM-PARSE-009, TOM-TYPE-016/017/018, TOM-VERIFY-002 |
 | OD-013 | Concurrence | Modèle mémoire et data races | Sûreté | LATER | OUVERT |
 | OD-014 | Modules/CLI | Un fichier = un module ; `import chemin.module` ; seuls les noms `pub` sont visibles ; pas d'import circulaire ; noms qualifiés `module.nom` | Outils | NAME | **RATIFIÉ 2026-12-09** (codes de sortie, déjà ratifié ; imports ratifiés DR-07, option A, ratifié par l'humain) — 0 succès, 1 erreurs de compilation, 2 usage ou lecture, 3 échec du compilateur C ; `tomc run` rend le code du programme |
 | OD-015 | Safe/Unsafe | Rien avant la FFI ; le moment venu, `unsafe:` en bloc, autorisé seulement dans un module déclaré non sûr | Garanties | LATER | **RATIFIÉ 2026-12-09** (DR-08, partie Safe/Unsafe, ratifié par l'humain) |
@@ -119,7 +195,7 @@ l'agent de spécification 0.3.
 | OD-053 | Dépassement : option globale contre choix par opération | BACK | Conflit — **RATIFIÉ** |
 | OD-054 | Schéma des codes de diagnostic | **LEX** | Conflit — **RATIFIÉ** |
 | OD-055 | Passes et langage du bootstrap | **LEX** | Conflit + manquant — **RATIFIÉ** ; **complété 2026-12-09** (DR-09, option B, ratifié par l'humain) : IR produite en fin de passe 5, backend C11 consommant l'IR |
-| OD-056 | `requires/ensures` contre `require/ensure` | LATER | Conflit — **RATIFIÉ 2026-12-09** (DR-08, option A, ratifié par l'humain) : `requires`/`ensures` (pluriel) ; `result` disponible dans `ensures` |
+| OD-056 | `requires/ensures` contre `require/ensure` | LATER | Conflit — **RATIFIÉ 2026-12-09** (DR-08, option A, ratifié par l'humain) : `requires`/`ensures` (pluriel) ; `result` disponible dans `ensures` ; **spécifié au jalon 0.4 le 2026-12-09** (voir section « Spécification OD-012 / OD-056 — contrats 0.4 ») : `require` / `ensure` (singulier) restent réservés et ne sont pas des mots-clés |
 | OD-057 | Nom « TOM » ou « Tom » | LATER | Ouvert (V1) — **RATIFIÉ 2026-12-09** (DR-12, ratifié par l'humain) : « TOM » partout |
 | OD-058 | Stdlib : prélude, surcharge, omissions | NAME | Manquant — **RATIFIÉ** |
 | OD-059 | Identifiants et statuts des tests | BACK | Conflit — **RATIFIÉ 2026-12-09** (DR-12, ratifié par l'humain) : schéma `<PHASE>-<NNN>`, IDs du kit conservés comme alias |

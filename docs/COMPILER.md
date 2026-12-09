@@ -34,7 +34,7 @@ Compilateur C : variable `TOM_CC` (par défaut `cc`), appelé avec `-std=c11 -O2
 | 2 Parser | `compiler/parser/` | AST avec positions (`docs/PARSER.md`) |
 | 3 Resolver | `compiler/resolver/` | portées, masquage, références anticipées (OD-044, OD-045), prélude (OD-058), `main` |
 | 4 Type checker | `compiler/typecheck/` | types, littéraux, mutabilité, chemins de retour, constructions refusées en 0.1 |
-| 5 Contract verifier | `compiler/verifier/` | passe identité en 0.1 : aucune syntaxe de contrat ratifiée, aucune preuve revendiquée |
+| 5 Contract verifier | `compiler/verifier/` | passe identité en 0.1–0.3 : aucune syntaxe de contrat compilée, aucune preuve revendiquée ; spécification 0.4 écrite (`spec/contracts.toml`, voir « Spécification 0.4 » ci-dessous), non implémentée |
 | 6 Backend C11 | `compiler/backend_c11/` + `runtime/tom_runtime.h` | lowering en temporaires (ordre gauche-droite garanti), arithmétique vérifiée |
 
 Chaque passe ne s'exécute que si les précédentes n'ont produit aucune erreur. Les passes 3 et 4 produisent des tables indexées par identifiant de nœud ; l'AST n'est jamais modifié (D04 §2).
@@ -231,6 +231,7 @@ profondeur 50, deux spécialisations génériques).
 | TOM-RUN-008 | accès à un tableau hors bornes, `i < 0` ou `i >= longueur` (0.3, DR-06) |
 | TOM-RUN-009 | conversion hors plage ou non convertible (`float_to_int` sur NaN, infini ou hors Int ; `int_to_uint` négatif ; `uint_to_int` > INT64_MAX) |
 | TOM-RUN-010 | décalage bit à bit supérieur ou égal à 64 (`shl`, `shr`) |
+| TOM-RUN-011 | clause de contrat `requires` / `ensures` fausse à l'exécution — SPÉCIFIÉ en 0.4 (`spec/contracts.toml`), NON IMPLÉMENTÉ : aucun contrôle de contrat n'est émis par le codegen 0.3 |
 
 Format : `fichier.tom:ligne:colonne: erreur d'exécution[TOM-RUN-001]: …`, après vidage de la sortie standard.
 
@@ -270,6 +271,44 @@ Un diagnostic peut porter un label secondaire : ligne `note :` en sortie humaine
 | Jeu des allumettes (`examples/allumettes`) joué par un joueur automatique qui dialogue avec le programme | 600 parties (dont 300 sous ASan/UBSan) : 0 échec |
 | Contrôle du test différentiel : deux bugs injectés (reste arrondi vers le bas ; opérandes évalués de droite à gauche) | les deux détectés |
 | C produit compilé en `-std=c11 -pedantic -Wall -Wextra -Werror` (gcc et clang) | sans erreur |
+
+## Spécification 0.4 — contrats (NON IMPLÉMENTÉE)
+
+Spécification écrite le 2026-12-09 (commit de spécification 0.4) ;
+aucune ligne de code : la passe 5 (`compiler/verifier/`) reste une
+passe identité, les mots `requires` / `ensures` sont encore réservés
+dans `compiler/lexer/lexer.c` (la table du lexer sera basculée par
+l'agent d'implémentation — voir `spec/STATUS.md`, section 0.4), et
+`tomc check --contracts` n'existe pas encore. Source de vérité :
+`spec/contracts.toml` ; plan de tests :
+`docs/milestones/0.4-plan-tests.md`.
+
+Ce que l'implémentation devra faire, dans l'ordre de la méthode
+(AGENT_MISSION.md §6 : tests d'abord, puis code) :
+
+1. Lexer : basculer `requires` / `ensures` de `reserved` à actif
+   (`spec/keywords.txt`, `scripts/check_keywords.sh` redevient vert).
+2. Parser : `contract_clause` en tête de bloc de corps de fonction
+   (`spec/grammar.ebnf`) ; TOM-PARSE-009 si mal placée.
+3. Resolver : portée des clauses (paramètres + `result` dans
+   `ensures` seulement ; `let` du corps invisibles) ; `result` dans
+   `requires` : TOM-TYPE-017.
+4. Type checker : clause Bool sinon TOM-TYPE-016 ; `?` interdit dans
+   une clause : TOM-TYPE-018 ; pureté des clauses (TOM-TYPE-013 dans
+   une `pure def`) ; vérification unique des fonctions génériques
+   (`result: T` abstrait).
+5. Verifier (passe 5) : une obligation par clause ; prouveur R1/R2/R3
+   (`spec/contracts.toml` §6) ; statuts PROVED / RUNTIME_CHECKED /
+   FAILED (UNKNOWN non produit en 0.4) ; niveaux P0 à P5 ; avertissement
+   TOM-VERIFY-002 si FAILED.
+6. Backend + runtime : contrôles à l'exécution — `requires` à l'entrée,
+   `ensures` à chaque sortie (`return`, fin implicite `Unit`, retour
+   par `?`) ; violation : TOM-RUN-011, code 101.
+7. Driver : `tomc check --contracts` (humain et JSON normatif).
+8. Différentiel : mettre à jour l'interpréteur Python de
+   `scripts/fuzz_compiler.py` (clauses évaluées comme des vérifications
+   à l'entrée / à la sortie, TOM-RUN-011 en cas de violation) et son
+   générateur, puis contrôler l'oracle par mutation (plan §8).
 
 ## Limites annoncées de la 0.3
 

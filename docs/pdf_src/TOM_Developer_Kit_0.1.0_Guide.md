@@ -1,7 +1,7 @@
 title: TOM Developer Kit 0.1.0 — Prise en main
 subtitle: Construire tomc, écrire et exécuter un premier programme, s'orienter dans le kit.
 short: Guide du Developer Kit
-status: **Statut.** Le kit contient un compilateur complet du sous-ensemble 0.1 de TOM (tomc, bootstrap C11), 253 tests exécutés et la spécification ratifiée. Le langage complet n'est pas encore gelé : seules les règles ratifiées sont normatives.
+status: **Statut.** Le kit contient un compilateur complet du sous-ensemble 0.3 de TOM (tomc, bootstrap C11), 536 tests exécutés et la spécification ratifiée. Le langage complet n'est pas encore gelé : seules les règles ratifiées sont normatives.
 
 # 1. Prérequis
 
@@ -14,7 +14,7 @@ status: **Statut.** Le kit contient un compilateur complet du sous-ensemble 0.1 
 
 ```text
 make              # construit build/tomc, build/tomlex, build/tomparse
-make test         # 253 tests : lexer, parser, compilateur, lint, outillage
+make test         # 536 tests : lexer, parser, compilateur, lint, fmt, outillage, manifeste
 make sanitize     # mêmes tests sous AddressSanitizer et UBSan
 ```
 
@@ -43,25 +43,26 @@ build/tomc build bonjour.tom -o bonjour # produit l'exécutable ./bonjour
 build/tomc check bonjour.tom            # analyse seule
 ```
 
-Chaque `stdout_write` produit l'avertissement TOM-TYPE-007 (Result ignoré) : c'est attendu en 0.1, et la compilation réussit.
+Chaque `stdout_write` produit l'avertissement TOM-TYPE-007 (Result ignoré) : c'est attendu, et la compilation réussit.
 
-# 4. L'essentiel du langage 0.1
+# 4. L'essentiel du langage 0.3
 
 | Élément | Forme |
 |---|---|
-| Fonction | `def nom(a: Int, b: Float) -> Bool:` (type de retour omis = `Unit`) |
+| Fonction | `def nom(a: Int, b: Float) -> Bool:` (type de retour omis = `Unit`) ; `pure def` (pureté vérifiée, 0.2) |
 | Variables | `let x = 1` (immuable), `let mut y = 2` (modifiable), `let z: UInt = 3` |
-| Affectation | `y = 5`, `y += 1`, `-=`, `*=`, `/=` |
+| Affectation | `y = 5`, `y += 1`, `-=`, `*=`, `/=`, `%=` ; aussi `p.x = 5` et `a[i] = 1` (0.3) |
 | Conditions | `if` / `elif` / `else`, condition de type `Bool` |
-| Boucle | `while condition:` |
+| Boucle | `while condition:` ; `for x in tableau:` (0.3) ; `break`, `continue` (0.2) |
 | Absence, erreur | `Option[T]` (`Some(x)`, `None`), `Result[T, E]` (`Ok(x)`, `Err(e)`), `match`, `?` |
-| Types | `Int`, `UInt`, `Float`, `Bool`, `String`, `Unit` |
+| Types | `Int`, `UInt`, `Float`, `Bool`, `String`, `Unit`, `Array[T]`, `enum`, `struct` (0.3) |
+| Génériques | `def identite[T](x: T) -> T:`, appel `identite[Int](42)` (0.3) |
 | Logique | `and`, `or`, `not` |
 | Commentaire | `# …` |
-| Bibliothèque | `to_string`, `assert`, `stdout_write`, `stdin_read_line`, `parse_int`, `arg_count`, `arg`, `random_int`, `min`, `max`, `abs`, `sqrt`, `sin`, `cos`, `log`, `pow` |
+| Bibliothèque | `to_string`, `assert`, `stdout_write`, `stdin_read_line`, `parse_int`, `arg_count`, `arg`, `random_int`, `min`, `max`, `abs`, `sqrt`, `sin`, `cos`, `log`, `pow`, conversions `int_to_float`…, `bit_and`…, `array_new`, `array_len`, `array_push` |
 | Point d'entrée | `def main() -> Int:` ; la valeur rendue est le code de sortie |
 
-Indentation de quatre espaces, sans tabulation ; pas d'accolades ni de `;`. Un dépassement d'entier ou une division par zéro arrête le programme avec un message et le code 101.
+Indentation de quatre espaces, sans tabulation ; pas d'accolades ni de `;`. Un dépassement d'entier, une division par zéro ou un accès hors bornes arrête le programme avec un message et le code 101.
 
 # 5. Lire un diagnostic
 
@@ -83,6 +84,7 @@ p.tom:3:5: erreur[TOM-MUT-001]: réaffectation impossible : « x » est une liai
 | `examples/primes` | boucles imbriquées, `assert`, récursion mutuelle |
 | `examples/collatz` | `UInt`, `Float`, `sqrt` |
 | `examples/allumettes` | jeu interactif : arguments, lecture au clavier, hasard, `Option`, `match`, `?` |
+| `examples/interpreteur` | petit interpréteur d'expressions : `enum`, `struct`, `match` imbriqué, fonction générique (0.3) |
 
 # 7. Jouer au jeu des allumettes
 
@@ -108,9 +110,9 @@ Le programme suit l'énoncé : une boucle principale sur un tas entier, `joueur_
 | Faire évoluer TOM | TOM_06 ; `spec/OPEN_DECISIONS.md` |
 | Historique de conception | `PDF/historique/` (éditions antérieures, non normatives) |
 
-# 9. Limites de la 0.1
+# 9. Limites de la 0.3
 
-- Pas encore de tableaux, de `for`, de modules, d'opérations bit à bit ni de contrats.
-- Pas de ramasse-miettes : la mémoire est rendue à la fin du programme.
+- Pas encore de modules ni de contrats : les contrats `requires` / `ensures` sont spécifiés au jalon 0.4 (`spec/contracts.toml`) mais non implémentés ; `tomc check --contracts` n'existe pas encore.
+- Pas de ramasse-miettes : les temporaires ne sont jamais libérés, la mémoire est rendue à la fin du programme.
 - Pas de backend LLVM ; plateforme POSIX uniquement.
-- Pas encore de tomfmt. L'audit du 2026-12-09 (`docs/audit/`) liste les décisions à prendre pour la suite.
+- Pas encore de `tomc test` (jalon 0.5). L'audit du 2026-12-09 (`docs/audit/`) liste les décisions à prendre pour la suite.

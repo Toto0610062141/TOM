@@ -1,4 +1,4 @@
-version = "0.3.0"
+version = "0.4.0"
 revision = "2026-12-09"
 status = "partly-established"
 
@@ -155,3 +155,26 @@ exhaustiveness = "enum : tous les variants couverts ou _ ; struct : motif struct
 invalid_pattern = "motif invalide : TOM-TYPE-012 (motif qui ne correspond pas au type examiné, arité de motif incorrecte, identifiant minuscule suivi de parenthèses)"
 redundant_arm = "bras redondant (motif déjà couvert par un bras précédent, ou bras après _) : AVERTISSEMENT TOM-LINT-005 (lint, non bloquant) ; TOM-TYPE-012 ne couvre plus le cas « branche inaccessible » en 0.3 (migration : les tests K existants qui attendaient TOM-TYPE-012 pour une branche inaccessible passent à TOM-LINT-005)"
 status = "ratified-2026-12-09"
+
+# ======================================================================
+# 0.4 — Contrats (DR-08 option A, OD-012, OD-056)
+# ======================================================================
+# Spécification complète : spec/contracts.toml (source de vérité pour
+# les contrats ; ce qui suit en est le résumé côté typage). Statut :
+# SPÉCIFIÉ le 2026-12-09, NON IMPLÉMENTÉ (jalon 0.4, étape
+# « spécification »). Plan de tests : docs/milestones/0.4-plan-tests.md.
+
+[contracts]                      # DR-08 option A, ratifié 2026-12-09
+status = "specified-2026-12-09"
+syntax = "clauses `requires <expr>` / `ensures <expr>`, une par ligne, en tête du corps de la fonction, avant toute autre instruction ; zéro, une ou plusieurs de chaque sorte, dans n'importe quel ordre ; clause mal placée : TOM-PARSE-009 (voir spec/grammar.ebnf, contract_clause)"
+clause_type = "une clause doit être Bool, sinon TOM-TYPE-016 (message : attendu : Bool, trouvé : <type>)"
+result = "`result` n'est disponible que dans une clause `ensures` (TOM-TYPE-017 dans `requires`) ; dans le corps, `result` est un identifiant ordinaire (TOM-NAME-001 s'il n'est lié par rien) ; `result` a le type de retour déclaré de la fonction ; dans une fonction `-> Unit`, `result` est de type Unit (aucune opération admise dessus, TOM-TYPE-001)"
+question_mark = "opérateur `?` interdit dans une clause : TOM-TYPE-018"
+scope = "une clause voit les paramètres de la fonction (+ `result` dans ensures) et les fonctions du fichier ; jamais les `let` du corps (TOM-NAME-001) ; deux clauses ne se mentionnent pas entre elles"
+purity = "les clauses font partie de la fonction pour DR-01 : dans une `pure def`, une clause ne peut appeler que des fonctions pures, sinon TOM-TYPE-013 ; dans une fonction non pure, une clause peut appeler n'importe quelle fonction"
+generic = "clauses vérifiées une fois, paramètres de type abstraits, comme le corps ([generics]) : `result` y a le type `T` ; `ensures result == x` dans une fonction générique est TOM-TYPE-001, comme toute opération sur une valeur de type T"
+evaluation = "requires à l'entrée avant le corps, ensures à chaque sortie (return, return sans valeur, fin implicite Unit, retour anticipé par `?`) avec `result` lié à la valeur rendue ; chaque clause est évaluée exactement une fois par appel, dans l'ordre du source ; chaque appel (chaque activation récursive) vérifie ses propres contrats ; une erreur d'exécution levée pendant l'évaluation d'une clause est levée avec son propre code"
+violation = "clause fausse : erreur d'exécution fatale TOM-RUN-011 (code dédié, alloué en 0.4 — TOM-RUN-003 n'est pas réutilisé), code de sortie 101 ; position = mot-clé requires/ensures de la clause violée"
+obligations = "une obligation par clause (fonction générique : une par clause, sur la définition) ; statuts PROVED, RUNTIME_CHECKED (défaut en 0.4), FAILED, UNKNOWN (non produit en 0.4) ; niveaux P0 à P5 = présentation seulement (P0 FAILED, P1 UNKNOWN, P2 RUNTIME_CHECKED requires, P3 RUNTIME_CHECKED ensures, P4 PROVED requires, P5 PROVED ensures)"
+prover = "R1 évaluation constante (littéraux Int/UInt/Bool seulement ; débordement ou division par zéro en constante : ni PROVED ni FAILED), R2 intervalles sur Int (expressions linéaires seulement ; pas d'UInt, pas de multiplication/division), R3 conditions d'un `if` englobant (par sortie, sans réaffectation entre la condition et la sortie ; ni while ni match) ; composition and/or/not ; ne prouve JAMAIS : flottants/NaN, chaînes, tableaux, appels de fonctions, effets de bord, aliasing/mutation, while, match, type T abstrait, sortie par `?` mentionnant `result`"
+

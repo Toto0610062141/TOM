@@ -1,7 +1,7 @@
 title: TOM — Guide d'implémentation pour humains et agents IA
 subtitle: Gouvernance du langage, méthode de travail, règles de conduite et état d'avancement.
 short: Guide d'implémentation
-status: **Statut.** Les jalons T0 à T6 et T7a sont atteints : audit, baseline ratifiée, compilateur complet du sous-ensemble 0.1, puis Option/Result et entrées-sorties interactives. Ce guide décrit comment faire évoluer le langage et le compilateur sans perdre la cohérence obtenue.
+status: **Statut.** Les jalons T0 à T6 et T7a sont atteints : audit, baseline ratifiée, compilateur complet du sous-ensemble 0.1, puis Option/Result et entrées-sorties interactives, puis les jalons 0.2 (langage utilisable) et 0.3 (données : enum/struct, tableaux, génériques). Le jalon 0.4 (contrats) est spécifié (`spec/contracts.toml`), non implémenté. Ce guide décrit comment faire évoluer le langage et le compilateur sans perdre la cohérence obtenue.
 
 # 1. Gouvernance
 
@@ -68,10 +68,10 @@ TOM_Developer_Kit_0.1.0/
                  verifier/ backend_c11/ lint/ driver/
   runtime/       tom_runtime.h, intégré à chaque programme produit
   tools/         tomlex, tomparse, embed
-  tests/         lexer/ parser/ compiler/ lint/ accept/ reject/ blocked/
-  examples/      hello, fizzbuzz, primes, collatz, allumettes, sybil-kernel
+  tests/         lexer/ parser/ compiler/ lint/ fmt/ accept/ reject/ blocked/
+  examples/      hello, fizzbuzz, primes, collatz, allumettes, interpreteur, sybil-kernel
   scripts/       harnais, fuzzing, test différentiel, génération des PDF
-  docs/          AUDIT_T0, LEXER, PARSER, COMPILER, ERRATA_PDF,
+  docs/          AUDIT_T0, LEXER, PARSER, COMPILER, ERRATA_PDF, milestones/,
                  pdf_src/ (sources), pdf/ (documents générés)
 ```
 
@@ -87,7 +87,12 @@ TOM_Developer_Kit_0.1.0/
 | T5 | Backend C11 et runtime | atteint |
 | T6 | Conformité automatisée, fuzzing, test différentiel | atteint |
 | T7a | Option/Result, `match`, `?`, entrées, arguments, hasard (jeu des allumettes) | atteint |
-| T7b | Tableaux et `for`, bit à bit, modules | à décider |
+| 0.2 | Langage utilisable : `break`/`continue`, conversions, `pure def`, bit à bit, `tomc fmt`, manifeste | atteint |
+| 0.3 | Données : `enum`/`struct`, `Array[T]`, `for`, génériques, modèle d'erreur | atteint |
+| 0.4 | Contrats : `requires`/`ensures`, vérification à l'exécution, rapport `tomc check --contracts`, prouveur sûr et limité | spécifié, à implémenter |
+| 0.5 | Modules, bibliothèque standard, traits | à venir |
+| 0.6 | IR, LLVM, plateformes | après stabilisation de l'IR et de l'ABI |
+| T7b | Tableaux et `for`, bit à bit, modules | tableaux, `for` et bit à bit faits (0.2–0.3) ; modules au jalon 0.5 |
 | T8 | Backend LLVM | après stabilisation de l'IR et de l'ABI |
 | T9 | Portage de SYBIL et mesures reproductibles | à venir |
 | T10 | Auto-hébergement reproductible | à venir |

@@ -1,19 +1,19 @@
-title: TOM 0.1 — Bibliothèque standard
-subtitle: Le prélude disponible en 0.1, son comportement exact, et le catalogue des modules prévus.
+title: TOM 0.3 — Bibliothèque standard
+subtitle: Le prélude disponible en 0.3, son comportement exact, et le catalogue des modules prévus.
 short: Bibliothèque standard
-status: **Statut.** Seul le prélude 0.1 (section 2) est ratifié (OD-058, étendu par OD-066 et OD-067) et implémenté. Le catalogue de la section 4 reste une proposition de conception : ces fonctions n'existent pas encore et ne doivent pas être codées avant la ratification des décisions dont elles dépendent (génériques, alias, Option/Result manipulables).
+status: **Statut.** Seul le prélude 0.3 (section 2) est ratifié (OD-058, étendu par OD-066 et OD-067, puis DR-03, DR-05 et DR-06) et implémenté. Le catalogue de la section 4 reste une proposition de conception : ces fonctions n'existent pas encore et ne doivent pas être codées avant la ratification des décisions dont elles dépendent (alias, Option/Result manipulables).
 
 # 1. Principes
 
 - La bibliothèque est versionnée avec le langage.
 - Chaque fonction publique a une signature exacte, un exemple, un cas d'erreur et un test exécuté.
 - Les erreurs prévisibles sont des types (`Result`), pas des chaînes libres.
-- Pas de surcharge en 0.1 : un nom désigne une seule fonction.
+- Pas de surcharge en 0.3 : un nom désigne une seule fonction.
 - Le backend C11 et le futur backend LLVM doivent avoir le même comportement observable.
 
-# 2. Le prélude 0.1 (OD-058, OD-066)
+# 2. Le prélude 0.3 (OD-058, OD-066, DR-03, DR-05, DR-06)
 
-Ces seize fonctions sont disponibles dans tout programme, sans `import` (il n'y a pas encore de modules). Un nom de l'utilisateur qui en reprend un le masque, avec l'avertissement TOM-NAME-003.
+Ces fonctions sont disponibles dans tout programme, sans `import` (il n'y a pas encore de modules). Un nom de l'utilisateur qui en reprend un le masque, avec l'avertissement TOM-NAME-003.
 
 | Fonction | Rôle | Comportement aux limites |
 |---|---|---|
@@ -33,6 +33,25 @@ Ces seize fonctions sont disponibles dans tout programme, sans `import` (il n'y 
 | `random_int(Int, Int) -> Int` | entier uniforme dans [a, b], bornes incluses | a > b : TOM-RUN-006 ; tirage sans biais |
 | `min(Int, Int) -> Int` | plus petite valeur | — |
 | `max(Int, Int) -> Int` | plus grande valeur | — |
+| `int_to_float(Int) -> Float` (0.2, DR-03) | conversion exacte | — |
+| `float_to_int(Float) -> Int` (0.2, DR-03) | troncature | NaN, infini ou valeur hors de `Int` : TOM-RUN-009 |
+| `int_to_uint(Int) -> UInt` (0.2, DR-03) | conversion | `Int` négatif : TOM-RUN-009 |
+| `uint_to_int(UInt) -> Int` (0.2, DR-03) | conversion | `UInt` > INT64_MAX : TOM-RUN-009 |
+| `float_to_string(Float) -> String` (0.2, DR-03) | écriture décimale | la plus courte représentation qui relit la même valeur |
+| `uint_to_string(UInt) -> String` (0.2, DR-03) | écriture décimale | — |
+| `bool_to_string(Bool) -> String` (0.2, DR-03) | `"true"` ou `"false"` | — |
+| `concat(String, String) -> String` (0.2, DR-03) | concaténation | — |
+| `byte_len(String) -> Int` (0.2, DR-03) | longueur en octets | — |
+| `parse_float(String) -> Result[Float, ParseError]` (0.2, DR-03) | convertit un texte en flottant | texte non convertible ou hors plage : `Err` |
+| `bit_and(UInt, UInt) -> UInt` (0.2, DR-05) | `et` bit à bit | — |
+| `bit_or(UInt, UInt) -> UInt` (0.2, DR-05) | `ou` bit à bit | — |
+| `bit_xor(UInt, UInt) -> UInt` (0.2, DR-05) | `ou exclusif` bit à bit | — |
+| `bit_not(UInt) -> UInt` (0.2, DR-05) | complément bit à bit | `bit_not(0)` = `UInt` max |
+| `shl(UInt, UInt) -> UInt` (0.2, DR-05) | décalage à gauche | décalage ≥ 64 : TOM-RUN-010 |
+| `shr(UInt, UInt) -> UInt` (0.2, DR-05) | décalage à droite | décalage ≥ 64 : TOM-RUN-010 |
+| `array_new[T]() -> Array[T]` (0.3, DR-06) | tableau vide | — |
+| `array_len[T](Array[T]) -> Int` (0.3, DR-06) | nombre d'éléments | rend `Int` (et non `UInt`, contrairement à l'ancien texte documentaire) |
+| `array_push[T](Array[T], T) -> Array[T]` (0.3, DR-06) | tableau allongé d'un élément | ne modifie pas le tableau d'origine (sémantique de valeur) |
 
 ```tom
 def main() -> Int:
@@ -71,13 +90,14 @@ build/tomc run jeu.tom -- 30 humain      # arg(0) = "30", arg(1) = "humain"
 
 ## 2.4 Ce que le prélude ne contient pas
 
-- Pas de `to_string` pour `UInt`, `Float` ou `Bool` : il faudrait la surcharge ou des noms distincts, non ratifiés.
-- Pas de lecture de fichiers ni de conversion vers `Float` (`read_file`, `parse_float`).
-- Pas de concaténation de chaînes : `+` est réservé aux nombres (OD-050). On écrit plusieurs appels à `stdout_write`.
+- Pas de lecture de fichiers (`read_file`), ni de `Map`, `Set`, `Queue` ou `Stack` : ils attendent les modules (0.5) ou une décision sur les alias.
+- Pas de `to_string` générique : il faudrait la surcharge, non ratifiée (OD-058) ; les noms distincts `uint_to_string`, `float_to_string` et `bool_to_string` existent depuis 0.2.
+- Pas d'opérateurs bit à bit (`&`, `|`, `<<`…) : seuls les fonctions `bit_*` existent (DR-05, 0.2) ; les opérateurs restent une décision ouverte (OD-004).
+- Pas de `array_get` : l'indexation `a[i]` le remplace depuis 0.3 (DR-06).
 
-# 3. Mémoire (OD-010)
+# 3. Mémoire (OD-010, DR-06)
 
-Il n'y a pas de ramasse-miettes en 0.1. Les chaînes produites par `to_string` et `stdin_read_line` sont allouées et rendues au système à la fin du processus. Un programme qui appelle `to_string` dans une très longue boucle consomme donc de la mémoire proportionnellement. C'est une limite annoncée, pas une garantie du langage.
+Il n'y a pas de ramasse-miettes en 0.3. Les chaînes et les tableaux sont gérés par comptage de références : `let b = a` partage le stockage (compteur +1), une écriture dans un tableau partagé détache d'abord une copie (copie à l'écriture), une réaffectation ou une sortie de portée décrémente le compteur. Les littéraux de chaîne sont immortels. Limite 0.3 : les temporaires (résultats intermédiaires d'expressions, valeurs rendues puis ignorées) ne sont jamais libérés ; la mémoire est rendue au système à la fin du processus. Un programme qui appelle `to_string` dans une très longue boucle consomme donc de la mémoire proportionnellement. C'est une limite annoncée, pas une garantie du langage.
 
 # 4. Catalogue proposé (non normatif)
 
@@ -86,7 +106,7 @@ Organisation des modules prévue par les documents de conception :
 | Module | Responsabilité | Dépend de |
 |---|---|---|
 | `core` | types fondamentaux, conversions, assertions | surcharge ou noms (OD-058) |
-| `collections` | `Array`, `Map`, `Set`, `Queue`, `Stack` | génériques (OD-007), alias (OD-005) |
+| `collections` | `Array`, `Map`, `Set`, `Queue`, `Stack` | `Array` existe depuis 0.3 (DR-06) ; `Map`, `Set`, `Queue`, `Stack` attendent les alias (OD-005) |
 | `text` | chaînes, Unicode, analyse et formatage | `parse_int` déjà disponible ; surcharge (OD-058) |
 | `io` | fichiers, flux, chemins, erreurs | `stdin_read_line` déjà disponible ; effets (OD-006) |
 | `math` | fonctions numériques et constantes | — |
@@ -96,21 +116,22 @@ Organisation des modules prévue par les documents de conception :
 | `net` | sockets, HTTP | phase ultérieure |
 | `crypto` | hachage via implémentation auditée | phase ultérieure |
 
-Signatures prévues, recensées dans `spec/stdlib-api.toml` (notation documentaire, non compilable en 0.1) :
+Signatures prévues, recensées dans `spec/stdlib-api.toml` (notation documentaire, non compilable en 0.3 pour les fonctions qui n'existent pas encore) :
 
 ```tom-fragment
 array_new[T]() -> Array[T]
-array_len[T](items: Array[T]) -> UInt
-array_get[T](items: Array[T], index: UInt) -> Option[T]
+array_len[T](items: Array[T]) -> Int
 map_new[K, V]() -> Map[K, V]
 parse_int(value: String) -> Result[Int, ParseError]
 read_file(path: String) -> Result[Array[UInt], IoError]
 monotonic_now() -> Instant
 ```
 
+`array_new` et `array_len` existent depuis 0.3 (`array_len` rend `Int`, voir section 2) ; `array_get` n'existe plus, remplacé par l'indexation `a[i]`.
+
 ## 4.1 Besoins de SYBIL
 
-Le moteur d'échecs SYBIL sert de programme de référence. Il exige des opérations bit à bit sur 64 bits (OD-004 : opérateurs ou fonctions `bit_and`, `popcount`, `trailing_zeros`…), des tableaux, des tables de hachage, la mesure du temps et des entrées-sorties ligne à ligne pour le protocole UCI. Seule la lecture ligne à ligne existe désormais (`stdin_read_line`) ; les autres capacités manquent encore et elles fixent l'ordre des prochaines décisions. Aucune performance ni force de jeu ne sera annoncée sans mesure reproductible.
+Le moteur d'échecs SYBIL sert de programme de référence. Il exige des opérations bit à bit sur 64 bits (OD-004 : opérateurs ou fonctions `bit_and`, `popcount`, `trailing_zeros`…), des tableaux, des tables de hachage, la mesure du temps et des entrées-sorties ligne à ligne pour le protocole UCI. La lecture ligne à ligne (`stdin_read_line`), les fonctions `bit_*` et les tableaux existent désormais ; les tables de hachage et la mesure du temps manquent encore et elles fixent l'ordre des prochaines décisions. Aucune performance ni force de jeu ne sera annoncée sans mesure reproductible.
 
 # 5. Ajouter une fonction à la bibliothèque
 

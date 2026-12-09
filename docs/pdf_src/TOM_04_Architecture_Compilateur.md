@@ -1,7 +1,7 @@
-title: tomc 0.1 — Architecture du compilateur
+title: tomc 0.3 — Architecture du compilateur
 subtitle: Les six passes telles qu'implémentées en C11, le backend, le runtime, la ligne de commande et le registre des diagnostics.
 short: Architecture du compilateur
-status: **Statut.** tomc 0.1.0 compile le sous-ensemble 0.1 complet vers un exécutable natif, en passant par du C11. Ce document décrit le code livré dans compiler/, runtime/ et tools/. Le backend LLVM, les modules et l'auto-hébergement restent à venir.
+status: **Statut.** tomc 0.3 compile le sous-ensemble 0.3 complet vers un exécutable natif, en passant par du C11. Ce document décrit le code livré dans compiler/, runtime/ et tools/. Les contrats (spécifiés au jalon 0.4, `spec/contracts.toml`), les modules, le backend LLVM et l'auto-hébergement restent à venir.
 
 # 1. Vue d'ensemble
 
@@ -11,7 +11,7 @@ source.tom
   2. Parser         compiler/parser/      AST avec positions et identifiants de nœuds
   3. Resolver       compiler/resolver/    portées, symboles, prélude, main
   4. Type checker   compiler/typecheck/   types, mutabilité, chemins de retour
-  5. Verifier       compiler/verifier/    contrats (passe identité en 0.1)
+  5. Verifier       compiler/verifier/    contrats (passe identité en 0.3 ; spécifiés au jalon 0.4)
   6. Backend C11    compiler/backend_c11/ lowering + C11 + runtime intégré
         -> compilateur C (TOM_CC ou cc, -std=c11 -O2 -lm) -> exécutable
 ```
@@ -26,7 +26,7 @@ Le langage d'implémentation du bootstrap est C11 (OD-055). Le compilateur se co
 | Parser | tokens → AST | un nœud = un identifiant unique et une étendue source ; parenthèses conservées ; au plus une erreur par instruction |
 | Resolver | AST → table des symboles et table nœud → symbole | n'écrit pas dans l'AST |
 | Type checker | AST + symboles → table nœud → type | n'écrit pas dans l'AST |
-| Verifier | — → obligations | aucune obligation en 0.1 |
+| Verifier | — → obligations | aucune obligation en 0.3 (passe identité) ; contrats spécifiés au jalon 0.4 (`spec/contracts.toml`) : une obligation par clause, statuts PROVED / RUNTIME_CHECKED / FAILED (UNKNOWN non produit en 0.4), rapport `tomc check --contracts` |
 | Backend | AST + tables → C11 | ordre d'évaluation de gauche à droite garanti ; arithmétique entière vérifiée |
 
 Chaque passe est déterministe. Une passe ne s'exécute que si les précédentes n'ont émis aucune erreur, ce qui évite les erreurs en cascade (OD-063) ; les avertissements n'interrompent pas la chaîne.
@@ -41,7 +41,7 @@ Le parser est une descente récursive : une fonction par production et par nivea
 
 Le resolver gère une table de hachage des noms, avec une pile de liaisons par nom. Les portées sont empilées : prélude, fichier, fonction (paramètres et corps), puis blocs. Toutes les fonctions sont déclarées avant l'analyse des corps, ce qui autorise les références anticipées (OD-045).
 
-Le type checker propage le type attendu vers les littéraux (OD-043), contrôle les opérateurs, les appels, la mutabilité et les chemins de retour, et refuse explicitement les constructions qui ne sont pas encore ratifiées.
+Le type checker propage le type attendu vers les littéraux (OD-043), contrôle les opérateurs, les appels, la mutabilité et les chemins de retour, et refuse explicitement les constructions qui ne sont pas encore ratifiées. Il vérifie aussi la pureté des fonctions `pure def` (TOM-TYPE-013, 0.2) et les génériques utilisateur par monomorphisation (0.3).
 
 # 5. Backend C11 et runtime
 
@@ -72,12 +72,13 @@ Les programmes produits ont été compilés sous UBSan et ASan par le test diff�
 
 | Commande | Effet |
 |---|---|
-| `tomc check f.tom [--format human\|json]` | analyse complète sans produire de code |
+| `tomc check f.tom [--format human\|json]` | analyse complète sans produire de code ; `--contracts` affiche le rapport des obligations de contrats (jalon 0.4, spécifié, non implémenté) |
 | `tomc build f.tom [-o exe] [--emit-c f.c]` | produit un exécutable ; `--emit-c` conserve le C |
 | `tomc run f.tom [-- args…]` | compile dans un répertoire temporaire, exécute avec les arguments donnés après `--`, rend le code du programme |
-| `tomc lint f.tom [--format human\|json]` | avertissements consultatifs TOM-LINT-001 à 004 ; code 0, ou 1 si le programme ne compile pas |
+| `tomc lint f.tom [--format human\|json]` | avertissements consultatifs TOM-LINT-001 à 005 ; code 0, ou 1 si le programme ne compile pas |
 | `tomc explain CODE` | affiche la fiche du diagnostic, tirée du registre intégré |
-| `tomc test`, `fmt` | non implémentés en 0.1 |
+| `tomc fmt [--check] f.tom…` | formatage canonique sans configuration (DR-10, 0.2) |
+| `tomc test` | non implémenté en 0.3 (jalon 0.5) |
 
 | Code de sortie (OD-014) | Sens |
 |---|---|
@@ -108,7 +109,7 @@ Registre complet, extrait de `spec/diagnostics.toml` :
 
 ```text
 make            # build/tomc, build/tomlex, build/tomparse
-make test       # 253 tests : lexer, parser, compilateur, lint, outillage
+make test       # 536 tests : lexer, parser, compilateur, lint, fmt, outillage, manifeste
 make sanitize   # mêmes tests sous ASan/UBSan
 make fuzz       # fuzzing lexer/parser + test différentiel du compilateur
 ```
@@ -121,10 +122,11 @@ Le code compile sans avertissement avec gcc 13 et clang 18, en `-std=c11 -Wall -
 |---|---|
 | Option/Result manipulables (`match`, `?`) | fait (OD-064, OD-065) |
 | tomlint, garde de pile, pilote sans shell | fait (audit du 2026-12-09) |
-| Décisions de l'audit (pureté, types algébriques, conversions, `break`…) | `docs/audit/DECISIONS_REQUIRED.md` |
-| tomfmt | DR-10 et conservation des commentaires |
-| Tableaux et `for` | OD-005, OD-046, OD-047 |
-| Bit à bit (SYBIL) | OD-004 |
-| Modules et `import` | OD-014 |
-| Backend LLVM | IR et ABI stabilisées (OD-011) |
+| Décisions de l'audit (pureté, types algébriques, conversions, `break`…) | `docs/audit/DECISIONS_REQUIRED.md` — DR-01 à DR-06, DR-10, DR-12 faits (0.2) ; DR-02 partie 1 et DR-06 faits (0.3) |
+| tomfmt | fait (DR-10, 0.2) |
+| Tableaux et `for` | fait (OD-005, OD-046, OD-047, 0.3) |
+| Bit à bit (SYBIL) | fonctions `bit_*` faites (DR-05, 0.2) ; opérateurs reportés (OD-004) |
+| Contrats | spécifiés au jalon 0.4 (`spec/contracts.toml`), à implémenter |
+| Modules et `import` | OD-014 (jalon 0.5) |
+| Backend LLVM | IR et ABI stabilisées (OD-011, jalon 0.6) |
 | Auto-hébergement | compilateur réécrit en TOM, reconstruction reproductible |

@@ -133,7 +133,82 @@ journal, PDF régénérés). Rapport : `docs/milestones/0.3.md`. Archive :
 - Restes connus : contrôle de l'oracle différentiel par mutation non
   rejoué pour le 0.3 (validé en 0.2 seulement) ; sources des PDF
   (`docs/pdf_src/`) non mises à jour pour le contenu 0.3 (ex. TOM_03
-  dit encore qu'`Array` est refusé en annotation).
+  dit encore qu'`Array` est refusé en annotation) — DETTE REPRISE AU
+  JALON 0.4 (spécification) : sources des PDF mises à jour pour le
+  contenu 0.3 dans le commit de spécification 0.4, sans régénération
+  des PDF (la régénération appartient à la clôture 0.4).
+
+## Jalon 0.4 en cours — Contrats (DR-08, spécification seulement)
+
+Spécification écrite le 2026-12-09 (commit « 0.4: spec (contrats,
+prouveur, sources PDF 0.3) »). AUCUN CODE : la passe 5 reste une passe
+identité, `requires` / `ensures` ne sont pas encore compilés, et
+`tomc check --contracts` n'existe pas encore. Plan de tests :
+`docs/milestones/0.4-plan-tests.md`.
+
+- Spécification : `spec/contracts.toml` (nouveau, source de vérité),
+  `spec/grammar.ebnf` (révision 0.4 : `contract_clause` en tête de
+  corps de fonction), `spec/types.toml` ([contracts]),
+  `spec/diagnostics.toml` (version 0.4.0), `spec/cli.toml`
+  (`check --contracts`), `spec/error-model.md` (§5, TOM-RUN-011),
+  `spec/keywords.txt` (`requires` / `ensures` actifs).
+- Décisions d'interprétation (spécification, non tranchées par les
+  textes ratifiés — toutes justifiées dans `spec/contracts.toml`) :
+  - clauses en tête du corps de la fonction (lignes `requires` /
+    `ensures` avant toute autre instruction), une ou plusieurs de
+    chaque sorte, dans n'importe quel ordre ; clause mal placée :
+    TOM-PARSE-009 ;
+  - violation de contrat : code dédié **TOM-RUN-011** (TOM-RUN-003,
+    « assert faux », n'est PAS réutilisé, OD-054) ; message :
+    `contrat « requires » violé dans « <fonction> » : <texte de la
+    clause>` (ou `« ensures »`), position = mot-clé de la clause ;
+  - clause de type non Bool : **TOM-TYPE-016** (non alloué en 0.3,
+    alloué ici) ; `result` hors `ensures` : **TOM-TYPE-017** ;
+    `?` dans une clause : **TOM-TYPE-018** ;
+  - `ensures` vérifiés à chaque sortie, y compris le retour anticipé
+    par `?` (`result` = valeur propagée) et la fin implicite d'une
+    fonction `Unit` ; chaque clause est évaluée exactement une fois
+    par appel ; chaque activation récursive vérifie ses propres
+    contrats ; une erreur d'exécution levée pendant l'évaluation
+    d'une clause est levée avec son propre code ;
+  - clauses soumises à la pureté (TOM-TYPE-013 dans une `pure def`) ;
+    appels (y compris impurs dans une fonction non pure, y compris
+    récursifs) admis dans les clauses ; dans une fonction générique,
+    clauses vérifiées une fois avec `T` abstrait (`result: T`) ;
+  - prouveur R1 (constantes Int/UInt/Bool ; débordement ou division
+    par zéro en constante : ni PROVED ni FAILED), R2 (intervalles
+    sur Int, expressions linéaires seulement ; pas d'UInt, pas de
+    multiplication/division ; faits contradictoires = sortie
+    inatteignable = PROVED par vacuité, explicite dans le rapport),
+    R3 (conditions d'un `if` englobant, par sortie, sans réaffectation
+    entre la condition et la sortie ; ni `while` ni `match`) ;
+    composition `and` / `or` / `not` ; statut UNKNOWN non produit en
+    0.4 (toutes les obligations sont vérifiées à l'exécution) ;
+    niveaux P0 à P5 = présentation seulement (P0 FAILED, P1 UNKNOWN,
+    P2 RUNTIME_CHECKED requires, P3 RUNTIME_CHECKED ensures, P4
+    PROVED requires, P5 PROVED ensures) ; FAILED = avertissement
+    TOM-VERIFY-002 non bloquant (la compilation n'est pas bloquée) ;
+    PROVED ne supprime pas le contrôle à l'exécution en 0.4.
+- Dette 0.3 soldée (sources des PDF) : `docs/pdf_src/` mis à jour
+  pour le contenu 0.3 — `Array[T]` accepté en annotation, génériques
+  utilisateur (crochets après le nom, amendement 2026-12-09 :
+  crochets exigés partout pour les constructeurs génériques,
+  TOM-TYPE-014), `for` / indexation acceptés, `enum` / `struct`,
+  modèle d'erreur (TOM-RUN-001 à TOM-RUN-011) ; exemples ```tom
+  vérifiés avec le tomc 0.3 (build/tomc existant) ; PDF NON régénérés
+  (make pdf = clôture 0.4).
+- Écart attendu avec `make test` : `scripts/check_keywords.sh`
+  échoue tant que `compiler/lexer/lexer.c` marque encore
+  `requires` / `ensures` comme réservés (même situation que la
+  spécification 0.3 pour `enum` / `struct` / `for`) ; la première
+  modification de code de l'agent d'implémentation est de basculer
+  ces deux entrées dans la table du lexer. Aucun autre test ne doit
+  être affecté par ce commit de spécification.
+- Questions laissées à l'humain : voir
+  `docs/milestones/0.4-plan-tests.md` §9 (FAILED doit-il bloquer la
+  compilation ? suppression du contrôle à l'exécution quand PROVED ?
+  `result` doit-il être un mot réservé ? égalité structurelle pour
+  les clauses sur `Array` / struct ?).
 
 ## Jalon 0.2 livré le 2026-12-09 — langage utilisable (DR-12, DR-04, DR-03, DR-01, DR-05, DR-10)
 

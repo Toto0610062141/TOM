@@ -1,5 +1,5 @@
-version = "0.1.0"
-revision = "2026-12-09 (audit)"
+version = "0.4.0"
+revision = "2026-12-09 (jalon 0.4, spécification des contrats)"
 status = "proposed"
 
 [exit_codes]                    # OD-014, ratifié
@@ -21,6 +21,7 @@ c_compiler = "variable d'environnement TOM_CC, sinon cc ; options -std=c11 -O2, 
 platform = "POSIX (Linux, macOS) en 0.1"
 [commands.check]
 syntax = "tomc check <source.tom>"
+contracts = "tomc check <source.tom> --contracts [--format human|json] : affiche le rapport des obligations de contrats (une entrée par clause, triée par position : fonction, sorte requires/ensures, texte source de la clause, position, statut PROVED/RUNTIME_CHECKED/UNKNOWN/FAILED, niveau P0 à P5, règles R1/R2/R3 et raison si PROVED ou FAILED). Le format JSON est normatif : {\"contracts\": {\"obligations\": [{\"function\": ..., \"kind\": \"requires\"|\"ensures\", \"clause\": ..., \"position\": {\"file\": ..., \"line\": ..., \"column\": ...}, \"status\": ..., \"level\": \"P0\"..\"P5\", \"rules\": [\"R1\"...], \"reason\": ...}]}} ; le format humain est une ligne par obligation avec les mêmes champs, dans le même ordre. La passe 5 s'exécute dans tous les cas ; --contracts ne fait qu'afficher le rapport. Sans --contracts, le rapport n'est pas affiché mais l'avertissement TOM-VERIFY-002 (obligation FAILED) reste émis. --contracts avec une autre commande (build, run, lint, fmt) est refusé (code 2, usage). Si la compilation échoue, aucun rapport n'est produit. Code de sortie : 0 si le programme compile (même avec des obligations FAILED, avertissement seulement), 1 si erreurs de compilation, 2 si usage ou lecture impossible. Spécification complète : spec/contracts.toml §9."
 [commands.build]
 syntax = "tomc build <source.tom> --target native --backend c11|llvm"
 manifest = "tomc build <source.tom> --manifest <fichier.json> : écrit après un build réussi un JSON déterministe {tomc, target, command, source, source_sha256, c_sha256, binary_sha256} ; commande C normalisée (TOM_CC découpé sur les blancs, puis -std=c11 -O2 -w -o <sortie> programme.c -lm ; le C est nommé « programme.c », aucun chemin temporaire) ; aucun manifeste si le build échoue ; un manifeste préexistant n'est pas supprimé en cas d'échec ; vérifié par scripts/check_manifest.sh"

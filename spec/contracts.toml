@@ -1,0 +1,583 @@
+# TOM 0.4 — Contrats (DR-08, option A, ratifiée le 2026-12-09)
+#
+# Source de vérité pour les contrats `requires` / `ensures` et pour le
+# prouveur sûr et limité de la passe 5. Statut : SPÉCIFIÉ le 2026-12-09,
+# NON IMPLÉMENTÉ (jalon 0.4, étape « spécification »). Aucune règle de
+# ce fichier n'existe dans le code tant que l'agent d'implémentation ne
+# l'a pas écrite et testée (plan : docs/milestones/0.4-plan-tests.md).
+#
+# Références : AGENT_MISSION.md §5 (jalon 0.4), docs/audit/DECISIONS_REQUIRED.md
+# (DR-08), spec/OPEN_DECISIONS.md (OD-012, OD-056), spec/error-model.md §5,
+# spec/grammar.ebnf (révision 0.4), spec/types.toml [contracts],
+# spec/diagnostics.toml (TOM-PARSE-009, TOM-TYPE-016/017/018, TOM-RUN-011,
+# TOM-VERIFY-002), spec/cli.toml ([commands.check] --contracts).
+#
+# Principes (DR-08) :
+# - en 0.4, TOUTES les obligations ont le statut RUNTIME_CHECKED, sauf
+#   celles que le prouveur démontre (PROVED) ou réfute (FAILED) ;
+# - règle invariante : UNKNOWN n'est jamais PROVED ;
+# - en 0.4, le statut UNKNOWN n'est produit par aucune règle (toutes les
+#   obligations sont vérifiées à l'exécution) ; il reste dans le schéma
+#   du rapport pour les jalons ultérieurs (voir [report]) ;
+# - six passes, pas de septième : la production des obligations et le
+#   prouveur appartiennent à la passe 5 existante (compiler/verifier/) ;
+#   les contrôles à l'exécution appartiennent au backend (passe 6) et au
+#   runtime, comme les autres contrôles TOM-RUN-*.
+
+version = "0.4.0"
+revision = "2026-12-09"
+status = "specified-not-implemented"
+
+# ======================================================================
+# 1. Syntaxe
+# ======================================================================
+# Une clause est une ligne en tête du corps d'une fonction, avant toute
+# autre instruction :
+#
+#     def diviser(a: Int, b: Int) -> Int:
+#         requires b != 0
+#         ensures result * b + a % b == a
+#         return a / b
+#
+# Grammaire (spec/grammar.ebnf, révision 0.4) :
+#   contract_clause = ("requires" | "ensures") expression NEWLINE
+# Les clauses font partie du bloc du corps de la fonction ; elles ne
+# forment pas une section séparée entre la signature et le corps, et
+# elles ne modifient pas l'ordre des modificateurs [pub] [pure] def.
+#
+# Règles de placement :
+# - zéro, une ou plusieurs clauses de chaque sorte, dans n'importe quel
+#   ordre (plusieurs `requires` successifs, `ensures` avant `requires`,
+#   etc.) ; l'ordre du source est l'ordre d'évaluation (§4).
+# - toutes les clauses précèdent la première instruction non-clause du
+#   corps. Une clause après une instruction (let, if, return, ...) est
+#   TOM-PARSE-009. Une clause hors d'un corps de fonction (niveau
+#   fichier, bloc if/while/for, bras de match) est TOM-PARSE-009.
+# - un corps qui ne contient que des clauses est non vide (OD-028) ; une
+#   fonction non Unit qui ne contient que des clauses est refusée par
+#   TOM-TYPE-004 (chemin sans retour), comme sans clause.
+# - les clauses sont des instructions du bloc : `tomc fmt` les formate
+#   comme les autres instructions (indentation 4 espaces, une espace
+#   autour des opérateurs binaires) et ne les réordonne jamais.
+
+[syntax]
+clause = "\"requires\" | \"ensures\", suivi d'une expression, une clause par ligne, en tête du corps de la fonction"
+multiple = "autorisées, dans n'importe quel ordre ; l'ordre du source est l'ordre d'évaluation"
+misplaced = "TOM-PARSE-009 (clause après une instruction, ou hors d'un corps de fonction)"
+
+# ======================================================================
+# 2. Expressions admises dans une clause
+# ======================================================================
+# Une clause est une expression ordinaire du langage (même grammaire
+# `expression` que partout ailleurs), avec les restrictions suivantes,
+# qui sont les SEULES restrictions propres aux clauses :
+#
+# - la clause doit être de type Bool (sinon TOM-TYPE-016) ;
+# - l'opérateur `?` est interdit dans une clause (TOM-TYPE-018) : une
+#   clause ne peut pas provoquer un retour anticipé de la fonction ;
+#   `?` reste utilisable dans le corps, où il déclenche la vérification
+#   des `ensures` (§4) ;
+# - `result` n'est disponible que dans une clause `ensures`
+#   (TOM-TYPE-017 dans une clause `requires`) ; dans le corps de la
+#   fonction, `result` est un identifiant ordinaire (TOM-NAME-001 s'il
+#   n'est lié par rien) ;
+# - une clause ne peut pas être une affectation (la grammaire ne
+#   l'autorise pas : une clause est une expression, pas une instruction
+#   d'affectation) ; elle ne peut pas contenir de `return`, `break`,
+#   `continue`, `match` ou `for` (ce sont des instructions, pas des
+#   expressions).
+#
+# Tout le reste est admis : appels de fonctions (y compris récursifs,
+# voir §5), indexation, accès membre, littéraux de tableau, opérateurs,
+# comparaisons chaînées interdites comme partout (TOM-PARSE-003),
+# parenthèses et continuation entre parenthèses/crochets (OD-023).
+# Une clause peut mentionner n'importe quelle fonction du fichier
+# (OD-045) et n'importe quel paramètre de la fonction. Elle NE PEUT PAS
+# mentionner une variable locale du corps (`let` du corps) : les clauses
+# précèdent le corps, ces noms ne sont pas encore déclarés à cet
+# endroit ; un tel nom est TOM-NAME-001. Deux clauses ne peuvent pas se
+# mentionner entre elles (une clause ne nomme rien).
+
+[expressions]
+grammar = "expression ordinaire du langage (spec/grammar.ebnf)"
+must_be_bool = "TOM-TYPE-016 sinon (message : attendu : Bool, trouvé : <type>)"
+question_mark = "interdit : TOM-TYPE-018"
+result_scope = "ensures seulement : TOM-TYPE-017 dans requires ; identifiant ordinaire dans le corps"
+visible_names = "paramètres de la fonction (+ `result` dans ensures) et fonctions du fichier ; jamais les `let` du corps (TOM-NAME-001)"
+not_expressions = "affectation, return, break, continue, match, for : ce sont des instructions, la grammaire les exclut"
+
+# ======================================================================
+# 3. Typage
+# ======================================================================
+# Le typage des clauses est celui des expressions (§2), avec :
+#
+# - `result` a le type de retour déclaré de la fonction. Dans une
+#   fonction `-> Unit`, `result` est de type `Unit` : toute opération
+#   sur `result` y est refusée comme sur toute valeur `Unit`
+#   (TOM-TYPE-001, comme `==` sur `Unit`), sauf le passer tel quel
+#   (une clause `ensures true` ne mentionne pas `result` et reste la
+#   forme utile pour une fonction `Unit`).
+# - `==` / `!=` restent refusés sur `Option`, `Result`, `enum`, `struct`
+#   et `Array` (TOM-TYPE-001) : une clause `ensures result == Some(1)`
+#   est donc refusée au typage, comme dans le corps.
+# - une clause qui appelle une fonction inexistante ou avec une mauvaise
+#   arité est refusée comme tout appel (TOM-NAME-001, TOM-TYPE-005).
+# - dans une fonction générique, les clauses sont vérifiées UNE FOIS, les
+#   paramètres de type étant abstraits, exactement comme le corps
+#   (spec/types.toml [generics]) : `result` y a le type `T` (abstrait) ;
+#   aucune opération n'est admise sur une valeur de type `T`, hors
+#   affectation, passage en argument et retour ; `ensures result == x`
+#   dans une fonction générique est donc TOM-TYPE-001, comme `x + 1`
+#   dans le corps. Chaque spécialisation (monomorphisation) reçoit ses
+#   propres contrôles à l'exécution, par substitution (voir §4).
+# - une clause de type non Bool est TOM-TYPE-016, y compris quand le
+#   type fautif vient d'une spécialisation générique mal formée.
+#
+# Pureté (DR-01) : les clauses font partie de la fonction pour la
+# règle de pureté. Dans une `pure def`, une clause ne peut appeler que
+# des fonctions pures (prélude pur ou `pure def`) : appeler une fonction
+# impure (`stdout_write`, `stdin_read_line`, `random_int`, ou une `def`
+# non pure) depuis une clause d'une fonction pure est TOM-TYPE-013,
+# exactement comme depuis le corps. Dans une fonction non pure, une
+# clause peut appeler n'importe quelle fonction, pure ou non ; les
+# effets de ces appels (E/S, hasard) ont lieu à l'évaluation de la
+# clause (§4) — c'est autorisé, et c'est une raison de plus de ne jamais
+# prouver une clause qui contient un appel (§6, R1/R2/R3).
+
+[typing]
+result_type = "type de retour déclaré de la fonction ; `result: T` (abstrait) dans une fonction générique"
+bool_required = "TOM-TYPE-016"
+purity = "clauses soumises à TOM-TYPE-013 dans une `pure def` ; appels impurs admis dans une fonction non pure"
+generic_checking = "vérification unique, paramètres de type abstraits, comme le corps (types.toml [generics])"
+
+# ======================================================================
+# 4. Évaluation (sémantique d'exécution)
+# ======================================================================
+# Les contrôles de contrats sont des contrôles à l'exécution, comme
+# `assert` et les autres contrôles TOM-RUN-*. Ils sont évalués
+# EXACTEMENT UNE FOIS par appel de fonction et par clause, dans l'ordre
+# du source, et ne sont jamais réévalués.
+#
+# 4.1 `requires` (préconditions).
+# - Évaluées à l'entrée de la fonction, avant la première instruction
+#   du corps, dans l'ordre du source, avec l'ordre d'évaluation
+#   ordinaire à l'intérieur de chaque clause (OD-048 : gauche à droite,
+#   `and` / `or` en court-circuit).
+# - Si une clause est fausse : erreur d'exécution TOM-RUN-011 (§7), le
+#   corps n'est pas exécuté, la fonction ne rend rien.
+# - Si l'évaluation d'une clause elle-même lève une erreur d'exécution
+#   (ex. `requires a[0] > 0` sur un tableau vide : TOM-RUN-008 ;
+#   division par zéro dans la clause : TOM-RUN-002 ; dépassement :
+#   TOM-RUN-001), c'est CETTE erreur qui est levée, avec son code :
+#   la clause n'est pas « violée », son évaluation a échoué.
+#
+# 4.2 `ensures` (postconditions).
+# - `result` est lié à la valeur rendue, déjà calculée, avant
+#   l'évaluation des clauses. `result` est une valeur, pas une variable :
+#   il n'est pas réaffectable et n'a pas d'adresse.
+# - Évaluées à CHAQUE sortie de la fonction, dans l'ordre du source :
+#   * `return expr` : `expr` est évaluée, `result` est lié à sa valeur,
+#     les clauses `ensures` sont évaluées, puis la valeur est rendue ;
+#   * `return` sans valeur (fonction `Unit`) : `result` est la valeur
+#     `Unit`, les clauses sont évaluées, puis la fonction rend ;
+#   * fin du corps d'une fonction `Unit` sans `return` : même règle
+#     (la sortie implicite est une sortie comme les autres) ;
+#   * retour anticipé par `?` : la valeur propagée (`None` ou `Err(e)`)
+#     devient `result`, les clauses `ensures` sont évaluées, puis la
+#     valeur est propagée à l'appelant. Un `?` ne contourne donc jamais
+#     les postconditions.
+# - Si une clause `ensures` est fausse : erreur d'exécution TOM-RUN-011
+#   (§7) ; la valeur n'est pas rendue à l'appelant.
+# - Si l'évaluation d'une clause `ensures` lève une erreur d'exécution,
+#   c'est cette erreur qui est levée (même règle qu'en 4.1).
+# - Une fonction n'a qu'une seule sortie empruntée par appel : les
+#   clauses `ensures` sont donc évaluées au plus une fois par appel.
+#   En particulier, un `return` dans une boucle ou dans un `match`
+#   évalue les `ensures` une fois, au moment de ce `return`.
+#
+# 4.3 Portée des vérifications.
+# - Chaque APPEL vérifie ses propres contrats : une fonction récursive
+#   vérifie ses clauses à chaque activation (chaque niveau de récursion
+#   évalue ses `requires` à l'entrée et ses `ensures` à la sortie).
+#   Une récursion dans une clause elle-même (clause qui appelle la
+#   fonction qu'elle contrat) est autorisée et se comporte comme tout
+#   appel récursif (risque TOM-RUN-007 si elle ne termine pas).
+# - Les clauses d'une fonction ne sont PAS vérifiées aux sites d'appel
+#   par l'appelant : elles sont vérifiées par la fonction appelée, à
+#   son entrée et à ses sorties. Un appelant ne peut pas observer un
+#   contrat autrement que par l'erreur fatale TOM-RUN-011.
+# - Les contrats de `main` sont vérifiés comme ceux de toute fonction :
+#   `requires` au démarrage du programme, `ensures` avant que la valeur
+#   de `main` ne devienne le code de sortie.
+# - Une clause fausse est une erreur FATALE (code de sortie 101, sortie
+#   standard vidée, message sur la sortie d'erreur) : elle n'est jamais
+#   un `Result`, jamais rattrapable (spec/error-model.md §1).
+#
+# 4.4 Ce que les clauses ne font pas.
+# - Une clause ne modifie pas les paramètres ni les variables du corps
+#   (une clause est une expression ; les seules écritures possibles
+#   passent par des appels de fonctions, qui ne peuvent pas écrire dans
+#   les locaux de l'appelant — il n'y a pas de références en TOM).
+# - Une clause n'est pas un invariant de boucle et n'est pas une
+#   assertion du corps : `assert` (prélude, TOM-RUN-003) garde son rôle
+#   pour les vérifications ponctuelles à l'intérieur du corps.
+# - Les contrats ne changent pas le typage du corps et n'ajoutent pas
+#   de chemin de retour : une fonction non Unit doit toujours rendre
+#   une valeur sur chaque chemin (TOM-TYPE-004).
+
+[evaluation]
+requires_when = "à l'entrée, avant le corps, dans l'ordre du source"
+ensures_when = "à chaque sortie : return expr, return sans valeur, fin implicite (Unit), retour anticipé par `?` ; `result` lié à la valeur rendue avant l'évaluation"
+once_per_call = "chaque clause est évaluée exactement une fois par appel (la sortie empruntée est unique)"
+recursion = "chaque activation vérifie ses propres contrats ; récursion autorisée dans les clauses"
+clause_error = "une erreur d'exécution levée pendant l'évaluation d'une clause est levée avec son propre code (TOM-RUN-001/002/008/...) ; la clause n'est pas « violée »"
+violation = "clause fausse : TOM-RUN-011, erreur fatale, code 101 (voir [runtime_error])"
+
+# ======================================================================
+# 5. Obligations et rapport (passe 5)
+# ======================================================================
+# La passe 5 produit UNE obligation par clause de contrat et par
+# fonction (une fonction générique produit une obligation par clause,
+# sur sa définition générique — pas une par spécialisation). Une
+# obligation porte : la fonction, la sorte (requires/ensures), le texte
+# source de la clause, sa position, son statut, son niveau, et, si elle
+# est PROVED ou FAILED, la ou les règles du prouveur utilisées et la
+# raison (§6).
+#
+# Statuts (DR-08) :
+# - PROVED : le prouveur a démontré la clause (§6) sur toutes les
+#   sorties concernées (à l'entrée pour `requires`, à chaque sortie
+#   pour `ensures`). La clause reste vérifiée à l'exécution : PROVED
+#   ne supprime PAS le contrôle à l'exécution en 0.4 (aucune
+#   optimisation de suppression n'est spécifiée ici ; la supprimer
+#   serait une décision d'optimisation à demander).
+# - RUNTIME_CHECKED : statut par défaut en 0.4. Le prouveur n'a ni
+#   démontré ni réfuté la clause ; elle est vérifiée à l'exécution (§4).
+# - FAILED : le prouveur a établi que la clause est fausse sur au
+#   moins une sortie atteignable (§6). La clause reste vérifiée à
+#   l'exécution (elle échouera à l'exécution sur cette sortie, en
+#   TOM-RUN-011) ; FAILED est en outre signalé par l'avertissement
+#   TOM-VERIFY-002 (non bloquant, voir [diagnostics]).
+# - UNKNOWN : NON PRODUIT en 0.4. Toute obligation est vérifiée à
+#   l'exécution, donc toute obligation non prouvée et non réfutée est
+#   RUNTIME_CHECKED. UNKNOWN reste dans le schéma du rapport pour les
+#   jalons ultérieurs (par exemple si un jour une clause ne peut pas
+#   être vérifiée à l'exécution : code `unsafe` après la FFI, 0.6).
+#   L'avertissement TOM-VERIFY-001 (« obligation non résolue ») n'est
+#   donc émis pour aucune obligation en 0.4.
+#
+# Niveaux P0 à P5 (DR-08 : présentation seulement, AUCUNE sémantique) :
+# ordre d'affichage du rapport, du plus urgent au moins urgent :
+# - P0 : FAILED
+# - P1 : UNKNOWN (aucune obligation en 0.4)
+# - P2 : RUNTIME_CHECKED, clause `requires`
+# - P3 : RUNTIME_CHECKED, clause `ensures`
+# - P4 : PROVED, clause `requires`
+# - P5 : PROVED, clause `ensures`
+# Un niveau ne change rien au langage, à la compilation ni à
+# l'exécution ; deux rapports ne se comparent que par leurs statuts.
+
+[obligations]
+one_per_clause = true
+generic_function = "une obligation par clause, sur la définition générique (pas une par spécialisation)"
+proved_keeps_runtime_check = true
+failed_keeps_runtime_check = true
+unknown_produced_in_0_4 = false
+
+[levels]
+P0 = "FAILED"
+P1 = "UNKNOWN (aucune en 0.4)"
+P2 = "RUNTIME_CHECKED, requires"
+P3 = "RUNTIME_CHECKED, ensures"
+P4 = "PROVED, requires"
+P5 = "PROVED, ensures"
+semantics = "aucune : présentation seulement"
+
+# ======================================================================
+# 6. Prouveur sûr et limité
+# ======================================================================
+# Le prouveur raisonne sur l'AST (pas d'IR avant le jalon 0.6, DR-09) :
+# il ne voit que les clauses, les signatures, les conditions des `if`
+# englobants et les expressions de retour. Il n'analyse PAS le corps
+# au-delà des sorties et des `if` englobants (pas d'analyse des
+# affectations hors §6.3, pas d'interprétation abstraite du corps).
+#
+# 6.1 Fragment prouvable (F).
+# Le prouveur ne raisonne que sur des expressions Bool construites avec :
+# - des littéraux `Int`, `UInt`, `Bool` ;
+# - des variables de type `Int` (paramètres, `result` quand il est `Int`) ;
+# - les opérateurs `+ - * / %` (sur `Int`/`UInt`), unaires `-` et `not`,
+#   les comparaisons `== != < <= > >=`, `and`, `or` ;
+# - des expressions linéaires en `Int` (§6.2) pour la règle R2.
+# Tout le reste est hors fragment et ne prouve RIEN : flottants et NaN,
+# chaînes, tableaux (littéraux, indexation, `array_len`, ...), accès
+# membre, appels de fonctions (purs ou non, constants ou non), effets
+# de bord, `Option` / `Result` / `enum` / `struct` comme valeurs,
+# aliasing (sans objet en TOM pour les valeurs, mais aucune hypothèse
+# d'alias n'est faite). Une clause hors fragment n'est JAMAIS PROVED
+# par le prouveur ; elle reste RUNTIME_CHECKED (sauf réfutation par
+# composition, voir §6.4).
+#
+# 6.2 Règle R1 — évaluation constante.
+# Conditions d'application : la (sous-)expression est entièrement
+# constituée de littéraux `Int` / `UInt` / `Bool` et des opérateurs du
+# fragment (§6.1), sans variable, sans appel, sans flottant, sans
+# chaîne, sans tableau.
+# - Si l'évaluation constante donne `true` : la (sous-)expression est
+#   PROVED (par R1).
+# - Si elle donne `false` : la (sous-)expression est FAILED (par R1).
+# - Si l'évaluation constante lèverait une erreur d'exécution
+#   (dépassement TOM-RUN-001, division ou reste par zéro TOM-RUN-002) :
+#   la règle ne s'applique PAS (ni PROVED ni FAILED) : l'évaluation de
+#   la clause à l'exécution lèverait cette erreur avant de donner un
+#   booléen, et le prouveur ne doit pas prétendre connaître le résultat.
+#   Exemple : `requires 9223372036854775807 + 1 == 0` n'est ni PROVED
+#   ni FAILED (à l'exécution : TOM-RUN-001).
+# Limites : R1 ne touche jamais aux flottants (même `1.0 == 1.0`), aux
+# chaînes (même `"a" == "a"`), aux tableaux, aux appels.
+#
+# 6.3 Règle R2 — intervalles sur Int.
+# Conditions d'application : comparaisons entre expressions linéaires
+# en `Int` (variables `Int`, littéraux `Int`, `+` / `-` par un littéral,
+# `-` unaire). La multiplication, la division et le reste sont EXCLUS
+# de R2 (sauf dans R1, sur des littéraux uniquement) : `2 * x <= 10`
+# n'est pas prouvé par R2.
+# Faits disponibles : un ensemble de faits est constitué, selon
+# l'obligation (§6.5), de comparaisons du fragment. De chaque fait, le
+# prouveur extrait des intervalles [bas, haut] (bornes en entiers
+# mathématiques exacts) pour les variables `Int` :
+# - `x == c` donne [c, c] ; `x <= c` donne haut = c ; `x < c` donne
+#   haut = c - 1 ; `x >= c` donne bas = c ; `x > c` donne bas = c + 1
+#   (c littéral `Int` ; si c = INT64_MAX, `x > c` donne un intervalle
+#   vide : faits contradictoires, voir ci-dessous) ;
+# - `not (comparaison)` retourne l'opérateur (`not (x < c)` vaut
+#   `x >= c`) ; une conjonction (`and`) de faits fournit chaque fait ;
+#   une disjonction (`or`) ne fournit AUCUN intervalle ;
+# - une comparaison entre deux expressions linéaires dont l'une a un
+#   intervalle connu borne l'autre par décalage (ex. fait `x <= y`,
+#   intervalle de `y` connu : haut(x) = haut(y)).
+# Décision d'une comparaison `e1 <op> e2` entre expressions linéaires
+# dont les intervalles sont connus :
+# - PROVED si les intervalles décident la comparaison dans le sens
+#   vrai (ex. haut(e1) < bas(e2) prouve `e1 < e2` ; intervalles
+#   disjoints prouvent `e1 != e2` ; intervalles singletons égaux
+#   prouvent `e1 == e2`) ;
+# - FAILED si les intervalles décident la comparaison dans le sens
+#   faux (ex. bas(e1) >= haut(e2) réfute `e1 < e2` ; singletons
+#   distincts réfutent `e1 == e2`) ;
+# - sinon (intervalles qui se chevauchent) : ni PROVED ni FAILED.
+# Débordement : les bornes d'intervalle sont calculées en entiers
+# exacts ; si une borne sort de [INT64_MIN, INT64_MAX], l'intervalle
+# est ramené à la plage `Int` ET la (sous-)expression concernée est
+# marquée « débordement possible » : aucune preuve R2 ne peut
+# l'utiliser. Le prouveur ne suppose JAMAIS un dépassement silencieux
+# (l'arithmétique `Int` est toujours vérifiée, OD-053).
+# Faits contradictoires : si l'ensemble de faits donne un intervalle
+# vide à une variable (ex. `x >= 0` et `x < 0`), la sortie concernée
+# est inatteignable : l'obligation est PROVED pour cette sortie
+# (preuve par vacuité), et le rapport l'indique explicitement
+# (règle R2, raison « faits contradictoires : sortie inatteignable »).
+# La vacuité ne s'applique qu'aux faits, jamais à une hypothèse
+# inventée : un fait contradictoire doit provenir d'une clause
+# `requires` ou d'une condition de `if` réelle.
+# Limites : R2 ne touche jamais aux `UInt` (les comparaisons `UInt`
+# ne fournissent pas d'intervalles : les bornes `UInt` et les
+# conversions ne sont pas traitées), jamais aux flottants, chaînes,
+# tableaux, appels.
+#
+# 6.4 Règle R3 — conditions déjà établies par un `if` englobant.
+# Conditions d'application (pour prouver une clause `ensures`, par
+# sortie) : la sortie (le `return`, le `?` ou la fin implicite) est
+# textuellement à l'intérieur d'une ou plusieurs branches `if` /
+# `elif` / `else`. Chaque branche englobante fournit un fait :
+# - branche `if c:` : fait `c` ;
+# - branche `elif c:` : faits `not c1`, ..., `not c(n-1)` (conditions
+#   des `if` / `elif` précédents de la même chaîne) et `c` ;
+# - branche `else:` : faits `not c1`, ..., `not cn` (toutes les
+#   conditions de la chaîne).
+# Conditions supplémentaires, toutes obligatoires :
+# (a) la condition `c` est dans le fragment (§6.1) : sinon elle ne
+#     fournit aucun fait (elle n'empêche pas les autres faits) ;
+# (b) aucune variable mentionnée dans le fait n'est réaffectée entre
+#     l'évaluation de la condition et la sortie (affectation `=`, `+=`,
+#     `-=`, `*=`, `/=`, `%=` sur cette variable ; une affectation membre
+#     ou indexée ne peut pas toucher une variable `Int`, qui est une
+#     valeur). Les faits portent sur des liaisons résolues (identifiant
+#     de nœud), pas sur des noms : un `let` qui masque le nom entre la
+#     condition et la sortie désigne une autre liaison et ne reçoit pas
+#     le fait ;
+# (c) les faits d'un `if` ne valent que pour les sorties situées DANS
+#     sa branche : une condition d'un `if` qui ne contient pas la sortie
+#     ne fournit rien (piège : `if x > 0: ...` suivi, hors du `if`, de
+#     `return x` — le fait `x > 0` ne vaut pas pour ce `return`).
+# Ce qui ne fournit JAMAIS de fait : une condition de `while` (la
+# condition n'est pas nécessairement vraie au moment d'une sortie
+# située dans le corps : le corps peut avoir modifié les variables, et
+# une sortie après la boucle n'est pas dans la condition), un motif de
+# `match` (aucune information sur les valeurs `Int` n'en est extraite
+# en 0.4), une condition hors fragment, une condition portant sur une
+# variable réaffectée depuis.
+# Les faits R3 s'ajoutent aux faits des clauses `requires` (§6.5) et
+# sont utilisés par R2 (intervalles) et par la décision directe des
+# comparaisons (un fait `x > 0` prouve la clause `x > 0`).
+#
+# 6.5 Faits disponibles selon l'obligation.
+# - Obligation `requires` numéro i (dans l'ordre du source) : faits =
+#   les clauses `requires` 1 à i-1, supposées vraies (elles sont
+#   évaluées avant, dans le même ordre, et un échec arrête le programme
+#   avant la clause i). Aucun fait de `if` (l'entrée n'est dans aucun
+#   `if`), aucune clause `ensures` (non encore évaluée).
+# - Obligation `ensures` : faits = TOUTES les clauses `requires` de la
+#   fonction (vérifiées à l'entrée ; si l'une était fausse, le corps
+#   n'aurait pas été exécuté) + les faits R3 propres à chaque sortie
+#   (§6.4). La preuve doit réussir pour CHAQUE sortie de la fonction
+#   (chaque `return`, chaque `?`, la fin implicite `Unit`).
+# - Sortie par `?` : la valeur propagée est `None` ou `Err(e)`, pas une
+#   expression du fragment : `result` n'a pas de forme prouvable à
+#   cette sortie. La clause n'y est prouvable que si elle ne mentionne
+#   pas `result` et suit des faits (R2/R3), ou si elle est constante
+#   (R1). Sinon, cette sortie rend l'obligation RUNTIME_CHECKED.
+#
+# 6.6 Composition.
+# Le prouveur évalue la clause récursivement, en combinant les statuts
+# des sous-expressions :
+# - `a and b` : PROVED si `a` et `b` sont PROVED ; FAILED si `a` ou `b`
+#   est FAILED (le court-circuit rend l'autre côté sans effet sur la
+#   fausseté) ; sinon RUNTIME_CHECKED.
+# - `a or b` : PROVED si `a` ou `b` est PROVED ; FAILED si `a` et `b`
+#   sont FAILED ; sinon RUNTIME_CHECKED.
+# - `not a` : PROVED si `a` est FAILED ; FAILED si `a` est PROVED ;
+#   sinon RUNTIME_CHECKED.
+# - une comparaison du fragment : PROVED / FAILED par R2 (§6.3) avec
+#   les faits disponibles, ou par décision directe (la comparaison est
+#   elle-même un fait) ; sinon RUNTIME_CHECKED.
+# - toute sous-expression hors fragment (appel, flottant, chaîne,
+#   tableau, membre, index, valeur `Option`/`Result`/`enum`/`struct`) :
+#   ni PROVED ni FAILED pour cette partie ; elle ne peut pas rendre la
+#   clause PROVED, mais elle ne l'empêche pas d'être FAILED par une
+#   autre partie (composition `and`/`or` ci-dessus).
+# - une clause est PROVED si et seulement si elle est PROVED pour
+#   chaque sortie concernée (toutes les sorties pour `ensures` ;
+#   l'entrée pour `requires`) ; FAILED si elle est FAILED pour au moins
+#   une sortie ATTEIGNABLE (une sortie aux faits contradictoires ne
+#   compte pas comme FAILED : elle est PROVED par vacuité, §6.3) ;
+#   sinon RUNTIME_CHECKED.
+#
+# 6.7 Ce que le prouveur ne prouve JAMAIS (récapitulatif normatif).
+# - rien qui touche aux flottants ou à NaN (même une égalité constante
+#   entre littéraux flottants) ;
+# - rien qui touche aux chaînes (même une égalité constante entre
+#   littéraux de chaînes) ;
+# - rien qui touche aux tableaux (littéral, indexation, longueur,
+#   `array_len`, `array_push`, `for`) ;
+# - rien qui touche à un appel de fonction, même pure, même constante
+#   (une fonction pure peut rendre une valeur qui dépend de ses
+#   arguments ; le prouveur ne l'évalue pas) ;
+# - rien qui dépend d'un effet de bord ou d'une valeur produite par
+#   une E/S ou par le hasard ;
+# - rien qui dépend de l'aliasing ou d'une mutation entre la condition
+#   et la sortie (R3, condition (b)) ;
+# - rien qui dépend d'une condition de `while` ou d'un motif de `match` ;
+# - rien sur une valeur de type `T` abstrait (fonction générique), hors
+#   le passage tel quel de la valeur ;
+# - rien sur une sortie par `?` qui mentionne `result`.
+# Tout cas hors de cette liste fermée de règles reste RUNTIME_CHECKED.
+# Un doute = RUNTIME_CHECKED, jamais PROVED.
+
+[prover]
+rules = ["R1 : évaluation constante (Int/UInt/Bool littéraux seulement)", "R2 : intervalles sur Int (expressions linéaires seulement)", "R3 : conditions d'un `if` englobant (par sortie, sans réaffectation entre la condition et la sortie)"]
+fragment = "littéraux Int/UInt/Bool, variables Int, + - * / % unaires -/not, comparaisons, and/or ; hors fragment : Float, String, Array, membre, index, appels, Option/Result/enum/struct"
+never_proved = ["flottants / NaN", "chaînes", "tableaux", "appels de fonctions (purs ou non)", "effets de bord", "aliasing / mutation entre condition et sortie", "conditions de while", "motifs de match", "valeurs de type T abstrait", "sortie par `?` mentionnant `result`"]
+composition = "and/or/not sur les statuts des sous-expressions ; une clause est PROVED seulement si elle l'est pour chaque sortie concernée"
+
+# ======================================================================
+# 7. Erreur d'exécution en cas de violation
+# ======================================================================
+# Une clause fausse est TOM-RUN-011 (code DÉDIÉ, alloué en 0.4).
+# TOM-RUN-003 (« assert faux ») n'est PAS réutilisé : il désigne
+# l'échec de `assert` dans le corps, et la règle OD-054 interdit de
+# réutiliser un code existant pour un cas distinct. DR-08 et
+# AGENT_MISSION.md §5 laissaient le choix (« TOM-RUN-003 ou un code
+# dédié ») : le code dédié est retenu parce que la distinction
+# assert/contrat doit être lisible dans les journaux et dans les tests
+# (un programme qui viole un contrat n'a pas « asserté »).
+#
+# Format (spec/error-model.md §3) : position = position du mot-clé
+# `requires` ou `ensures` de la clause violée ; message en français :
+#
+#     f.tom:3:5: erreur d'exécution[TOM-RUN-011]: contrat « requires » violé dans « diviser » : b != 0
+#     f.tom:4:5: erreur d'exécution[TOM-RUN-011]: contrat « ensures » violé dans « diviser » : result >= 0
+#
+# Le texte de la clause est reproduit tel qu'écrit dans le source,
+# avec les fins de ligne éventuelles (continuation entre parenthèses)
+# remplacées par une seule espace. Code de sortie du programme : 101,
+# sortie standard vidée avant le message (comme toutes les erreurs
+# d'exécution).
+
+[runtime_error]
+code = "TOM-RUN-011"
+message_requires = "contrat « requires » violé dans « <fonction> » : <texte de la clause>"
+message_ensures = "contrat « ensures » violé dans « <fonction> » : <texte de la clause>"
+position = "position du mot-clé `requires` / `ensures` de la clause violée"
+exit_code = 101
+
+# ======================================================================
+# 8. Diagnostics de compilation liés aux contrats
+# ======================================================================
+# - TOM-PARSE-009 : clause mal placée (voir [syntax]).
+# - TOM-TYPE-016 : clause de type non Bool (voir §2/§3). TOM-TYPE-016
+#   était non alloué en 0.3 (voir spec/diagnostics.toml) : il est
+#   alloué ici, ce qui ne réutilise aucun code existant.
+# - TOM-TYPE-017 : `result` hors d'une clause `ensures`.
+# - TOM-TYPE-018 : opérateur `?` dans une clause.
+# - TOM-VERIFY-002 (avertissement, non bloquant) : obligation FAILED.
+#   Émis par la passe 5, que `tomc check` soit appelé avec ou sans
+#   `--contracts` ; le détail (fonction, clause, règle) figure dans le
+#   rapport `--contracts`. La compilation n'est pas bloquée : FAILED
+#   reste un avertissement en 0.4 — rendre FAILED bloquant est une
+#   question laissée à l'humain (voir docs/milestones/0.4-plan-tests.md
+#   §9, question 1).
+# - TOM-VERIFY-001 (avertissement « obligation non résolue ») : non
+#   émis en 0.4 (aucune obligation UNKNOWN, voir §5).
+# Registre : spec/diagnostics.toml.
+
+[diagnostics]
+parse_009 = "clause mal placée"
+type_016 = "clause de type non Bool"
+type_017 = "`result` hors `ensures`"
+type_018 = "`?` dans une clause"
+verify_002 = "avertissement non bloquant : obligation FAILED"
+
+# ======================================================================
+# 9. Rapport `tomc check --contracts`
+# ======================================================================
+# Commande : `tomc check <source.tom> --contracts [--format human|json]`
+# (spec/cli.toml). La passe 5 s'exécute dans tous les cas (elle fait
+# partie de la chaîne) ; `--contracts` ne fait qu'afficher le rapport.
+# `tomc check` sans `--contracts` n'affiche pas le rapport, mais les
+# avertissements TOM-VERIFY-002 restent émis. `--contracts` avec une
+# autre commande (`build`, `run`, `lint`, `fmt`) est refusé (code 2,
+# usage). Si la compilation échoue (code 1), aucun rapport n'est
+# produit : une passe ne s'exécute que si les précédentes n'ont produit
+# aucune erreur.
+#
+# Contenu du rapport : une entrée par obligation, triée par position
+# dans le source (fichier, puis ligne, puis colonne). Chaque entrée
+# porte : fonction, sorte (requires/ensures), texte source de la clause,
+# position (fichier, ligne, colonne), statut, niveau (P0 à P5, §5),
+# et, si PROVED ou FAILED, la ou les règles utilisées (R1, R2, R3) et
+# la raison en français (ex. « constante fausse », « intervalles :
+# haut(result) < bas(0) », « faits contradictoires : sortie
+# inatteignable »).
+#
+# Le format JSON est normatif (clés ci-dessous) ; le format humain est
+# une ligne par obligation avec les mêmes champs, dans le même ordre.
+# Code de sortie de `tomc check --contracts` : 0 si le programme
+# compile (même avec des obligations FAILED — avertissement seulement),
+# 1 si erreurs de compilation, 2 si usage ou lecture impossible.
+
+[report]
+command = "tomc check <source.tom> --contracts [--format human|json]"
+json_keys = ["function", "kind", "clause", "position{file, line, column}", "status", "level", "rules", "reason"]
+order = "par position dans le source (fichier, ligne, colonne)"
+exit_codes = "0 : programme compile (FAILED = avertissement seulement) ; 1 : erreurs de compilation ; 2 : usage ou lecture"

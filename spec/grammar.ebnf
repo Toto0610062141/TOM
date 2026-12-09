@@ -1,5 +1,7 @@
-(* TOM — grammaire du sous-ensemble 0.3                                  *)
-(* Révision 2026-12-09 (jalon 0.3 ; OD-007 ratifié le 2026-12-09).       *)
+(* TOM — grammaire du sous-ensemble 0.4                                  *)
+(* Révision 2026-12-09 (jalon 0.4, spécification ; OD-012, OD-056,      *)
+(* DR-08 option A). Contrats requires/ensures en tête de corps de       *)
+(* fonction (spec/contracts.toml) ; le reste est la révision 0.3.        *)
 (* Décisions appliquées : OD-016 def ; OD-025 NEWLINE ; OD-026 seules    *)
 (* des déclarations au niveau fichier ; OD-027 pas de def imbriquée ;    *)
 (* OD-028 pas de bloc vide ; OD-029 cible = identifiant (étendue en 0.3  *)
@@ -34,6 +36,9 @@ type_params      = "[" identifier { "," identifier } "]" ;
 function_decl    = [ "pub" ] [ "pure" ] "def" identifier [ type_params ]
                    "(" [ parameters ] ")"
                    [ "->" type_expr ] ":" block ;
+(* Les clauses de contrat (requires/ensures) se placent en tête du
+   `block` du corps, voir `contract_clause` ci-dessous ; elles ne
+   modifient pas la ligne de signature. *)
 parameters       = parameter { "," parameter } ;
 parameter        = identifier ":" type_expr ;
 (* Un nom de type suivi de crochets : Array[Int], Option[T], Pile[Int].
@@ -43,11 +48,21 @@ parameter        = identifier ":" type_expr ;
 type_expr        = identifier [ "[" type_expr { "," type_expr } "]" ] ;
 
 block            = NEWLINE INDENT statement { statement } DEDENT ;
+(* Contrats (DR-08, OD-012, OD-056 ; spec/contracts.toml) : une clause
+   est une instruction qui ne peut apparaître qu'en tête du bloc du
+   corps d'une fonction, avant toute autre instruction ; zéro, une ou
+   plusieurs clauses de chaque sorte, dans n'importe quel ordre. Une
+   clause après une instruction, ou hors d'un corps de fonction
+   (bloc if/while/for, bras de match, niveau fichier), est
+   TOM-PARSE-009. `result` n'est lié que dans les clauses `ensures`
+   (TOM-TYPE-017 dans `requires`) ; `?` est interdit dans une clause
+   (TOM-TYPE-018) ; une clause doit être Bool (TOM-TYPE-016). *)
+contract_clause  = ( "requires" | "ensures" ) expression ;
 
 statement        = simple_statement NEWLINE
                  | if_stmt | while_stmt | for_stmt | match_stmt ;
 simple_statement = let_stmt | assign_stmt | return_stmt | break_stmt
-                 | continue_stmt | expression ;
+                 | continue_stmt | contract_clause | expression ;
 break_stmt       = "break" ;
 continue_stmt    = "continue" ;
 

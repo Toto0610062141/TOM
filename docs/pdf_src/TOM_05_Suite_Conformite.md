@@ -1,7 +1,7 @@
-title: TOM 0.1 — Suite de conformité
+title: TOM 0.3 — Suite de conformité
 subtitle: Organisation du corpus, modes de test, résultats exécutés, fuzzing et test différentiel.
 short: Suite de conformité
-status: **Statut.** Tous les cas décrits ici existent sur disque et sont exécutés par make test. Dernier résultat, le 9 décembre 2026 : 253 PASS, 0 FAIL, avec gcc, avec clang et sous ASan/UBSan. Les nombres cités sont des mesures, pas des objectifs.
+status: **Statut.** Tous les cas décrits ici existent sur disque et sont exécutés par make test. Dernier résultat, le 9 décembre 2026 : 536 PASS, 0 FAIL, avec gcc, avec clang et sous ASan/UBSan. Les nombres cités sont des mesures, pas des objectifs.
 
 # 1. Principes
 
@@ -26,16 +26,18 @@ status: **Statut.** Tous les cas décrits ici existent sur disque et sont exécu
 
 | Corpus | Contenu | Résultat |
 |---|---|---|
-| `tests/lexer` | 35 cas : indentation, fins de ligne, UTF-8, littéraux, mots-clés, erreurs TOM-LEX | 35 PASS |
-| `tests/parser` | 43 cas : chaque production (dont `match`), priorités, reprise après erreur, erreurs TOM-PARSE | 43 PASS |
-| `tests/compiler` | 49 cas : 26 RUN (arithmétique, ordre d'évaluation, erreurs d'exécution dont l'épuisement de pile, chaînes, flottants, Option/Result, `?`, lecture au clavier, arguments, hasard) et 23 REJECT (noms, types, mutabilité, `match`) | 49 PASS |
-| `tests/lint` | 9 cas : chaque règle TOM-LINT en positif et en négatif, programme qui ne compile pas ; plus un contrôle des labels en JSON | 10 PASS |
-| `scripts/check_tooling.sh` | C produit compilé en mode strict par gcc et clang ; binaires reproductibles ; exécution sans shell (chemins avec espace et apostrophe, `TOM_CC` avec options, arguments transmis tels quels) | 82 PASS |
+| `tests/lexer` | 51 cas : indentation, fins de ligne, UTF-8, littéraux, mots-clés (dont `enum`, `struct`, `for` actifs depuis 0.3), erreurs TOM-LEX | 51 PASS |
+| `tests/parser` | 77 cas : chaque production (dont `match` étendu, `enum`/`struct`, littéral de tableau, appel générique), priorités, reprise après erreur, erreurs TOM-PARSE | 77 PASS |
+| `tests/compiler` | 156 cas : RUN (arithmétique, ordre d'évaluation, erreurs d'exécution dont l'épuisement de pile, chaînes, flottants, Option/Result, `?`, lecture au clavier, arguments, hasard, tableaux, `for`, enum/struct, génériques, interpréteur d'expressions) et REJECT (noms, types, mutabilité, `match`) | 156 PASS |
+| `tests/lint` | 13 cas : chaque règle TOM-LINT (dont le bras de `match` redondant, TOM-LINT-005) en positif et en négatif, programme qui ne compile pas ; plus un contrôle des labels en JSON | 13 PASS |
+| `tests/fmt` | 38 cas : idempotence, AST identique avant/après, commentaires conservés | 38 PASS |
+| `scripts/check_tooling.sh` | C produit compilé en mode strict par gcc et clang ; binaires reproductibles ; exécution sans shell (chemins avec espace et apostrophe, `TOM_CC` avec options, arguments transmis tels quels) | 186 PASS |
+| `scripts/check_manifest.sh` | manifestes de build déterministes (SHA-256) | 15 PASS |
 | Kit | A001–A003 (RUN, code 0), R001 (TOM-MUT-001), R002 (TOM-TYPE-002) | 5 PASS |
-| Exemples | hello, fizzbuzz, primes, collatz, allumettes (analysés et exécutés ; allumettes avec arguments et entrée scriptée) ; sybil-kernel (analysé seulement) | PASS |
-| `tests/blocked` | B001 : boucle `for` sur une liste | BLOCKED (OD-034, OD-046) |
+| Exemples | hello, fizzbuzz, primes, collatz, allumettes (analysés et exécutés ; allumettes avec arguments et entrée scriptée) ; interpreteur (petit interpréteur d'expressions, 0.3) ; sybil-kernel (analysé seulement) | PASS |
+| `tests/blocked` | B001 (boucle `for` sur un littéral de tableau) : BLOCKED en 0.2, ACCEPTÉ en 0.3 (littéral de tableau et `for` sur `Array` ratifiés) — vérifié par `run_parser_tests.sh`, et exécuté avec le code 0 ; le fichier reste dans `tests/blocked/` en attendant son déplacement au jalon 0.4 | — |
 
-Les tests du kit et les exemples sont vérifiés par chacun des trois harnais (lexer, parser, compilateur). Total : lexer 47, parser 55, compilateur 59, lint 10, outillage 82, soit 253.
+Les tests du kit et les exemples sont vérifiés par chacun des trois harnais (lexer, parser, compilateur). Total : lexer 51, parser 77, compilateur 156, lint 13, fmt 38, outillage 186, manifeste 15, soit 536.
 
 ## 3.1 Format d'un cas
 
@@ -54,13 +56,13 @@ Les fichiers attendus ont été produits par l'outil puis relus un à un contre 
 
 | Outil | Méthode | Dernier résultat |
 |---|---|---|
-| `fuzz_lexer.py` | octets aléatoires et mutations ; 6 propriétés (EOF, équilibre INDENT/DEDENT, positions, cohérence du code de sortie…) | 27 000 entrées, 0 échec |
-| `fuzz_parser.py` volet A | entrées aléatoires ; codes connus du registre, déterminisme, politique d'arrêt | 5 000 entrées, 0 échec |
-| `fuzz_parser.py` volet B | programmes valides générés depuis la grammaire, écrits avec toutes les parenthèses puis avec le minimum calculé depuis `operators.toml` : même AST attendu | 1 000 paires, 0 échec |
-| `fuzz_compiler.py` | programmes bien typés exécutés par tomc et par un interpréteur Python indépendant | 2 360 programmes, 0 écart |
+| `fuzz_lexer.py` | octets aléatoires et mutations ; 6 propriétés (EOF, équilibre INDENT/DEDENT, positions, cohérence du code de sortie…) | 3 000 entrées, 0 échec (graine 20261209) |
+| `fuzz_parser.py` volet A | entrées aléatoires ; codes connus du registre, déterminisme, politique d'arrêt | 1 500 entrées, 0 échec |
+| `fuzz_parser.py` volet B | programmes valides générés depuis la grammaire, écrits avec toutes les parenthèses puis avec le minimum calculé depuis `operators.toml` : même AST attendu | 300 paires, 0 échec |
+| `fuzz_compiler.py` | programmes bien typés exécutés par tomc et par un interpréteur Python indépendant (couvre tableaux, `for`, enum/struct et `match` étendu, génériques depuis 0.3) | 500 programmes, 0 écart |
 | joueur automatique (jeu des allumettes) | dialogue avec le programme compilé : lit chaque question, répond (coups valides et invalides), vérifie le tas et le vainqueur | 600 parties (dont 300 sous ASan/UBSan), 0 échec |
 
-L'efficacité de ces oracles a été contrôlée en injectant des bugs dans une copie du compilateur. `+` rendu associatif à droite, `not` rendu moins prioritaire que `==`, un reste arrondi vers le bas et des opérandes évalués de droite à gauche : les quatre ont été détectés.
+L'efficacité de ces oracles a été contrôlée en injectant des bugs dans une copie du compilateur. `+` rendu associatif à droite, `not` rendu moins prioritaire que `==`, un reste arrondi vers le bas et des opérandes évalués de droite à gauche : les quatre ont été détectés (contrôle validé en 0.2 ; non rejoué pour les nouvelles constructions 0.3 — à refaire au jalon 0.4, voir `docs/milestones/0.4-plan-tests.md` §8).
 
 Tous les tirages utilisent une graine enregistrée ; un contre-exemple est écrit sur disque pour être rejoué.
 

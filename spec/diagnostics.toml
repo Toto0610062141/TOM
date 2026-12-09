@@ -1,6 +1,6 @@
-version = "0.3.0"
+version = "0.4.0"
 revision = "2026-12-09"
-status = "registry-0.3"
+status = "registry-0.4"
 scheme = "TOM-<PHASE>-<NNN>"   # OD-054 ratifié ; le schéma TOM-E001… de la spec 1.0 est abandonné
 fields = ["code", "severity", "primary_span", "message", "help", "labels"]   # labels : au plus un label secondaire (audit 2026-12-09, AUD-TOOL-003)
 
@@ -98,6 +98,13 @@ severity = "error"
 summary = "Déclaration enum ou struct mal formée (enum sans variant, struct sans champ, variant ou champ mal formé, paramètres de type mal formés)"
 help = "Écrire enum Nom: suivi de variants indentés, ou struct Nom: suivi de champs nom: Type indentés"
 status = "registered"
+
+[[diagnostic]]
+code = "TOM-PARSE-009"
+severity = "error"
+summary = "Clause de contrat « requires » ou « ensures » mal placée (DR-08, 0.4) : les clauses se placent en tête du corps de la fonction, avant toute autre instruction ; jamais après une instruction, jamais hors d'un corps de fonction (bloc if/while/for, bras de match, niveau fichier)"
+help = "Placer les clauses « requires » / « ensures » juste après la ligne « def …: », avant la première instruction du corps"
+status = "proposed"
 
 # --- Resolver
 [[diagnostic]]
@@ -225,11 +232,30 @@ summary = "Paramètre de type non capitalisé (OD-007 : les paramètres de type 
 help = "Écrire [T] ou [T, U] après le nom, avec des noms capitalisés"
 status = "registered"
 
-# Non alloués en 0.3, par décision documentée (voir spec/types.toml
-# [match_0_3] et docs/milestones/0.3-plan-tests.md §8) :
-# - TOM-TYPE-016 : non alloué — un type utilisateur inconnu reste
-#   TOM-NAME-001 (comme K006 en 0.1) et une redéfinition de type ou de
-#   variant est TOM-NAME-005.
+[[diagnostic]]
+code = "TOM-TYPE-016"
+severity = "error"
+summary = "Clause de contrat de type non Bool (DR-08, 0.4) : une clause « requires » ou « ensures » doit être de type Bool (message : attendu : Bool, trouvé : <type>)"
+help = "Écrire une condition de type Bool (comparaison, and, or, not, appel rendant Bool)"
+status = "proposed"
+
+[[diagnostic]]
+code = "TOM-TYPE-017"
+severity = "error"
+summary = "« result » n'est disponible que dans une clause « ensures » (DR-08, 0.4) : « result » désigne la valeur rendue par la fonction, qui n'existe pas encore dans une clause « requires »"
+help = "Utiliser « result » seulement dans une clause « ensures » ; dans « requires », ne parler que des paramètres"
+status = "proposed"
+
+[[diagnostic]]
+code = "TOM-TYPE-018"
+severity = "error"
+summary = "Opérateur « ? » interdit dans une clause de contrat (DR-08, 0.4) : une clause ne peut pas provoquer un retour anticipé de la fonction"
+help = "Retirer « ? » de la clause ; « ? » reste utilisable dans le corps, où il déclenche la vérification des clauses « ensures »"
+status = "proposed"
+
+# TOM-TYPE-019 reste non alloué en 0.4 : aucun cas nouveau ne l'exige.
+# (TOM-TYPE-016, non alloué en 0.3, est alloué ici aux clauses de
+# contrat de type non Bool — voir spec/contracts.toml §8.)
 
 [[diagnostic]]
 code = "TOM-MUT-001"
@@ -243,6 +269,17 @@ code = "TOM-VERIFY-001"
 severity = "warning"
 summary = "Obligation de preuve non résolue (UNKNOWN, jamais PROVED)"
 status = "registered"
+# En 0.4, aucune obligation n'a le statut UNKNOWN (toutes les
+# obligations sont vérifiées à l'exécution : voir spec/contracts.toml
+# §5) ; TOM-VERIFY-001 n'est donc émis pour aucune obligation en 0.4.
+# Il reste enregistré pour les jalons ultérieurs.
+
+[[diagnostic]]
+code = "TOM-VERIFY-002"
+severity = "warning"
+summary = "Obligation de contrat prouvée fausse (FAILED, DR-08, 0.4) : le prouveur a établi que la clause est fausse sur au moins une sortie atteignable ; la clause reste vérifiée à l'exécution (TOM-RUN-011 à l'exécution) ; avertissement non bloquant"
+help = "Corriger la clause ou le corps de la fonction ; le détail (fonction, clause, règle) figure dans le rapport « tomc check --contracts »"
+status = "proposed"
 
 # --- Exécution (runtime) : message sur la sortie d'erreur, code de sortie 101 (OD-001, OD-002, OD-040)
 [[diagnostic]]
@@ -305,6 +342,12 @@ code = "TOM-RUN-010"
 severity = "error"
 summary = "Décalage bit à bit supérieur ou égal à 64 (DR-05, 0.2) : shl, shr"
 status = "registered"
+
+[[diagnostic]]
+code = "TOM-RUN-011"
+severity = "error"
+summary = "Contrat violé (DR-08, 0.4) : une clause « requires » ou « ensures » est fausse à l'exécution ; code dédié, TOM-RUN-003 (« assert » faux) n'est pas réutilisé ; message : contrat « requires » (ou « ensures ») violé dans « <fonction> » : <texte de la clause> ; position : mot-clé requires/ensures de la clause violée"
+status = "proposed"
 
 # --- Lint (tomc lint) : avertissements consultatifs, sans effet sur check/build/run (AUD-TOOL-002)
 [[diagnostic]]

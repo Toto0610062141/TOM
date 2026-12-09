@@ -1,11 +1,11 @@
-title: TOM 0.1 — Grammaire et sémantique
+title: TOM 0.3 — Grammaire et sémantique
 subtitle: Référence du langage tel qu'il est ratifié et compilé : lexique, indentation, grammaire, priorités, règles d'exécution.
 short: Grammaire et sémantique
-status: **Statut.** Ce document décrit le sous-ensemble 0.1 de TOM, ratifié le 9 décembre 2026 et entièrement implémenté par tomc 0.1.0. Ce qui n'y figure pas n'existe pas encore dans le langage : les constructions évoquées dans les éditions antérieures (classes, traits, match, exceptions, pipeline…) restent des propositions non ratifiées. Le registre des décisions (spec/OPEN_DECISIONS.md) fait foi.
+status: **Statut.** Ce document décrit le sous-ensemble 0.3 de TOM, ratifié le 9 décembre 2026 et entièrement implémenté par tomc 0.3. Ce qui n'y figure pas n'existe pas encore dans le langage : les constructions évoquées dans les éditions antérieures (classes, traits, modules, exceptions, pipeline…) restent des propositions non ratifiées. Le registre des décisions (spec/OPEN_DECISIONS.md) fait foi.
 
 # 1. Principes et lecture
 
-TOM est un langage compilé, à typage statique, dont les blocs sont délimités par l'indentation. Le sous-ensemble 0.1 est volontairement petit : il couvre les fonctions, les variables, l'arithmétique vérifiée, les conditions, les boucles `while`, `Option` et `Result` avec `match` et `?`, ainsi qu'une bibliothèque minimale (affichage, lecture au clavier, arguments, hasard). Chaque règle de ce document est implémentée et couverte par au moins un test exécuté.
+TOM est un langage compilé, à typage statique, dont les blocs sont délimités par l'indentation. Le sous-ensemble 0.3 est volontairement petit : il couvre les fonctions, les variables, l'arithmétique vérifiée, les conditions, les boucles `while` et `for` sur tableau, `Option` et `Result` avec `match` et `?`, les types `enum` et `struct`, les tableaux `Array[T]`, les fonctions et types génériques, ainsi qu'une bibliothèque minimale (affichage, lecture au clavier, arguments, hasard, conversions, opérations bit à bit). Chaque règle de ce document est implémentée et couverte par au moins un test exécuté.
 
 Conventions : « doit » exprime une règle obligatoire ; la mention OD-nnn renvoie à la décision correspondante du registre ; un code TOM-XXX-nnn désigne le diagnostic émis lorsque la règle est violée.
 
@@ -46,11 +46,11 @@ Conséquence à connaître : une parenthèse jamais fermée transforme toute la 
 
 ## 2.3 Commentaires (OD-019)
 
-Un commentaire commence par `#` et s'étend jusqu'à la fin de la ligne. `##` et `###` sont des commentaires ordinaires en 0.1. `/* … */` n'est pas un commentaire : ces caractères sont lus comme des opérateurs.
+Un commentaire commence par `#` et s'étend jusqu'à la fin de la ligne. `##` et `###` sont des commentaires ordinaires en 0.3. `/* … */` n'est pas un commentaire : ces caractères sont lus comme des opérateurs.
 
 ## 2.4 Identifiants et mots-clés (OD-017, OD-024)
 
-Un identifiant commence par une lettre ASCII ou `_`, puis contient lettres, chiffres et `_`. La casse est significative : `Def` est un identifiant, `def` un mot-clé. Les identifiants non ASCII ne sont pas admis en 0.1 ; le texte non ASCII reste libre dans les chaînes et les commentaires.
+Un identifiant commence par une lettre ASCII ou `_`, puis contient lettres, chiffres et `_`. La casse est significative : `Def` est un identifiant, `def` un mot-clé. Les identifiants non ASCII ne sont pas admis en 0.3 ; le texte non ASCII reste libre dans les chaînes et les commentaires.
 
 {{KEYWORDS}}
 
@@ -76,13 +76,13 @@ La grammaire suivante est celle de `spec/grammar.ebnf`, reproduite automatiqueme
 
 Points structurants :
 
-- Le niveau fichier ne contient que des déclarations de fonction (OD-026). Une instruction hors fonction est refusée (TOM-PARSE-001).
+- Le niveau fichier ne contient que des déclarations de fonction et de type (`enum`, `struct`) (OD-026). Une instruction hors fonction est refusée (TOM-PARSE-001).
 - Une instruction par ligne, sans `;` (OD-025).
 - Un bloc n'est jamais vide ; il commence à la ligne suivant le `:` (OD-028, TOM-PARSE-005).
 - Les fonctions imbriquées sont refusées (OD-027, TOM-PARSE-004).
-- Seul un nom de variable peut recevoir une affectation (OD-029, TOM-PARSE-002) ; `%=` n'existe pas en 0.1.
-- Les littéraux de liste `[1, 2]` sont refusés (OD-034, TOM-PARSE-004).
-- `match` (OD-064) : `match expression:` puis, indentées, des branches `motif:` suivies de leur bloc ; motifs `Some(x)`, `None`, `Ok(x)`, `Err(e)`, `_` ; `case` reste réservé.
+- Une affectation peut viser un nom de variable, un accès membre (`p.x`) ou une indexation (`a[i]`), éventuellement chaînés (`a[i].x`) ; jamais un appel ni `?` (OD-029, TOM-PARSE-002). L'affectation composée (`+=`, `-=`, `*=`, `/=`, `%=`) est admise sur ces trois formes.
+- Les littéraux de tableau `[1, 2]` sont admis (OD-034, DR-06) : éléments de même type ; `[]` vide exige un type attendu, sinon TOM-TYPE-009.
+- `match` (OD-064, DR-02) : `match expression:` puis, indentées, des branches `motif:` suivies de leur bloc ; motifs `Some(x)`, `None`, `Ok(x)`, `Err(e)`, `_`, variants utilisateur, motifs struct positionnels, motifs imbriqués et motifs littéraux ; `case` reste réservé.
 
 ```tom-rejet TOM-PARSE-005
 def main() -> Int:
@@ -119,10 +119,54 @@ pub def nom(p1: Type1, p2: Type2) -> TypeRetour:
 
 - Les types des paramètres sont obligatoires. Un type de retour omis vaut `Unit` (OD-039).
 - Les paramètres sont immuables.
-- `pub` est accepté mais sans effet en 0.1 : il n'y a qu'un fichier et pas de modules.
+- `pub` est accepté mais sans effet en 0.3 : il n'y a qu'un fichier et pas de modules.
 - Toutes les fonctions du fichier sont visibles partout, avant comme après leur déclaration : la récursion mutuelle est permise (OD-045).
+- Une fonction générique déclare ses paramètres de type entre crochets après son nom (`def identite[T](x: T) -> T:`) et s'appelle avec des arguments de type explicites (`identite[Int](42)`) ; un appel sans crochets est refusé (TOM-TYPE-014, OD-007).
 
-## 5.2 Variables
+## 5.2 Types utilisateur : `enum` et `struct` (DR-02, 0.3)
+
+```tom
+enum Coup:
+    Prendre(Int)
+    Abandonner
+
+struct Point:
+    x: Int
+    y: Int
+
+def main() -> Int:
+    let c = Prendre(3)
+    let p = Point(1, 2)
+    match c:
+        Prendre(n):
+            assert(n + p.x == 4, "Prendre(3) et Point(1, 2)")
+        Abandonner:
+            return 1
+    return 0
+```
+
+- `enum Nom:` déclare des variants, avec 0 à n charges positionnelles ; un variant sans charge s'utilise nu comme valeur (`Abandonner`), un variant avec charges se construit par appel (`Prendre(3)`).
+- `struct Nom:` déclare des champs `nom: Type` ; le constructeur est positionnel, dans l'ordre des champs (`Point(1, 2)`) ; l'accès membre s'écrit `p.x`, l'affectation `p.x = 5` et `p.x += 1`.
+- Les types génériques s'écrivent de la même façon (`struct Pile[T]:`, `enum Boite[T]:`) ; leurs constructeurs exigent les crochets explicites, même quand le type attendu est connu (`Pile[Int]([1])`, jamais `Pile([1])` — amendement du 9 décembre 2026, TOM-TYPE-014, OD-007). Seuls font exception le variant nu d'un `enum` générique et les motifs de `match`, qui n'ont pas de syntaxe de crochets : leur type est déduit du contexte.
+- Les noms de types sont uniques dans le fichier, les noms de variants uniques dans tout le fichier (TOM-NAME-005).
+
+## 5.3 Tableaux et `for` (DR-06, 0.3)
+
+```tom
+def main() -> Int:
+    let a = [1, 2, 3]
+    let mut total = 0
+    for n in a:
+        total += n
+    assert(total == 6 and a[0] == 1, "somme et indexation")
+    return 0
+```
+
+- `Array[T]` est un tableau à sémantique de valeur : `let b = a` partage le stockage, mais `b[0] = 9` ne modifie jamais `a` (copie à l'écriture).
+- Indexation `a[i]`, `i: Int` ; hors bornes : erreur d'exécution TOM-RUN-008, code 101. Affectation indexée `a[i] = v` et composée `a[i] += v` admises.
+- `for x in tableau` : `x` est une liaison immuable, élément par élément, dans l'ordre ; le tableau et sa longueur sont figés à l'entrée de la boucle. `for` sur un autre type est refusé (TOM-TYPE-001).
+
+## 5.4 Variables
 
 `let x = valeur` crée une liaison immuable ; `let mut x = valeur` une liaison réassignable (OD-036). Une annotation de type est facultative : `let x: UInt = 3`.
 
@@ -133,7 +177,7 @@ def main() -> Int:
     return 0
 ```
 
-## 5.3 Portées (OD-044, OD-045)
+## 5.5 Portées (OD-044, OD-045)
 
 - Chaque bloc (`if`, `elif`, `else`, `while`, branche de `match`) ouvre une portée ; le nom lié par un motif n'existe que dans sa branche. Les paramètres et le corps d'une fonction forment une seule portée.
 - Une variable est visible à partir de l'instruction qui suit sa déclaration. Dans `let x = x + 1`, le `x` de droite désigne donc une liaison englobante.
@@ -152,10 +196,10 @@ def main() -> Int:
 
 # 6. Instructions
 
-- `return` est explicite (OD-038). Une fonction non `Unit` doit rendre une valeur sur tous les chemins (TOM-TYPE-004). Une boucle `while true` sans fin normale satisfait cette règle.
+- `return` est explicite (OD-038). Une fonction non `Unit` doit rendre une valeur sur tous les chemins (TOM-TYPE-004). Une boucle `while true` sans fin normale satisfait cette règle ; depuis 0.2, une boucle `while true` contenant un `break` qui la vise peut se terminer et ne la satisfait plus.
 - Les conditions de `if`, `elif` et `while` sont de type `Bool` ; aucune conversion implicite (TOM-TYPE-002).
-- `for` est analysé mais refusé au typage en 0.1 (OD-046) : utiliser `while`.
-- `match` examine un `Option` ou un `Result` (section 6.1).
+- `for x in tableau` parcourt un `Array[T]` (section 5.3) ; `break` et `continue` ciblent la boucle `while` ou `for` qui les contient lexicalement (DR-04, 0.2 ; hors boucle : TOM-PARSE-007).
+- `match` examine une valeur de n'importe quel type (section 6.1).
 - Une expression seule est une instruction (appel le plus souvent).
 
 ```tom
@@ -171,9 +215,9 @@ def main() -> Int:
     return 0
 ```
 
-## 6.1 match (OD-064, OD-065)
+## 6.1 match (OD-064, OD-065, DR-02)
 
-`match` est une instruction. Elle doit couvrir tous les cas (TOM-TYPE-011) : `Some` et `None` pour un `Option`, `Ok` et `Err` pour un `Result`, ou un joker `_`. Une branche qui ne peut jamais être choisie est refusée (TOM-TYPE-012). Dans un motif, `_` à la place du nom ignore la valeur : `Err(_)`.
+`match` est une instruction. Elle doit couvrir tous les cas (TOM-TYPE-011) : `Some` et `None` pour un `Option`, `Ok` et `Err` pour un `Result`, tous les variants (ou `_`) pour un `enum`, un motif struct ou `_` pour un `struct`. Un motif invalide est refusé (TOM-TYPE-012) ; un bras redondant (motif déjà couvert, ou bras après `_`) produit l'avertissement TOM-LINT-005, non bloquant. Règle conservative : un bras à sous-motif littéral ne couvre pas le variant, `_` reste exigé ; un motif littéral ne couvre jamais à lui seul son type. Dans un motif, `_` à la place du nom ignore la valeur : `Err(_)`.
 
 ```tom
 def lire_entier() -> Option[Int]:
@@ -246,19 +290,19 @@ def main() -> Int:
     return 0
 ```
 
-# 8. Ce qui n'est pas dans TOM 0.1
+# 8. Ce qui n'est pas dans TOM 0.3
 
 Les constructions suivantes apparaissent dans les éditions antérieures mais ne sont pas ratifiées. Le compilateur les refuse explicitement plutôt que de les interpréter.
 
 | Construction | État | Diagnostic |
 |---|---|---|
-| `case`, `break`, `continue`, classes, traits, `import`, `const`, `pure`… | mots réservés | TOM-PARSE-004 |
+| `case`, classes, traits, `import`, `const`… | mots réservés | TOM-PARSE-004 |
 | Lambdas, pipeline `\|>`, intervalles `..` | non ratifiés | TOM-LEX-001 ou TOM-PARSE-001 |
-| `for`, `.`, `[]`, génériques autres qu'Option et Result, `==` sur Option et Result | analysés, refusés au typage | TOM-TYPE-006 |
-| `match` comme expression, motifs littéraux (`match n: 3:`) | non ratifiés | TOM-TYPE-006 ou TOM-PARSE-001 |
-| Opérateurs bit à bit et décalages | OD-004 ouvert | TOM-LEX-001 |
+| Fonctions comme valeurs, `+` unaire, `-` sur `UInt`, `==` sur `Option`, `Result`, `enum`, `struct`, `Array` | refusés au typage | TOM-TYPE-006 ou TOM-TYPE-001 |
+| `match` comme expression | non ratifié | TOM-TYPE-006 ou TOM-PARSE-001 |
+| Opérateurs bit à bit et décalages (`&`, `\|`, `<<`…) | OD-004 ouvert (fonctions `bit_*` en 0.2) | TOM-LEX-001 |
 | Exceptions `try/catch` | OD-052 ouvert | TOM-PARSE-004 |
-| Contrats `requires/ensures` | OD-012, OD-056 ouverts | TOM-PARSE-004 |
+| Contrats `requires/ensures` | OD-012, OD-056 ratifiés, spécifiés au jalon 0.4 (`spec/contracts.toml`), non implémentés | TOM-PARSE-004 tant que le jalon 0.4 n'est pas implémenté |
 
 # 9. Décisions encore ouvertes
 
