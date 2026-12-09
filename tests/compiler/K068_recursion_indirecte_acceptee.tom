@@ -7,5 +7,5 @@ def f(p: Pile[Int]) -> Int:
     return p.vals[0]
 def main() -> Int:
     let l: Liste = Cons(1, [Vide])
-    let p: Pile[Int] = Pile([3, 4])
+    let p: Pile[Int] = Pile[Int]([3, 4])
     return f(p)

@@ -59,7 +59,9 @@ journal, PDF régénérés). Rapport : `docs/milestones/0.3.md`. Archive :
 - OD-007 ratifié par l'humain le 2026-12-09 : génériques utilisateur,
   crochets après le nom (`def identite[T](x: T) -> T:`,
   `identite[Int](42)`, `struct Pile[T]:`, `enum ...[T]:`), arguments de
-  type explicites obligatoires à l'appel (TOM-TYPE-014), paramètres de
+  type explicites obligatoires à l'appel (TOM-TYPE-014) et, depuis
+  l'amendement du 2026-12-09 (ratifié par l'humain), aux constructeurs
+  génériques même avec un type attendu connu (TOM-TYPE-014), paramètres de
   type capitalisés (TOM-TYPE-015, alloué à l'implémentation), aucune
   borne en 0.3, monomorphisation (une spécialisation C par combinaison
   d'arguments utilisée, cap 1024).
@@ -102,10 +104,15 @@ journal, PDF régénérés). Rapport : `docs/milestones/0.3.md`. Archive :
   `spec/diagnostics.toml`, `docs/milestones/0.3-plan-tests.md` (cas
   TYPE-051 / K051 et TYPE-066 / K066).
 - Décisions d'interprétation : constructeur générique sans crochets
-  déduit du type attendu (comme `Ok` / `None`), sinon TOM-TYPE-009 ;
-  `==` / `!=` refusés sur enum, struct et `Array` (TOM-TYPE-001,
+  déduit du type attendu (comme `Ok` / `None`), sinon TOM-TYPE-009 —
+  AMENDÉ le 2026-12-09 (ratifié par l'humain, OD-007, appliqué au
+  jalon 0.4) : crochets exigés partout pour les constructeurs
+  génériques, même avec un type attendu connu (`Pile([1])` rejeté,
+  TOM-TYPE-014) ; exceptions : variant nu d'un enum générique et
+  motif de `match` (aucune syntaxe de crochets), type déduit du
+  contexte ; `==` / `!=` refusés sur enum, struct et `Array` (TOM-TYPE-001,
   égalité structurelle reportée) ; TOM-RUN-008 prime sur TOM-RUN-001
-  dans une écriture indexée. Voir `docs/milestones/0.3.md`.
+  dans une écriture indexée. Voir `docs/milestones/0.3.md` et `0.4.md`.
 - Correctif de bug bloquant (resolver, 0.3) : `r.tparams` remis à NULL
   avant le parcours des corps — appel générique récursif ou annotation
   `x: T` rejetés en TOM-NAME-001 ; `r.tparams = NULL` déplacé après le

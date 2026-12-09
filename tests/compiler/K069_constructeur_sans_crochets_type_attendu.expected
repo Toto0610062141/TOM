@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+K069_constructeur_sans_crochets_type_attendu.tom:9:24: erreur[TOM-TYPE-014]: « Pile » attend 1 argument de type, 0 fourni
+  aide : écrire un argument de type par paramètre de type déclaré
+--- exit 1

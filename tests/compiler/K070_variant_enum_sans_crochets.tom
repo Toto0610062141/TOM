@@ -1,0 +1,7 @@
+enum Paire[T]:
+    Fait(T, T)
+    Vide
+
+def main() -> Int:
+    let e: Paire[Int] = Fait(1, 2)
+    return 0

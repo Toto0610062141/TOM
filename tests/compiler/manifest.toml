@@ -766,8 +766,8 @@ id = "K061"
 alias = "TYPE-061"
 file = "K061_constructeur_sans_type.tom"
 mode = "REJECT"
-object = "let p = Pile(1) sans type attendu ni crochets : TOM-TYPE-009"
-rule = "types.toml / TOM-TYPE-009"
+object = "let p = Pile(1) sans crochets : TOM-TYPE-014 (amendement 2026-12-09 : crochets exigés partout)"
+rule = "OD-007 / TOM-TYPE-014"
 
 [[case]]
 id = "K062"
@@ -822,8 +822,24 @@ id = "K068"
 alias = "TYPE-068"
 file = "K068_recursion_indirecte_acceptee.tom"
 mode = "ACCEPT"
-object = "récursion via Array autorisée, constructeur générique déduit du type attendu"
+object = "récursion via Array autorisée, constructeur générique avec crochets explicites"
 rule = "types.toml / DR-02, DR-06, OD-007"
+
+[[case]]
+id = "K069"
+alias = "TYPE-069"
+file = "K069_constructeur_sans_crochets_type_attendu.tom"
+mode = "REJECT"
+object = "let p: Pile[Int] = Pile([1]) : crochets exigés même avec un type attendu connu, TOM-TYPE-014"
+rule = "OD-007 / TOM-TYPE-014"
+
+[[case]]
+id = "K070"
+alias = "TYPE-070"
+file = "K070_variant_enum_sans_crochets.tom"
+mode = "REJECT"
+object = "let e: Paire[Int] = Fait(1, 2) : variant d'enum générique sans crochets, TOM-TYPE-014"
+rule = "OD-007 / TOM-TYPE-014"
 
 [[case]]
 id = "X036"
@@ -1066,14 +1082,6 @@ object = "Pile[Int]([1]) avec crochets explicites"
 rule = "types.toml"
 
 [[case]]
-id = "X066"
-alias = "RUN-066"
-file = "X066_generique_deduit.tom"
-mode = "RUN"
-object = "let p: Pile[Int] = Pile([1]) : type déduit"
-rule = "types.toml"
-
-[[case]]
 id = "X067"
 alias = "RUN-067"
 file = "X067_chaine_partagee.tom"
@@ -1152,3 +1160,11 @@ file = "X076_interpreteur_generique.tom"
 mode = "RUN"
 object = "tete[Int] et tete[Expr] : deux spécialisations"
 rule = "0.3-plan-tests §9"
+
+[[case]]
+id = "X077"
+alias = "RUN-077"
+file = "X077_variant_nu_generique.tom"
+mode = "RUN"
+object = "variant nu d'un enum générique (Boite[Int]) : type déduit du type attendu, exception à l'amendement 2026-12-09"
+rule = "OD-007 / types.toml"

@@ -117,8 +117,10 @@ postfix          = primary { call_suffix | member_suffix | index_suffix | "?" } 
    modifier l'AST après coup. Un appel générique sur un autre callee
    qu'un identifiant simple (membre, index) est refusé (TOM-PARSE-001).
    Les constructeurs de types génériques admettent la même forme :
-   Pile[Int](x) ; sans crochets, le type est déduit du type attendu,
-   sinon TOM-TYPE-009. *)
+   Pile[Int](x) ; sans crochets : TOM-TYPE-014, même quand le type
+   attendu est connu (amendement 2026-12-09, ratifié par l'humain,
+   OD-007). Exceptions : variant nu d'un enum générique et motif de
+   match (aucune syntaxe d'appel), type déduit du contexte. *)
 call_suffix      = [ "[" type_expr { "," type_expr } "]" ] "(" [ arguments ] ")" ;
 arguments        = expression { "," expression } ;
 member_suffix    = "." identifier ;

@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+K070_variant_enum_sans_crochets.tom:6:25: erreur[TOM-TYPE-014]: « Fait » attend 1 argument de type, 0 fourni
+  aide : écrire un argument de type par paramètre de type déclaré
+--- exit 1

@@ -270,15 +270,19 @@ static size_t user_ctor_ncharges(const TomSymbol *s) {
 }
 
 /* Appel d'un constructeur utilisateur : variant d'enum ou struct.
- * Règles (types.toml [generics]) : crochets explicites admis ; sans
- * crochets, le type est déduit du type attendu ; sans type attendu ni
- * crochets sur un type générique : TOM-TYPE-009. */
+ * Règles (types.toml [generics], amendement 2026-12-09, OD-007) :
+ * crochets explicites exigés partout sur un type générique ; sans
+ * crochets : TOM-TYPE-014, même quand le type attendu est connu.
+ * (Les variants nus relèvent de user_ctor_bare, qui déduit du type
+ * attendu : aucune syntaxe d'appel, donc aucun emplacement pour les
+ * crochets.) */
 static TomType user_ctor_call(Checker *c, const TomNode *e, const TomSymbol *s, TomType expected) {
     const TomNode *d = s->type_decl;
     size_t ntp = d->list3.count;
     TomType targs[16];
     size_t ntargs = 0;
     bool have_args = true;
+    (void)expected; /* le type attendu ne déduit plus rien (amendement 2026-12-09) */
     set(c, e->a, TOM_TY_ERROR);
     if (e->list3.count > 0) {
         if (e->list3.count != ntp) {
@@ -296,22 +300,16 @@ static TomType user_ctor_call(Checker *c, const TomNode *e, const TomSymbol *s, 
         }
         ntargs = ntp;
     } else if (ntp > 0) {
-        /* Déduction du type attendu, comme Ok/None en 0.1. */
-        const TomTypeInfo *exp_info = NULL;
-        if (tom_type_kind(expected) == TOM_TYK_USER) exp_info = user_decl_of(c, expected);
-        if (exp_info && exp_info->decl == d) {
-            if (tom_type_nargs(expected) > 16) return set(c, e, TOM_TY_ERROR);
-            ntargs = tom_type_nargs(expected);
-            for (size_t i = 0; i < ntargs; i++) targs[i] = tom_type_arg(expected, (int)i);
-        } else {
-            for (size_t i = 0; i < e->list.count; i++) expr(c, e->list.items[i], NONE);
-            if (!c->bad_annotation)
-                err(c, "TOM-TYPE-009", e->span,
-                    "annoter la variable ou le type de retour, ou écrire les crochets : "
-                    "« Nom[T](…) »",
-                    "type de « %.*s » indéterminé", (int)s->name_len, s->name);
-            return set(c, e, TOM_TY_ERROR);
-        }
+        /* Crochets exigés partout (amendement 2026-12-09, OD-007) :
+         * aucune déduction du type attendu pour un constructeur
+         * générique appelé, même quand il est connu. Même diagnostic
+         * que pour un appel de fonction générique sans crochets. */
+        for (size_t i = 0; i < e->list.count; i++) expr(c, e->list.items[i], NONE);
+        err(c, "TOM-TYPE-014", e->span,
+            "écrire un argument de type par paramètre de type déclaré",
+            "« %.*s » attend %zu argument%s de type, 0 fourni", (int)s->name_len, s->name,
+            ntp, ntp > 1 ? "s" : "");
+        return set(c, e, TOM_TY_ERROR);
     }
     TomType result = tom_type_user(d->name, d->name_len, targs, ntargs);
     size_t ncharges = user_ctor_ncharges(s);

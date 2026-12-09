@@ -1,0 +1,17 @@
+enum Boite[T]:
+    Vide
+    Plein(T)
+
+def affiche(n: Int):
+    let _r = stdout_write(to_string(n))
+    let _s = stdout_write("\n")
+
+def main() -> Int:
+    let b: Boite[Int] = Vide
+    match b:
+        Vide:
+            affiche(0)
+            return 0
+        Plein(x):
+            affiche(x)
+            return 0
