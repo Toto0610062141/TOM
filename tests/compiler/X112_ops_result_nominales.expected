@@ -1,0 +1,8 @@
+--- stdout
+15
+20
+boom!
+10
+7
+--- stderr
+--- exit 0

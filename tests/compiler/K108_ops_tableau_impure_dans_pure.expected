@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+K108_ops_tableau_impure_dans_pure.tom:2:12: erreur[TOM-TYPE-013]: la fonction pure « f » appelle « filter_array », qui n'est pas pure
+  aide : appeler une fonction pure, ou retirer « pure » de la déclaration
+--- exit 1

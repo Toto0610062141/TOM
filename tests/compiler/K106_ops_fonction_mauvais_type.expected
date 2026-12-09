@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+K106_ops_fonction_mauvais_type.tom:2:48: erreur[TOM-TYPE-001]: types incompatibles : attendu Int, obtenu String
+K106_ops_fonction_mauvais_type.tom:2:43: erreur[TOM-TYPE-001]: types incompatibles : attendu fn(Int) -> Int, obtenu fn(Int) -> String
+--- exit 1

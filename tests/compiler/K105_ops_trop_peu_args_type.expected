@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+K105_ops_trop_peu_args_type.tom:5:13: erreur[TOM-TYPE-014]: appel générique : 2 arguments de type attendus, 1 fourni
+  aide : écrire les crochets avec un argument de type par paramètre de type déclaré
+--- exit 1

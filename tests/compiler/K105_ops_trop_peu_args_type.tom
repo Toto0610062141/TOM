@@ -1,3 +1,6 @@
+def double(n: Int) -> Int:
+    return n * 2
+
 def main() -> Int:
-    let a = map_option[Int](Some(1), x => x + 1)
+    let a = map_option[Int](Some(1), double)
     return unwrap_or_option[Int](a, 0)

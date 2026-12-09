@@ -169,6 +169,16 @@ static bool type_has_param(TomType t) {
     return false;
 }
 
+/* Spécialisation d'une opération fonctionnelle (0.6, DR-13 / OD-076) :
+ * op, types x/y/z (signification par opération, voir op_ntypes et les
+ * sites d'appel) et type de la valeur fonction ft (TOM_TY_ERROR pour
+ * les unwrap_or, sans fonction). */
+typedef struct {
+    TomBuiltinId op;
+    TomType x, y, z;
+    TomType ft;
+} OpSpec;
+
 struct Gen {
     FILE *out;
     const TomAst *ast;
@@ -221,6 +231,9 @@ struct Gen {
         int builtin;            /* TomBuiltinId ou -1 */
     } *fnrefs;
     size_t nfnrefs, capfnrefs;
+    /* 0.6 : spécialisations des opérations fonctionnelles à émettre. */
+    OpSpec *opspecs;
+    size_t nopspecs, capopspecs;
     /* Types déjà émis en typedef (indexés par identifiant de type). */
     bool *type_emitted;
     size_t type_emitted_cap;
@@ -1407,6 +1420,299 @@ static void emit_eq_helpers(Gen *g) {
 }
 
 /* ------------------------------------------------------------------ */
+/* Opérations fonctionnelles (0.6, DR-13 / OD-076)                     */
+
+static int op_ntypes(TomBuiltinId op) {
+    switch (op) {
+    case TOM_B_FILTER_OPTION:
+    case TOM_B_UNWRAP_OR_OPTION:
+    case TOM_B_FILTER_ARRAY: return 1;
+    case TOM_B_MAP_OPTION:
+    case TOM_B_FLAT_MAP_OPTION:
+    case TOM_B_UNWRAP_OR_RESULT:
+    case TOM_B_MAP_ARRAY:
+    case TOM_B_FLAT_MAP_ARRAY: return 2;
+    default: return 3; /* map_result, flat_map_result, map_error_result */
+    }
+}
+
+/* Nom C du helper d'une spécialisation : tom_op_<nom>__<mangles>. */
+static void op_helper_name(TomBuiltinId op, TomType x, TomType y, TomType z, char *buf,
+                           size_t cap) {
+    TomType ts[3] = {x, y, z};
+    int w = snprintf(buf, cap, "tom_op_%s", tom_builtin(op)->name);
+    size_t k = w > 0 ? (size_t)w : 0;
+    for (int i = 0; i < op_ntypes(op); i++) {
+        w = snprintf(buf + k, cap - k, "__%s", tom_type_mangle(ts[i]));
+        if (w > 0) k += (size_t)w;
+    }
+}
+
+/* Corps d'un helper : la sémantique de spec/stdlib-api.toml
+ * [functional_ops_0_6] — la fonction n'est appelée que lorsque la
+ * valeur la demande (Some/Ok pour map et flat_map d'Option/Result,
+ * Err pour map_error), dans l'ordre des éléments pour les tableaux ;
+ * le tableau d'entrée n'est jamais modifié (les résultats sont de
+ * nouveaux tableaux, construits comme les littéraux : affectation
+ * directe + retain de l'élément, ou tom_arr_push qui retient). */
+static void emit_op_helper(Gen *g, const OpSpec *sp) {
+    FILE *out = g->out;
+    char name[768];
+    op_helper_name(sp->op, sp->x, sp->y, sp->z, name, sizeof name);
+    TomType T = sp->x, U = sp->y;
+    switch (sp->op) {
+    case TOM_B_MAP_OPTION:
+    case TOM_B_FLAT_MAP_OPTION: {
+        TomType rt = tom_type_option(U);
+        fprintf(out, "static %s %s(%s v, %s f) {\n", ctype(rt), name, ctype(tom_type_option(T)),
+                ctype(sp->ft));
+        g->ind++;
+        line(g);
+        fprintf(out, "if (!v.some) return (%s){ .some = false };\n", ctype(rt));
+        line(g);
+        if (sp->op == TOM_B_MAP_OPTION)
+            fprintf(out, "return (%s){ .some = true, .value = f.call(f.env, v.value) };\n",
+                    ctype(rt));
+        else
+            fputs("return f.call(f.env, v.value);\n", out);
+        break;
+    }
+    case TOM_B_FILTER_OPTION: {
+        TomType rt = tom_type_option(T);
+        fprintf(out, "static %s %s(%s v, %s f) {\n", ctype(rt), name, ctype(rt), ctype(sp->ft));
+        g->ind++;
+        line(g);
+        fputs("if (v.some && f.call(f.env, v.value)) return v;\n", out);
+        line(g);
+        fprintf(out, "return (%s){ .some = false };\n", ctype(rt));
+        break;
+    }
+    case TOM_B_UNWRAP_OR_OPTION:
+        fprintf(out, "static %s %s(%s v, %s def) {\n", ctype(T), name, ctype(tom_type_option(T)),
+                ctype(T));
+        g->ind++;
+        line(g);
+        fputs("return v.some ? v.value : def;\n", out);
+        break;
+    case TOM_B_MAP_RESULT:
+    case TOM_B_FLAT_MAP_RESULT: {
+        TomType E = sp->z;
+        TomType rt = tom_type_result(U, E);
+        fprintf(out, "static %s %s(%s v, %s f) {\n", ctype(rt), name,
+                ctype(tom_type_result(T, E)), ctype(sp->ft));
+        g->ind++;
+        line(g);
+        fprintf(out, "if (!v.ok) return (%s){ .ok = false, .error = v.error };\n", ctype(rt));
+        line(g);
+        if (sp->op == TOM_B_MAP_RESULT)
+            fprintf(out, "return (%s){ .ok = true, .value = f.call(f.env, v.value) };\n",
+                    ctype(rt));
+        else
+            fputs("return f.call(f.env, v.value);\n", out);
+        break;
+    }
+    case TOM_B_MAP_ERROR_RESULT: {
+        TomType E = sp->y, F = sp->z;
+        TomType rt = tom_type_result(T, F);
+        fprintf(out, "static %s %s(%s v, %s f) {\n", ctype(rt), name,
+                ctype(tom_type_result(T, E)), ctype(sp->ft));
+        g->ind++;
+        line(g);
+        fprintf(out, "if (v.ok) return (%s){ .ok = true, .value = v.value };\n", ctype(rt));
+        line(g);
+        fprintf(out, "return (%s){ .ok = false, .error = f.call(f.env, v.error) };\n",
+                ctype(rt));
+        break;
+    }
+    case TOM_B_UNWRAP_OR_RESULT: {
+        TomType E = sp->y;
+        fprintf(out, "static %s %s(%s v, %s def) {\n", ctype(T), name,
+                ctype(tom_type_result(T, E)), ctype(T));
+        g->ind++;
+        line(g);
+        fputs("return v.ok ? v.value : def;\n", out);
+        break;
+    }
+    case TOM_B_MAP_ARRAY: {
+        char rb[256], lb[256];
+        if (has_refcount(g, U)) arr_cb_name(U, rb, sizeof rb, lb, sizeof lb);
+        else { snprintf(rb, sizeof rb, "NULL"); snprintf(lb, sizeof lb, "NULL"); }
+        fprintf(out, "static tom_arr %s(tom_arr v, %s f) {\n", name, ctype(sp->ft));
+        g->ind++;
+        line(g);
+        fprintf(out, "tom_arr r = tom_arr_new(tom_arr_len(v), sizeof(%s), %s, %s);\n",
+                ctype(U), rb, lb);
+        line(g);
+        fputs("for (int64_t i = 0; i < tom_arr_len(v); i++) {\n", out);
+        g->ind++;
+        line(g);
+        fprintf(out, "%s y = f.call(f.env, ((%s *)v->data)[i]);\n", ctype(U), ctype(T));
+        line(g);
+        fprintf(out, "((%s *)r->data)[i] = y;\n", ctype(U));
+        if (has_refcount(g, U)) {
+            char lv[320];
+            snprintf(lv, sizeof lv, "((%s *)r->data)[i]", ctype(U));
+            line(g);
+            emit_ref_op_inline(g, U, lv, false);
+        }
+        g->ind--;
+        line(g);
+        fputs("}\n", out);
+        line(g);
+        fputs("return r;\n", out);
+        break;
+    }
+    case TOM_B_FLAT_MAP_ARRAY: {
+        char rb[256], lb[256];
+        if (has_refcount(g, U)) arr_cb_name(U, rb, sizeof rb, lb, sizeof lb);
+        else { snprintf(rb, sizeof rb, "NULL"); snprintf(lb, sizeof lb, "NULL"); }
+        fprintf(out, "static tom_arr %s(tom_arr v, %s f) {\n", name, ctype(sp->ft));
+        g->ind++;
+        line(g);
+        fprintf(out, "tom_arr r = tom_arr_new(INT64_C(0), sizeof(%s), %s, %s);\n", ctype(U), rb,
+                lb);
+        line(g);
+        fputs("for (int64_t i = 0; i < tom_arr_len(v); i++) {\n", out);
+        g->ind++;
+        line(g);
+        fprintf(out, "tom_arr sub = f.call(f.env, ((%s *)v->data)[i]);\n", ctype(T));
+        line(g);
+        fputs("for (int64_t j = 0; j < tom_arr_len(sub); j++)\n", out);
+        g->ind++;
+        line(g);
+        fprintf(out, "r = tom_arr_push(r, &((%s *)sub->data)[j]);\n", ctype(U));
+        g->ind--;
+        g->ind--;
+        line(g);
+        fputs("}\n", out);
+        line(g);
+        fputs("return r;\n", out);
+        break;
+    }
+    case TOM_B_FILTER_ARRAY: {
+        char rb[256], lb[256];
+        if (has_refcount(g, T)) arr_cb_name(T, rb, sizeof rb, lb, sizeof lb);
+        else { snprintf(rb, sizeof rb, "NULL"); snprintf(lb, sizeof lb, "NULL"); }
+        fprintf(out, "static tom_arr %s(tom_arr v, %s f) {\n", name, ctype(sp->ft));
+        g->ind++;
+        line(g);
+        fprintf(out, "tom_arr r = tom_arr_new(INT64_C(0), sizeof(%s), %s, %s);\n", ctype(T), rb,
+                lb);
+        line(g);
+        fputs("for (int64_t i = 0; i < tom_arr_len(v); i++)\n", out);
+        g->ind++;
+        line(g);
+        fprintf(out, "if (f.call(f.env, ((%s *)v->data)[i]))\n", ctype(T));
+        g->ind++;
+        line(g);
+        fprintf(out, "r = tom_arr_push(r, &((%s *)v->data)[i]);\n", ctype(T));
+        g->ind--;
+        g->ind--;
+        line(g);
+        fputs("return r;\n", out);
+        break;
+    }
+    default: return;
+    }
+    g->ind--;
+    line(g);
+    fputs("}\n", out);
+}
+
+/* Collecte les spécialisations à émettre : un type conteneur
+ * (Option/Result/Array de T) croisé avec chaque type fonction à un
+ * paramètre compatible, parmi les types présents après la collecte
+ * des spécialisations génériques — même principe que les helpers
+ * d'égalité, émis par type présent. Cette collecte a lieu AVANT
+ * l'émission des typedefs : elle interne les types résultats des
+ * spécialisations (Option[U], Result[U, E], Array[U]…), qui ne sont
+ * pas tous présents dans le programme (croisements non appelés), afin
+ * que leurs typedefs et helpers de retain/release soient émis. */
+static void collect_op_specs(Gen *g) {
+    size_t n0 = tom_type_count();
+    /* Ajout dédupliqué (op, x, y, z, ft) + internement du type résultat. */
+#define OP_ADD(OP_, X_, Y_, Z_, FT_)                                                       \
+    do {                                                                                   \
+        OpSpec cand_ = {(OP_), (X_), (Y_), (Z_), (FT_)};                                   \
+        bool dup_ = false;                                                                 \
+        for (size_t q_ = 0; q_ < g->nopspecs; q_++)                                        \
+            if (g->opspecs[q_].op == cand_.op && g->opspecs[q_].x == cand_.x &&            \
+                g->opspecs[q_].y == cand_.y && g->opspecs[q_].z == cand_.z &&              \
+                g->opspecs[q_].ft == cand_.ft)                                             \
+                dup_ = true;                                                               \
+        if (!dup_) {                                                                       \
+            if (g->nopspecs == g->capopspecs) {                                            \
+                g->capopspecs = g->capopspecs ? g->capopspecs * 2 : 32;                    \
+                g->opspecs = realloc(g->opspecs, g->capopspecs * sizeof *g->opspecs);      \
+                if (!g->opspecs) exit(70);                                                 \
+            }                                                                              \
+            g->opspecs[g->nopspecs++] = cand_;                                             \
+            switch (cand_.op) {                                                            \
+            case TOM_B_MAP_OPTION:                                                         \
+            case TOM_B_FLAT_MAP_OPTION: (void)tom_type_option(cand_.y); break;             \
+            case TOM_B_MAP_RESULT:                                                         \
+            case TOM_B_FLAT_MAP_RESULT: (void)tom_type_result(cand_.y, cand_.z); break;    \
+            case TOM_B_MAP_ERROR_RESULT: (void)tom_type_result(cand_.x, cand_.z); break;   \
+            case TOM_B_MAP_ARRAY:                                                          \
+            case TOM_B_FLAT_MAP_ARRAY: (void)tom_type_array(cand_.y); break;               \
+            default: break;                                                                \
+            }                                                                              \
+        }                                                                                  \
+    } while (0)
+    for (TomType s = TOM_TY__BASE_COUNT; s < n0; s++) {
+        if (type_has_param(s)) continue;
+        TomTypeKind k = tom_type_kind(s);
+        if (k == TOM_TYK_OPTION) {
+            TomType T = tom_type_arg(s, 0);
+            OP_ADD(TOM_B_UNWRAP_OR_OPTION, T, 0, 0, TOM_TY_ERROR);
+            for (TomType f = TOM_TY__BASE_COUNT; f < n0; f++) {
+                if (tom_type_kind(f) != TOM_TYK_FUNC || tom_type_nparams(f) != 1 ||
+                    tom_type_arg(f, 0) != T || type_has_param(f))
+                    continue;
+                TomType R = tom_type_func_ret(f);
+                OP_ADD(TOM_B_MAP_OPTION, T, R, 0, f);
+                if (tom_type_kind(R) == TOM_TYK_OPTION)
+                    OP_ADD(TOM_B_FLAT_MAP_OPTION, T, tom_type_arg(R, 0), 0, f);
+                if (R == TOM_TY_BOOL) OP_ADD(TOM_B_FILTER_OPTION, T, 0, 0, f);
+            }
+        } else if (k == TOM_TYK_RESULT) {
+            TomType T = tom_type_arg(s, 0), E = tom_type_arg(s, 1);
+            OP_ADD(TOM_B_UNWRAP_OR_RESULT, T, E, 0, TOM_TY_ERROR);
+            for (TomType f = TOM_TY__BASE_COUNT; f < n0; f++) {
+                if (tom_type_kind(f) != TOM_TYK_FUNC || tom_type_nparams(f) != 1 ||
+                    type_has_param(f))
+                    continue;
+                TomType R = tom_type_func_ret(f);
+                if (tom_type_arg(f, 0) == T) {
+                    OP_ADD(TOM_B_MAP_RESULT, T, R, E, f);
+                    if (tom_type_kind(R) == TOM_TYK_RESULT && tom_type_arg(R, 1) == E)
+                        OP_ADD(TOM_B_FLAT_MAP_RESULT, T, tom_type_arg(R, 0), E, f);
+                }
+                if (tom_type_arg(f, 0) == E) OP_ADD(TOM_B_MAP_ERROR_RESULT, T, E, R, f);
+            }
+        } else if (k == TOM_TYK_ARRAY) {
+            TomType T = tom_type_arg(s, 0);
+            for (TomType f = TOM_TY__BASE_COUNT; f < n0; f++) {
+                if (tom_type_kind(f) != TOM_TYK_FUNC || tom_type_nparams(f) != 1 ||
+                    tom_type_arg(f, 0) != T || type_has_param(f))
+                    continue;
+                TomType R = tom_type_func_ret(f);
+                OP_ADD(TOM_B_MAP_ARRAY, T, R, 0, f);
+                if (tom_type_kind(R) == TOM_TYK_ARRAY)
+                    OP_ADD(TOM_B_FLAT_MAP_ARRAY, T, tom_type_arg(R, 0), 0, f);
+                if (R == TOM_TY_BOOL) OP_ADD(TOM_B_FILTER_ARRAY, T, 0, 0, f);
+            }
+        }
+    }
+#undef OP_ADD
+}
+
+/* Émet un helper par spécialisation collectée par collect_op_specs. */
+static void emit_op_helpers(Gen *g) {
+    for (size_t i = 0; i < g->nopspecs; i++) emit_op_helper(g, &g->opspecs[i]);
+}
+
+/* ------------------------------------------------------------------ */
 /* Génération des expressions                                          */
 
 /* Littéral de chaîne C : ASCII imprimable tel quel, le reste en octal ;
@@ -1728,6 +2034,45 @@ static unsigned call(Gen *g, const TomNode *e) {
             fprintf(g->out, "tom_b_byte_at(t%u, t%u, %d, %d);\n", args[0], args[1], POS(e));
             break;
         case TOM_B_MONOTONIC_NS: fputs("tom_b_monotonic_ns();\n", g->out); break;
+        case TOM_B_MAP_OPTION:
+        case TOM_B_FLAT_MAP_OPTION:
+        case TOM_B_FILTER_OPTION:
+        case TOM_B_UNWRAP_OR_OPTION:
+        case TOM_B_MAP_RESULT:
+        case TOM_B_FLAT_MAP_RESULT:
+        case TOM_B_MAP_ERROR_RESULT:
+        case TOM_B_UNWRAP_OR_RESULT:
+        case TOM_B_MAP_ARRAY:
+        case TOM_B_FLAT_MAP_ARRAY:
+        case TOM_B_FILTER_ARRAY: {
+            /* 0.6 (OD-076) : appel du helper spécialisé émis par
+             * emit_op_helpers ; x/y/z sont déduits des types (substitués)
+             * des arguments du site d'appel. */
+            TomType a0 = type_of(g, e->list.items[0]);
+            TomType ft = e->list.count > 1 ? type_of(g, e->list.items[1]) : TOM_TY_ERROR;
+            TomType x = tom_type_arg(a0, 0), y = 0, z = 0;
+            switch (s->builtin) {
+            case TOM_B_MAP_OPTION: y = tom_type_func_ret(ft); break;
+            case TOM_B_FLAT_MAP_OPTION: y = tom_type_arg(tom_type_func_ret(ft), 0); break;
+            case TOM_B_MAP_RESULT: y = tom_type_func_ret(ft); z = tom_type_arg(a0, 1); break;
+            case TOM_B_FLAT_MAP_RESULT:
+                y = tom_type_arg(tom_type_func_ret(ft), 0);
+                z = tom_type_arg(a0, 1);
+                break;
+            case TOM_B_MAP_ERROR_RESULT:
+                y = tom_type_arg(a0, 1);
+                z = tom_type_func_ret(ft);
+                break;
+            case TOM_B_UNWRAP_OR_RESULT: y = tom_type_arg(a0, 1); break;
+            case TOM_B_MAP_ARRAY: y = tom_type_func_ret(ft); break;
+            case TOM_B_FLAT_MAP_ARRAY: y = tom_type_arg(tom_type_func_ret(ft), 0); break;
+            default: break; /* filter_*, unwrap_or_option : x seul */
+            }
+            char hn[768];
+            op_helper_name(s->builtin, x, y, z, hn, sizeof hn);
+            fprintf(g->out, "%s(t%u, t%u);\n", hn, args[0], args[1]);
+            break;
+        }
         case TOM_B__COUNT: break;
         }
         return k;
@@ -2858,6 +3203,7 @@ static void gen_init(Gen *g, FILE *out, const TomProgram *prog) {
 static void gen_emit_all(Gen *g, const char *runtime_src, const TomModule *entry,
                          const char *entry_source_name) {
     collect(g);
+    collect_op_specs(g);
     fputs("/* Produit par tomc 0.5 (backend C11). Ne pas modifier : régénérer depuis ", g->out);
     fputs("le source TOM. */\n", g->out);
     fputs(runtime_src, g->out);
@@ -2868,6 +3214,8 @@ static void gen_emit_all(Gen *g, const char *runtime_src, const TomModule *entry
     emit_helpers(g);
     fputs("\n/* ---- égalité structurelle ---- */\n", g->out);
     emit_eq_helpers(g);
+    fputs("\n/* ---- opérations fonctionnelles ---- */\n", g->out);
+    emit_op_helpers(g);
     fputs("\n/* ---- programme ---- */\n\n", g->out);
     size_t nunits = g->prog ? g->prog->nmodules : 1;
     /* Prototypes : fonctions de toutes les unités, spécialisations,
@@ -2985,6 +3333,7 @@ static void gen_emit_all(Gen *g, const char *runtime_src, const TomModule *entry
     free(g->specs);
     free(g->lspecs);
     free(g->fnrefs);
+    free(g->opspecs);
     free(g->type_emitted);
 }
 
