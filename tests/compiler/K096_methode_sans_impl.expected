@@ -1,0 +1,4 @@
+--- stdout
+--- stderr
+K096_methode_sans_impl.tom:6:12: erreur[TOM-TYPE-019]: aucune implémentation de trait ne fournit « mesure » pour Boite
+--- exit 1

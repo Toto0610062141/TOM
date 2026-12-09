@@ -1,0 +1,23 @@
+struct P:
+    nom: String
+    v: Option[Int]
+
+enum E:
+    A(P)
+    B
+
+def p(b: Bool):
+    let _r = stdout_write(concat(bool_to_string(b), "\n"))
+
+def main() -> Int:
+    p(P("a", Some(1)) == P("a", Some(1)))
+    p(P("a", Some(1)) == P("a", None))
+    p([Some(1), None] == [Some(1), None])
+    p(A(P("x", None)) == A(P("x", None)))
+    p(A(P("x", None)) != B)
+    let r1: Result[Array[Int], String] = Ok([1, 2])
+    let r2: Result[Array[Int], String] = Ok([1, 2])
+    p(r1 == r2)
+    p(1.5 == 1.5)
+    p(0.1 + 0.2 == 0.3)
+    return 0

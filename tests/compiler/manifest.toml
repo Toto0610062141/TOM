@@ -1560,3 +1560,147 @@ file = "X104_requires_multiples_ordres.tom"
 mode = "RUN"
 object = "trois requires dont le deuxième est faux : le troisième n'est pas évalué (marqueur)"
 rule = "contracts.toml §4.1"
+
+[[case]]
+id = "X105"
+alias = "RUN-135"
+file = "X105_stdlib_imports.tom"
+mode = "RUN"
+object = "0.5 : imports std.text/std.collections/std.time depuis un programme, fonctions qualifiées, horloge monotone (propriété >= 0)"
+rule = "OD-070, spec/stdlib-api.toml"
+
+[[case]]
+id = "X106"
+alias = "RUN-136"
+file = "X106_lambdas_valeurs.tom"
+mode = "RUN"
+object = "0.5 : lambdas à capture figée, fonction nommée comme valeur, tableau de fonctions, appel de valeur fonction"
+rule = "OD-071"
+
+[[case]]
+id = "X107"
+alias = "RUN-137"
+file = "X107_traits.tom"
+mode = "RUN"
+object = "0.5 : trait local, impl, méthode appelée directement et via une borne [T: Mesurable]"
+rule = "OD-072"
+
+[[case]]
+id = "X108"
+alias = "RUN-138"
+file = "X108_egalite_avancee.tom"
+mode = "RUN"
+object = "0.5 : égalité structurelle imbriquée (struct à Option, enum à charge struct, tableaux d'Option, Result de tableau), IEEE-754 pour Float"
+rule = "OD-073"
+
+[[case]]
+id = "X109"
+alias = "RUN-139"
+file = "X109_types_fonction.tom"
+mode = "RUN"
+object = "0.5 : type fonction fn(Int) -> Int en retour et en annotation, fabrique de fermetures à capture, fonction d'ordre supérieur"
+rule = "OD-071"
+
+[[case]]
+id = "X110"
+alias = "RUN-140"
+file = "X110_std_io.tom"
+mode = "RUN"
+object = "0.5 : std.io — écriture/lecture texte et octets aller-retour sur fichiers temporaires"
+rule = "spec/stdlib-api.toml [stdlib_0_5]"
+
+[[case]]
+id = "K093"
+alias = "TYPE-093"
+file = "K093_lambda_sans_type.tom"
+mode = "REJECT"
+object = "0.5 : lambda sans type attendu et sans annotations : TOM-TYPE-020"
+rule = "OD-071 / TOM-TYPE-020"
+
+[[case]]
+id = "K094"
+alias = "TYPE-094"
+file = "K094_borne_non_satisfaite.tom"
+mode = "REJECT"
+object = "0.5 : borne [T: Affichable] non satisfaite à la spécialisation : TOM-TYPE-019"
+rule = "OD-072 / TOM-TYPE-019"
+
+[[case]]
+id = "K095"
+alias = "TYPE-095"
+file = "K095_pure_valeur_fonction.tom"
+mode = "REJECT"
+object = "0.5 : une pure def ne peut pas appeler une valeur fonction reçue : TOM-TYPE-013"
+rule = "OD-071 / TOM-TYPE-013"
+
+[[case]]
+id = "K096"
+alias = "TYPE-096"
+file = "K096_methode_sans_impl.tom"
+mode = "REJECT"
+object = "0.5 : méthode de trait sans implémentation pour le type : TOM-TYPE-019"
+rule = "OD-072 / TOM-TYPE-019"
+
+[[case]]
+id = "K097"
+alias = "TYPE-097"
+file = "K097_egalite_non_comparable.tom"
+mode = "REJECT"
+object = "0.5 : == sur un struct à champ fonction (non comparable) : TOM-TYPE-001"
+rule = "OD-073 / TOM-TYPE-001"
+
+[[case]]
+id = "K098"
+alias = "TYPE-098"
+file = "K098_self_hors_contexte.tom"
+mode = "REJECT"
+object = "0.5 : Self hors d'un trait ou d'une implémentation : TOM-NAME-001"
+rule = "OD-072 / TOM-NAME-001"
+
+[[case]]
+id = "K099"
+alias = "TYPE-099"
+file = "K099_impl_conflit.tom"
+mode = "REJECT"
+object = "0.5 : deux implémentations du même couple (trait, type) : TOM-NAME-010"
+rule = "OD-072 / TOM-NAME-010"
+
+[[case]]
+id = "K100"
+alias = "TYPE-100"
+file = "K100_impl_orphelin.tom"
+mode = "REJECT"
+object = "0.5 : implémentation orpheline (trait std.text, type std.time, impl dans le module principal) : TOM-NAME-011"
+rule = "OD-072 / TOM-NAME-011"
+
+[[case]]
+id = "K101"
+alias = "TYPE-101"
+file = "K101_alias_deja_pris.tom"
+mode = "REJECT"
+object = "0.5 : alias d'import en collision avec une déclaration du fichier : TOM-NAME-009"
+rule = "OD-070 / TOM-NAME-009"
+
+[[case]]
+id = "K102"
+alias = "TYPE-102"
+file = "K102_egalite_parametre.tom"
+mode = "REJECT"
+object = "0.5 : == sur un paramètre de type abstrait : TOM-TYPE-001"
+rule = "OD-073 / TOM-TYPE-001"
+
+[[case]]
+id = "K103"
+alias = "TYPE-103"
+file = "K103_generique_comme_valeur.tom"
+mode = "REJECT"
+object = "0.5 : référence à une fonction générique comme valeur sans spécialisation : TOM-TYPE-006"
+rule = "OD-071 / TOM-TYPE-006"
+
+[[case]]
+id = "K104"
+alias = "TYPE-104"
+file = "K104_module_introuvable.tom"
+mode = "REJECT"
+object = "0.5 : import d'un module inexistant : TOM-NAME-007"
+rule = "OD-070 / TOM-NAME-007"

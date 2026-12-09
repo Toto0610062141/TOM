@@ -1,0 +1,4 @@
+import b
+
+pub def valeur() -> Int:
+    return b.autre()

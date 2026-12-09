@@ -1,0 +1,18 @@
+import std.text
+import util
+
+pub trait Forme:
+    pure def affiche(x: Self) -> String
+
+struct Point:
+    x: Int
+    y: Int
+
+impl text.Affichable for Point:
+    pure def affiche(x: Point) -> String:
+        return "point"
+
+def applique[T: text.Affichable](v: T, f: fn(Int) -> Int) -> Int:
+    let g = (a, b) => a + b
+    let h = x => x * 2
+    return f(1)

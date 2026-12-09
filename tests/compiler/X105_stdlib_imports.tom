@@ -1,0 +1,17 @@
+import std.text
+import std.collections
+import std.time
+
+def affiche(s: String):
+    let _r = stdout_write(concat(s, "\n"))
+
+def main() -> Int:
+    affiche(text.repeat("ab", 2))
+    affiche(text.vers_chaine[Int](42))
+    let a = [3, 1, 2]
+    let r = collections.reverse[Int](a)
+    affiche(to_string(r[0]))
+    let t0 = time.now()
+    let d = time.elapsed_since(t0)
+    affiche(bool_to_string(time.duration_ns(d) >= 0))
+    return 0

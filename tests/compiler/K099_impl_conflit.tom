@@ -1,0 +1,12 @@
+trait T:
+    def m(x: Self) -> Int
+struct S:
+    v: Int
+impl T for S:
+    def m(x: S) -> Int:
+        return x.v
+impl T for S:
+    def m(x: S) -> Int:
+        return x.v + 1
+def main() -> Int:
+    return 0

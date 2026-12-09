@@ -1,0 +1,4 @@
+--- stdout
+--- stderr
+K097_egalite_non_comparable.tom:8:8: erreur[TOM-TYPE-001]: « == » non défini pour S : un composant n'est pas comparable
+--- exit 1

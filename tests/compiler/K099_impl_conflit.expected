@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+K099_impl_conflit.tom:8:1: erreur[TOM-NAME-010]: deux implémentations de « T » pour S
+  aide : une seule implémentation par couple (trait, type)
+--- exit 1

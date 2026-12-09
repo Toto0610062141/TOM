@@ -1,0 +1,8 @@
+import std.text
+
+pub struct Cercle:
+    rayon: Int
+
+impl text.Affichable for Cercle:
+    pure def affiche(x: Cercle) -> String:
+        return concat("cercle(", concat(to_string(x.rayon), ")"))

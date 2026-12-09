@@ -1,0 +1,6 @@
+def f(x: Int) -> Option[Int]:
+    ensures result == Some(1)
+    return Some(1)
+
+def main() -> Int:
+    return 0

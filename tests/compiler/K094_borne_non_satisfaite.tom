@@ -1,0 +1,6 @@
+import std.text
+struct S:
+    v: Int
+def main() -> Int:
+    let s = text.vers_chaine[S](S(1))
+    return 0

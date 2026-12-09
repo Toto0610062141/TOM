@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+K095_pure_valeur_fonction.tom:2:12: erreur[TOM-TYPE-013]: la fonction pure « applique » appelle une valeur fonction
+  aide : la pureté d'une valeur fonction reçue est inconnue (OD-071)
+--- exit 1

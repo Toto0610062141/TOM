@@ -1,0 +1,3 @@
+import inexistant.engin
+def main() -> Int:
+    return 0

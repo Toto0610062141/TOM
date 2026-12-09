@@ -1,0 +1,5 @@
+import std.text
+def text() -> Int:
+    return 0
+def main() -> Int:
+    return 0

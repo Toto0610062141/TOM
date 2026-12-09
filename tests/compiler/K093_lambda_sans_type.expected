@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+K093_lambda_sans_type.tom:2:13: erreur[TOM-TYPE-020]: type de la lambda non inférable : aucun type attendu
+  aide : annoter les paramètres, ou placer la lambda là où un type fonction est attendu (argument, annotation de « let », type de retour)
+--- exit 1

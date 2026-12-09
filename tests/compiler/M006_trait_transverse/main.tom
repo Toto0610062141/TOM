@@ -1,0 +1,7 @@
+import formes
+import std.text
+
+def main() -> Int:
+    let c = formes.Cercle(3)
+    let _r = stdout_write(concat(text.vers_chaine[formes.Cercle](c), "\n"))
+    return 0

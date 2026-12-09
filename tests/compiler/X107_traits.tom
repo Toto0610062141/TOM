@@ -1,0 +1,20 @@
+trait Mesurable:
+    def mesure(x: Self) -> Int
+
+struct Boite:
+    cote: Int
+
+impl Mesurable for Boite:
+    def mesure(x: Boite) -> Int:
+        return x.cote * x.cote
+
+def total[T: Mesurable](v: T) -> Int:
+    return mesure(v) + 1
+
+def p(n: Int):
+    let _r = stdout_write(concat(to_string(n), "\n"))
+
+def main() -> Int:
+    p(total[Boite](Boite(5)))
+    p(mesure(Boite(3)))
+    return 0

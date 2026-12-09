@@ -1,0 +1,1 @@
+{"contracts":{"obligations":[{"function":"f","kind":"requires","clause":"a == [1, 2]","position":{"file":"C036_requires_tableau.tom","line":2,"column":5},"status":"RUNTIME_CHECKED","level":"P2","rules":[],"reason":""}]}}

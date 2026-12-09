@@ -1,0 +1,8 @@
+import geometrie
+import std.text
+
+def main() -> Int:
+    let p = geometrie.Point(3, 4)
+    let _r = stdout_write(concat(text.vers_chaine[Int](geometrie.somme(p)), "\n"))
+    let _s = stdout_write(concat(geometrie.etiquette(p), "\n"))
+    return 0

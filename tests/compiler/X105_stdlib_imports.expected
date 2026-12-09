@@ -1,0 +1,7 @@
+--- stdout
+abab
+42
+2
+true
+--- stderr
+--- exit 0

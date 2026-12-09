@@ -1,0 +1,29 @@
+import std.io
+
+def p(s: String):
+    let _r = stdout_write(concat(s, "\n"))
+
+def main() -> Int:
+    let w = io.write_text("/tmp/tom_x110.txt", "abc")
+    match w:
+        Err(e):
+            return 1
+        Ok(u):
+            let r = io.read_text("/tmp/tom_x110.txt")
+            match r:
+                Err(e2):
+                    return 2
+                Ok(s):
+                    p(concat(s, to_string(byte_len(s))))
+    let wb = io.write_bytes("/tmp/tom_x110b.bin", [104, 105])
+    match wb:
+        Err(e3):
+            return 3
+        Ok(u2):
+            let rb = io.read_bytes("/tmp/tom_x110b.bin")
+            match rb:
+                Err(e4):
+                    return 4
+                Ok(bs):
+                    p(uint_to_string(bs[0] + bs[1]))
+    return 0

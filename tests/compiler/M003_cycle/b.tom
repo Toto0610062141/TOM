@@ -1,0 +1,4 @@
+import a
+
+pub def autre() -> Int:
+    return 1

@@ -1,0 +1,4 @@
+--- stdout
+--- stderr
+K094_borne_non_satisfaite.tom:5:13: erreur[TOM-TYPE-019]: borne de trait non satisfaite : aucune implémentation de « Affichable » pour S
+--- exit 1

@@ -1,0 +1,5 @@
+import gauche.util
+import droite.util
+
+def main() -> Int:
+    return 0

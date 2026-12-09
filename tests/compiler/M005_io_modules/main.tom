@@ -1,0 +1,17 @@
+import std.io
+import journal
+
+def main() -> Int:
+    let w = io.write_text("/tmp/tom_m005.txt", journal.message())
+    match w:
+        Err(e):
+            return 1
+        Ok(u):
+            let r = io.read_text("/tmp/tom_m005.txt")
+            match r:
+                Err(e2):
+                    return 2
+                Ok(s):
+                    let _p = stdout_write(concat(s, "\n"))
+                    return 0
+    return 3

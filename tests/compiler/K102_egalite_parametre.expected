@@ -1,0 +1,4 @@
+--- stdout
+--- stderr
+K102_egalite_parametre.tom:2:12: erreur[TOM-TYPE-001]: « == » non défini pour le paramètre de type T
+--- exit 1

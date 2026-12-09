@@ -1,0 +1,20 @@
+def applique(f: fn(Int) -> Int, x: Int) -> Int:
+    return f(x)
+
+def double(n: Int) -> Int:
+    return n * 2
+
+def p(n: Int):
+    let _r = stdout_write(concat(to_string(n), "\n"))
+
+def main() -> Int:
+    let base = 10
+    let ajoute = (x: Int) => x + base
+    p(applique(ajoute, 5))
+    p(applique(double, 21))
+    let carre: fn(Int) -> Int = x => x * x
+    p(carre(9))
+    let fs: Array[fn(Int) -> Int] = [double, ajoute]
+    p(fs[0](3))
+    p(fs[1](3))
+    return 0

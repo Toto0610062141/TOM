@@ -1,0 +1,4 @@
+import secret
+
+def main() -> Int:
+    return secret.code_interne()

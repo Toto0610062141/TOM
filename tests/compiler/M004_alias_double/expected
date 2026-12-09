@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+main.tom:2:1: erreur[TOM-NAME-009]: l'alias « util » désigne déjà un autre module
+  aide : importer l'un des deux modules sous un autre chemin
+--- exit 1

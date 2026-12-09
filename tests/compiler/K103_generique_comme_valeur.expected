@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+K103_generique_comme_valeur.tom:4:13: erreur[TOM-TYPE-006]: référence à la fonction générique « ident » sans spécialisation
+  aide : passer par une lambda : « x => f[T](x) »
+--- exit 1

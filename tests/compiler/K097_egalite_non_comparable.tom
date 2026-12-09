@@ -1,0 +1,10 @@
+struct S:
+    f: fn(Int) -> Int
+def double(n: Int) -> Int:
+    return n * 2
+def main() -> Int:
+    let a = S(double)
+    let b = S(double)
+    if a == b:
+        return 1
+    return 0

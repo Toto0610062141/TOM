@@ -1,0 +1,10 @@
+struct Point:
+    x: Int
+    y: Int
+
+def f() -> Point:
+    ensures result == Point(1, 2)
+    return Point(1, 2)
+
+def main() -> Int:
+    return 0

@@ -1,0 +1,4 @@
+--- stdout
+--- stderr
+K098_self_hors_contexte.tom:1:10: erreur[TOM-NAME-001]: type inconnu « Self »
+--- exit 1

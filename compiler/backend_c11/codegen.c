@@ -1106,7 +1106,11 @@ static void emit_helpers(Gen *g) {
     for (TomType t = TOM_TY__BASE_COUNT; t < tom_type_count(); t++) {
         TomTypeKind k = tom_type_kind(t);
         if (k != TOM_TYK_OPTION && k != TOM_TYK_RESULT && k != TOM_TYK_USER) continue;
-        if (predefined(t) || type_has_param(t) || !has_refcount(g, t)) continue;
+        /* Les types prédéfinis ont leur typedef dans le runtime, mais
+         * leurs helpers sont émis ici comme les autres (correctif :
+         * lier un Result[String, IoError] nommé les référençait sans
+         * qu'ils existent). */
+        if (type_has_param(t) || !has_refcount(g, t)) continue;
         fprintf(out, "static void tom_retain_%s(%s *v);\n", tom_type_mangle(t), ctype(t));
         fprintf(out, "static void tom_release_%s(%s *v);\n", tom_type_mangle(t), ctype(t));
     }
@@ -1123,7 +1127,7 @@ static void emit_helpers(Gen *g) {
     for (TomType t = TOM_TY__BASE_COUNT; t < tom_type_count(); t++) {
         TomTypeKind k = tom_type_kind(t);
         if (k != TOM_TYK_OPTION && k != TOM_TYK_RESULT && k != TOM_TYK_USER) continue;
-        if (predefined(t) || type_has_param(t) || !has_refcount(g, t)) continue;
+        if (type_has_param(t) || !has_refcount(g, t)) continue;
         for (int rel = 0; rel < 2; rel++) {
             bool release = rel == 1;
             fprintf(out, "static void tom_%s_%s(%s *v) {\n", release ? "release" : "retain",

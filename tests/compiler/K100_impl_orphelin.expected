@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+K100_impl_orphelin.tom:3:1: erreur[TOM-NAME-011]: implémentation orpheline : ni le trait ni le type n'appartiennent à ce module
+  aide : déplacer l'implémentation dans le module du trait ou du type
+--- exit 1

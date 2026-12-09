@@ -1,0 +1,1 @@
+{"contracts":{"obligations":[{"function":"f","kind":"ensures","clause":"result == Point(1, 2)","position":{"file":"C035_egalite_struct_jamais_prouvee.tom","line":6,"column":5},"status":"RUNTIME_CHECKED","level":"P3","rules":[],"reason":""}]}}

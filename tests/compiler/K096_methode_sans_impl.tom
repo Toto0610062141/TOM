@@ -1,0 +1,6 @@
+trait Mesurable:
+    def mesure(x: Self) -> Int
+struct Boite:
+    cote: Int
+def main() -> Int:
+    return mesure(Boite(3))

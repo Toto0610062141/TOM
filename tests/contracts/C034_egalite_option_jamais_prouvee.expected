@@ -1,0 +1,1 @@
+{"contracts":{"obligations":[{"function":"f","kind":"ensures","clause":"result == Some(1)","position":{"file":"C034_egalite_option_jamais_prouvee.tom","line":2,"column":5},"status":"RUNTIME_CHECKED","level":"P3","rules":[],"reason":""}]}}

@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+main.tom:4:12: erreur[TOM-NAME-006]: « secret.code_interne » n'est pas public
+  aide : déclarer le nom avec « pub » dans son module
+--- exit 1

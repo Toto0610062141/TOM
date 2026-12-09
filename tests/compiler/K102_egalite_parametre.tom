@@ -1,0 +1,4 @@
+def egaux[T](a: T, b: T) -> Bool:
+    return a == b
+def main() -> Int:
+    return 0

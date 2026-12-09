@@ -266,3 +266,27 @@ file = "C033_uint_fausse_vacuite.tom"
 mode = "CONTRACT"
 object = "requires u >= 18446744073709551615 (u: UInt) ; ensures result <= 0 avec return u → RUNTIME_CHECKED (PIÈGE : un prouveur qui traiterait UInt comme Int conclurait à tort à la vacuité, la borne étant ramenée à la plage Int ; détecteur de la mutation R2(b))"
 rule = "R2"
+
+[[case]]
+id = "C034"
+alias = "RUN-138"
+file = "C034_egalite_option_jamais_prouvee.tom"
+mode = "CONTRACT"
+object = "0.5 (OD-073) : ensures result == Some(1) avec return Some(1) → RUNTIME_CHECKED, jamais PROVED (le prouveur ne prouve aucune égalité composite)"
+rule = "OD-073"
+
+[[case]]
+id = "C035"
+alias = "RUN-139"
+file = "C035_egalite_struct_jamais_prouvee.tom"
+mode = "CONTRACT"
+object = "0.5 (OD-073) : ensures result == Point(1, 2) avec return Point(1, 2) → RUNTIME_CHECKED, jamais PROVED"
+rule = "OD-073"
+
+[[case]]
+id = "C036"
+alias = "RUN-140"
+file = "C036_requires_tableau.tom"
+mode = "CONTRACT"
+object = "0.5 (OD-073) : requires a == [1, 2] (égalité de tableaux dans une clause) → RUNTIME_CHECKED"
+rule = "OD-073"

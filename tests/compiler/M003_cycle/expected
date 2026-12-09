@@ -1,0 +1,4 @@
+--- stdout
+--- stderr
+./b.tom:1:1: erreur[TOM-NAME-008]: cycle d'imports : « a » est déjà en cours de chargement
+--- exit 1

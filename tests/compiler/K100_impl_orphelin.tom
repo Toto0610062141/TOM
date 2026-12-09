@@ -1,0 +1,7 @@
+import std.text
+import std.time
+impl text.Affichable for time.Instant:
+    pure def affiche(x: time.Instant) -> String:
+        return "instant"
+def main() -> Int:
+    return 0

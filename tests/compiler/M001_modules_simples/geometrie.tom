@@ -1,0 +1,9 @@
+pub struct Point:
+    x: Int
+    y: Int
+
+pub def somme(p: Point) -> Int:
+    return p.x + p.y
+
+pub def etiquette(p: Point) -> String:
+    return "point"
