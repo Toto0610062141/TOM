@@ -377,6 +377,8 @@ static void stmt(Resolver *r, const TomNode *n) {
         break;
     case TOM_N_RETURN:
     case TOM_N_EXPR_STMT: expr(r, n->a); break;
+    case TOM_N_CONTRACT: expr(r, n->a); break; /* 0.4, étape 1 : `result`
+        n'est pas encore lié ici ; la liaison arrive à l'étape 2 */
     case TOM_N_IF:
         for (size_t i = 0; i < n->list.count; i++) {
             const TomNode *br = n->list.items[i];

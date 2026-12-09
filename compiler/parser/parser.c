@@ -40,6 +40,8 @@ typedef struct {
     unsigned depth;
     bool depth_reported;
     unsigned loop_depth; /* boucles while/for englobantes (DR-04 : break/continue) */
+    bool contract_head;  /* vrai tant qu'on est en tête d'un corps de fonction,
+                            * avant la première instruction non-clause (0.4) */
 } Parser;
 
 static const TomToken *peek(const Parser *p) { return &p->toks->items[p->pos]; }
@@ -547,13 +549,18 @@ static TomNode *parse_expr(Parser *p) {
 static TomNode *parse_statement(Parser *p);
 
 /* block = NEWLINE INDENT statement { statement } DEDENT
+ * func_head : vrai pour le corps d'une fonction (les clauses de contrat
+ * y sont admises en tête) ; faux pour tout autre bloc.
  * En cas d'erreur avant INDENT, renvoie false après une reprise locale. */
-static bool parse_block(Parser *p, TomNodeList *out) {
+static bool parse_block(Parser *p, TomNodeList *out, bool func_head) {
+    bool saved_head = p->contract_head;
+    p->contract_head = func_head;
     if (!at(p, TOM_TK_NEWLINE)) {
         error_at(p, peek(p), "TOM-PARSE-005",
                  "placer le bloc à la ligne suivante, indenté de quatre espaces",
                  "bloc indenté attendu après « : »");
         sync_line(p);
+        p->contract_head = saved_head;
         return false;
     }
     advance(p);
@@ -561,10 +568,12 @@ static bool parse_block(Parser *p, TomNodeList *out) {
         error_at(p, peek(p), "TOM-PARSE-005",
                  "indenter le bloc de quatre espaces ; un bloc ne peut pas être vide (OD-028)",
                  "bloc indenté attendu après « : »");
+        p->contract_head = saved_head;
         return false;
     }
     if (!enter(p)) {
         skip_block(p);
+        p->contract_head = saved_head;
         return false;
     }
     advance(p);
@@ -574,6 +583,7 @@ static bool parse_block(Parser *p, TomNodeList *out) {
     }
     if (at(p, TOM_TK_DEDENT)) advance(p);
     leave(p);
+    p->contract_head = saved_head;
     return true;
 }
 
@@ -666,7 +676,7 @@ static TomNode *parse_if(Parser *p) {
         br->a = parse_expr(p);
         if (!br->a || !expect(p, TOM_TK_COLON, "« : »")) { sync_line(p); return NULL; }
         finish(p, br);
-        if (!parse_block(p, &br->list)) return NULL;
+        if (!parse_block(p, &br->list, false)) return NULL;
         list_push(&n->list, br);
     }
     if (at(p, TOM_TK_KW_ELSE)) {
@@ -674,7 +684,7 @@ static TomNode *parse_if(Parser *p) {
         advance(p);
         if (!expect(p, TOM_TK_COLON, "« : »")) { sync_line(p); return NULL; }
         n->has_else = true;
-        if (!parse_block(p, &n->list2)) return NULL;
+        if (!parse_block(p, &n->list2, false)) return NULL;
     }
     return finish(p, n);
 }
@@ -685,7 +695,7 @@ static TomNode *parse_while(Parser *p) {
     n->a = parse_expr(p);
     if (!n->a || !expect(p, TOM_TK_COLON, "« : »")) { sync_line(p); return NULL; }
     p->loop_depth++;
-    bool ok = parse_block(p, &n->list);
+    bool ok = parse_block(p, &n->list, false);
     p->loop_depth--;
     if (!ok) return NULL;
     return finish(p, n);
@@ -710,7 +720,7 @@ static TomNode *parse_for(Parser *p) {
      * le rejet du for au typage, TOM-TYPE-006) : le compteur est incrémenté
      * aussi ici, pour ne pas produire un faux TOM-PARSE-007. */
     p->loop_depth++;
-    bool ok = parse_block(p, &n->list);
+    bool ok = parse_block(p, &n->list, false);
     p->loop_depth--;
     if (!ok) return NULL;
     return finish(p, n);
@@ -850,16 +860,46 @@ static TomNode *parse_match(Parser *p) {
             continue;
         }
         finish(p, arm);
-        if (parse_block(p, &arm->list)) list_push(&n->list, arm);
+        if (parse_block(p, &arm->list, false)) list_push(&n->list, arm);
     }
     if (at(p, TOM_TK_DEDENT)) advance(p);
     leave(p);
     return finish(p, n);
 }
 
+/* Clause de contrat (0.4, DR-08) : « requires » / « ensures » suivi
+ * d'une expression, en tête du corps de la fonction. Appelée seulement
+ * quand p->contract_head est vrai ; sinon TOM-PARSE-009. */
+static TomNode *parse_contract(Parser *p) {
+    const TomToken *kw = advance(p); /* requires / ensures */
+    TomNode *n = node_new(p, TOM_N_CONTRACT, kw);
+    n->is_requires = kw->kind == TOM_TK_KW_REQUIRES;
+    n->token = kw;
+    n->a = parse_expr(p);
+    if (!n->a) return NULL;
+    return finish(p, n);
+}
+
 static TomNode *parse_statement(Parser *p) {
     p->panic = false;
     const TomToken *t = peek(p);
+    if (t->kind == TOM_TK_KW_REQUIRES || t->kind == TOM_TK_KW_ENSURES) {
+        if (!p->contract_head) {
+            error_at(p, t, "TOM-PARSE-009",
+                     "placer les clauses « requires » / « ensures » juste après la ligne "
+                     "« def …: », avant la première instruction du corps",
+                     "clause de contrat mal placée");
+            sync_line(p);
+            return NULL;
+        }
+        TomNode *n = parse_contract(p);
+        if (!n) {
+            sync_line(p);
+            return NULL;
+        }
+        return end_statement(p) ? n : NULL;
+    }
+    p->contract_head = false;
     TomNode *n = NULL;
     switch (t->kind) {
     case TOM_TK_KW_IF: return parse_if(p);
@@ -974,7 +1014,7 @@ static TomNode *parse_function(Parser *p) {
         if (!f->a) goto fail;
     }
     if (!expect(p, TOM_TK_COLON, "« : »")) goto fail;
-    if (!parse_block(p, &f->list2)) return NULL;
+    if (!parse_block(p, &f->list2, true)) return NULL;
     return finish(p, f);
 fail:
     sync_line(p);
@@ -1208,6 +1248,15 @@ bool tom_parse(const TomTokenList *toks, TomAst *ast, TomDiagList *diags) {
                      "« continue » hors boucle");
             sync_line(&p);
             break;
+        case TOM_TK_KW_REQUIRES:
+        case TOM_TK_KW_ENSURES:
+            error_at(&p, t, "TOM-PARSE-009",
+                     "placer les clauses « requires » / « ensures » juste après la ligne "
+                     "« def …: », avant la première instruction du corps",
+                     "clause de contrat mal placée : une clause ne se place que dans un corps "
+                     "de fonction");
+            sync_line(&p);
+            break;
         case TOM_TK_RESERVED:
             error_reserved(&p, t);
             sync_line(&p);
@@ -1403,6 +1452,10 @@ static bool pattern_is_simple(const TomNode *pat) {
 static void dump_stmt(FILE *out, const TomNode *n, int level) {
     indent(out, level);
     switch (n->kind) {
+    case TOM_N_CONTRACT:
+        fputs(n->is_requires ? "(requires " : "(ensures ", out);
+        if (n->a) dump_expr(out, n->a);
+        break;
     case TOM_N_LET:
         fprintf(out, "(let%s %.*s", n->is_mut ? " mut" : "", (int)n->name_len, n->name);
         if (n->a) { fputs(" : ", out); dump_type(out, n->a); }

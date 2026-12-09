@@ -126,6 +126,9 @@ static void walk(Linter *l, const TomNode *n) {
         check_block(l, &n->list);
         walk_list(l, &n->list);
         return;
+    case TOM_N_CONTRACT:
+        walk(l, n->a);
+        return;
     case TOM_N_ASSIGN: {
         uint32_t s = sym_index(l, n->a);
         if (s) l->writes[s - 1]++;

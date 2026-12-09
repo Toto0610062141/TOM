@@ -361,6 +361,11 @@ static void print_pattern(Fmt *f, const TomNode *n) {
 static void emit_stmt(Fmt *f, const TomNode *n, int level) {
     uint32_t line = n->span.line;
     switch (n->kind) {
+    case TOM_N_CONTRACT:
+        sb_puts(&f->line, n->is_requires ? "requires " : "ensures ");
+        print_expr(f, n->a, 0);
+        flush_line(f, level, line, stmt_end_line(f, n));
+        break;
     case TOM_N_LET:
         sb_puts(&f->line, "let ");
         if (n->is_mut) sb_puts(&f->line, "mut ");

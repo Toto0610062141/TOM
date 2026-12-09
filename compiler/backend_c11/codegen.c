@@ -617,6 +617,9 @@ static void walk_stmt(Gen *g, const TomNode *n) {
     case TOM_N_EXPR_STMT:
         walk_expr(g, n->a);
         break;
+    case TOM_N_CONTRACT:
+        walk_expr(g, n->a);
+        break;
     case TOM_N_IF:
         for (size_t i = 0; i < n->list.count; i++) {
             walk_expr(g, n->list.items[i]->a);

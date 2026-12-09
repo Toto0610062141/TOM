@@ -28,6 +28,9 @@ typedef enum {
     TOM_N_ASSIGN,    /* op (=, +=, -=, *=, /=, %=), a : cible IDENT, MEMBER ou
                        * INDEX (chaînés, sans appel ni ?), b : valeur */
     TOM_N_RETURN,    /* a : valeur ou NULL */
+    TOM_N_CONTRACT,  /* 0.4 (DR-08) : clause de contrat en tête de corps de
+                       * fonction ; is_requires (requires si vrai, ensures
+                       * sinon), a : expression, token : mot-clé */
     TOM_N_IF,        /* list : IF_BRANCH (if puis elif), list2 : corps du else, has_else */
     TOM_N_IF_BRANCH, /* a : condition, list : corps */
     TOM_N_WHILE,     /* a : condition, list : corps */
@@ -76,7 +79,7 @@ struct TomNode {
     const char *name;       /* tranche du source, non possédée */
     uint32_t name_len;
     const TomToken *token;  /* littéraux (non possédé : la liste de tokens doit survivre à l'AST) */
-    bool is_pub, is_mut, is_pure, has_else, bool_value, has_args, is_enum;
+    bool is_pub, is_mut, is_pure, has_else, bool_value, has_args, is_enum, is_requires;
     uint32_t parens;        /* nombre de paires de parenthèses autour de l'expression */
     TomNode *a, *b;
     TomNodeList list, list2, list3;
