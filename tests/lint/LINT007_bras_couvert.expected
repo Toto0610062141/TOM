@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+LINT007_bras_couvert.tom:8:9: avertissement[TOM-LINT-005]: bras de match redondant : motif déjà couvert par un bras précédent
+  aide : retirer le bras, ou le déplacer avant le bras qui le couvre
+--- exit 0

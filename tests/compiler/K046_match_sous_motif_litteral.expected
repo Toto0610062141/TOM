@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+K046_match_sous_motif_litteral.tom:5:5: erreur[TOM-TYPE-011]: match non exhaustif : manque Prendre(…), Abandonner
+  aide : ajouter les branches manquantes ou une branche _
+--- exit 1

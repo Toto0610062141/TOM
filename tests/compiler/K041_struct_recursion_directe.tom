@@ -1,0 +1,5 @@
+struct Noeud:
+    valeur: Int
+    suivant: Noeud
+def main() -> Int:
+    return 0

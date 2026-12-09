@@ -1,0 +1,5 @@
+struct Point:
+    x: Int
+    x: Int
+def main() -> Int:
+    return 0

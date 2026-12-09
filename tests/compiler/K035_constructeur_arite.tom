@@ -1,0 +1,6 @@
+enum Coup:
+    Prendre(Int)
+    Abandonner
+def main() -> Int:
+    let c = Prendre(1, 2)
+    return 0

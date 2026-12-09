@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+K057_param_type_minuscule.tom:1:7: erreur[TOM-TYPE-015]: paramètre de type « t » non capitalisé : attendu : un identifiant capitalisé, trouvé : « t »
+  aide : écrire [T] ou [T, U] après le nom, avec des noms capitalisés
+--- exit 1

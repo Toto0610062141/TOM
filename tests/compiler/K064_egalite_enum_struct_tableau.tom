@@ -1,0 +1,16 @@
+enum Coup:
+    Prendre(Int)
+    Abandonner
+struct Point:
+    x: Int
+    y: Int
+def f(c: Coup, p: Point, a: Array[Int]) -> Int:
+    if c == c:
+        return 1
+    if p == p:
+        return 2
+    if a == a:
+        return 3
+    return 0
+def main() -> Int:
+    return 0

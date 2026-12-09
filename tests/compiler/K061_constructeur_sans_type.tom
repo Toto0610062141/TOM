@@ -1,0 +1,5 @@
+struct Pile[T]:
+    vals: Array[T]
+def main() -> Int:
+    let p = Pile(1)
+    return 0

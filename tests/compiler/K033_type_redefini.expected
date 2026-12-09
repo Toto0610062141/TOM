@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+K033_type_redefini.tom:4:1: erreur[TOM-NAME-005]: le type « Coup » est déjà déclaré
+  aide : les noms de types sont uniques dans le fichier
+--- exit 1

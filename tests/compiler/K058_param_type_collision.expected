@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+K058_param_type_collision.tom:1:7: erreur[TOM-NAME-005]: le paramètre de type « Int » porte le nom d'un type existant
+  aide : choisir un autre nom de paramètre de type
+--- exit 1

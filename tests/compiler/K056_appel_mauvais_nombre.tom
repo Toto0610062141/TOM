@@ -1,0 +1,8 @@
+def identite[T](x: T) -> T:
+    return x
+def paire[T, U](a: T, b: U) -> T:
+    return a
+def main() -> Int:
+    let a = identite[Int, String](42)
+    let b = paire[Int](1, 2)
+    return 0

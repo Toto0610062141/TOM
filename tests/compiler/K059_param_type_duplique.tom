@@ -1,0 +1,4 @@
+def f[T, T](x: T) -> T:
+    return x
+def main() -> Int:
+    return 0

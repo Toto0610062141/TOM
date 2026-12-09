@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+K061_constructeur_sans_type.tom:4:13: erreur[TOM-TYPE-009]: type de « Pile » indéterminé
+  aide : annoter la variable ou le type de retour, ou écrire les crochets : « Nom[T](…) »
+--- exit 1

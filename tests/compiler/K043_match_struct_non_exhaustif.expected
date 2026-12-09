@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+K043_match_struct_non_exhaustif.tom:5:5: erreur[TOM-TYPE-011]: match non exhaustif : manque Point(…)
+  aide : ajouter un motif struct ou une branche _
+--- exit 1

@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+K065_prelude_generique_sans_crochets.tom:3:12: erreur[TOM-TYPE-014]: appel générique : 1 argument de type attendu, 0 fourni
+  aide : écrire les crochets avec un argument de type par paramètre de type déclaré
+--- exit 1

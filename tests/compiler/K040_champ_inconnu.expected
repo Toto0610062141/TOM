@@ -1,0 +1,4 @@
+--- stdout
+--- stderr
+K040_champ_inconnu.tom:6:12: erreur[TOM-TYPE-001]: champ « z » inconnu pour le struct « Point » : attendu : un champ de Point, trouvé : « z »
+--- exit 1

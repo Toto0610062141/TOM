@@ -1,0 +1,4 @@
+def f[Int](x: Int) -> Int:
+    return x
+def main() -> Int:
+    return 0

@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+K054_for_variable_mutable.tom:4:9: erreur[TOM-MUT-001]: réaffectation impossible : « x » est une liaison immuable
+  aide : déclarer avec « let mut » (OD-036)
+--- exit 1

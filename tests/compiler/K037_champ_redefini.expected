@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+K037_champ_redefini.tom:3:5: erreur[TOM-NAME-005]: le champ « x » est déjà déclaré dans ce struct
+  aide : les champs sont uniques dans leur struct
+--- exit 1

@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+K063_affectation_indice_immuable.tom:3:5: erreur[TOM-MUT-001]: réaffectation impossible : « a » est une liaison immuable
+  aide : déclarer avec « let mut » (OD-036)
+--- exit 1

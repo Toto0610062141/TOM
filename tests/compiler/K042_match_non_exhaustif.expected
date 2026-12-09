@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+K042_match_non_exhaustif.tom:5:5: erreur[TOM-TYPE-011]: match non exhaustif : manque Abandonner
+  aide : ajouter les branches manquantes ou une branche _
+--- exit 1

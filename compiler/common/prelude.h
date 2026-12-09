@@ -25,18 +25,36 @@ enum {
     TOM_TY__BASE_COUNT
 };
 
-typedef enum { TOM_TYK_BASE, TOM_TYK_OPTION, TOM_TYK_RESULT } TomTypeKind;
+typedef enum {
+    TOM_TYK_BASE,
+    TOM_TYK_OPTION,
+    TOM_TYK_RESULT,
+    TOM_TYK_ARRAY,      /* 0.3 (DR-06) : un argument, le type élément */
+    TOM_TYK_USER,       /* 0.3 (DR-02) : nom de la déclaration + arguments de type */
+    TOM_TYK_TYPE_PARAM  /* 0.3 (OD-007) : indice du paramètre dans sa déclaration */
+} TomTypeKind;
 
 TomType tom_type_option(TomType elem);
 TomType tom_type_result(TomType ok, TomType err);
+TomType tom_type_array(TomType elem);
+TomType tom_type_user(const char *name, size_t len, const TomType *args, size_t nargs);
+TomType tom_type_param(uint32_t index, const char *name, size_t len);
 TomTypeKind tom_type_kind(TomType t);
-TomType tom_type_arg(TomType t, int i); /* Option : 0 ; Result : 0 (ok), 1 (err) */
+TomType tom_type_arg(TomType t, int i); /* Option/Result/Array : 0 ; Result : 0 (ok), 1 (err) ;
+                                           USER : i-ième argument de type */
+size_t tom_type_nargs(TomType t);       /* USER : nombre d'arguments ; autres : 0 */
+const char *tom_type_user_name(TomType t, size_t *len); /* USER : nom de la déclaration */
+uint32_t tom_type_param_index(TomType t); /* TYPE_PARAM : indice du paramètre */
 const char *tom_type_name(TomType t);   /* nom TOM, ex. « Result[Int, ParseError] » */
 const char *tom_type_mangle(TomType t); /* nom C, ex. « res__int__parseerror » */
 size_t tom_type_count(void);            /* identifiants valides : 0 .. count-1 */
 
 /* Nom de type : 0 inconnu, 1 type simple utilisable (*out), 2 déclaré mais
- * refusé en 0.1, 3 constructeur de type (Option : 1 argument, Result : 2). */
+ * refusé en 0.3, 3 constructeur de type (Option : 1 argument, Result : 2,
+ * Array : 1). Les noms de types utilisateur déclarés dans le fichier ne
+ * passent pas par ici : ils sont résolus par le resolver (table des
+ * déclarations de types, TomResolution.types), puis construits avec
+ * tom_type_user. */
 int tom_type_lookup(const char *name, size_t len, TomType *out, int *arity);
 
 typedef enum {
@@ -72,6 +90,9 @@ typedef enum {
     TOM_B_BIT_NOT,
     TOM_B_SHL,
     TOM_B_SHR,
+    TOM_B_ARRAY_NEW,  /* 0.3 (DR-06) : array_new[T]() -> Array[T], générique */
+    TOM_B_ARRAY_LEN,  /* 0.3 (DR-06) : array_len[T](Array[T]) -> Int, générique */
+    TOM_B_ARRAY_PUSH, /* 0.3 (DR-06) : array_push[T](Array[T], T) -> Array[T], générique */
     TOM_B__COUNT
 } TomBuiltinId;
 
@@ -81,6 +102,8 @@ typedef struct {
     int nparams;
     TomType params[2];
     bool pure; /* DR-01 : impurs — stdout_write, stdin_read_line, random_int */
+    int ntype_params; /* 0.3 (OD-007) : 1 pour array_new, array_len, array_push ;
+                         leurs paramètres et retour utilisent tom_type_param(0) */
 } TomBuiltin;
 
 /* Constructeurs de Option et Result (portée du prélude). */

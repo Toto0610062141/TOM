@@ -1,0 +1,6 @@
+struct Pile[T]:
+    vals: Array[T]
+def f(p: Pile[Int, String]) -> Int:
+    return 0
+def main() -> Int:
+    return 0

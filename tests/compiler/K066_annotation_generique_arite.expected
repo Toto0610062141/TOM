@@ -1,0 +1,4 @@
+--- stdout
+--- stderr
+K066_annotation_generique_arite.tom:3:10: erreur[TOM-TYPE-006]: « Pile » attend 1 argument de type
+--- exit 1

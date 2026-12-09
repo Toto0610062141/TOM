@@ -1,0 +1,7 @@
+--- stdout
+--- stderr
+K047_match_option_result_inchange.tom:2:5: erreur[TOM-TYPE-011]: match non exhaustif : manque None
+  aide : ajouter les branches manquantes ou une branche _
+K047_match_option_result_inchange.tom:5:5: erreur[TOM-TYPE-011]: match non exhaustif : manque Err(…)
+  aide : ajouter les branches manquantes ou une branche _
+--- exit 1

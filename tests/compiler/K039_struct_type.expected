@@ -1,0 +1,4 @@
+--- stdout
+--- stderr
+K039_struct_type.tom:5:22: erreur[TOM-TYPE-001]: types incompatibles : attendu Int, obtenu String
+--- exit 1

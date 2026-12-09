@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+K045_match_litteral_non_couvrant.tom:2:5: erreur[TOM-TYPE-011]: match non exhaustif : les motifs littéraux ne couvrent jamais Int
+  aide : ajouter une branche _
+--- exit 1

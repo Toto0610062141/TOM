@@ -43,11 +43,15 @@ static bool predefined(TomType t) {
 }
 
 /* Une structure par Option/Result utilisé, dans l'ordre de création : les
- * arguments d'un type sont toujours créés avant lui. */
+ * arguments d'un type sont toujours créés avant lui. Les autres kinds
+ * (Array, types utilisateur, paramètres de type) sont ignorés ici : leurs
+ * structures C relèvent du codegen 0.3 (agent codegen). */
 static void emit_types(FILE *out) {
     for (TomType t = TOM_TY__BASE_COUNT; t < tom_type_count(); t++) {
         if (predefined(t)) continue;
-        if (tom_type_kind(t) == TOM_TYK_OPTION)
+        TomTypeKind k = tom_type_kind(t);
+        if (k != TOM_TYK_OPTION && k != TOM_TYK_RESULT) continue;
+        if (k == TOM_TYK_OPTION)
             fprintf(out, "typedef struct { bool some; %s value; } %s; /* %s */\n",
                     ctype(tom_type_arg(t, 0)), ctype(t), tom_type_name(t));
         else
@@ -183,6 +187,14 @@ static unsigned call(Gen *g, const TomNode *e) {
             break;
         case TOM_B_SHR:
             fprintf(g->out, "tom_b_shr(t%u, t%u, %d, %d);\n", args[0], args[1], POS(e));
+            break;
+        /* 0.3 (DR-06) : garde de compilation — les fonctions runtime
+         * tom_b_array_* sont à fournir par l'agent codegen ; en attendant,
+         * le C généré ne lie pas (comme les types utilisateur). */
+        case TOM_B_ARRAY_NEW: fputs("tom_b_array_new();\n", g->out); break;
+        case TOM_B_ARRAY_LEN: fprintf(g->out, "tom_b_array_len(t%u);\n", args[0]); break;
+        case TOM_B_ARRAY_PUSH:
+            fprintf(g->out, "tom_b_array_push(t%u, t%u);\n", args[0], args[1]);
             break;
         case TOM_B__COUNT: break;
         }
@@ -460,12 +472,17 @@ void tom_codegen_c11(FILE *out, const TomAst *ast, const TomResolution *res,
     emit_types(out);
     fputs("\n/* ---- programme ---- */\n\n", out);
     const TomNodeList *fns = &ast->root->list;
+    /* Seuls les TOM_N_FUNC sont des fonctions : les déclarations de types
+     * (TOM_N_TYPE_DECL) n'ont pas de signature à émettre (garde 0.3 ; le
+     * codegen des types utilisateur relève de l'agent codegen). */
     for (size_t i = 0; i < fns->count; i++) {
+        if (fns->items[i]->kind != TOM_N_FUNC) continue;
         signature(&g, fns->items[i]);
         fputs(";\n", out);
     }
     for (size_t i = 0; i < fns->count; i++) {
         const TomNode *f = fns->items[i];
+        if (f->kind != TOM_N_FUNC) continue;
         g.tmp = 0;
         g.ret = types->fn_ret[f->id];
         fprintf(out, "\n/* def %.*s — %s:%u */\n", (int)f->name_len, f->name, source_name,

@@ -1,0 +1,13 @@
+enum Coup:
+    Prendre(Int)
+    Abandonner
+def f(c: Coup) -> Int:
+    match c:
+        Prendre(_):
+            return 0
+        Prendre(0):
+            return 1
+        Abandonner:
+            return 2
+def main() -> Int:
+    return f(Prendre(3))

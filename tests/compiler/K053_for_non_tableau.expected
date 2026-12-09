@@ -1,0 +1,4 @@
+--- stdout
+--- stderr
+K053_for_non_tableau.tom:2:14: erreur[TOM-TYPE-001]: « for » exige un Array : attendu : Array[T], trouvé : Int
+--- exit 1

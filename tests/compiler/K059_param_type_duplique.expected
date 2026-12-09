@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+K059_param_type_duplique.tom:1:10: erreur[TOM-NAME-002]: « T » est déjà déclaré dans cette portée
+  note : K059_param_type_duplique.tom:1:7: première déclaration
+--- exit 1

@@ -1,0 +1,4 @@
+--- stdout
+--- stderr
+K048_tableau_heterogene.tom:2:17: erreur[TOM-TYPE-001]: types incompatibles : attendu Int, obtenu String
+--- exit 1

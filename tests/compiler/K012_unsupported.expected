@@ -1,15 +1,12 @@
 --- stdout
 --- stderr
-K012_unsupported.tom:1:11: erreur[TOM-TYPE-006]: type « Array » non supporté en 0.1
-  aide : types disponibles : Int, UInt, Float, Bool, String, Unit, IoError, ParseError, Option[T], Result[T, E]
-K012_unsupported.tom:5:13: erreur[TOM-TYPE-006]: non supporté en 0.1 : accès membre « . »
-  aide : OD-047
-K012_unsupported.tom:6:13: erreur[TOM-TYPE-006]: non supporté en 0.1 : indexation « [] »
-  aide : OD-047
+K012_unsupported.tom:5:13: erreur[TOM-TYPE-006]: accès membre sur Int : attendu : un struct, trouvé : Int
+  aide : seul un struct a des champs
+K012_unsupported.tom:6:13: erreur[TOM-TYPE-006]: indexation de Int : attendu : un Array, trouvé : Int
+  aide : seul un Array peut être indexé
 K012_unsupported.tom:7:13: erreur[TOM-TYPE-010]: « ? » sur Int impossible dans une fonction qui rend Int
   aide : ? s'applique à un Option ou à un Result
-K012_unsupported.tom:8:5: erreur[TOM-TYPE-006]: non supporté en 0.1 : boucle « for »
-  aide : utiliser while (OD-046)
+K012_unsupported.tom:8:14: erreur[TOM-TYPE-001]: « for » exige un Array : attendu : Array[T], trouvé : Int
 K012_unsupported.tom:10:26: erreur[TOM-TYPE-001]: types incompatibles : attendu Option[Int], obtenu Int
 K012_unsupported.tom:11:12: erreur[TOM-TYPE-006]: non supporté en 0.1 : « + » unaire
   aide : OD-031

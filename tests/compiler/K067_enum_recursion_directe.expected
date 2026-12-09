@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+K067_enum_recursion_directe.tom:3:15: erreur[TOM-TYPE-001]: le type « Liste » contient directement « Liste » : taille infinie
+  aide : utiliser Array ou Option pour l'indirection
+--- exit 1

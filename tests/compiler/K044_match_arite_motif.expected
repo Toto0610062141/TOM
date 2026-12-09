@@ -1,0 +1,4 @@
+--- stdout
+--- stderr
+K044_match_arite_motif.tom:6:9: erreur[TOM-TYPE-012]: motif « Prendre » : attendu : 1 sous-motif, trouvé : 2
+--- exit 1

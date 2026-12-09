@@ -1,0 +1,8 @@
+enum Coup:
+    Prendre(Int)
+    Abandonner
+enum Autre:
+    Prendre(String)
+    Passer
+def main() -> Int:
+    return 0

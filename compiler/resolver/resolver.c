@@ -5,7 +5,13 @@
  * - OD-045 : fonctions de niveau fichier visibles dans tout le fichier ;
  *   liaison locale visible à partir de l'instruction suivante.
  * - OD-058 : prélude = portée la plus externe.
- * - OD-040 : main obligatoire (TOM-NAME-004). */
+ * - OD-040 : main obligatoire (TOM-NAME-004).
+ * - 0.3 (DR-02, OD-007) : déclarations de types (enum/struct) visibles dans
+ *   tout le fichier ; noms de types uniques dans le fichier, noms de variants
+ *   uniques dans tout le fichier, champs uniques dans leur struct
+ *   (TOM-NAME-005) ; constructeurs de variants et de structs enregistrés
+ *   comme symboles appelables ; paramètres de type portés par leur
+ *   déclaration ; liaisons des motifs étendus déclarées via arm->b. */
 #include "resolver.h"
 
 #include <stdio.h>
@@ -99,6 +105,18 @@ typedef struct {
     size_t ndeclared, capdeclared;
     size_t *scope_marks;
     size_t nmarks, capmarks;
+    /* Portée de paramètres de type courante (list3 de la fonction ou de la
+     * déclaration de type en cours de traitement), ou NULL. */
+    const TomNodeList *tparams;
+    /* Noms de variants rencontrés (tout le fichier), avec leur marque de
+     * doublon : un variant redéfini est TOM-NAME-005, pas TOM-NAME-002. */
+    const TomNode **variant_nodes;
+    bool *variant_dup;
+    size_t nvariants, capvariants;
+    /* Une entrée par déclaration de niveau fichier : vraie si le nom du type
+     * est un doublon (TOM-NAME-005) — ses constructeurs ne sont alors pas
+     * enregistrés, pour ne pas ajouter un TOM-NAME-002 en cascade. */
+    bool *decl_dup;
 } Resolver;
 
 static uint32_t new_symbol(Resolver *r, TomSymKind kind, const char *name, uint32_t len,
@@ -143,6 +161,7 @@ static const char *kind_word(TomSymKind k) {
     switch (k) {
     case TOM_SYM_BUILTIN: return "la fonction du prélude";
     case TOM_SYM_CTOR: return "le constructeur";
+    case TOM_SYM_USER_CTOR: return "le constructeur";
     case TOM_SYM_FUNC: return "la fonction";
     case TOM_SYM_PARAM: return "le paramètre";
     case TOM_SYM_LOCAL: return "la variable";
@@ -196,15 +215,96 @@ static void use(Resolver *r, const TomNode *ident) {
     r->res->node_sym[ident->id] = e->stack[e->n - 1].sym + 1;
 }
 
+/* Noms de types pris avant toute déclaration utilisateur : primitifs,
+ * opaques, Option, Result, Array (0.3) et noms seulement déclarés. */
+static bool is_builtin_type_name(const char *name, uint32_t len) {
+    static const char *const names[] = {"Int", "UInt", "Float", "Bool", "String", "Unit",
+                                        "IoError", "ParseError", "Option", "Result", "Array",
+                                        "Map", "Instant", "Duration"};
+    for (size_t i = 0; i < sizeof names / sizeof names[0]; i++)
+        if (strlen(names[i]) == len && memcmp(name, names[i], len) == 0) return true;
+    return false;
+}
+
+static bool name_eq(const char *a, uint32_t alen, const char *b, uint32_t blen) {
+    return alen == blen && memcmp(a, b, alen) == 0;
+}
+
+const TomTypeInfo *tom_type_decl_of(const TomResolution *res, const char *name, uint32_t len) {
+    for (size_t i = 0; i < res->ntypes; i++)
+        if (name_eq(name, len, res->types[i].name, res->types[i].name_len)) return &res->types[i];
+    return NULL;
+}
+
+const TomSymbol *tom_user_ctor_of(const TomResolution *res, const char *name, uint32_t len) {
+    for (size_t i = 0; i < res->nsyms; i++) {
+        const TomSymbol *s = &res->syms[i];
+        if (s->kind == TOM_SYM_USER_CTOR && name_eq(name, len, s->name, s->name_len)) return s;
+    }
+    return NULL;
+}
+
+/* Valide la liste des paramètres de type d'une déclaration (fonction,
+ * enum ou struct) : capitalisés (TOM-TYPE-015), sans doublon
+ * (TOM-NAME-002), sans collision avec un type existant (TOM-NAME-005).
+ * Les types utilisateur sont déjà tous enregistrés quand cette fonction
+ * est appelée. */
+static void check_type_params(Resolver *r, const TomNodeList *params) {
+    for (size_t i = 0; i < params->count; i++) {
+        const TomNode *tp = params->items[i];
+        if (tp->name_len == 0 || tp->name[0] < 'A' || tp->name[0] > 'Z') {
+            tom_diag_add(r->diags, "TOM-TYPE-015", TOM_SEV_ERROR, tp->span,
+                         "écrire [T] ou [T, U] après le nom, avec des noms capitalisés",
+                         "paramètre de type « %.*s » non capitalisé : attendu : un identifiant "
+                         "capitalisé, trouvé : « %.*s »",
+                         (int)tp->name_len, tp->name, (int)tp->name_len, tp->name);
+            continue;
+        }
+        bool dup = false;
+        for (size_t j = 0; j < i; j++)
+            if (name_eq(tp->name, tp->name_len, params->items[j]->name,
+                        params->items[j]->name_len)) {
+                dup = true;
+                break;
+            }
+        if (dup) {
+            tom_diag_add(r->diags, "TOM-NAME-002", TOM_SEV_ERROR, tp->span, NULL,
+                         "« %.*s » est déjà déclaré dans cette portée", (int)tp->name_len,
+                         tp->name);
+            tom_diag_label(r->diags, params->items[0]->span, "première déclaration");
+            continue;
+        }
+        if (is_builtin_type_name(tp->name, tp->name_len) ||
+            tom_type_decl_of(r->res, tp->name, tp->name_len))
+            tom_diag_add(r->diags, "TOM-NAME-005", TOM_SEV_ERROR, tp->span,
+                         "choisir un autre nom de paramètre de type",
+                         "le paramètre de type « %.*s » porte le nom d'un type existant",
+                         (int)tp->name_len, tp->name);
+    }
+}
+
 static void check_type(Resolver *r, const TomNode *t) {
     if (!t) return;
-    TomType dummy;
-    int arity = 0;
-    if (tom_type_lookup(t->name, t->name_len, &dummy, &arity) == 0)
-        tom_diag_add(r->diags, "TOM-NAME-001", TOM_SEV_ERROR, t->span,
-                     "types disponibles : Int, UInt, Float, Bool, String, Unit, IoError, "
-                     "ParseError, Option[T], Result[T, E]",
-                     "type inconnu « %.*s »", (int)t->name_len, t->name);
+    bool known = false;
+    if (r->tparams) {
+        for (size_t i = 0; i < r->tparams->count; i++) {
+            const TomNode *tp = r->tparams->items[i];
+            if (name_eq(t->name, t->name_len, tp->name, tp->name_len)) {
+                known = true;
+                break;
+            }
+        }
+    }
+    if (!known) {
+        TomType dummy;
+        int arity = 0;
+        int k = tom_type_lookup(t->name, t->name_len, &dummy, &arity);
+        if (k == 0 && !tom_type_decl_of(r->res, t->name, t->name_len))
+            tom_diag_add(r->diags, "TOM-NAME-001", TOM_SEV_ERROR, t->span,
+                         "types disponibles : Int, UInt, Float, Bool, String, Unit, IoError, "
+                         "ParseError, Option[T], Result[T, E], Array[T]",
+                         "type inconnu « %.*s »", (int)t->name_len, t->name);
+    }
     for (size_t i = 0; i < t->list.count; i++) check_type(r, t->list.items[i]);
 }
 
@@ -224,14 +324,36 @@ static void expr(Resolver *r, const TomNode *n) {
         break;
     case TOM_N_CALL:
         expr(r, n->a);
+        for (size_t i = 0; i < n->list3.count; i++) check_type(r, n->list3.items[i]);
         for (size_t i = 0; i < n->list.count; i++) expr(r, n->list.items[i]);
         break;
     case TOM_N_MEMBER: expr(r, n->a); break; /* le nom de membre n'est pas résolu */
+    case TOM_N_ARRAY_LIT:
+        for (size_t i = 0; i < n->list.count; i++) expr(r, n->list.items[i]);
+        break;
     default: break;
     }
 }
 
 static void stmts(Resolver *r, const TomNodeList *l);
+
+/* Déclare toutes les liaisons d'un arbre de motifs (arm->b), y compris
+ * imbriquées ; « _ » ne lie rien. */
+static void declare_pattern(Resolver *r, const TomNode *pat) {
+    if (!pat) return;
+    switch (pat->kind) {
+    case TOM_N_PAT_BIND:
+        if (!(pat->name_len == 1 && pat->name[0] == '_')) {
+            uint32_t s = new_symbol(r, TOM_SYM_LOCAL, pat->name, pat->name_len, pat);
+            declare(r, s, pat->span);
+        }
+        break;
+    case TOM_N_PAT_VARIANT:
+        for (size_t i = 0; i < pat->list.count; i++) declare_pattern(r, pat->list.items[i]);
+        break;
+    default: break; /* TOM_N_PAT_LIT : rien à déclarer */
+    }
+}
 
 static void block(Resolver *r, const TomNodeList *l) {
     push_scope(r);
@@ -271,12 +393,8 @@ static void stmt(Resolver *r, const TomNode *n) {
         expr(r, n->a);
         for (size_t i = 0; i < n->list.count; i++) {
             const TomNode *arm = n->list.items[i];
-            push_scope(r); /* chaque branche est une portée ; le nom lié y vit */
-            const TomNode *b = arm->a;
-            if (b && !(b->name_len == 1 && b->name[0] == '_')) {
-                uint32_t s = new_symbol(r, TOM_SYM_LOCAL, b->name, b->name_len, b);
-                declare(r, s, b->span);
-            }
+            push_scope(r); /* chaque branche est une portée ; les noms liés y vivent */
+            declare_pattern(r, arm->b);
             stmts(r, &arm->list);
             pop_scope(r);
         }
@@ -298,6 +416,20 @@ static void stmts(Resolver *r, const TomNodeList *l) {
     for (size_t i = 0; i < l->count; i++) stmt(r, l->items[i]);
 }
 
+static void register_type(Resolver *r, const TomNode *d) {
+    TomResolution *res = r->res;
+    if (res->ntypes == res->captypes) {
+        res->captypes = res->captypes ? res->captypes * 2 : 16;
+        res->types = xrealloc(res->types, res->captypes * sizeof *res->types);
+    }
+    TomTypeInfo *info = &res->types[res->ntypes++];
+    info->decl = d;
+    info->name = d->name;
+    info->name_len = d->name_len;
+    info->is_enum = d->is_enum;
+    info->ntype_params = (uint32_t)d->list3.count;
+}
+
 bool tom_resolve(const TomAst *ast, TomResolution *res, TomDiagList *diags) {
     memset(res, 0, sizeof *res);
     res->nnodes = ast->count;
@@ -309,6 +441,9 @@ bool tom_resolve(const TomAst *ast, TomResolution *res, TomDiagList *diags) {
     r.res = res;
     r.diags = diags;
     size_t errors_before = diags->error_count;
+    const TomNodeList *items = &ast->root->list;
+    r.decl_dup = calloc(items->count ? items->count : 1, sizeof *r.decl_dup);
+    if (!r.decl_dup) exit(70);
 
     /* Portée 0 : prélude (fonctions et constructeurs). */
     tom_prelude_init();
@@ -324,11 +459,128 @@ bool tom_resolve(const TomAst *ast, TomResolution *res, TomDiagList *diags) {
         res->syms[s].ctor = (TomCtorId)k;
         declare(&r, s, ast->root->span);
     }
-    /* Portée 1 : fonctions de niveau fichier, toutes déclarées d'abord (OD-045). */
+    /* Portée 1 : déclarations de niveau fichier, toutes visibles dans tout
+     * le fichier (OD-045). Les déclarations de types sont traitées avant
+     * les fonctions : leurs noms doivent être connus quand on vérifie les
+     * annotations, y compris pour une référence à un type déclaré plus bas.
+     * Seuls les TOM_N_FUNC sont des fonctions ; les TOM_N_TYPE_DECL ne
+     * sont jamais traités comme tels (correctif segfault 0.3). */
     push_scope(&r);
+    /* Passe T0 : noms de variants (uniques dans tout le fichier). */
+    for (size_t i = 0; i < items->count; i++) {
+        const TomNode *d = items->items[i];
+        if (d->kind != TOM_N_TYPE_DECL || !d->is_enum) continue;
+        for (size_t j = 0; j < d->list.count; j++) {
+            const TomNode *v = d->list.items[j];
+            bool dup = false;
+            for (size_t k = 0; k < r.nvariants; k++)
+                if (name_eq(v->name, v->name_len, r.variant_nodes[k]->name,
+                            r.variant_nodes[k]->name_len)) {
+                    dup = true;
+                    break;
+                }
+            if (dup) {
+                tom_diag_add(diags, "TOM-NAME-005", TOM_SEV_ERROR, v->span,
+                             "les noms de variants sont uniques dans tout le fichier",
+                             "le variant « %.*s » est déjà déclaré", (int)v->name_len, v->name);
+            }
+            if (r.nvariants == r.capvariants) {
+                r.capvariants = r.capvariants ? r.capvariants * 2 : 16;
+                r.variant_nodes =
+                    xrealloc(r.variant_nodes, r.capvariants * sizeof *r.variant_nodes);
+                r.variant_dup = xrealloc(r.variant_dup, r.capvariants * sizeof *r.variant_dup);
+            }
+            r.variant_nodes[r.nvariants] = v;
+            r.variant_dup[r.nvariants] = dup;
+            r.nvariants++;
+        }
+    }
+    /* Passe T1a : noms de types (uniques dans le fichier). */
+    for (size_t i = 0; i < items->count; i++) {
+        const TomNode *d = items->items[i];
+        if (d->kind != TOM_N_TYPE_DECL) continue;
+        bool dup = is_builtin_type_name(d->name, d->name_len) ||
+                   tom_type_decl_of(res, d->name, d->name_len) != NULL;
+        if (!dup) {
+            for (size_t k = 0; k < r.nvariants; k++)
+                if (name_eq(d->name, d->name_len, r.variant_nodes[k]->name,
+                            r.variant_nodes[k]->name_len)) {
+                    dup = true;
+                    break;
+                }
+        }
+        if (dup) {
+            tom_diag_add(diags, "TOM-NAME-005", TOM_SEV_ERROR, d->span,
+                         "les noms de types sont uniques dans le fichier",
+                         "le type « %.*s » est déjà déclaré", (int)d->name_len, d->name);
+            r.decl_dup[i] = true;
+            continue;
+        }
+        register_type(&r, d);
+    }
+    /* Passe T1b : paramètres de type, champs (uniques par struct) et types
+     * des charges/champs de chaque déclaration. */
+    for (size_t i = 0; i < items->count; i++) {
+        const TomNode *d = items->items[i];
+        if (d->kind != TOM_N_TYPE_DECL || r.decl_dup[i]) continue;
+        r.tparams = &d->list3;
+        check_type_params(&r, &d->list3);
+        if (!d->is_enum) {
+            for (size_t j = 0; j < d->list.count; j++) {
+                const TomNode *f = d->list.items[j];
+                bool dup = false;
+                for (size_t k = 0; k < j; k++)
+                    if (name_eq(f->name, f->name_len, d->list.items[k]->name,
+                                d->list.items[k]->name_len)) {
+                        dup = true;
+                        break;
+                    }
+                if (dup)
+                    tom_diag_add(diags, "TOM-NAME-005", TOM_SEV_ERROR, f->span,
+                                 "les champs sont uniques dans leur struct",
+                                 "le champ « %.*s » est déjà déclaré dans ce struct",
+                                 (int)f->name_len, f->name);
+                check_type(&r, f->a);
+            }
+        } else {
+            for (size_t j = 0; j < d->list.count; j++) {
+                const TomNode *v = d->list.items[j];
+                for (size_t k = 0; k < v->list.count; k++) check_type(&r, v->list.items[k]);
+            }
+        }
+        r.tparams = NULL;
+    }
+    /* Passe T2 : constructeurs de variants et de structs, symboles
+     * appelables de la portée de niveau fichier (comme Some/Ok/Err). */
+    for (size_t i = 0; i < items->count; i++) {
+        const TomNode *d = items->items[i];
+        if (d->kind != TOM_N_TYPE_DECL || r.decl_dup[i]) continue;
+        if (d->is_enum) {
+            for (size_t j = 0; j < d->list.count; j++) {
+                const TomNode *v = d->list.items[j];
+                /* Un variant redéfini (TOM-NAME-005, passe T0) n'est pas
+                 * redéclaré ici, pour ne pas ajouter un TOM-NAME-002. */
+                size_t k = 0;
+                while (k < r.nvariants && r.variant_nodes[k] != v) k++;
+                if (k < r.nvariants && r.variant_dup[k]) continue;
+                uint32_t s = new_symbol(&r, TOM_SYM_USER_CTOR, v->name, v->name_len, v);
+                res->syms[s].type_decl = d;
+                res->syms[s].ctor_index = (uint32_t)j;
+                declare(&r, s, v->span);
+            }
+        } else {
+            uint32_t s = new_symbol(&r, TOM_SYM_USER_CTOR, d->name, d->name_len, d);
+            res->syms[s].type_decl = d;
+            res->syms[s].ctor_index = 0;
+            declare(&r, s, d->span);
+        }
+    }
+    /* Portée 1 (suite) : fonctions de niveau fichier, toutes déclarées
+     * d'abord (OD-045). */
     const TomNodeList *fns = &ast->root->list;
     for (size_t i = 0; i < fns->count; i++) {
         const TomNode *f = fns->items[i];
+        if (f->kind != TOM_N_FUNC) continue;
         uint32_t s = new_symbol(&r, TOM_SYM_FUNC, f->name, f->name_len, f);
         size_t before = diags->count;
         declare(&r, s, f->span);
@@ -336,10 +588,14 @@ bool tom_resolve(const TomAst *ast, TomResolution *res, TomDiagList *diags) {
                           strcmp(diags->items[diags->count - 1].code, "TOM-NAME-002") == 0;
         if (!redeclared && f->name_len == 4 && memcmp(f->name, "main", 4) == 0) res->main_fn = f;
     }
-    /* Portée 2 : paramètres et corps d'une même fonction (OD-044). */
+    /* Portée 2 : paramètres et corps d'une même fonction (OD-044). Les
+     * paramètres de type de la fonction sont visibles dans ses signatures. */
     for (size_t i = 0; i < fns->count; i++) {
         const TomNode *f = fns->items[i];
+        if (f->kind != TOM_N_FUNC) continue;
         push_scope(&r);
+        r.tparams = &f->list3;
+        check_type_params(&r, &f->list3);
         for (size_t j = 0; j < f->list.count; j++) {
             const TomNode *prm = f->list.items[j];
             check_type(&r, prm->a);
@@ -347,6 +603,7 @@ bool tom_resolve(const TomAst *ast, TomResolution *res, TomDiagList *diags) {
             declare(&r, s, prm->span);
         }
         check_type(&r, f->a);
+        r.tparams = NULL;
         stmts(&r, &f->list2);
         pop_scope(&r);
     }
@@ -359,6 +616,9 @@ bool tom_resolve(const TomAst *ast, TomResolution *res, TomDiagList *diags) {
     table_free(&r.table);
     free(r.declared);
     free(r.scope_marks);
+    free(r.variant_nodes);
+    free(r.variant_dup);
+    free(r.decl_dup);
     return diags->error_count == errors_before;
 }
 
@@ -370,5 +630,6 @@ const TomSymbol *tom_symbol_of(const TomResolution *res, const TomNode *n) {
 void tom_resolution_free(TomResolution *res) {
     free(res->syms);
     free(res->node_sym);
+    free(res->types);
     memset(res, 0, sizeof *res);
 }

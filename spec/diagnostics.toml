@@ -128,7 +128,7 @@ status = "registered"
 code = "TOM-NAME-005"
 severity = "error"
 summary = "Nom de type utilisateur, de variant ou de champ redéfini (noms de types uniques dans le fichier, noms de variants uniques dans tout le fichier, champs uniques dans leur struct ; un paramètre de type ne peut pas porter le nom d'un type existant)"
-status = "proposed"
+status = "registered"
 
 # --- Typage
 [[diagnostic]]
@@ -216,13 +216,17 @@ code = "TOM-TYPE-014"
 severity = "error"
 summary = "Appel générique sans arguments de type, ou nombre d'arguments de type incorrect (OD-007 : les crochets sont obligatoires, avec le bon nombre d'arguments ; aucun argument de type n'est inféré à l'appel)"
 help = "Écrire f[T](...) avec un argument de type par paramètre de type déclaré"
-status = "proposed"
+status = "registered"
+
+[[diagnostic]]
+code = "TOM-TYPE-015"
+severity = "error"
+summary = "Paramètre de type non capitalisé (OD-007 : les paramètres de type sont des identifiants capitalisés, comme Int)"
+help = "Écrire [T] ou [T, U] après le nom, avec des noms capitalisés"
+status = "registered"
 
 # Non alloués en 0.3, par décision documentée (voir spec/types.toml
 # [match_0_3] et docs/milestones/0.3-plan-tests.md §8) :
-# - TOM-TYPE-015 : non alloué — la non-exhaustivité étendue reste
-#   TOM-TYPE-011 et le motif invalide reste TOM-TYPE-012 ; aucun cas
-#   nouveau ne justifie un code distinct.
 # - TOM-TYPE-016 : non alloué — un type utilisateur inconnu reste
 #   TOM-NAME-001 (comme K006 en 0.1) et une redéfinition de type ou de
 #   variant est TOM-NAME-005.
@@ -333,7 +337,7 @@ code = "TOM-LINT-005"
 severity = "warning"
 summary = "Bras de match redondant : motif déjà couvert par un bras précédent, ou bras placé après « _ » (DR-02, 0.3)"
 help = "Retirer le bras, ou le déplacer avant le bras qui le couvre"
-status = "proposed"
+status = "registered"
 
 # --- Construction (tomc)
 [[diagnostic]]

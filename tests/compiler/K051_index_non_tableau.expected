@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+K051_index_non_tableau.tom:3:13: erreur[TOM-TYPE-006]: indexation de Int : attendu : un Array, trouvé : Int
+  aide : seul un Array peut être indexé
+--- exit 1

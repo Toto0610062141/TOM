@@ -1,0 +1,3 @@
+def main() -> Int:
+    let a: Array[Int] = []
+    return array_len[Int](a)

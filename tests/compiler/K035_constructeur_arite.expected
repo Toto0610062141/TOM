@@ -1,0 +1,4 @@
+--- stdout
+--- stderr
+K035_constructeur_arite.tom:5:13: erreur[TOM-TYPE-005]: « Prendre » attend 1 argument, 2 fournis
+--- exit 1

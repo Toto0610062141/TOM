@@ -1,0 +1,9 @@
+struct Point:
+    x: Int
+    y: Int
+def f(p: Point):
+    match p:
+        Point(0, y):
+            return
+def main() -> Int:
+    return 0

@@ -1,0 +1,6 @@
+--- stdout
+--- stderr
+K050_indice_non_int.tom:3:15: erreur[TOM-TYPE-001]: types incompatibles : attendu Int, obtenu Float
+  aide : aucune conversion implicite entre Int, UInt et Float
+K050_indice_non_int.tom:4:15: erreur[TOM-TYPE-001]: types incompatibles : attendu Int, obtenu String
+--- exit 1

@@ -1,0 +1,4 @@
+--- stdout
+--- stderr
+K036_constructeur_type.tom:5:21: erreur[TOM-TYPE-001]: types incompatibles : attendu Int, obtenu String
+--- exit 1

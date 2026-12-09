@@ -1,0 +1,11 @@
+enum Liste:
+    Vide
+    Cons(Int, Array[Liste])
+struct Pile[T]:
+    vals: Array[T]
+def f(p: Pile[Int]) -> Int:
+    return p.vals[0]
+def main() -> Int:
+    let l: Liste = Cons(1, [Vide])
+    let p: Pile[Int] = Pile([3, 4])
+    return f(p)

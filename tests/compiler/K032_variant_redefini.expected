@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+K032_variant_redefini.tom:5:5: erreur[TOM-NAME-005]: le variant « Prendre » est déjà déclaré
+  aide : les noms de variants sont uniques dans tout le fichier
+--- exit 1

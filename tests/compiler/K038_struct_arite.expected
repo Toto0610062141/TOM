@@ -1,0 +1,4 @@
+--- stdout
+--- stderr
+K038_struct_arite.tom:5:13: erreur[TOM-TYPE-005]: « Point » attend 2 arguments, 1 fourni
+--- exit 1

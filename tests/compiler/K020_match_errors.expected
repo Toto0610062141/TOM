@@ -2,14 +2,14 @@
 --- stderr
 K020_match_errors.tom:2:5: erreur[TOM-TYPE-011]: match non exhaustif : manque None
   aide : ajouter les branches manquantes ou une branche _
-K020_match_errors.tom:8:9: erreur[TOM-TYPE-012]: branche inaccessible
-K020_match_errors.tom:15:9: erreur[TOM-TYPE-012]: branche inaccessible
+K020_match_errors.tom:8:9: avertissement[TOM-LINT-005]: bras de match redondant : motif déjà couvert par un bras précédent
+  aide : retirer le bras, ou le déplacer avant le bras qui le couvre
+K020_match_errors.tom:15:9: avertissement[TOM-LINT-005]: bras de match redondant : motif déjà couvert par un bras précédent
+  aide : retirer le bras, ou le déplacer avant le bras qui le couvre
 K020_match_errors.tom:18:9: erreur[TOM-TYPE-012]: motif « Some(…) » invalide pour Result[Int, String]
   aide : motifs admis pour un Result : Ok(x), Err(e), _
 K020_match_errors.tom:20:9: erreur[TOM-TYPE-012]: motif « None » invalide pour Result[Int, String]
   aide : motifs admis pour un Result : Ok(x), Err(e), _
 K020_match_errors.tom:17:5: erreur[TOM-TYPE-011]: match non exhaustif : manque Ok(…), Err(…)
   aide : ajouter les branches manquantes ou une branche _
-K020_match_errors.tom:22:11: erreur[TOM-TYPE-006]: match sur Int non supporté en 0.1
-  aide : match s'applique à un Option ou à un Result en 0.1
 --- exit 1

@@ -246,8 +246,8 @@ id = "K012"
 alias = "TYPE-012"
 file = "K012_unsupported.tom"
 mode = "REJECT"
-object = "for, membre, index, ? sur Int, types refusés, + unaire"
-rule = "OD-031, OD-042, OD-046, OD-047 / TOM-TYPE-006"
+object = "Migration 0.3 : Array[Int], ., [], for acceptés ; restent refusés : membre sur Int, index sur Int, ? sur Int, + unaire, Option[Int] = 1"
+rule = "OD-031, OD-042, OD-046, OD-047 / TOM-TYPE-001, TOM-TYPE-006, TOM-TYPE-010"
 
 [[case]]
 id = "K013"
@@ -350,8 +350,8 @@ id = "K020"
 alias = "TYPE-020"
 file = "K020_match_errors.tom"
 mode = "REJECT"
-object = "match : non exhaustif, branche inaccessible, motif invalide, match sur Int"
-rule = "OD-064, OD-065 / TOM-TYPE-011, TOM-TYPE-012, TOM-TYPE-006"
+object = "match : non exhaustif, motif invalide ; migration 0.3 : branches inaccessibles = avertissement TOM-LINT-005, match sur Int accepté"
+rule = "OD-064, OD-065 / TOM-TYPE-011, TOM-TYPE-012, TOM-LINT-005"
 
 [[case]]
 id = "K021"
@@ -528,3 +528,299 @@ file = "K031_hex_hors_plage.tom"
 mode = "REJECT"
 object = "0xFFFFFFFFFFFFFFFF dans un Int : TOM-TYPE-003"
 rule = "DR-05 / TOM-TYPE-003"
+
+[[case]]
+id = "K032"
+alias = "TYPE-032"
+file = "K032_variant_redefini.tom"
+mode = "REJECT"
+object = "même variant dans deux enums : TOM-NAME-005"
+rule = "DR-02 / TOM-NAME-005"
+
+[[case]]
+id = "K033"
+alias = "TYPE-033"
+file = "K033_type_redefini.tom"
+mode = "REJECT"
+object = "deux enum de même nom : TOM-NAME-005"
+rule = "DR-02 / TOM-NAME-005"
+
+[[case]]
+id = "K034"
+alias = "TYPE-034"
+file = "K034_variant_inconnu.tom"
+mode = "REJECT"
+object = "constructeur Inexistant(1) : TOM-NAME-001"
+rule = "OD-045 / TOM-NAME-001"
+
+[[case]]
+id = "K035"
+alias = "TYPE-035"
+file = "K035_constructeur_arite.tom"
+mode = "REJECT"
+object = "Prendre(1, 2) pour Prendre(Int) : TOM-TYPE-005"
+rule = "DR-02 / TOM-TYPE-005"
+
+[[case]]
+id = "K036"
+alias = "TYPE-036"
+file = "K036_constructeur_type.tom"
+mode = "REJECT"
+object = "Prendre("x") pour Prendre(Int) : TOM-TYPE-001"
+rule = "DR-02 / TOM-TYPE-001"
+
+[[case]]
+id = "K037"
+alias = "TYPE-037"
+file = "K037_champ_redefini.tom"
+mode = "REJECT"
+object = "deux champs x dans un struct : TOM-NAME-005"
+rule = "DR-02 / TOM-NAME-005"
+
+[[case]]
+id = "K038"
+alias = "TYPE-038"
+file = "K038_struct_arite.tom"
+mode = "REJECT"
+object = "Point(1) pour deux champs : TOM-TYPE-005"
+rule = "DR-02 / TOM-TYPE-005"
+
+[[case]]
+id = "K039"
+alias = "TYPE-039"
+file = "K039_struct_type.tom"
+mode = "REJECT"
+object = "Point(1, "y") : TOM-TYPE-001"
+rule = "DR-02 / TOM-TYPE-001"
+
+[[case]]
+id = "K040"
+alias = "TYPE-040"
+file = "K040_champ_inconnu.tom"
+mode = "REJECT"
+object = "p.z pour struct Point {x, y} : TOM-TYPE-001"
+rule = "types.toml / TOM-TYPE-001"
+
+[[case]]
+id = "K041"
+alias = "TYPE-041"
+file = "K041_struct_recursion_directe.tom"
+mode = "REJECT"
+object = "struct contenant directement son propre type : TOM-TYPE-001"
+rule = "types.toml / TOM-TYPE-001"
+
+[[case]]
+id = "K042"
+alias = "TYPE-042"
+file = "K042_match_non_exhaustif.tom"
+mode = "REJECT"
+object = "enum à 2 variants, un seul bras, pas de _ : TOM-TYPE-011"
+rule = "TOM-TYPE-011"
+
+[[case]]
+id = "K043"
+alias = "TYPE-043"
+file = "K043_match_struct_non_exhaustif.tom"
+mode = "REJECT"
+object = "match sur struct, motif struct à sous-motif littéral, pas de _ : TOM-TYPE-011"
+rule = "TOM-TYPE-011"
+
+[[case]]
+id = "K044"
+alias = "TYPE-044"
+file = "K044_match_arite_motif.tom"
+mode = "REJECT"
+object = "Prendre(a, b) pour Prendre(Int) : TOM-TYPE-012"
+rule = "TOM-TYPE-012"
+
+[[case]]
+id = "K045"
+alias = "TYPE-045"
+file = "K045_match_litteral_non_couvrant.tom"
+mode = "REJECT"
+object = "match sur Int, seuls bras 0: et 1: : TOM-TYPE-011"
+rule = "types.toml / TOM-TYPE-011"
+
+[[case]]
+id = "K046"
+alias = "TYPE-046"
+file = "K046_match_sous_motif_litteral.tom"
+mode = "REJECT"
+object = "enum couvert par Prendre(0): sans _ (règle conservative) : TOM-TYPE-011"
+rule = "types.toml / TOM-TYPE-011"
+
+[[case]]
+id = "K047"
+alias = "TYPE-047"
+file = "K047_match_option_result_inchange.tom"
+mode = "REJECT"
+object = "match non exhaustif sur Option / Result (règles 0.1) : TOM-TYPE-011"
+rule = "OD-065 / TOM-TYPE-011"
+
+[[case]]
+id = "K048"
+alias = "TYPE-048"
+file = "K048_tableau_heterogene.tom"
+mode = "REJECT"
+object = "[1, "x"] : TOM-TYPE-001"
+rule = "DR-06 / TOM-TYPE-001"
+
+[[case]]
+id = "K049"
+alias = "TYPE-049"
+file = "K049_tableau_vide_sans_type.tom"
+mode = "REJECT"
+object = "let a = [] sans type attendu : TOM-TYPE-009"
+rule = "DR-06 / TOM-TYPE-009"
+
+[[case]]
+id = "K050"
+alias = "TYPE-050"
+file = "K050_indice_non_int.tom"
+mode = "REJECT"
+object = "a[1.5] et a["0"] : TOM-TYPE-001"
+rule = "OD-047 / TOM-TYPE-001"
+
+[[case]]
+id = "K051"
+alias = "TYPE-051"
+file = "K051_index_non_tableau.tom"
+mode = "REJECT"
+object = "x[0] avec x: Int : TOM-TYPE-006 (indexation sur non-Array)"
+rule = "OD-047 / TOM-TYPE-006"
+
+[[case]]
+id = "K052"
+alias = "TYPE-052"
+file = "K052_tableau_vide_annote.tom"
+mode = "ACCEPT"
+object = "let a: Array[Int] = [] accepté, array_len[Int](a) vaut 0"
+rule = "types.toml / DR-06"
+
+[[case]]
+id = "K053"
+alias = "TYPE-053"
+file = "K053_for_non_tableau.tom"
+mode = "REJECT"
+object = "for x in 3 : TOM-TYPE-001"
+rule = "DR-06 / TOM-TYPE-001"
+
+[[case]]
+id = "K054"
+alias = "TYPE-054"
+file = "K054_for_variable_mutable.tom"
+mode = "REJECT"
+object = "réaffectation de x dans le corps du for : TOM-MUT-001"
+rule = "OD-044 / TOM-MUT-001"
+
+[[case]]
+id = "K055"
+alias = "TYPE-055"
+file = "K055_appel_sans_crochets.tom"
+mode = "REJECT"
+object = "identite(42) sur fonction générique : TOM-TYPE-014"
+rule = "OD-007 / TOM-TYPE-014"
+
+[[case]]
+id = "K056"
+alias = "TYPE-056"
+file = "K056_appel_mauvais_nombre.tom"
+mode = "REJECT"
+object = "identite[Int, String](42) et paire[Int](1, 2) : TOM-TYPE-014"
+rule = "OD-007 / TOM-TYPE-014"
+
+[[case]]
+id = "K057"
+alias = "TYPE-057"
+file = "K057_param_type_minuscule.tom"
+mode = "REJECT"
+object = "def f[t](x: t) -> t : paramètre de type minuscule : TOM-TYPE-015"
+rule = "OD-007 / TOM-TYPE-015"
+
+[[case]]
+id = "K058"
+alias = "TYPE-058"
+file = "K058_param_type_collision.tom"
+mode = "REJECT"
+object = "def f[Int](x: Int) : paramètre de type = nom d'un type existant : TOM-NAME-005"
+rule = "OD-007 / TOM-NAME-005"
+
+[[case]]
+id = "K059"
+alias = "TYPE-059"
+file = "K059_param_type_duplique.tom"
+mode = "REJECT"
+object = "def f[T, T](x: T) : TOM-NAME-002"
+rule = "OD-044 / TOM-NAME-002"
+
+[[case]]
+id = "K060"
+alias = "TYPE-060"
+file = "K060_operation_sur_T.tom"
+mode = "REJECT"
+object = "x + 1 avec x: T dans un corps générique : TOM-TYPE-001"
+rule = "types.toml / TOM-TYPE-001"
+
+[[case]]
+id = "K061"
+alias = "TYPE-061"
+file = "K061_constructeur_sans_type.tom"
+mode = "REJECT"
+object = "let p = Pile(1) sans type attendu ni crochets : TOM-TYPE-009"
+rule = "types.toml / TOM-TYPE-009"
+
+[[case]]
+id = "K062"
+alias = "TYPE-062"
+file = "K062_affectation_champ_immuable.tom"
+mode = "REJECT"
+object = "p.x = 5 avec p immuable : TOM-MUT-001"
+rule = "types.toml / TOM-MUT-001"
+
+[[case]]
+id = "K063"
+alias = "TYPE-063"
+file = "K063_affectation_indice_immuable.tom"
+mode = "REJECT"
+object = "a[0] = 9 avec a immuable : TOM-MUT-001"
+rule = "types.toml / TOM-MUT-001"
+
+[[case]]
+id = "K064"
+alias = "TYPE-064"
+file = "K064_egalite_enum_struct_tableau.tom"
+mode = "REJECT"
+object = "== refusé sur enum, struct et Array : TOM-TYPE-001"
+rule = "types.toml / TOM-TYPE-001"
+
+[[case]]
+id = "K065"
+alias = "TYPE-065"
+file = "K065_prelude_generique_sans_crochets.tom"
+mode = "REJECT"
+object = "array_len(a) sans crochets : TOM-TYPE-014"
+rule = "OD-007 / TOM-TYPE-014"
+
+[[case]]
+id = "K066"
+alias = "TYPE-066"
+file = "K066_annotation_generique_arite.tom"
+mode = "REJECT"
+object = "Pile[Int, String] en annotation : TOM-TYPE-006"
+rule = "OD-007 / TOM-TYPE-006"
+
+[[case]]
+id = "K067"
+alias = "TYPE-067"
+file = "K067_enum_recursion_directe.tom"
+mode = "REJECT"
+object = "enum contenant directement son propre type : TOM-TYPE-001"
+rule = "types.toml / TOM-TYPE-001"
+
+[[case]]
+id = "K068"
+alias = "TYPE-068"
+file = "K068_recursion_indirecte_acceptee.tom"
+mode = "ACCEPT"
+object = "récursion via Array autorisée, constructeur générique déduit du type attendu"
+rule = "types.toml / DR-02, DR-06, OD-007"

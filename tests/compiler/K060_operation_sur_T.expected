@@ -1,0 +1,4 @@
+--- stdout
+--- stderr
+K060_operation_sur_T.tom:2:12: erreur[TOM-TYPE-001]: types incompatibles pour « + » : T et Int
+--- exit 1

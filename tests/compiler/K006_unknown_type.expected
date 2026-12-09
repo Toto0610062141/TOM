@@ -1,5 +1,5 @@
 --- stdout
 --- stderr
 K006_unknown_type.tom:1:10: erreur[TOM-NAME-001]: type inconnu « Entier »
-  aide : types disponibles : Int, UInt, Float, Bool, String, Unit, IoError, ParseError, Option[T], Result[T, E]
+  aide : types disponibles : Int, UInt, Float, Bool, String, Unit, IoError, ParseError, Option[T], Result[T, E], Array[T]
 --- exit 1

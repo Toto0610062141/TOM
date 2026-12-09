@@ -1,0 +1,4 @@
+--- stdout
+--- stderr
+K034_variant_inconnu.tom:5:13: erreur[TOM-NAME-001]: nom inconnu « Inexistant »
+--- exit 1
