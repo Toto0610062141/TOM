@@ -13,6 +13,6 @@ def main() -> Int:
         None:
             let _s = stdout_write("N")
             return 0
-        Some(v):
+        Some(_):
             let _t = stdout_write("S")
             return 0

@@ -17,5 +17,5 @@
     ))
 )
 --- diagnostics
-tests/parser/P146_clause_dans_if.tom:3:9: erreur[TOM-PARSE-009]: clause de contrat mal placée
+P146_clause_dans_if.tom:3:9: erreur[TOM-PARSE-009]: clause de contrat mal placée
   aide : placer les clauses « requires » / « ensures » juste après la ligne « def …: », avant la première instruction du corps

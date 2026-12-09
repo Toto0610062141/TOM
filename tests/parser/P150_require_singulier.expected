@@ -13,5 +13,5 @@
     ))
 )
 --- diagnostics
-tests/parser/P150_require_singulier.tom:2:5: erreur[TOM-PARSE-004]: « require » n'est pas supporté en 0.3
+P150_require_singulier.tom:2:5: erreur[TOM-PARSE-004]: « require » n'est pas supporté en 0.3
   aide : mot réservé pour une version future (spec/keywords.txt)

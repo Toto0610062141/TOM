@@ -549,6 +549,32 @@ static bool fn_has_ensures(const TomNode *fn) {
     return false;
 }
 
+/* L'expression mentionne-t-elle `result` (symbole TOM_SYM_RESULT) ? */
+static bool expr_uses_result(Gen *g, const TomNode *e) {
+    if (!e) return false;
+    if (e->kind == TOM_N_IDENT) {
+        const TomSymbol *s = tom_symbol_of(g->res, e);
+        return s && s->kind == TOM_SYM_RESULT;
+    }
+    if (expr_uses_result(g, e->a)) return true;
+    if (expr_uses_result(g, e->b)) return true;
+    for (size_t i = 0; i < e->list.count; i++)
+        if (expr_uses_result(g, e->list.items[i])) return true;
+    return false;
+}
+
+/* Les `ensures` de la fonction mentionnent-ils `result` ? Si non, lier
+ * tom_result avant leur évaluation serait une affectation morte, que le
+ * C produit signalerait en mode strict (-Wunused-but-set-variable). */
+static bool fn_ensures_use_result(Gen *g, const TomNode *fn) {
+    for (size_t i = 0; i < fn->list2.count; i++) {
+        const TomNode *n = fn->list2.items[i];
+        if (n->kind == TOM_N_CONTRACT && !n->is_requires && expr_uses_result(g, n->a))
+            return true;
+    }
+    return false;
+}
+
 static void emit_ensures(Gen *g, const TomNode *fn);
 
 /* ------------------------------------------------------------------ */
@@ -1691,8 +1717,11 @@ static void stmt(Gen *g, const TomNode *n) {
             else fprintf(g->out, "return t%u;\n", v);
         } else {
             if (has_ens) {
-                line(g);
-                fputs("tom_result = TOM_UNIT;\n", g->out);
+                /* `result` n'est lié que si les `ensures` le mentionnent. */
+                if (fn_ensures_use_result(g, g->cur_fn)) {
+                    line(g);
+                    fputs("tom_result = TOM_UNIT;\n", g->out);
+                }
                 emit_ensures(g, g->cur_fn);
             }
             release_all_live(g);
@@ -1826,9 +1855,12 @@ static void emit_function(Gen *g, const TomNode *f, const TomType *args, size_t 
     stmts(g, &f->list2);
     if (g->ret == TOM_TY_UNIT && has_ens) {
         /* Fin implicite Unit : `result` est Unit, les `ensures` sont
-         * vérifiés avant de rendre (avant la libération des paramètres). */
-        line(g);
-        fputs("tom_result = TOM_UNIT;\n", g->out);
+         * vérifiés avant de rendre (avant la libération des paramètres).
+         * `result` n'est lié que si les `ensures` le mentionnent. */
+        if (fn_ensures_use_result(g, f)) {
+            line(g);
+            fputs("tom_result = TOM_UNIT;\n", g->out);
+        }
         emit_ensures(g, f);
     }
     scope_pop(g);
