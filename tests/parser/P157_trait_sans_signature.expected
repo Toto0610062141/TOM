@@ -1,0 +1,11 @@
+(program
+  (def main @3:1
+    (params)
+    (returns Int)
+    (body
+      (return (int 0 @4:12) @4:5)
+    ))
+)
+--- diagnostics
+P157_trait_sans_signature.tom:3:1: erreur[TOM-PARSE-008]: trait sans signature
+  aide : un trait déclare au moins une signature indentée

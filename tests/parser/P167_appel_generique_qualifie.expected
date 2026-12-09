@@ -1,0 +1,10 @@
+(program
+  (def main @1:1
+    (params)
+    (returns Int)
+    (body
+      (let a = (call (member (ident collections @2:13) fold @2:13) [Int, Int] (ident xs @2:40) (int 0 @2:44) (ident f @2:47) @2:13) @2:5)
+      (let b = (call (member (ident text @3:13) vers_chaine @3:13) [Point] (ident p @3:37) @3:13) @3:5)
+      (return (ident a @4:12) @4:5)
+    ))
+)

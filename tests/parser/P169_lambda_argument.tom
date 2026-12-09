@@ -1,0 +1,5 @@
+def applique(f: fn(Int) -> Int, x: Int) -> Int:
+    return f(x)
+
+def main() -> Int:
+    return applique(x => x + 1, 41)

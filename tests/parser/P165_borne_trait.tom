@@ -1,0 +1,8 @@
+def affiche[T: Affichable](x: T) -> String:
+    return affiche(x)
+
+def convertit[T: texte.Affichable](x: T) -> String:
+    return affiche(x)
+
+def main() -> Int:
+    return 0

@@ -222,6 +222,34 @@ static bool parse_type_params(Parser *p, TomNodeList *out, const char *code) {
         advance(p);
         TomNode *tp = node_new(p, TOM_N_TYPE_PARAM, t);
         set_name(tp, t);
+        /* Borne de trait facultative (0.5, OD-072) : « [T: Trait] » ou
+         * « [T: module.Trait] » ; le nom du trait va dans name2, le
+         * qualifiant éventuel dans mod. */
+        if (at(p, TOM_TK_COLON)) {
+            advance(p);
+            const TomToken *b1 = peek(p);
+            if (!at(p, TOM_TK_IDENT)) {
+                type_params_error(p, code);
+                return false;
+            }
+            advance(p);
+            if (at(p, TOM_TK_DOT)) {
+                advance(p);
+                const TomToken *b2 = peek(p);
+                if (!at(p, TOM_TK_IDENT)) {
+                    type_params_error(p, code);
+                    return false;
+                }
+                advance(p);
+                tp->mod = b1->text;
+                tp->mod_len = b1->text_len;
+                tp->name2 = b2->text;
+                tp->name2_len = b2->text_len;
+            } else {
+                tp->name2 = b1->text;
+                tp->name2_len = b1->text_len;
+            }
+        }
         list_push(out, finish(p, tp));
         if (at(p, TOM_TK_COMMA)) {
             advance(p);
@@ -243,9 +271,49 @@ static TomNode *parse_type(Parser *p) {
     if (!enter(p)) return NULL;
     TomNode *n = NULL;
     const TomToken *t = peek(p);
+    if (at(p, TOM_TK_KW_FN)) {
+        /* Type fonction (0.5, OD-071) : « fn(P, ...) -> R » ; nœud TYPE
+         * de nom « fn », list = types des paramètres, a = retour. */
+        advance(p);
+        n = node_new(p, TOM_N_TYPE, t);
+        set_name(n, t);
+        if (!expect(p, TOM_TK_LPAREN, "« ( »")) { n = NULL; goto out; }
+        if (!at(p, TOM_TK_RPAREN)) {
+            do {
+                TomNode *arg = parse_type(p);
+                if (!arg) { n = NULL; goto out; }
+                list_push(&n->list, arg);
+            } while (at(p, TOM_TK_COMMA) && advance(p));
+        }
+        if (!expect(p, TOM_TK_RPAREN, "« , » ou « ) »")) { n = NULL; goto out; }
+        if (!expect(p, TOM_TK_ARROW, "« -> » et le type de retour")) { n = NULL; goto out; }
+        n->a = parse_type(p);
+        if (!n->a) { n = NULL; goto out; }
+        finish(p, n);
+        goto out;
+    }
+    if (at(p, TOM_TK_KW_SELF)) {
+        /* « Self » (0.5, OD-072) : type du receveur, signatures de trait
+         * et implémentations ; sa validation contextuelle est au typage. */
+        advance(p);
+        n = node_new(p, TOM_N_TYPE, t);
+        set_name(n, t);
+        finish(p, n);
+        goto out;
+    }
     if (!expect(p, TOM_TK_IDENT, "un nom de type")) goto out;
     n = node_new(p, TOM_N_TYPE, t);
     set_name(n, t);
+    if (at(p, TOM_TK_DOT)) {
+        /* Type qualifié (0.5, DR-07) : « module.Type » ; le qualifiant
+         * va dans mod, le nom du type reste dans name. */
+        advance(p);
+        const TomToken *tn = peek(p);
+        if (!expect(p, TOM_TK_IDENT, "un nom de type après « . »")) { n = NULL; goto out; }
+        n->mod = t->text;
+        n->mod_len = t->text_len;
+        set_name(n, tn);
+    }
     if (at(p, TOM_TK_LBRACKET)) {
         advance(p);
         do {
@@ -266,11 +334,96 @@ out:
 
 static TomNode *parse_expr(Parser *p);
 
+/* ------------------------------------------------------------------ */
+/* Lambdas (0.5, DR-13, OD-071)                                        */
+
+/* Anticipation pure : le parser est sur « ( » ; vrai si le jeton qui
+ * suit la parenthèse fermante assortie est FATARROW — le groupe est
+ * alors la liste des paramètres d'une lambda. Aucune consommation. */
+static bool scan_lambda_paren(const Parser *p) {
+    size_t i = p->pos;
+    unsigned depth = 0;
+    for (; i < p->toks->count; i++) {
+        TomTokenKind k = p->toks->items[i].kind;
+        if (k == TOM_TK_EOF) return false;
+        if (k == TOM_TK_LPAREN || k == TOM_TK_LBRACKET) depth++;
+        else if (k == TOM_TK_RPAREN) {
+            if (depth == 0) return false;
+            depth--;
+            if (depth == 0) {
+                i++;
+                break;
+            }
+        } else if (k == TOM_TK_RBRACKET) {
+            if (depth == 0) return false;
+            depth--;
+        }
+    }
+    return i < p->toks->count && p->toks->items[i].kind == TOM_TK_FATARROW;
+}
+
+/* Lambda parenthésée : « ( [param { "," param }] ) => expression » —
+ * le parser est sur « ( » et scan_lambda_paren a répondu vrai. Les
+ * paramètres sont des identifiants éventuellement annotés ; tout autre
+ * contenu est TOM-PARSE-001. */
+static TomNode *parse_lambda_paren(Parser *p) {
+    const TomToken *first = advance(p); /* ( */
+    TomNode *n = node_new(p, TOM_N_LAMBDA, first);
+    if (!at(p, TOM_TK_RPAREN)) {
+        for (;;) {
+            const TomToken *pn = peek(p);
+            if (!at(p, TOM_TK_IDENT)) {
+                error_at(p, pn, "TOM-PARSE-001",
+                         "écrire des paramètres de lambda : identifiants, "
+                         "éventuellement annotés « (x: Int) => … »",
+                         "paramètre de lambda invalide avant « => »");
+                return NULL;
+            }
+            advance(p);
+            TomNode *param = node_new(p, TOM_N_PARAM, pn);
+            set_name(param, pn);
+            if (at(p, TOM_TK_COLON)) {
+                advance(p);
+                param->a = parse_type(p);
+                if (!param->a) return NULL;
+            }
+            list_push(&n->list, finish(p, param));
+            if (at(p, TOM_TK_COMMA)) {
+                advance(p);
+                continue;
+            }
+            break;
+        }
+    }
+    if (!expect(p, TOM_TK_RPAREN, "« ) »")) return NULL;
+    if (!expect(p, TOM_TK_FATARROW, "« => »")) return NULL;
+    n->a = parse_expr(p);
+    if (!n->a) return NULL;
+    return finish(p, n);
+}
+
+/* Lambda à un paramètre sans parenthèses : « ident => expression » —
+ * le parser est sur l'identifiant, suivi de FATARROW. */
+static TomNode *parse_lambda_bare(Parser *p) {
+    const TomToken *t = advance(p); /* identifiant */
+    TomNode *n = node_new(p, TOM_N_LAMBDA, t);
+    TomNode *param = node_new(p, TOM_N_PARAM, t);
+    set_name(param, t);
+    list_push(&n->list, finish(p, param));
+    advance(p); /* => */
+    n->a = parse_expr(p);
+    if (!n->a) return NULL;
+    return finish(p, n);
+}
+
 static TomNode *parse_primary(Parser *p) {
     const TomToken *t = peek(p);
     TomNode *n;
     switch (t->kind) {
     case TOM_TK_IDENT:
+        if (p->pos + 1 < p->toks->count &&
+            p->toks->items[p->pos + 1].kind == TOM_TK_FATARROW)
+            return parse_lambda_bare(p);
         advance(p);
         n = node_new(p, TOM_N_IDENT, t);
         set_name(n, t);
@@ -290,6 +443,7 @@ static TomNode *parse_primary(Parser *p) {
         n->bool_value = t->kind == TOM_TK_KW_TRUE;
         return finish(p, n);
     case TOM_TK_LPAREN: {
+        if (scan_lambda_paren(p)) return parse_lambda_paren(p);
         advance(p);
         TomNode *inner = parse_expr(p);
         if (!inner) return NULL;
@@ -342,8 +496,40 @@ static bool parse_call_args(Parser *p, TomNode *call) {
  * au-delà retombent sur l'indexation, qui les refusera proprement). */
 static bool scan_type_expr(const TomTokenList *toks, size_t *pos, unsigned depth) {
     size_t i = *pos;
-    if (depth > 32 || i >= toks->count || toks->items[i].kind != TOM_TK_IDENT) return false;
+    if (depth > 32 || i >= toks->count) return false;
+    if (toks->items[i].kind == TOM_TK_KW_FN) {
+        /* Type fonction : fn "(" [ type { "," type } ] ")" "->" type. */
+        i++;
+        if (i >= toks->count || toks->items[i].kind != TOM_TK_LPAREN) return false;
+        i++;
+        if (i < toks->count && toks->items[i].kind != TOM_TK_RPAREN) {
+            for (;;) {
+                if (!scan_type_expr(toks, &i, depth + 1)) return false;
+                if (i < toks->count && toks->items[i].kind == TOM_TK_COMMA) {
+                    i++;
+                    continue;
+                }
+                break;
+            }
+        }
+        if (i >= toks->count || toks->items[i].kind != TOM_TK_RPAREN) return false;
+        i++;
+        if (i >= toks->count || toks->items[i].kind != TOM_TK_ARROW) return false;
+        i++;
+        if (!scan_type_expr(toks, &i, depth + 1)) return false;
+        *pos = i;
+        return true;
+    }
+    if (toks->items[i].kind == TOM_TK_KW_SELF) {
+        *pos = i + 1;
+        return true;
+    }
+    if (toks->items[i].kind != TOM_TK_IDENT) return false;
     i++;
+    /* Type qualifié éventuel : module.Type. */
+    if (i + 1 < toks->count && toks->items[i].kind == TOM_TK_DOT &&
+        toks->items[i + 1].kind == TOM_TK_IDENT)
+        i += 2;
     if (i < toks->count && toks->items[i].kind == TOM_TK_LBRACKET) {
         i++;
         for (;;) {
@@ -395,12 +581,19 @@ static TomNode *parse_postfix(Parser *p) {
             e = finish(p, call);
         } else if (t->kind == TOM_TK_LBRACKET && scan_generic_call(p)) {
             /* Appel générique (OD-033, OD-007) : les crochets ne sont
-             * admis que directement après un identifiant simple. */
-            if (e->kind != TOM_N_IDENT || e->parens > 0) {
+             * admis que directement après un identifiant simple ou un
+             * nom qualifié « alias.nom » (0.5, DR-07 : MEMBER dont la
+             * base est un identifiant simple). Toute autre expression
+             * (parenthésée, indexée, résultat d'appel…) est refusée. */
+            bool callee_ok = (e->kind == TOM_N_IDENT && e->parens == 0) ||
+                             (e->kind == TOM_N_MEMBER && e->parens == 0 &&
+                              e->a->kind == TOM_N_IDENT && e->a->parens == 0);
+            if (!callee_ok) {
                 error_at(p, t, "TOM-PARSE-001",
-                         "seul un identifiant simple admet des arguments de type : "
-                         "écrire f[T](...)",
-                         "appel générique sur une expression qui n'est pas un identifiant simple");
+                         "seul un identifiant simple ou un nom qualifié admet des "
+                         "arguments de type : écrire f[T](...) ou alias.f[T](...)",
+                         "appel générique sur une expression qui n'est ni un identifiant "
+                         "simple ni un nom qualifié");
                 return NULL;
             }
             advance(p); /* [ */
@@ -1022,6 +1215,206 @@ fail:
 }
 
 /* ------------------------------------------------------------------ */
+/* Imports, traits, implémentations (0.5, DR-07, DR-02 partie 2)       */
+
+/* import_decl = "import" identifier { "." identifier } NEWLINE
+ * name = chemin pointé complet : tranche du source du premier segment
+ * au dernier (« std.text »). */
+static TomNode *parse_import(Parser *p) {
+    const TomToken *kw = advance(p); /* import */
+    TomNode *n = node_new(p, TOM_N_IMPORT, kw);
+    const TomToken *first = peek(p);
+    if (!expect(p, TOM_TK_IDENT, "un chemin de module")) {
+        sync_line(p);
+        return NULL;
+    }
+    const TomToken *last = first;
+    while (at(p, TOM_TK_DOT)) {
+        advance(p);
+        last = peek(p);
+        if (!expect(p, TOM_TK_IDENT, "un segment de chemin après « . »")) {
+            sync_line(p);
+            return NULL;
+        }
+    }
+    n->name = first->text;
+    n->name_len = last->span.end - first->span.start;
+    if (!expect(p, TOM_TK_NEWLINE, "une fin de ligne après l'import")) {
+        sync_line(p);
+        return NULL;
+    }
+    return finish(p, n);
+}
+
+/* trait_method = [ "pure" ] "def" identifier [ type_params ]
+ * "(" [ parameters ] ")" [ "->" type_expr ] NEWLINE
+ * Signature sans corps : nœud FUNC avec is_abstract, list2 vide. */
+static TomNode *parse_trait_method(Parser *p) {
+    const TomToken *first = peek(p);
+    TomNode *f = node_new(p, TOM_N_FUNC, first);
+    f->is_abstract = true;
+    if (at(p, TOM_TK_KW_PURE)) {
+        advance(p);
+        f->is_pure = true;
+    }
+    if (!expect(p, TOM_TK_KW_DEF, "« def »")) return NULL;
+    const TomToken *name = peek(p);
+    if (!expect(p, TOM_TK_IDENT, "un nom de méthode")) return NULL;
+    set_name(f, name);
+    if (!parse_type_params(p, &f->list3, "TOM-PARSE-001")) return NULL;
+    if (!expect(p, TOM_TK_LPAREN, "« ( »")) return NULL;
+    if (!at(p, TOM_TK_RPAREN)) {
+        do {
+            const TomToken *pn = peek(p);
+            if (!expect(p, TOM_TK_IDENT, "un nom de paramètre")) return NULL;
+            TomNode *param = node_new(p, TOM_N_PARAM, pn);
+            set_name(param, pn);
+            if (!expect(p, TOM_TK_COLON, "« : » et le type du paramètre")) return NULL;
+            param->a = parse_type(p);
+            if (!param->a) return NULL;
+            list_push(&f->list, finish(p, param));
+        } while (at(p, TOM_TK_COMMA) && advance(p));
+    }
+    if (!expect(p, TOM_TK_RPAREN, "« , » ou « ) »")) return NULL;
+    if (at(p, TOM_TK_ARROW)) {
+        advance(p);
+        f->a = parse_type(p);
+        if (!f->a) return NULL;
+    }
+    if (!expect(p, TOM_TK_NEWLINE, "une fin de ligne après la signature (pas de corps)"))
+        return NULL;
+    return finish(p, f);
+}
+
+/* trait_decl = [ "pub" ] "trait" identifier ":" NEWLINE INDENT
+ * trait_method { trait_method } DEDENT — au moins une signature,
+ * sinon TOM-PARSE-008. */
+static TomNode *parse_trait_decl(Parser *p) {
+    const TomToken *first = peek(p);
+    TomNode *d = node_new(p, TOM_N_TRAIT, first);
+    if (at(p, TOM_TK_KW_PUB)) {
+        advance(p);
+        d->is_pub = true;
+    }
+    if (!expect(p, TOM_TK_KW_TRAIT, "« trait »")) {
+        sync_line(p);
+        return NULL;
+    }
+    const TomToken *name = peek(p);
+    if (!expect(p, TOM_TK_IDENT, "un nom de trait")) {
+        sync_line(p);
+        return NULL;
+    }
+    set_name(d, name);
+    if (!expect(p, TOM_TK_COLON, "« : »")) {
+        sync_line(p);
+        return NULL;
+    }
+    if (!expect(p, TOM_TK_NEWLINE, "une fin de ligne après « : »")) {
+        sync_line(p);
+        return NULL;
+    }
+    if (!at(p, TOM_TK_INDENT)) {
+        error_at(p, peek(p), "TOM-PARSE-008",
+                 "un trait déclare au moins une signature indentée",
+                 "trait sans signature");
+        return NULL;
+    }
+    advance(p);
+    if (at(p, TOM_TK_DEDENT)) {
+        error_at(p, peek(p), "TOM-PARSE-008",
+                 "un trait déclare au moins une signature indentée",
+                 "trait sans signature");
+        advance(p);
+        return NULL;
+    }
+    while (!at(p, TOM_TK_DEDENT) && !at(p, TOM_TK_EOF)) {
+        p->panic = false;
+        TomNode *m = parse_trait_method(p);
+        if (m) list_push(&d->list, m);
+        else sync_line(p);
+    }
+    if (at(p, TOM_TK_DEDENT)) advance(p);
+    return finish(p, d);
+}
+
+/* impl_decl = [ "pub" ] "impl" [ type_params ] [ identifier "." ]
+ * identifier "for" type_expr ":" NEWLINE INDENT
+ * function_decl { function_decl } DEDENT */
+static TomNode *parse_impl_decl(Parser *p) {
+    const TomToken *first = peek(p);
+    TomNode *d = node_new(p, TOM_N_IMPL, first);
+    if (at(p, TOM_TK_KW_PUB)) {
+        advance(p);
+        d->is_pub = true;
+    }
+    if (!expect(p, TOM_TK_KW_IMPL, "« impl »")) {
+        sync_line(p);
+        return NULL;
+    }
+    if (!parse_type_params(p, &d->list3, "TOM-PARSE-001")) {
+        sync_line(p);
+        return NULL;
+    }
+    const TomToken *t1 = peek(p);
+    if (!expect(p, TOM_TK_IDENT, "un nom de trait")) {
+        sync_line(p);
+        return NULL;
+    }
+    if (at(p, TOM_TK_DOT)) {
+        advance(p);
+        const TomToken *t2 = peek(p);
+        if (!expect(p, TOM_TK_IDENT, "un nom de trait après « . »")) {
+            sync_line(p);
+            return NULL;
+        }
+        d->mod = t1->text;
+        d->mod_len = t1->text_len;
+        set_name(d, t2);
+    } else {
+        set_name(d, t1);
+    }
+    if (!expect(p, TOM_TK_KW_FOR, "« for »")) {
+        sync_line(p);
+        return NULL;
+    }
+    d->a = parse_type(p);
+    if (!d->a) {
+        sync_line(p);
+        return NULL;
+    }
+    if (!expect(p, TOM_TK_COLON, "« : »")) {
+        sync_line(p);
+        return NULL;
+    }
+    if (!expect(p, TOM_TK_NEWLINE, "une fin de ligne après « : »")) {
+        sync_line(p);
+        return NULL;
+    }
+    if (!at(p, TOM_TK_INDENT)) {
+        error_at(p, peek(p), "TOM-PARSE-005",
+                 "indenter les définitions de quatre espaces ; une implémentation "
+                 "contient au moins une définition",
+                 "bloc indenté attendu après « : »");
+        return NULL;
+    }
+    advance(p);
+    while (!at(p, TOM_TK_DEDENT) && !at(p, TOM_TK_EOF)) {
+        p->panic = false;
+        TomNode *f = parse_function(p);
+        if (f) list_push(&d->list, f);
+    }
+    if (at(p, TOM_TK_DEDENT)) advance(p);
+    if (d->list.count == 0) {
+        error_at(p, peek(p), "TOM-PARSE-001",
+                 "une implémentation définit au moins une méthode du trait",
+                 "implémentation sans définition");
+        return NULL;
+    }
+    return finish(p, d);
+}
+
+/* ------------------------------------------------------------------ */
 /* Déclarations de types (DR-02, 0.3)                                  */
 
 /* Émet TOM-PARSE-008 sur le token courant, au format
@@ -1201,6 +1594,7 @@ bool tom_parse(const TomTokenList *toks, TomAst *ast, TomDiagList *diags) {
     memset(ast, 0, sizeof *ast);
 
     ast->root = node_new(&p, TOM_N_PROGRAM, peek(&p));
+    bool seen_decl = false; /* 0.5 : toute déclaration non-import (OD-070) */
     while (!at(&p, TOM_TK_EOF)) {
         p.panic = false;
         const TomToken *t = peek(&p);
@@ -1209,23 +1603,59 @@ bool tom_parse(const TomTokenList *toks, TomAst *ast, TomDiagList *diags) {
         case TOM_TK_DEDENT: /* défensif : le lexer équilibre les DEDENT */
             advance(&p);
             break;
+        case TOM_TK_KW_IMPORT: {
+            if (seen_decl) {
+                error_at(&p, t, "TOM-PARSE-010",
+                         "déplacer l'import en tête du fichier, avant la première "
+                         "déclaration",
+                         "déclaration « import » mal placée : les imports se placent en "
+                         "tête de fichier");
+                sync_line(&p);
+                break;
+            }
+            TomNode *im = parse_import(&p);
+            if (im) list_push(&ast->root->list, im);
+            break;
+        }
+        case TOM_TK_KW_TRAIT: {
+            TomNode *d = parse_trait_decl(&p);
+            seen_decl = true;
+            if (d) list_push(&ast->root->list, d);
+            break;
+        }
+        case TOM_TK_KW_IMPL: {
+            TomNode *d = parse_impl_decl(&p);
+            seen_decl = true;
+            if (d) list_push(&ast->root->list, d);
+            break;
+        }
         case TOM_TK_KW_ENUM:
         case TOM_TK_KW_STRUCT: {
             TomNode *d = parse_type_decl(&p);
+            seen_decl = true;
             if (d) list_push(&ast->root->list, d);
             break;
         }
         case TOM_TK_KW_DEF:
         case TOM_TK_KW_PURE: {
             TomNode *f = parse_function(&p);
+            seen_decl = true;
             if (f) list_push(&ast->root->list, f);
             break;
         }
         case TOM_TK_KW_PUB: {
-            /* pub enum / pub struct, sinon pub [pure] def. */
+            /* pub enum / pub struct / pub trait / pub impl, sinon
+             * pub [pure] def. */
+            seen_decl = true;
             const TomToken *nx = p.pos + 1 < p.toks->count ? &p.toks->items[p.pos + 1] : NULL;
             if (nx && (nx->kind == TOM_TK_KW_ENUM || nx->kind == TOM_TK_KW_STRUCT)) {
                 TomNode *d = parse_type_decl(&p);
+                if (d) list_push(&ast->root->list, d);
+            } else if (nx && nx->kind == TOM_TK_KW_TRAIT) {
+                TomNode *d = parse_trait_decl(&p);
+                if (d) list_push(&ast->root->list, d);
+            } else if (nx && nx->kind == TOM_TK_KW_IMPL) {
+                TomNode *d = parse_impl_decl(&p);
                 if (d) list_push(&ast->root->list, d);
             } else {
                 TomNode *f = parse_function(&p);
@@ -1233,6 +1663,15 @@ bool tom_parse(const TomTokenList *toks, TomAst *ast, TomDiagList *diags) {
             }
             break;
         }
+        case TOM_TK_KW_FN:
+        case TOM_TK_KW_SELF:
+            error_at(&p, t, "TOM-PARSE-001",
+                     "« fn » ne s'emploie qu'en position de type et « Self » que dans "
+                     "les signatures de trait et les implémentations",
+                     "« %.*s » ne commence pas une déclaration",
+                     (int)t->text_len, t->text);
+            sync_line(&p);
+            break;
         case TOM_TK_INDENT:
             error_at(&p, t, "TOM-PARSE-001", "le niveau fichier n'est pas indenté",
                      "indentation inattendue au niveau fichier");
@@ -1312,6 +1751,18 @@ static void dump_pos(FILE *out, const TomNode *n) {
 }
 
 static void dump_type(FILE *out, const TomNode *n) {
+    if (n->name_len == 2 && memcmp(n->name, "fn", 2) == 0) {
+        /* Type fonction : fn(P, ...) -> R (list = paramètres, a = retour). */
+        fputs("fn(", out);
+        for (size_t i = 0; i < n->list.count; i++) {
+            if (i) fputs(", ", out);
+            dump_type(out, n->list.items[i]);
+        }
+        fputs(") -> ", out);
+        dump_type(out, n->a);
+        return;
+    }
+    if (n->mod) fprintf(out, "%.*s.", (int)n->mod_len, n->mod);
     if (!n->list.count) {
         fprintf(out, "%.*s", (int)n->name_len, n->name);
         return;
@@ -1372,6 +1823,20 @@ static void dump_expr(FILE *out, const TomNode *n) {
             fputc(' ', out);
             dump_expr(out, n->list.items[i]);
         }
+        break;
+    case TOM_N_LAMBDA:
+        fputs("lambda", out);
+        for (size_t i = 0; i < n->list.count; i++) {
+            const TomNode *prm = n->list.items[i];
+            fprintf(out, " (%.*s", (int)prm->name_len, prm->name);
+            if (prm->a) {
+                fputs(" : ", out);
+                dump_type(out, prm->a);
+            }
+            fputc(')', out);
+        }
+        fputc(' ', out);
+        dump_expr(out, n->a);
         break;
     case TOM_N_MEMBER:
         fputs("member ", out);
@@ -1558,8 +2023,14 @@ static void dump_type_params(FILE *out, const TomNode *n) {
     if (!n->list3.count) return;
     fputc('[', out);
     for (size_t i = 0; i < n->list3.count; i++) {
+        const TomNode *tp = n->list3.items[i];
         if (i) fputs(", ", out);
-        fprintf(out, "%.*s", (int)n->list3.items[i]->name_len, n->list3.items[i]->name);
+        fprintf(out, "%.*s", (int)tp->name_len, tp->name);
+        if (tp->name2) {
+            fputs(": ", out);
+            if (tp->mod) fprintf(out, "%.*s.", (int)tp->mod_len, tp->mod);
+            fprintf(out, "%.*s", (int)tp->name2_len, tp->name2);
+        }
     }
     fputc(']', out);
 }
@@ -1598,6 +2069,71 @@ static void dump_type_decl(FILE *out, const TomNode *d) {
     fputs(")\n", out);
 }
 
+/* Dump d'une fonction ou d'une signature de trait (is_abstract : pas
+ * de corps), au niveau d'indentation `level` (unité : deux espaces).
+ * Ne termine pas la ligne : l'appelant ajoute le « \n » ou la
+ * parenthèse fermante de la déclaration englobante. */
+static void dump_func_decl(FILE *out, const TomNode *f, int level) {
+    indent(out, level);
+    fprintf(out, "(def%s%s %.*s", f->is_pub ? " pub" : "", f->is_pure ? " pure" : "",
+            (int)f->name_len, f->name);
+    if (f->list3.count) dump_type_params(out, f);
+    fputc(' ', out);
+    dump_pos(out, f);
+    fputc('\n', out);
+    indent(out, level + 1);
+    fputs("(params", out);
+    for (size_t j = 0; j < f->list.count; j++) {
+        const TomNode *prm = f->list.items[j];
+        fprintf(out, " (%.*s : ", (int)prm->name_len, prm->name);
+        dump_type(out, prm->a);
+        fputc(' ', out);
+        dump_pos(out, prm);
+        fputc(')', out);
+    }
+    fputs(")\n", out);
+    indent(out, level + 1);
+    fputs("(returns ", out);
+    if (f->a) dump_type(out, f->a);
+    else fputs("-", out);
+    fputc(')', out);
+    if (!f->is_abstract) {
+        fputc('\n', out);
+        indent(out, level + 1);
+        fputs("(body", out);
+        dump_stmts(out, &f->list2, level + 2);
+        fputc(')', out);
+    }
+    fputc(')', out);
+}
+
+static void dump_trait_decl(FILE *out, const TomNode *d) {
+    fprintf(out, "  (trait%s %.*s", d->is_pub ? " pub" : "", (int)d->name_len, d->name);
+    fputc(' ', out);
+    dump_pos(out, d);
+    for (size_t i = 0; i < d->list.count; i++) {
+        fputc('\n', out);
+        dump_func_decl(out, d->list.items[i], 2);
+    }
+    fputs(")\n", out);
+}
+
+static void dump_impl_decl(FILE *out, const TomNode *d) {
+    fputs("  (impl", out);
+    if (d->list3.count) dump_type_params(out, d);
+    fputc(' ', out);
+    if (d->mod) fprintf(out, "%.*s.", (int)d->mod_len, d->mod);
+    fprintf(out, "%.*s for ", (int)d->name_len, d->name);
+    dump_type(out, d->a);
+    fputc(' ', out);
+    dump_pos(out, d);
+    for (size_t i = 0; i < d->list.count; i++) {
+        fputc('\n', out);
+        dump_func_decl(out, d->list.items[i], 2);
+    }
+    fputs(")\n", out);
+}
+
 void tom_ast_dump(FILE *out, const TomNode *root) {
     fputs("(program\n", out);
     for (size_t i = 0; i < root->list.count; i++) {
@@ -1606,26 +2142,22 @@ void tom_ast_dump(FILE *out, const TomNode *root) {
             dump_type_decl(out, f);
             continue;
         }
-        fprintf(out, "  (def%s%s %.*s", f->is_pub ? " pub" : "", f->is_pure ? " pure" : "",
-                (int)f->name_len, f->name);
-        if (f->list3.count) dump_type_params(out, f);
-        fputc(' ', out);
-        dump_pos(out, f);
-        fputs("\n    (params", out);
-        for (size_t j = 0; j < f->list.count; j++) {
-            const TomNode *prm = f->list.items[j];
-            fprintf(out, " (%.*s : ", (int)prm->name_len, prm->name);
-            dump_type(out, prm->a);
-            fputc(' ', out);
-            dump_pos(out, prm);
-            fputc(')', out);
+        if (f->kind == TOM_N_IMPORT) {
+            fprintf(out, "  (import %.*s ", (int)f->name_len, f->name);
+            dump_pos(out, f);
+            fputs(")\n", out);
+            continue;
         }
-        fputs(")\n    (returns ", out);
-        if (f->a) dump_type(out, f->a);
-        else fputs("-", out);
-        fputs(")\n    (body", out);
-        dump_stmts(out, &f->list2, 3);
-        fputs("))\n", out);
+        if (f->kind == TOM_N_TRAIT) {
+            dump_trait_decl(out, f);
+            continue;
+        }
+        if (f->kind == TOM_N_IMPL) {
+            dump_impl_decl(out, f);
+            continue;
+        }
+        dump_func_decl(out, f, 1);
+        fputc('\n', out);
     }
     fputs(")\n", out);
 }

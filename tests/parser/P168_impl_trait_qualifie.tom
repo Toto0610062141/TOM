@@ -1,0 +1,9 @@
+struct Point:
+    x: Int
+
+impl texte.Affichable for Point:
+    def affiche(p: Point) -> String:
+        return "p"
+
+def main() -> Int:
+    return 0

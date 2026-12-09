@@ -1,0 +1,17 @@
+(program
+  (struct Point @1:1
+    (field x : Int @2:5))
+  (impl texte.Affichable for Point @4:1
+    (def affiche @5:5
+      (params (p : Point @5:17))
+      (returns String)
+      (body
+        (return (string "p" @6:16) @6:9)
+      )))
+  (def main @8:1
+    (params)
+    (returns Int)
+    (body
+      (return (int 0 @9:12) @9:5)
+    ))
+)

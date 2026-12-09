@@ -304,3 +304,19 @@ file = "L114_requires_ensures_keywords.tom"
 mode = "ACCEPT"
 object = "requires et ensures reconnus comme mots-clés actifs ; require et ensure (singulier) restent réservés"
 rule = "keywords.txt / OD-056"
+
+[[case]]
+id = "L115"
+alias = "LEX-115"
+file = "L115_fatarrow.tom"
+mode = "ACCEPT"
+object = "« => » est un seul jeton FATARROW ; « = » et « > » séparés restent ASSIGN et GT"
+rule = "grammar.ebnf / OD-071"
+
+[[case]]
+id = "L116"
+alias = "LEX-116"
+file = "L116_new_keywords_active.tom"
+mode = "ACCEPT"
+object = "import, trait, impl, fn et Self reconnus comme mots-clés actifs en contexte"
+rule = "keywords.txt / OD-070, OD-071, OD-072"

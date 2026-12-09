@@ -33,6 +33,20 @@ build/tomlex --format human|json|test fichier.tom
 compte plus aucun mot `parsed-only`. L'opérateur `%=` est un token à
 part entière (`PERCENT_ASSIGN`).
 
+## Nouveautés 0.5
+
+- `import`, `trait`, `impl`, `fn` et `Self` deviennent des mots-clés
+  actifs (tokens `KW_IMPORT`, `KW_TRAIT`, `KW_IMPL`, `KW_FN`,
+  `KW_SELF`) ; `function`, `type`, `class`, `interface`, `module`,
+  `export`, `const`, `unsafe`, `case`, `do`, `try`, `catch`, `finally`,
+  `throw`, `is`, `as`, `extends`, `override`, `final`, `abstract`,
+  `sealed`, `private`, `public`, `protected`, `require`, `ensure` et
+  `self` restent `RESERVED`. La table compte toujours 56 entrées
+  (`scripts/check_keywords.sh`).
+- `=>` est un token unique `FATARROW`, distinct de `=` suivi de `>` :
+  dans `a = > b` (espaces entre les deux caractères), le lexer émet
+  `ASSIGN` puis `GT` — ce n'est pas une lambda (cas L115).
+
 ## Contrat de sortie
 
 - Les tokens se terminent toujours par un unique `EOF` ; les INDENT et DEDENT s'équilibrent.

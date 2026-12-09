@@ -14,16 +14,32 @@
 #include "../lexer/lexer.h"
 
 typedef enum {
-    TOM_N_PROGRAM,   /* list : déclarations (fonctions et types) */
+    TOM_N_PROGRAM,   /* list : déclarations (imports, fonctions, types,
+                       * traits, impls) */
+    TOM_N_IMPORT,    /* 0.5 (DR-07, OD-070) : name = chemin pointé complet
+                       * (« std.text » : tranche du source du premier au
+                       * dernier segment) */
     TOM_N_FUNC,      /* name, is_pub, is_pure, list : PARAM, a : TYPE ou NULL,
-                       * list2 : corps, list3 : TYPE_PARAM */
-    TOM_N_PARAM,     /* name, a : TYPE */
-    TOM_N_TYPE,      /* name, list : arguments de type */
+                       * list2 : corps, list3 : TYPE_PARAM. Dans un trait :
+                       * is_abstract = signature sans corps, list2 vide. */
+    TOM_N_PARAM,     /* name, a : TYPE (NULL pour un paramètre de lambda
+                       * sans annotation) */
+    TOM_N_TYPE,      /* name, list : arguments de type ; mod/mod_len :
+                       * qualifiant de module (« module.Type ») ; type
+                       * fonction (0.5, OD-071) : name = « fn », list =
+                       * types des paramètres, a = type de retour */
     TOM_N_TYPE_DECL, /* name, is_pub, is_enum (enum si vrai, struct sinon),
                        * list : VARIANT ou FIELD, list3 : TYPE_PARAM */
+    TOM_N_TRAIT,     /* 0.5 (DR-02 partie 2, OD-072) : name, is_pub,
+                       * list : FUNC signatures (is_abstract) */
+    TOM_N_IMPL,      /* 0.5 (OD-072) : name = nom du trait, mod/mod_len =
+                       * module du trait ou NULL, a : TYPE cible,
+                       * list : FUNC définitions, list3 : TYPE_PARAM */
     TOM_N_VARIANT,   /* name, has_args, list : TYPE de charge */
     TOM_N_FIELD,     /* name, a : TYPE */
-    TOM_N_TYPE_PARAM, /* name : paramètre de type (def, enum ou struct) */
+    TOM_N_TYPE_PARAM, /* name : paramètre de type (def, enum, struct, impl) ;
+                       * name2/name2_len : borne de trait (0.5, OD-072),
+                       * mod/mod_len : qualifiant de module de la borne */
     TOM_N_LET,       /* name, is_mut, a : TYPE ou NULL, b : valeur */
     TOM_N_ASSIGN,    /* op (=, +=, -=, *=, /=, %=), a : cible IDENT, MEMBER ou
                        * INDEX (chaînés, sans appel ni ?), b : valeur */
@@ -50,6 +66,8 @@ typedef enum {
     TOM_N_MEMBER,    /* a : objet, name */
     TOM_N_INDEX,     /* a : objet, b : indice */
     TOM_N_ARRAY_LIT, /* list : éléments (vide autorisé) */
+    TOM_N_LAMBDA,    /* 0.5 (DR-13, OD-071) : list : PARAM, a : expression
+                       * corps */
     TOM_N_TRY,       /* a : opérande de ? */
     TOM_N_MATCH,     /* a : expression examinée, list : ARM (OD-064) */
     TOM_N_ARM,       /* name : nom du motif (compat 0.1 : Some, None, Ok, Err,
@@ -78,8 +96,16 @@ struct TomNode {
     TomTokenKind op;
     const char *name;       /* tranche du source, non possédée */
     uint32_t name_len;
+    const char *mod;        /* 0.5 : qualifiant de module (TYPE : « module.Type » ;
+                               * IMPL : module du trait), tranche du source ou NULL */
+    uint32_t mod_len;
+    const char *name2;      /* 0.5 : borne de trait d'un TYPE_PARAM, tranche
+                               * du source ou NULL */
+    uint32_t name2_len;
     const TomToken *token;  /* littéraux (non possédé : la liste de tokens doit survivre à l'AST) */
     bool is_pub, is_mut, is_pure, has_else, bool_value, has_args, is_enum, is_requires;
+    bool is_abstract;       /* 0.5 : vrai pour une signature de trait (FUNC
+                               * sans corps) */
     uint32_t parens;        /* nombre de paires de parenthèses autour de l'expression */
     TomNode *a, *b;
     TomNodeList list, list2, list3;

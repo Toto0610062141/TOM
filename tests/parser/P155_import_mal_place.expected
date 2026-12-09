@@ -1,0 +1,11 @@
+(program
+  (def main @1:1
+    (params)
+    (returns Int)
+    (body
+      (return (int 0 @2:12) @2:5)
+    ))
+)
+--- diagnostics
+P155_import_mal_place.tom:4:1: erreur[TOM-PARSE-010]: déclaration « import » mal placée : les imports se placent en tête de fichier
+  aide : déplacer l'import en tête du fichier, avant la première déclaration

@@ -1,0 +1,4 @@
+def main() -> Int:
+    return 0
+
+import std.text

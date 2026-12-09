@@ -1,0 +1,12 @@
+struct Pile[T]:
+    vals: Array[T]
+
+trait Affiche:
+    def affiche(x: Self) -> String
+
+impl[T] Affiche for Pile[T]:
+    def affiche(x: Pile[T]) -> String:
+        return "pile"
+
+def main() -> Int:
+    return 0

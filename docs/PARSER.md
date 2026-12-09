@@ -1,8 +1,54 @@
 # Parser TOM 0.3 — implémentation C11
 
-Jalon T2b, étendu au jalon 0.3 (DR-02, DR-06, OD-007, OD-033, OD-034).
-Référence : `spec/grammar.ebnf` (révision 0.3), `spec/operators.toml`
+Jalon T2b, étendu au jalon 0.3 (DR-02, DR-06, OD-007, OD-033, OD-034),
+puis au jalon 0.5 (DR-07, DR-02 partie 2, DR-13 ; OD-070 à OD-072).
+Référence : `spec/grammar.ebnf` (révision 0.5), `spec/operators.toml`
 (OD-003, ratifié), `spec/diagnostics.toml`.
+
+## Nouveautés 0.5
+
+- **Imports** (DR-07, OD-070) : `TOM_N_IMPORT`, `name` = chemin pointé
+  complet (`std.text`, tranche du source du premier au dernier
+  segment). Les imports ne sont admis qu'en tête de programme, avant
+  toute autre déclaration ; après une déclaration : TOM-PARSE-010
+  (l'import fautif est sauté, le reste du programme est conservé).
+  Dump : `(import std.text @1:1)`.
+- **Traits** (OD-072) : `TOM_N_TRAIT` (`name`, `is_pub`, `list` =
+  signatures `TOM_N_FUNC` avec `is_abstract`, sans corps ni `:` final ;
+  `pure def` admis en signature). Un trait sans signature est
+  TOM-PARSE-008, signalé sur le premier token suivant le bloc attendu
+  (le lexer n'émet pas d'INDENT pour un bloc vide). Dump : les
+  signatures ont la forme `(def …)` sans section `(body …)`.
+- **Implémentations** (OD-072) : `TOM_N_IMPL` (`name` = trait,
+  `mod`/`mod_len` = module du trait si qualifié, `a` = TYPE cible,
+  `list` = définitions `TOM_N_FUNC`, `list3` = paramètres de type de
+  l'impl). Dump : `(impl[T] texte.Affichable for Point @… …)`.
+- **Bornes de trait** : `type_params` admet `[T: Trait]` et
+  `[T: module.Trait]` ; le nom du trait est rangé dans
+  `name2`/`name2_len` du `TOM_N_TYPE_PARAM`, le qualifiant dans
+  `mod`/`mod_len`. Dump : `[T: texte.Affichable]`.
+- **Types** : type qualifié `module.Type` (`mod`/`mod_len` du nœud
+  `TOM_N_TYPE`) ; type fonction `fn(P, ...) -> R` (nœud `TYPE` de nom
+  `fn`, `list` = paramètres, `a` = retour ; dump `fn(Int) -> Int`) ;
+  `Self` est accepté comme nom de type (validation contextuelle au
+  typage, TOM-TYPE-006 hors signature/implémentation).
+- **Lambdas** (OD-071) : `TOM_N_LAMBDA` (`list` = `PARAM` — `a` NULL
+  sans annotation —, `a` = expression corps). Formes `x => e`,
+  `(x, y) => e`, `() => e`, paramètres annotés admis. La parenthèse
+  ouvrante est tranchée par anticipation jusqu'à la parenthèse
+  fermante assortie : si le jeton suivant est `FATARROW`, c'est une
+  lambda et son contenu doit être une liste de paramètres
+  (identifiants éventuellement annotés), sinon TOM-PARSE-001
+  (cas P166 : `(x + 1) => x`). Le corps est une expression ordinaire :
+  en argument d'appel, il s'arrête à la virgule (cas P169).
+- **Appels génériques qualifiés** : le callee d'un appel générique
+  peut être un identifiant simple ou un nom qualifié `alias.nom`
+  (nœud `MEMBER` dont la base est un identifiant simple) ; les
+  arguments de type sont dans `list3` du `CALL` (cas P167). Toute
+  autre expression (parenthésée, indexée…) reste TOM-PARSE-001.
+- **`fn` / `Self` en tête de fichier** : ne commencent pas une
+  déclaration — TOM-PARSE-001 (le cas P108, qui attendait
+  TOM-PARSE-004 pour `fn` mot réservé, a été mis à jour en 0.5).
 
 ## Construire et tester
 
@@ -113,7 +159,8 @@ suivi d'un opérateur d'affectation est TOM-PARSE-002.
 | TOM-PARSE-004 | Mot réservé, fonction imbriquée |
 | TOM-PARSE-005 | Bloc indenté absent après `:` (bloc sur la même ligne ou bloc vide) |
 | TOM-PARSE-006 | Imbrication au-delà de 1 000 niveaux (limite d'implémentation, nouveau code proposé) |
-| TOM-PARSE-008 | Déclaration `enum` / `struct` mal formée (sans variant, sans champ, variant ou champ mal formé, paramètres de type mal formés) |
+| TOM-PARSE-008 | Déclaration `enum` / `struct` mal formée (sans variant, sans champ, variant ou champ mal formé, paramètres de type mal formés) ; trait sans signature (0.5) |
+| TOM-PARSE-010 | `import` après une autre déclaration (0.5, OD-070) |
 | TOM-TYPE-012 | Motif minuscule suivi de parenthèses (`prendre(x):`) |
 
 ## Vérifications effectuées

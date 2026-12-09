@@ -161,8 +161,13 @@ postfix          = primary { call_suffix | member_suffix | index_suffix | "?" } 
    contenu des crochets s'analyse comme une liste de type_expr et que
    la parenthèse d'appel suit immédiatement le « ] ». Le parser tranche
    par anticipation (lookahead) sur le segment entre crochets, sans
-   modifier l'AST après coup. Un appel générique sur un autre callee
-   qu'un identifiant simple (membre, index) est refusé (TOM-PARSE-001).
+   modifier l'AST après coup. Le callee admis est un identifiant simple
+   ou, depuis la 0.5 (DR-07), un nom qualifié « alias.fonction » :
+   collections.fold[Int, Int](a, init, f), text.vers_chaine[Point](x)
+   (les arguments de type sont alors dans list3 du nœud CALL, dont a
+   est le nœud MEMBER). Un appel générique sur toute autre expression
+   (parenthésée, indexée, résultat d'appel…) est refusé
+   (TOM-PARSE-001).
    Les constructeurs de types génériques admettent la même forme :
    Pile[Int](x) ; sans crochets : TOM-TYPE-014, même quand le type
    attendu est connu (amendement 2026-12-09, ratifié par l'humain,

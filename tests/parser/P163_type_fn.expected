@@ -1,0 +1,26 @@
+(program
+  (def applique @1:1
+    (params (f : fn(Int) -> Int @1:14) (x : Int @1:33))
+    (returns Int)
+    (body
+      (return (call (ident f @2:12) (ident x @2:14) @2:12) @2:5)
+    ))
+  (def fabrique @4:1
+    (params (h : fn() -> Int @4:14))
+    (returns fn() -> Int)
+    (body
+      (return (ident h @5:12) @5:5)
+    ))
+  (def compose @7:1
+    (params (f : fn(Int) -> Int @7:13))
+    (returns fn(Int) -> Int)
+    (body
+      (return (ident f @8:12) @8:5)
+    ))
+  (def main @10:1
+    (params)
+    (returns Int)
+    (body
+      (return (int 0 @11:12) @11:5)
+    ))
+)

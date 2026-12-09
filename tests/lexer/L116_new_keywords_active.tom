@@ -1,0 +1,11 @@
+import std.text
+
+pub trait Affichable:
+    pure def affiche(x: Self) -> String
+
+impl Affichable for Int:
+    def affiche(x: Int) -> String:
+        return "x"
+
+def applique(f: fn(Int) -> Int, x: Int) -> Int:
+    return f(x)

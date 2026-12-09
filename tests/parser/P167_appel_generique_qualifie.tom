@@ -1,0 +1,4 @@
+def main() -> Int:
+    let a = collections.fold[Int, Int](xs, 0, f)
+    let b = text.vers_chaine[Point](p)
+    return a

@@ -1,0 +1,6 @@
+def instant(d: temps.Duree) -> temps.Instant:
+    return d
+
+def main() -> Int:
+    let p: geo.Point = origine
+    return 0

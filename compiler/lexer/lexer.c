@@ -24,11 +24,12 @@ const TomKeyword tom_keywords[] = {
     {"continue", TOM_TK_KW_CONTINUE}, {"pure", TOM_TK_KW_PURE},
     {"enum", TOM_TK_KW_ENUM},       {"struct", TOM_TK_KW_STRUCT},
     {"requires", TOM_TK_KW_REQUIRES}, {"ensures", TOM_TK_KW_ENSURES},
-    {"fn", TOM_TK_RESERVED},        {"function", TOM_TK_RESERVED},
-    {"type", TOM_TK_RESERVED},      {"trait", TOM_TK_RESERVED},
-    {"impl", TOM_TK_RESERVED},      {"class", TOM_TK_RESERVED},
+    {"import", TOM_TK_KW_IMPORT},   {"trait", TOM_TK_KW_TRAIT},
+    {"impl", TOM_TK_KW_IMPL},       {"fn", TOM_TK_KW_FN},
+    {"Self", TOM_TK_KW_SELF},       {"function", TOM_TK_RESERVED},
+    {"type", TOM_TK_RESERVED},      {"class", TOM_TK_RESERVED},
     {"interface", TOM_TK_RESERVED}, {"module", TOM_TK_RESERVED},
-    {"import", TOM_TK_RESERVED},    {"export", TOM_TK_RESERVED},
+    {"export", TOM_TK_RESERVED},
     {"const", TOM_TK_RESERVED},     {"unsafe", TOM_TK_RESERVED},
     {"case", TOM_TK_RESERVED},      {"do", TOM_TK_RESERVED},
     {"try", TOM_TK_RESERVED},       {"catch", TOM_TK_RESERVED},
@@ -39,7 +40,7 @@ const TomKeyword tom_keywords[] = {
     {"sealed", TOM_TK_RESERVED},    {"private", TOM_TK_RESERVED},
     {"public", TOM_TK_RESERVED},    {"protected", TOM_TK_RESERVED},
     {"require", TOM_TK_RESERVED},   {"ensure", TOM_TK_RESERVED},
-    {"self", TOM_TK_RESERVED},      {"Self", TOM_TK_RESERVED},
+    {"self", TOM_TK_RESERVED},
 };
 const size_t tom_keyword_count = sizeof tom_keywords / sizeof tom_keywords[0];
 
@@ -700,6 +701,7 @@ bool tom_lex_with_comments(const unsigned char *src, size_t len, TomTokenList *o
             break;
         case '=':
             if (peek(&L, 1) == '=') op(&L, TOM_TK_EQ, 2);
+            else if (peek(&L, 1) == '>') op(&L, TOM_TK_FATARROW, 2);
             else op(&L, TOM_TK_ASSIGN, 1);
             break;
         case '!':

@@ -1,0 +1,10 @@
+(program
+  (import std.text @1:1)
+  (import util @2:1)
+  (def main @4:1
+    (params)
+    (returns Int)
+    (body
+      (return (int 0 @5:12) @5:5)
+    ))
+)

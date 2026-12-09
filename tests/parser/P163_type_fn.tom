@@ -1,0 +1,11 @@
+def applique(f: fn(Int) -> Int, x: Int) -> Int:
+    return f(x)
+
+def fabrique(h: fn() -> Int) -> fn() -> Int:
+    return h
+
+def compose(f: fn(Int) -> Int) -> fn(Int) -> Int:
+    return f
+
+def main() -> Int:
+    return 0

@@ -1,0 +1,15 @@
+(program
+  (trait pub Affichable @1:1
+    (def affiche @2:5
+      (params (x : Self @2:17))
+      (returns String))
+    (def pure vide @3:5
+      (params (x : Self @3:19))
+      (returns -)))
+  (def main @5:1
+    (params)
+    (returns Int)
+    (body
+      (return (int 0 @6:12) @6:5)
+    ))
+)

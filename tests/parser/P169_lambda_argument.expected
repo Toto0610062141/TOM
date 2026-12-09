@@ -1,0 +1,14 @@
+(program
+  (def applique @1:1
+    (params (f : fn(Int) -> Int @1:14) (x : Int @1:33))
+    (returns Int)
+    (body
+      (return (call (ident f @2:12) (ident x @2:14) @2:12) @2:5)
+    ))
+  (def main @4:1
+    (params)
+    (returns Int)
+    (body
+      (return (call (ident applique @5:12) (lambda (x) (+ (ident x @5:26) (int 1 @5:30) @5:26) @5:21) (int 41 @5:33) @5:12) @5:5)
+    ))
+)

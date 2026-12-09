@@ -1,0 +1,6 @@
+pub trait Affichable:
+    def affiche(x: Self) -> String
+    pure def vide(x: Self)
+
+def main() -> Int:
+    return 0

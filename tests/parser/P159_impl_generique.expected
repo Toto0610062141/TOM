@@ -1,0 +1,21 @@
+(program
+  (struct Pile [T] @1:1
+    (field vals : Array[T] @2:5))
+  (trait Affiche @4:1
+    (def affiche @5:5
+      (params (x : Self @5:17))
+      (returns String)))
+  (impl[T] Affiche for Pile[T] @7:1
+    (def affiche @8:5
+      (params (x : Pile[T] @8:17))
+      (returns String)
+      (body
+        (return (string "pile" @9:16) @9:9)
+      )))
+  (def main @11:1
+    (params)
+    (returns Int)
+    (body
+      (return (int 0 @12:12) @12:5)
+    ))
+)

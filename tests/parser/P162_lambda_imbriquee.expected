@@ -1,0 +1,10 @@
+(program
+  (def main @1:1
+    (params)
+    (returns Int)
+    (body
+      (let f = (lambda (x) (lambda (y) (+ (ident x @2:23) (ident y @2:27) @2:23) @2:18) @2:13) @2:5)
+      (let g = (lambda (x) (lambda (y) (ident x @3:27) @3:20) @3:13) @3:5)
+      (return (int 0 @4:12) @4:5)
+    ))
+)

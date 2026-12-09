@@ -1,0 +1,13 @@
+struct Point:
+    x: Int
+    y: Int
+
+trait Affichable:
+    def affiche(p: Self) -> String
+
+impl Affichable for Point:
+    def affiche(p: Point) -> String:
+        return "point"
+
+def main() -> Int:
+    return 0

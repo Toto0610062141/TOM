@@ -1,0 +1,20 @@
+(program
+  (def affiche[T: Affichable] @1:1
+    (params (x : T @1:28))
+    (returns String)
+    (body
+      (return (call (ident affiche @2:12) (ident x @2:20) @2:12) @2:5)
+    ))
+  (def convertit[T: texte.Affichable] @4:1
+    (params (x : T @4:36))
+    (returns String)
+    (body
+      (return (call (ident affiche @5:12) (ident x @5:20) @5:12) @5:5)
+    ))
+  (def main @7:1
+    (params)
+    (returns Int)
+    (body
+      (return (int 0 @8:12) @8:5)
+    ))
+)

@@ -600,3 +600,131 @@ file = "P153_contrats_imbriques.tom"
 mode = "ACCEPT"
 object = "clauses sur une fonction appelée depuis une autre fonction avec clauses ; programme avec enum, struct, génériques"
 rule = "grammar.ebnf"
+
+[[case]]
+id = "P154"
+alias = "PARSE-154"
+file = "P154_import_en_tete.tom"
+mode = "ACCEPT"
+object = "imports en tête de fichier (std.text, util), nœuds IMPORT au chemin complet"
+rule = "DR-07 / OD-070"
+
+[[case]]
+id = "P155"
+alias = "PARSE-155"
+file = "P155_import_mal_place.tom"
+mode = "REJECT"
+object = "import après une déclaration → TOM-PARSE-010"
+rule = "TOM-PARSE-010"
+
+[[case]]
+id = "P156"
+alias = "PARSE-156"
+file = "P156_trait_simple.tom"
+mode = "ACCEPT"
+object = "pub trait avec signatures sans corps, pure def, Self"
+rule = "DR-02 partie 2 / OD-072"
+
+[[case]]
+id = "P157"
+alias = "PARSE-157"
+file = "P157_trait_sans_signature.tom"
+mode = "REJECT"
+object = "trait sans signature → TOM-PARSE-008"
+rule = "TOM-PARSE-008"
+
+[[case]]
+id = "P158"
+alias = "PARSE-158"
+file = "P158_impl_simple.tom"
+mode = "ACCEPT"
+object = "impl Affichable for Point, définition complète indentée"
+rule = "OD-072"
+
+[[case]]
+id = "P159"
+alias = "PARSE-159"
+file = "P159_impl_generique.tom"
+mode = "ACCEPT"
+object = "impl[T] Affiche for Pile[T]"
+rule = "OD-072"
+
+[[case]]
+id = "P160"
+alias = "PARSE-160"
+file = "P160_lambda_parametres.tom"
+mode = "ACCEPT"
+object = "lambdas () => 1, x => x + 1, (x, y) => x + y"
+rule = "DR-13 / OD-071"
+
+[[case]]
+id = "P161"
+alias = "PARSE-161"
+file = "P161_lambda_annotee.tom"
+mode = "ACCEPT"
+object = "lambdas à paramètres annotés (x: Int) => …, (x: Int, y: Int) => …"
+rule = "OD-071"
+
+[[case]]
+id = "P162"
+alias = "PARSE-162"
+file = "P162_lambda_imbriquee.tom"
+mode = "ACCEPT"
+object = "lambdas imbriquées x => y => x + y et (x) => (y) => x"
+rule = "OD-071"
+
+[[case]]
+id = "P163"
+alias = "PARSE-163"
+file = "P163_type_fn.tom"
+mode = "ACCEPT"
+object = "types fonction fn(Int) -> Int et fn() -> Int, en paramètre et en retour"
+rule = "OD-071"
+
+[[case]]
+id = "P164"
+alias = "PARSE-164"
+file = "P164_type_qualifie.tom"
+mode = "ACCEPT"
+object = "types qualifiés temps.Duree, temps.Instant, geo.Point"
+rule = "DR-07 / OD-070"
+
+[[case]]
+id = "P165"
+alias = "PARSE-165"
+file = "P165_borne_trait.tom"
+mode = "ACCEPT"
+object = "bornes de paramètres de type [T: Affichable] et [T: texte.Affichable]"
+rule = "OD-072"
+
+[[case]]
+id = "P166"
+alias = "PARSE-166"
+file = "P166_fatarrow_mal_forme.tom"
+mode = "REJECT"
+object = "(x + 1) => x : contenu non-paramètre avant « => » → TOM-PARSE-001"
+rule = "TOM-PARSE-001 / OD-071"
+
+[[case]]
+id = "P167"
+alias = "PARSE-167"
+file = "P167_appel_generique_qualifie.tom"
+mode = "ACCEPT"
+object = "appels génériques qualifiés collections.fold[Int, Int](…) et text.vers_chaine[Point](…), list3 du CALL sur callee MEMBER"
+rule = "DR-07 / OD-033"
+
+[[case]]
+id = "P168"
+alias = "PARSE-168"
+file = "P168_impl_trait_qualifie.tom"
+mode = "ACCEPT"
+object = "impl texte.Affichable for Point : nom de trait qualifié (mod du nœud IMPL)"
+rule = "OD-072"
+
+[[case]]
+id = "P169"
+alias = "PARSE-169"
+file = "P169_lambda_argument.tom"
+mode = "ACCEPT"
+object = "lambda en argument : applique(x => x + 1, 41), corps arrêté par la virgule"
+rule = "OD-071"

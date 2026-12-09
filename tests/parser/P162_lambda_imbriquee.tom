@@ -1,0 +1,4 @@
+def main() -> Int:
+    let f = x => y => x + y
+    let g = (x) => (y) => x
+    return 0

@@ -1,0 +1,22 @@
+(program
+  (struct Point @1:1
+    (field x : Int @2:5)
+    (field y : Int @3:5))
+  (trait Affichable @5:1
+    (def affiche @6:5
+      (params (p : Self @6:17))
+      (returns String)))
+  (impl Affichable for Point @8:1
+    (def affiche @9:5
+      (params (p : Point @9:17))
+      (returns String)
+      (body
+        (return (string "point" @10:16) @10:9)
+      )))
+  (def main @12:1
+    (params)
+    (returns Int)
+    (body
+      (return (int 0 @13:12) @13:5)
+    ))
+)

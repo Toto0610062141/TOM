@@ -25,10 +25,13 @@
     X(KW_AND, "and") X(KW_OR, "or") X(KW_NOT, "not") X(KW_TRUE, "true")       \
     X(KW_FALSE, "false") X(KW_MATCH, "match") X(KW_BREAK, "break")            \
     X(KW_CONTINUE, "continue") X(KW_PURE, "pure") X(KW_ENUM, "enum")            \
-    X(KW_STRUCT, "struct") X(KW_REQUIRES, "requires") X(KW_ENSURES, "ensures")                                                     \
+    X(KW_STRUCT, "struct") X(KW_REQUIRES, "requires") X(KW_ENSURES, "ensures") \
+    X(KW_IMPORT, "import") X(KW_TRAIT, "trait") X(KW_IMPL, "impl")            \
+    X(KW_FN, "fn") X(KW_SELF, "Self")                                         \
     /* ponctuation et opérateurs */                                           \
     X(LPAREN, "(") X(RPAREN, ")") X(LBRACKET, "[") X(RBRACKET, "]")           \
     X(COMMA, ",") X(COLON, ":") X(DOT, ".") X(QUESTION, "?") X(ARROW, "->")   \
+    X(FATARROW, "=>")                                                         \
     X(PLUS, "+") X(MINUS, "-") X(STAR, "*") X(SLASH, "/") X(PERCENT, "%")     \
     X(ASSIGN, "=") X(EQ, "==") X(NE, "!=") X(LT, "<") X(LE, "<=") X(GT, ">")  \
     X(GE, ">=") X(PLUS_ASSIGN, "+=") X(MINUS_ASSIGN, "-=")                    \
