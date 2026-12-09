@@ -165,6 +165,8 @@ struct Gen {
     const TomNode *cur_fn; /* fonction en cours d'émission ou de collecte */
     const TomType *spec_args; /* arguments de type de la spécialisation courante */
     size_t nspec_args;
+    const unsigned char *src; /* source TOM (texte des clauses de contrat) */
+    size_t src_len;
     /* Portées de variables nommées (pour la libération en sortie de
      * portée et au retour) : pile de listes (symbole, type). */
     struct {
@@ -526,6 +528,28 @@ static void scope_pop(Gen *g) {
 static void release_all_live(Gen *g) {
     for (int i = g->nscopes - 1; i >= 0; i--) scope_release(g, i);
 }
+
+/* ------------------------------------------------------------------ */
+/* Contrats (0.4, DR-08)                                               */
+
+/* La fonction a-t-elle des clauses requires / ensures ? */
+static bool fn_has_requires(const TomNode *fn) {
+    for (size_t i = 0; i < fn->list2.count; i++) {
+        const TomNode *n = fn->list2.items[i];
+        if (n->kind == TOM_N_CONTRACT && n->is_requires) return true;
+    }
+    return false;
+}
+
+static bool fn_has_ensures(const TomNode *fn) {
+    for (size_t i = 0; i < fn->list2.count; i++) {
+        const TomNode *n = fn->list2.items[i];
+        if (n->kind == TOM_N_CONTRACT && !n->is_requires) return true;
+    }
+    return false;
+}
+
+static void emit_ensures(Gen *g, const TomNode *fn);
 
 /* ------------------------------------------------------------------ */
 /* Collecte : file de travail des spécialisations                      */
@@ -1031,6 +1055,15 @@ static unsigned expr(Gen *g, const TomNode *e) {
     case TOM_N_IDENT: {
         const TomSymbol *s = tom_symbol_of(g->res, e);
         k = new_tmp(g, t);
+        if (s && s->kind == TOM_SYM_RESULT) {
+            /* 0.4 : `result` désigne la variable C tom_result, liée à la
+             * valeur rendue avant l'évaluation des `ensures`. */
+            fputs("tom_result;\n", g->out);
+            char tb[16];
+            snprintf(tb, sizeof tb, "t%u", k);
+            emit_retain_lv(g, t, tb);
+            return k;
+        }
         if (s && s->kind == TOM_SYM_CTOR) {
             fprintf(g->out, "(%s){ .some = false };\n", ctype(t)); /* None */
         } else if (s && s->kind == TOM_SYM_USER_CTOR) {
@@ -1089,12 +1122,43 @@ static unsigned expr(Gen *g, const TomNode *e) {
     case TOM_N_TRY: {
         unsigned a = expr(g, e->a);
         TomType ot = type_of(g, e->a);
+        bool ens = g->cur_fn && fn_has_ensures(g->cur_fn);
         line(g);
-        if (tom_type_kind(ot) == TOM_TYK_OPTION)
-            fprintf(g->out, "if (!t%u.some) return (%s){ .some = false };\n", a, ctype(g->ret));
-        else
+        if (tom_type_kind(ot) == TOM_TYK_OPTION) {
+            if (ens) {
+                /* Retour anticipé par `?` : la valeur propagée devient
+                 * `result`, les `ensures` sont vérifiés, puis elle est
+                 * propagée (spec/contracts.toml §4.2). */
+                fprintf(g->out, "if (!t%u.some) {\n", a);
+                g->ind++;
+                line(g);
+                fprintf(g->out, "tom_result = (%s){ .some = false };\n", ctype(g->ret));
+                emit_ensures(g, g->cur_fn);
+                line(g);
+                fputs("return tom_result;\n", g->out);
+                g->ind--;
+                line(g);
+                fputs("}\n", g->out);
+            } else {
+                fprintf(g->out, "if (!t%u.some) return (%s){ .some = false };\n", a,
+                        ctype(g->ret));
+            }
+        } else if (ens) {
+            fprintf(g->out, "if (!t%u.ok) {\n", a);
+            g->ind++;
+            line(g);
+            fprintf(g->out, "tom_result = (%s){ .ok = false, .error = t%u.error };\n",
+                    ctype(g->ret), a);
+            emit_ensures(g, g->cur_fn);
+            line(g);
+            fputs("return tom_result;\n", g->out);
+            g->ind--;
+            line(g);
+            fputs("}\n", g->out);
+        } else {
             fprintf(g->out, "if (!t%u.ok) return (%s){ .ok = false, .error = t%u.error };\n", a,
                     ctype(g->ret), a);
+        }
         k = new_tmp(g, t);
         fprintf(g->out, "t%u.value;\n", a);
         char tb[16];
@@ -1163,6 +1227,78 @@ static unsigned expr(Gen *g, const TomNode *e) {
         k = new_tmp(g, TOM_TY_INT);
         fputs("0; /* construction non supportée */\n", g->out);
         return k;
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* Contrats : émission des contrôles (0.4, DR-08)                      */
+
+/* Texte source d'une clause (même règle que le vérificateur : chaque
+ * suite de blancs contenant une fin de ligne devient une seule espace). */
+static char *clause_text_dup(Gen *g, const TomNode *cl) {
+    uint32_t a = cl->a->span.start, b = cl->a->span.end;
+    if (a > g->src_len) a = (uint32_t)g->src_len;
+    if (b > g->src_len) b = (uint32_t)g->src_len;
+    if (b < a) b = a;
+    char *out = malloc((size_t)(b - a) + 1);
+    if (!out) exit(70);
+    size_t k = 0;
+    for (uint32_t i = a; i < b; i++) {
+        unsigned char c = g->src[i];
+        if (c == '\n' || c == '\r') {
+            out[k++] = ' ';
+            while (i + 1 < b && (g->src[i + 1] == ' ' || g->src[i + 1] == '\t' ||
+                                 g->src[i + 1] == '\n' || g->src[i + 1] == '\r'))
+                i++;
+        } else {
+            out[k++] = (char)c;
+        }
+    }
+    out[k] = '\0';
+    return out;
+}
+
+/* Caractères échappés pour un littéral de chaîne C, sans les guillemets
+ * (même échappement que c_string). */
+static void c_escaped(FILE *out, const char *s, size_t n) {
+    for (size_t i = 0; i < n; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if (c == '"' || c == '\\' || c == '?') fprintf(out, "\\%c", c);
+        else if (c >= 0x20 && c < 0x7F) fputc(c, out);
+        else fprintf(out, "\\%03o", c);
+    }
+}
+
+/* Une clause : évaluée exactement une fois, dans l'ordre du source ; si
+ * elle est fausse, TOM-RUN-011 à la position du mot-clé (une erreur levée
+ * pendant l'évaluation de la clause garde son propre code). */
+static void emit_clause_check(Gen *g, const TomNode *fn, const TomNode *cl) {
+    unsigned v = expr(g, cl->a);
+    const TomToken *kw = cl->token;
+    int kl = kw ? (int)kw->span.line : (int)cl->span.line;
+    int kc = kw ? (int)kw->span.column : (int)cl->span.column;
+    char *text = clause_text_dup(g, cl);
+    line(g);
+    fprintf(g->out, "if (!t%u) tom_rt_fail(\"TOM-RUN-011\", %d, %d, \"contrat « %s » violé dans « ",
+            v, kl, kc, cl->is_requires ? "requires" : "ensures");
+    c_escaped(g->out, fn->name, fn->name_len);
+    fputs(" » : %s\", ", g->out);
+    c_string(g->out, text, strlen(text));
+    fputs(");\n", g->out);
+    free(text);
+}
+
+static void emit_requires(Gen *g, const TomNode *fn) {
+    for (size_t i = 0; i < fn->list2.count; i++) {
+        const TomNode *n = fn->list2.items[i];
+        if (n->kind == TOM_N_CONTRACT && n->is_requires) emit_clause_check(g, fn, n);
+    }
+}
+
+static void emit_ensures(Gen *g, const TomNode *fn) {
+    for (size_t i = 0; i < fn->list2.count; i++) {
+        const TomNode *n = fn->list2.items[i];
+        if (n->kind == TOM_N_CONTRACT && !n->is_requires) emit_clause_check(g, fn, n);
     }
 }
 
@@ -1539,12 +1675,26 @@ static void stmt(Gen *g, const TomNode *n) {
         gen_assign(g, n);
         break;
     case TOM_N_RETURN:
+        bool has_ens = g->cur_fn && fn_has_ensures(g->cur_fn);
         if (n->a) {
             unsigned v = expr(g, n->a);
+            if (has_ens) {
+                /* `result` est lié à la valeur rendue, puis les `ensures`
+                 * sont vérifiés avant de rendre (spec/contracts.toml §4.2). */
+                line(g);
+                fprintf(g->out, "tom_result = t%u;\n", v);
+                emit_ensures(g, g->cur_fn);
+            }
             release_all_live(g);
             line(g);
-            fprintf(g->out, "return t%u;\n", v);
+            if (has_ens) fputs("return tom_result;\n", g->out);
+            else fprintf(g->out, "return t%u;\n", v);
         } else {
+            if (has_ens) {
+                line(g);
+                fputs("tom_result = TOM_UNIT;\n", g->out);
+                emit_ensures(g, g->cur_fn);
+            }
             release_all_live(g);
             line(g);
             fputs("return TOM_UNIT;\n", g->out);
@@ -1624,7 +1774,12 @@ static void stmt(Gen *g, const TomNode *n) {
 }
 
 static void stmts(Gen *g, const TomNodeList *l) {
-    for (size_t i = 0; i < l->count; i++) stmt(g, l->items[i]);
+    for (size_t i = 0; i < l->count; i++) {
+        /* Les clauses sont émises par emit_requires / emit_ensures, pas
+         * comme des instructions du corps. */
+        if (l->items[i]->kind == TOM_N_CONTRACT) continue;
+        stmt(g, l->items[i]);
+    }
 }
 
 /* ------------------------------------------------------------------ */
@@ -1659,7 +1814,23 @@ static void emit_function(Gen *g, const TomNode *f, const TomType *args, size_t 
         const TomNode *p = f->list.items[i];
         scope_register(g, tom_symbol_of(g->res, p), type_of(g, p));
     }
+    /* 0.4 : `result` est une variable C par activation (une par fonction,
+     * dans la portée C de la fonction) ; les `requires` sont vérifiés à
+     * l'entrée, avant le corps. */
+    bool has_ens = fn_has_ensures(f);
+    if (has_ens) {
+        line(g);
+        fprintf(g->out, "%s tom_result;\n", ctype(g->ret));
+    }
+    if (fn_has_requires(f)) emit_requires(g, f);
     stmts(g, &f->list2);
+    if (g->ret == TOM_TY_UNIT && has_ens) {
+        /* Fin implicite Unit : `result` est Unit, les `ensures` sont
+         * vérifiés avant de rendre (avant la libération des paramètres). */
+        line(g);
+        fputs("tom_result = TOM_UNIT;\n", g->out);
+        emit_ensures(g, f);
+    }
     scope_pop(g);
     line(g);
     if (g->ret == TOM_TY_UNIT) fputs("return TOM_UNIT;\n", g->out);
@@ -1672,13 +1843,16 @@ static void emit_function(Gen *g, const TomNode *f, const TomType *args, size_t 
 }
 
 void tom_codegen_c11(FILE *out, const TomAst *ast, const TomResolution *res,
-                     const TomTypes *types, const char *source_name, const char *runtime_src) {
+                     const TomTypes *types, const char *source_name, const char *runtime_src,
+                     const unsigned char *source, size_t src_len) {
     Gen g;
     memset(&g, 0, sizeof g);
     g.out = out;
     g.ast = ast;
     g.res = res;
     g.ty = types;
+    g.src = source;
+    g.src_len = src_len;
     collect(&g);
     fputs("/* Produit par tomc 0.3 (backend C11). Ne pas modifier : régénérer depuis ", out);
     fputs("le source TOM. */\n", out);

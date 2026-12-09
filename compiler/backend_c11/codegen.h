@@ -12,8 +12,10 @@
 #include "../typecheck/typecheck.h"
 
 /* Écrit le programme C complet. runtime_src : texte de runtime/tom_runtime.h.
+ * source/src_len : source TOM (pour le texte des clauses de contrat).
  * Précondition : résolution et typage sans erreur. */
 void tom_codegen_c11(FILE *out, const TomAst *ast, const TomResolution *res,
-                     const TomTypes *types, const char *source_name, const char *runtime_src);
+                     const TomTypes *types, const char *source_name, const char *runtime_src,
+                     const unsigned char *source, size_t src_len);
 
 #endif

@@ -179,7 +179,8 @@ static int emit_and_cc(Unit *u, const char *src_path, const char *c_path, const 
         print_diags(&u->diags, json);
         return EXIT_CC;
     }
-    tom_codegen_c11(f, &u->ast, &u->res, &u->types, base_name(src_path), tom_embedded_runtime);
+    tom_codegen_c11(f, &u->ast, &u->res, &u->types, base_name(src_path), tom_embedded_runtime,
+                    u->src, u->len);
     if (fclose(f) != 0) {
         build_diag(u, "TOM-BUILD-001", "écriture du fichier C impossible", c_path);
         print_diags(&u->diags, json);
