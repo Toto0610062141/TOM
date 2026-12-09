@@ -1,4 +1,7 @@
-(* TOM — grammaire du sous-ensemble 0.5                                  *)
+(* TOM — grammaire du sous-ensemble 0.6                                  *)
+(* Révision 2026-12-09 (jalon 0.6, spécification ; OD-076 à OD-079) :    *)
+(* en-tête « unsafe module », déclarations « extern def », blocs          *)
+(* « unsafe: » (FFI C, DR-08 partie B). Le reste est la révision 0.5.      *)
 (* Révision 2026-12-09 (jalon 0.5, spécification ; DR-07, DR-02 partie 2, *)
 (* DR-13 part 0.5, OD-068 à OD-073). Ajouts : import en tête de fichier,  *)
 (* déclarations trait et impl, lambdas (x => expression), types fonction *)
@@ -16,8 +19,24 @@
 
 (* ===== Syntaxe ===== *)
 
-program          = { NEWLINE } { import_decl } { top_decl { NEWLINE } } EOF ;
-top_decl         = function_decl | type_decl | trait_decl | impl_decl ;
+program          = { NEWLINE } [ unsafe_module ] { import_decl }
+                   { top_decl { NEWLINE } } EOF ;
+top_decl         = function_decl | type_decl | trait_decl | impl_decl
+                 | extern_decl ;
+
+(* Module non sûr (OD-079, DR-08 partie B) : la ligne « unsafe module »
+   n'est admise qu'en toute première ligne du fichier, avant les
+   imports ; ailleurs, ou en double : TOM-PARSE-011. Seul un module
+   déclaré non sûr peut contenir des déclarations extern et des blocs
+   unsafe: (TOM-TYPE-022 sinon). *)
+unsafe_module    = "unsafe" "module" NEWLINE ;
+
+(* Déclaration externe (OD-079) : forme signature, sans corps ni « : »
+   final, comme les signatures de trait. Le symbole C appelé est le nom
+   TOM. Types admis : Int, UInt, Float, Bool, Unit (TOM-TYPE-023
+   sinon). Les fonctions extern sont impures. *)
+extern_decl      = [ "pub" ] "extern" "def" identifier
+                   "(" [ parameters ] ")" [ "->" type_expr ] NEWLINE ;
 
 (* Imports (DR-07, OD-070) : en tête de fichier, avant toute autre
    déclaration ; un import après une déclaration est TOM-PARSE-010.
@@ -92,7 +111,14 @@ block            = NEWLINE INDENT statement { statement } DEDENT ;
 contract_clause  = ( "requires" | "ensures" ) expression ;
 
 statement        = simple_statement NEWLINE
-                 | if_stmt | while_stmt | for_stmt | match_stmt ;
+                 | if_stmt | while_stmt | for_stmt | match_stmt
+                 | unsafe_stmt ;
+
+(* Bloc non sûr (OD-079) : les appels aux fonctions extern ne sont
+   admis qu'à l'intérieur d'un bloc unsafe: (TOM-TYPE-021 sinon), et
+   seulement dans un module déclaré « unsafe module » (TOM-TYPE-022
+   sinon). Après typage, le bloc est transparent. *)
+unsafe_stmt      = "unsafe" ":" block ;
 simple_statement = let_stmt | assign_stmt | return_stmt | break_stmt
                  | continue_stmt | contract_clause | expression ;
 break_stmt       = "break" ;

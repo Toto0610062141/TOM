@@ -1,5 +1,5 @@
-version = "0.5.0"
-revision = "2026-12-09 (jalon 0.5 : tomc test, tom.toml, programmes multi-modules)"
+version = "0.6.0"
+revision = "2026-12-09 (jalon 0.6 : backend llvm, commande ir, --link ; jalon 0.5 : tomc test, tom.toml, programmes multi-modules)"
 status = "proposed"
 
 [project]                       # OD-070, 0.5
@@ -15,7 +15,7 @@ c_compiler_failure = 3
 run = "tomc run rend le code de sortie du programme (101 pour une erreur d'exécution)"
 
 [implementation_0_1]
-implemented = ["check", "build", "run", "lint", "explain", "fmt", "test"]
+implemented = ["check", "build", "run", "lint", "explain", "fmt", "test", "ir"]
 not_implemented = []
 build_output = "-o <exécutable> (par défaut : nom du source sans .tom) ; --emit-c <fichier.c> pour conserver le C produit ; --manifest <fichier.json> pour écrire un manifeste de build (SHA-256, DR-10)"
 format = "--format human|json pour check, build et lint"
@@ -29,9 +29,15 @@ syntax = "tomc check <source.tom>"
 contracts = "tomc check <source.tom> --contracts [--format human|json] : affiche le rapport des obligations de contrats (une entrée par clause, triée par position : fonction, sorte requires/ensures, texte source de la clause, position, statut PROVED/RUNTIME_CHECKED/UNKNOWN/FAILED, niveau P0 à P5, règles R1/R2/R3 et raison si PROVED ou FAILED). Le format JSON est normatif : {\"contracts\": {\"obligations\": [{\"function\": ..., \"kind\": \"requires\"|\"ensures\", \"clause\": ..., \"position\": {\"file\": ..., \"line\": ..., \"column\": ...}, \"status\": ..., \"level\": \"P0\"..\"P5\", \"rules\": [\"R1\"...], \"reason\": ...}]}} ; le format humain est une ligne par obligation avec les mêmes champs, dans le même ordre. La passe 5 s'exécute dans tous les cas ; --contracts ne fait qu'afficher le rapport. Sans --contracts, le rapport n'est pas affiché mais l'avertissement TOM-VERIFY-002 (obligation FAILED) reste émis. --contracts avec une autre commande (build, run, lint, fmt) est refusé (code 2, usage). Si la compilation échoue, aucun rapport n'est produit. Code de sortie : 0 si le programme compile (même avec des obligations FAILED, avertissement seulement), 1 si erreurs de compilation, 2 si usage ou lecture impossible. Spécification complète : spec/contracts.toml §9."
 [commands.build]
 syntax = "tomc build <source.tom> --target native --backend c11|llvm"
+backend = "0.6 (OD-078) : --backend c11 (défaut) produit du C11 compilé par TOM_CC ; --backend llvm produit du LLVM IR assemblé et lié par clang-18 et llvm-link-18 (LLVM 18.1.3), avec le runtime C compilé en bitcode ; tout échec de l'outillage LLVM est TOM-BUILD-004 et le code de sortie est 3 ; --emit-llvm <fichier.ll> conserve le LLVM IR produit (avec --backend llvm seulement) ; un backend autre que c11 ou llvm est refusé (code 2, usage). Avec --backend llvm, le champ « tomc » du manifeste porte la version et le champ « command » décrit la chaîne LLVM normalisée ; c_sha256 devient l'empreinte du LLVM IR produit"
+link = "0.6 (OD-079) : --link <fichier> (répétable) ajoute des fichiers sources C ou objets à la compilation / édition de liens, pour les deux backends ; sert à fournir les symboles des fonctions « extern » (FFI)"
 manifest = "tomc build <source.tom> --manifest <fichier.json> : écrit après un build réussi un JSON déterministe {tomc, target, command, source, source_sha256, c_sha256, binary_sha256} ; commande C normalisée (TOM_CC découpé sur les blancs, puis -std=c11 -O2 -w -o <sortie> programme.c -lm ; le C est nommé « programme.c », aucun chemin temporaire) ; aucun manifeste si le build échoue ; un manifeste préexistant n'est pas supprimé en cas d'échec ; vérifié par scripts/check_manifest.sh"
 [commands.run]
-syntax = "tomc run <source.tom> [-- arguments du programme...]"
+syntax = "tomc run <source.tom> [--backend c11|llvm] [-- arguments du programme...]"
+backend = "0.6 : --backend llvm compile le programme par le backend LLVM avant de l'exécuter (mêmes règles que build) ; défaut c11"
+[commands.ir]
+syntax = "tomc ir <source.tom>"
+spec = "0.6 (OD-077, DR-09, spec/ir.md) : écrit sur la sortie standard la TOM-IR du programme entier (tous les modules, spécialisations monomorphisées), telle que produite en fin de passe 5. Aucun fichier produit. Codes de sortie : 0 si le programme compile, 1 si erreurs de compilation (diagnostics sur la sortie d'erreur, comme check), 2 si usage ou lecture impossible. La sortie est déterministe : même programme, même IR, octet pour octet"
 [commands.test]
 syntax = "tomc test [chemin]"
 spec = "chemin : un fichier .tom de test, ou un répertoire de projet (par défaut : le répertoire courant). Racine du projet : le répertoire donné, ou le premier répertoire contenant « tom.toml » en remontant depuis le chemin ; fichiers de test : « tests/*.tom » sous la racine (plus le fichier donné directement). Une fonction de test est une fonction « pub def test_<nom>() -> Bool » (succès si elle rend true) ou « -> Unit » (succès si elle s'exécute sans erreur ; « assert » est utilisable) d'un fichier de test. Le pilote génère, pour chaque fonction, un programme harnais temporaire qui importe le module du fichier de test et appelle la fonction, et l'exécute dans un processus séparé (une erreur d'exécution ne masque pas les autres tests). Sortie : une ligne « PASS <module>::<fonction> » ou « FAIL <module>::<fonction> » par test, dans l'ordre des fichiers puis des fonctions, puis une ligne de résumé « tests : N PASS, M FAIL ». Codes de sortie : 0 si tous les tests passent, 1 si au moins un test échoue ou si un fichier de test ne compile pas, 2 si usage ou lecture impossible (dont projet invalide : TOM-BUILD-003). Identifiant d'un test : « <module>::<fonction> » (module = nom du fichier sans .tom)."

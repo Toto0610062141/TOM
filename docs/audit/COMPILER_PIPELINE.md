@@ -75,6 +75,8 @@ Les fiches suivent toutes le même plan : responsabilités, entrée, sortie, inv
 - **Erreurs** : TOM-VERIFY-001 est réservé.
 - **Tests** : aucun test propre, car il n'y a rien à tester (voir AUD-CTR-001).
 - **Dépendances** : passe 4.
+- **Mise à jour 0.4** : la passe produit les obligations de contrats et leurs statuts (prouveur R1/R2/R3, `spec/contracts.toml`).
+- **Mise à jour 0.6 (DR-09 option B, OD-077)** : la passe 5 devient « vérification et production de l'IR » — après le vérificateur, elle émet la TOM-IR du programme entier (`spec/ir.md`, module `compiler/ir/`), consommée par le backend LLVM (passe 6 bis, même passe logique 6 « backend »). Le prouveur de contrats continue de raisonner sur l'AST ; l'IR porte les contrôles de contrats comme instructions `check.contract`. Pas de septième passe.
 
 ### Passe 6 — Backend C11
 - **Responsabilités** :

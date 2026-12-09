@@ -113,6 +113,13 @@ summary = "Déclaration « import » mal placée (DR-07, OD-070, 0.5) : les impo
 help = "Déplacer l'import en tête du fichier, avant la première déclaration"
 status = "registered"
 
+[[diagnostic]]
+code = "TOM-PARSE-011"
+severity = "error"
+summary = "Déclaration « unsafe module » mal placée (OD-079, 0.6) : elle n'est admise qu'en toute première ligne du fichier, avant les imports, et au plus une fois"
+help = "Déplacer la ligne « unsafe module » en première ligne du fichier, ou la retirer"
+status = "proposed"
+
 # --- Resolver
 [[diagnostic]]
 code = "TOM-NAME-001"
@@ -321,6 +328,27 @@ help = "Annoter les paramètres de la lambda, ou l'utiliser à une place où un 
 status = "registered"
 
 [[diagnostic]]
+code = "TOM-TYPE-021"
+severity = "error"
+summary = "Appel d'une fonction « extern » hors d'un bloc « unsafe: » (OD-079, 0.6) : les appels externes ne sont admis qu'à l'intérieur d'un bloc unsafe"
+help = "Placer l'appel dans un bloc « unsafe: » du même module, lui-même déclaré « unsafe module »"
+status = "proposed"
+
+[[diagnostic]]
+code = "TOM-TYPE-022"
+severity = "error"
+summary = "Déclaration « extern » ou bloc « unsafe: » dans un module non déclaré non sûr (OD-079, 0.6) : seul un module dont la première ligne est « unsafe module » peut en contenir"
+help = "Ajouter la ligne « unsafe module » en première ligne du fichier, ou retirer la déclaration externe / le bloc unsafe"
+status = "proposed"
+
+[[diagnostic]]
+code = "TOM-TYPE-023"
+severity = "error"
+summary = "Type non admis dans une signature « extern » (OD-079, 0.6) : seuls Int, UInt, Float, Bool et Unit ont une représentation C directe en 0.6"
+help = "Faire passer les valeurs par des scalaires (Int, UInt, Float, Bool), ou traiter la conversion dans le module non sûr"
+status = "proposed"
+
+[[diagnostic]]
 code = "TOM-MUT-001"
 severity = "error"
 summary = "Réaffectation d'une liaison immuable"
@@ -455,8 +483,15 @@ status = "registered"
 [[diagnostic]]
 code = "TOM-BUILD-002"
 severity = "error"
-summary = "Backend non disponible en 0.1 (llvm)"
+summary = "Backend demandé non disponible (en 0.1 : llvm ; depuis 0.6, llvm est disponible — OD-078 — et ce code ne couvre plus que les backends inconnus de cette version)"
 status = "registered"
+
+[[diagnostic]]
+code = "TOM-BUILD-004"
+severity = "error"
+summary = "Échec de l'outillage LLVM (OD-078, 0.6) : clang-18 ou llvm-link-18 introuvable, ou échec d'assemblage / d'édition de liens du module LLVM produit"
+help = "Vérifier que LLVM 18.1.3 est installé (clang-18 et llvm-link-18 dans le PATH) ; le détail de la commande en échec accompagne le diagnostic"
+status = "proposed"
 
 [[diagnostic]]
 code = "TOM-BUILD-003"

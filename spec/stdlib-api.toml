@@ -1,6 +1,7 @@
-version = "0.5.0"
+version = "0.6.0"
 revision = "2026-12-09"
 status = "catalogue-proposed"
+# 0.6 : [functional_ops_0_6] (opérations fonctionnelles du prélude, DR-13).
 # 0.5 : [prelude_0_5] (primitives runtime du jalon 0.5) et [stdlib_0_5]
 # (modules écrits en TOM, stdlib/).
 # Signatures DOCUMENTAIRES en 0.1, analysables en 0.3 : la notation
@@ -105,6 +106,27 @@ semantics = [
   "byte_at(s, i) : l'octet d'indice i (0 = premier), valeur de 0 à 255 ; i hors de [0, byte_len(s)) : TOM-RUN-008, comme un indice de tableau",
   "monotonic_ns : horloge monotone en nanosecondes (origine arbitraire, jamais décroissante dans un même processus) ; destinée aux mesures de durée, pas à l'heure civile",
   "pureté (DR-01) : impures — read_file, write_file, read_file_text, write_file_text, monotonic_ns ; pures — string_bytes, string_from_bytes, byte_at",
+]
+
+[functional_ops_0_6]
+status = "decided-2026-12-09"   # DR-13 (option B ratifiée), OD-076 ; 0.6
+note = "Opérations fonctionnelles sur Option, Result et Array : fonctions génériques du prélude, disponibles sans import. Noms : nom d'opération de DR-13 suffixé par le type (pas de surcharge ni de méthodes en TOM, OD-072). L'appel exige les crochets avec tous les arguments de type, dans l'ordre de la signature (TOM-TYPE-014 sinon). Lois : voir semantics et OD-076 point 5."
+apis = ["map_option[T, U](Option[T], fn(T) -> U) -> Option[U]", "flat_map_option[T, U](Option[T], fn(T) -> Option[U]) -> Option[U]", "filter_option[T](Option[T], fn(T) -> Bool) -> Option[T]", "unwrap_or_option[T](Option[T], T) -> T", "map_result[T, U, E](Result[T, E], fn(T) -> U) -> Result[U, E]", "flat_map_result[T, U, E](Result[T, E], fn(T) -> Result[U, E]) -> Result[U, E]", "map_error_result[T, E, F](Result[T, E], fn(E) -> F) -> Result[T, F]", "unwrap_or_result[T, E](Result[T, E], T) -> T", "map_array[T, U](Array[T], fn(T) -> U) -> Array[U]", "flat_map_array[T, U](Array[T], fn(T) -> Array[U]) -> Array[U]", "filter_array[T](Array[T], fn(T) -> Bool) -> Array[T]"]
+semantics = [
+  "map_option : Some(x) -> Some(f(x)) ; None -> None (f n'est pas appelée)",
+  "flat_map_option : Some(x) -> f(x) ; None -> None (f n'est pas appelée)",
+  "filter_option : Some(x) -> Some(x) si p(x), None sinon ; None -> None (p n'est pas appelée)",
+  "unwrap_or_option : Some(x) -> x ; None -> la valeur par défaut",
+  "map_result : Ok(x) -> Ok(f(x)) ; Err(e) -> Err(e) (f n'est pas appelée)",
+  "flat_map_result : Ok(x) -> f(x) ; Err(e) -> Err(e) (f n'est pas appelée)",
+  "map_error_result : Err(e) -> Err(f(e)) ; Ok(x) -> Ok(x) (f n'est pas appelée)",
+  "unwrap_or_result : Ok(x) -> x ; Err(e) -> la valeur par défaut",
+  "map_array : applique f à chaque élément, dans l'ordre ; le résultat a la même longueur ; le tableau d'entrée n'est pas modifié",
+  "flat_map_array : applique f à chaque élément et concatène les tableaux obtenus, dans l'ordre ; le tableau d'entrée n'est pas modifié",
+  "filter_array : conserve les éléments pour lesquels p rend true, dans l'ordre ; le tableau d'entrée n'est pas modifié",
+  "évaluation : l'argument valeur est évalué une fois, puis la fonction est appelée dans l'ordre des éléments ; une erreur d'exécution dans f se propage telle quelle (code 101, DR-11)",
+  "pureté (DR-01, OD-076) : impures — toutes les opérations qui prennent une valeur fonction (elles l'appellent, sa pureté est inconnue) ; pures — unwrap_or_option, unwrap_or_result",
+  "lois (DR-13 §6, tests de propriétés) : pour chaque type M et son constructeur pur (Some / Ok / singleton [x]) : flat_map(pur(x), f) == f(x) ; flat_map(m, pur) == m ; flat_map(flat_map(m, f), g) == flat_map(m, x => flat_map(f(x), g)) — égalité structurelle (OD-073)",
 ]
 
 [stdlib_0_5]
