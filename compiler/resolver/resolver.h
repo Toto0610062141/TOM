@@ -127,6 +127,7 @@ struct TomProgram {
     TomModule *entry;
     TomImplReg *impls;
     size_t nimpls, capimpls;
+    bool require_main; /* 0.5 : false pour les fichiers de test (tomc test) */
 };
 
 /* Renvoie true sans erreur (les avertissements sont admis). */

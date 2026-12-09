@@ -2331,7 +2331,7 @@ bool tom_typecheck_program(TomProgram *prog) {
         checker_init(&c, m, &m->ast, &m->res, m->types, &m->diags);
         size_t before = m->diags.error_count;
         bodies_phase(&c);
-        if (m == prog->entry) check_main(&c);
+        if (m == prog->entry && prog->require_main) check_main(&c);
         if (m->diags.error_count != before) ok = false;
     }
     return ok;

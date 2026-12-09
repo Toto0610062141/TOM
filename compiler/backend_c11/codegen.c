@@ -436,8 +436,43 @@ static void func_c_name(const char *name, size_t name_len, const TomType *args, 
     }
 }
 
+/* 0.5 : si fn est une méthode d'impl de l'unité mod, rend le nœud IMPL
+ * parent (les méthodes sont distinguées par le type cible : plusieurs
+ * implémentations d'un même trait portent le même nom). */
+static const TomNode *impl_parent_of(const TomModule *mod, const TomNode *fn) {
+    if (!mod) return NULL;
+    const TomNodeList *items = &mod->ast.root->list;
+    for (size_t i = 0; i < items->count; i++) {
+        const TomNode *d = items->items[i];
+        if (d->kind != TOM_N_IMPL) continue;
+        for (size_t j = 0; j < d->list.count; j++)
+            if (d->list.items[j] == fn) return d;
+    }
+    return NULL;
+}
+
 static void unit_func_name(const Gen *g, const TomModule *mod, const TomNode *fn,
                            const TomType *args, size_t nargs, char *buf, size_t cap) {
+    const TomNode *impl = impl_parent_of(mod, fn);
+    if (impl && mod && mod->types) {
+        /* Méthode : tom_m_<cible>_<nom><suffixe des arguments d'impl>. */
+        TomType target = subst_type(mod->types->impl_target[impl->id], args, nargs);
+        char suf[512];
+        suf[0] = '\0';
+        size_t sk = 0;
+        for (size_t i = 0; i < nargs; i++) {
+            int w = snprintf(suf + sk, sizeof suf - sk, "__%s", tom_type_mangle(args[i]));
+            if (w > 0) sk += (size_t)w;
+        }
+        if (!g->prog) {
+            snprintf(buf, cap, "tom_m_%s_%.*s%s", tom_type_mangle(target), (int)fn->name_len,
+                     fn->name, suf);
+            return;
+        }
+        snprintf(buf, cap, "tom_u%d_m_%s_%.*s%s", gen_unit_index(g, mod),
+                 tom_type_mangle(target), (int)fn->name_len, fn->name, suf);
+        return;
+    }
     if (!g->prog) {
         func_c_name(fn->name, fn->name_len, args, nargs, buf, cap);
         return;

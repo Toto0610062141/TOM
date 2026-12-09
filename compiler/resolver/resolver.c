@@ -289,7 +289,7 @@ static void use(Resolver *r, const TomNode *ident) {
 static bool is_builtin_type_name(const char *name, uint32_t len) {
     static const char *const names[] = {"Int", "UInt", "Float", "Bool", "String", "Unit",
                                         "IoError", "ParseError", "Option", "Result", "Array",
-                                        "Map", "Instant", "Duration"};
+                                        "Map"};
     for (size_t i = 0; i < sizeof names / sizeof names[0]; i++)
         if (strlen(names[i]) == len && memcmp(name, names[i], len) == 0) return true;
     return false;
@@ -1004,7 +1004,7 @@ static void resolve_decls_b(Resolver *r) {
             const TomNode *target = im->a;
             bool orphan_ok = trait_mod == r->module;
             if (!orphan_ok && target && !target->mod &&
-                target->name_len == 2 && memcmp(target->name, "fn", 2) != 0) {
+                !(target->name_len == 2 && memcmp(target->name, "fn", 2) == 0)) {
                 const TomTypeInfo *info = tom_type_decl_of(res, target->name, target->name_len);
                 if (info) orphan_ok = true; /* type de cette unité */
             }
@@ -1160,7 +1160,7 @@ bool tom_resolve_program(TomProgram *prog) {
     for (size_t i = 0; i < n; i++) {
         TomModule *m = prog->modules[i];
         size_t before = m->diags.error_count;
-        resolve_bodies(&rs[i], m == prog->entry);
+        resolve_bodies(&rs[i], m == prog->entry && prog->require_main);
         if (m->diags.error_count != before) ok = false;
     }
     for (size_t i = 0; i < n; i++) resolve_cleanup(&rs[i]);

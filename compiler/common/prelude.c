@@ -370,7 +370,9 @@ int tom_type_lookup(const char *name, size_t len, TomType *out, int *arity) {
         {"Bool", TOM_TY_BOOL},     {"String", TOM_TY_STRING}, {"Unit", TOM_TY_UNIT},
         {"IoError", TOM_TY_IOERROR}, {"ParseError", TOM_TY_PARSEERROR},
     };
-    static const char *const declared_only[] = {"Map", "Instant", "Duration"};
+    /* 0.5 : Instant et Duration sont des struct de std.time, plus des
+     * noms déclarés du prélude ; seul Map reste seulement déclaré. */
+    static const char *const declared_only[] = {"Map"};
     for (size_t i = 0; i < sizeof usable / sizeof usable[0]; i++)
         if (eq(name, len, usable[i].n)) {
             *out = usable[i].t;

@@ -1,15 +1,17 @@
-/* tomc 0.1 — compilateur de référence TOM (bootstrap C11).
- * Commandes (spec/cli.toml) : check, build, run, lint, fmt, explain ;
- * test n'est pas implémenté en 0.1.
+/* tomc 0.5 — compilateur de référence TOM (bootstrap C11).
+ * Commandes (spec/cli.toml) : check, build, run, lint, fmt, explain, test.
  * Codes de sortie (OD-014) : 0 succès, 1 erreurs de compilation, 2 usage ou
  * lecture, 3 échec du compilateur C. « tomc run » rend le code du programme.
  * Plateforme : POSIX (mkdtemp, mkstemp, fork/execvp, sys/wait.h) ; aucun shell. */
 #define _POSIX_C_SOURCE 200809L
+#include <dirent.h>
 #include <errno.h>
+#include <limits.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -25,13 +27,14 @@
 #include "../verifier/verifier.h"
 #include "embedded.h"
 #include "manifest.h"
+#include "program.h"
 
-#define TOMC_VERSION "0.1.0"
+#define TOMC_VERSION "0.5.0"
 
 enum { EXIT_OK = 0, EXIT_COMPILE = 1, EXIT_USAGE = 2, EXIT_CC = 3 };
 
 static void usage(void) {
-    fputs("tomc " TOMC_VERSION " — compilateur TOM (sous-ensemble 0.1)\n\n"
+    fputs("tomc " TOMC_VERSION " — compilateur TOM\n\n"
           "usage :\n"
           "  tomc check <source.tom> [--format human|json] [--contracts]\n"
           "  tomc build <source.tom> [-o <exécutable>] [--emit-c <fichier.c>]\n"
@@ -39,6 +42,7 @@ static void usage(void) {
           "             [--manifest <fichier.json>]\n"
           "  tomc run <source.tom> [-- arguments du programme...]\n"
           "  tomc lint <source.tom> [--format human|json]\n"
+          "  tomc test [racine-du-projet]\n"
           "  tomc fmt [--check] <fichier.tom>...\n"
           "  tomc explain <code-de-diagnostic>\n"
           "  tomc --version\n\n"
@@ -71,58 +75,53 @@ static unsigned char *read_file(const char *path, size_t *len) {
     return buf;
 }
 
-typedef struct {
-    unsigned char *src;
-    size_t len;
-    const char *path;
-    TomTokenList toks;
-    TomAst ast;
-    TomResolution res;
-    TomTypes types;
-    TomVerification ver;
+/* 0.5 : chargement d'un programme (un fichier = un module, imports
+ * suivis par le pilote). Si path désigne un répertoire, le fichier
+ * d'entrée est celui du champ entry de son tom.toml. Si path est un
+ * fichier et qu'un tom.toml existe dans son répertoire, il est validé
+ * (TOM-BUILD-003 s'il est mal formé). Renvoie un code de sortie. */
+static int load_prog(TomProgramLoad *pl, const char *path, bool *compiled) {
+    char root[PATH_MAX];
+    char entry_path[PATH_MAX];
+    struct stat st;
     TomDiagList diags;
-    bool ok;
-} Unit;
-
-static void free_unit(Unit *u) {
-    tom_verification_free(&u->ver);
-    tom_types_free(&u->types);
-    tom_resolution_free(&u->res);
-    tom_ast_free(&u->ast);
-    tom_token_list_free(&u->toks);
-    tom_diag_free(&u->diags);
-    free(u->src);
-}
-
-static void print_diags(const TomDiagList *d, bool json) {
-    if (json) {
-        tom_diag_print_json(stdout, d);
-        fputc('\n', stdout);
+    tom_diag_init(&diags, "tom.toml");
+    if (stat(path, &st) == 0 && S_ISDIR(st.st_mode)) {
+        char entry[256];
+        if (tom_read_manifest(path, entry, sizeof entry, &diags) != 0) {
+            tom_diag_print_human(stderr, &diags);
+            tom_diag_free(&diags);
+            return EXIT_USAGE;
+        }
+        snprintf(root, sizeof root, "%s", path);
+        snprintf(entry_path, sizeof entry_path, "%s/%s", path, entry);
     } else {
-        tom_diag_print_human(stderr, d);
+        const char *slash = strrchr(path, '/');
+        if (slash) {
+            size_t n = (size_t)(slash - path);
+            if (n == 0) n = 1;
+            if (n >= sizeof root) n = sizeof root - 1;
+            memcpy(root, path, n);
+            root[n] = '\0';
+        } else {
+            snprintf(root, sizeof root, ".");
+        }
+        char entry[256];
+        if (tom_read_manifest(root, entry, sizeof entry, &diags) != 0) {
+            tom_diag_print_human(stderr, &diags);
+            tom_diag_free(&diags);
+            return EXIT_USAGE;
+        }
+        snprintf(entry_path, sizeof entry_path, "%s", path);
     }
+    tom_diag_free(&diags);
+    if (!tom_program_load(pl, entry_path, root)) return EXIT_USAGE;
+    *compiled = tom_program_compile(pl);
+    return EXIT_OK;
 }
 
-/* Charge le source et enchaîne les six passes. Chaque passe ne s'exécute que
- * si les précédentes n'ont produit aucune erreur (même politique que OD-063). */
-static int load(Unit *u, const char *path) {
-    memset(u, 0, sizeof *u);
-    u->path = path;
-    u->src = read_file(path, &u->len);
-    if (!u->src) {
-        fprintf(stderr, "tomc: lecture impossible : %s\n", path);
-        return EXIT_USAGE;
-    }
-    tom_diag_init(&u->diags, path);
-    u->ok = tom_lex(u->src, u->len, &u->toks, &u->diags) &&
-            tom_parse(&u->toks, &u->ast, &u->diags) &&
-            tom_resolve(&u->ast, &u->res, &u->diags) &&
-            tom_typecheck(&u->ast, &u->res, &u->types, &u->diags);
-    if (u->ok) {
-        u->ok = tom_verify(&u->ast, &u->res, &u->types, u->src, u->len, path, &u->ver,
-                           &u->diags) != 0;
-    }
-    return EXIT_OK;
+static void print_diags(const TomProgramLoad *pl, bool json) {
+    tom_program_print_diags(pl, json);
 }
 
 /* Lance argv[0] (recherché dans PATH) sans passer par un shell et attend
@@ -165,25 +164,25 @@ static const char *base_name(const char *p) {
     return s ? s + 1 : p;
 }
 
-static void build_diag(Unit *u, const char *code, const char *msg, const char *detail) {
+static void build_diag(TomDiagList *diags, const char *code, const char *msg,
+                       const char *detail) {
     TomSpan none = {0, 0, 1, 1};
-    tom_diag_add(&u->diags, code, TOM_SEV_ERROR, none, detail, "%s", msg);
+    tom_diag_add(diags, code, TOM_SEV_ERROR, none, detail, "%s", msg);
 }
 
-/* Écrit le C puis appelle le compilateur C. Renvoie un code de sortie. */
-static int emit_and_cc(Unit *u, const char *src_path, const char *c_path, const char *exe_path,
-                       bool json) {
+/* Écrit le C du programme puis appelle le compilateur C. */
+static int emit_and_cc(TomProgramLoad *pl, const char *c_path, const char *exe_path, bool json) {
+    TomDiagList *diags = &pl->prog.entry->diags;
     FILE *f = fopen(c_path, "wb");
     if (!f) {
-        build_diag(u, "TOM-BUILD-001", "écriture du fichier C impossible", c_path);
-        print_diags(&u->diags, json);
+        build_diag(diags, "TOM-BUILD-001", "écriture du fichier C impossible", c_path);
+        print_diags(pl, json);
         return EXIT_CC;
     }
-    tom_codegen_c11(f, &u->ast, &u->res, &u->types, base_name(src_path), tom_embedded_runtime,
-                    u->src, u->len);
+    tom_codegen_program(f, &pl->prog, tom_embedded_runtime);
     if (fclose(f) != 0) {
-        build_diag(u, "TOM-BUILD-001", "écriture du fichier C impossible", c_path);
-        print_diags(&u->diags, json);
+        build_diag(diags, "TOM-BUILD-001", "écriture du fichier C impossible", c_path);
+        print_diags(pl, json);
         return EXIT_CC;
     }
     if (!exe_path) return EXIT_OK;
@@ -209,8 +208,8 @@ static int emit_and_cc(Unit *u, const char *src_path, const char *c_path, const 
             if (w < 0) break;
             k += (size_t)w;
         }
-        build_diag(u, "TOM-BUILD-001", "le compilateur C a échoué", cmd);
-        print_diags(&u->diags, json);
+        build_diag(diags, "TOM-BUILD-001", "le compilateur C a échoué", cmd);
+        print_diags(pl, json);
         return EXIT_CC;
     }
     return EXIT_OK;
@@ -229,15 +228,19 @@ static const char *proof_status_name(TomProofStatus s) {
 /* Rapport des obligations (spec/contracts.toml §9, spec/cli.toml) :
  * une ligne par obligation en humain, un objet JSON normatif sinon,
  * dans les deux cas avec les mêmes champs dans le même ordre. */
-static void print_report_human(const Unit *u) {
-    for (size_t i = 0; i < u->ver.count; i++) {
-        const TomObligation *ob = &u->ver.items[i];
-        TomSpan span = ob->clause->token ? ob->clause->token->span : ob->clause->span;
-        fprintf(stdout, "%.*s %s \"%s\" %s:%u:%u %s %s [%s]%s%s\n",
-                (int)ob->fn->name_len, ob->fn->name, ob->is_requires ? "requires" : "ensures",
-                ob->clause_text, u->path, (unsigned)span.line, (unsigned)span.column,
-                proof_status_name(ob->status), ob->level, ob->rules,
-                ob->reason[0] ? " " : "", ob->reason);
+static void print_report_human(const TomProgramLoad *pl) {
+    for (size_t u = 0; u < pl->prog.nmodules; u++) {
+        const TomModule *m = pl->prog.modules[u];
+        if (!m->ver) continue;
+        for (size_t i = 0; i < m->ver->count; i++) {
+            const TomObligation *ob = &m->ver->items[i];
+            TomSpan span = ob->clause->token ? ob->clause->token->span : ob->clause->span;
+            fprintf(stdout, "%.*s %s \"%s\" %s:%u:%u %s %s [%s]%s%s\n",
+                    (int)ob->fn->name_len, ob->fn->name, ob->is_requires ? "requires" : "ensures",
+                    ob->clause_text, m->path, (unsigned)span.line, (unsigned)span.column,
+                    proof_status_name(ob->status), ob->level, ob->rules,
+                    ob->reason[0] ? " " : "", ob->reason);
+        }
     }
 }
 
@@ -255,66 +258,71 @@ static void json_string(FILE *out, const char *s) {
     fputc('"', out);
 }
 
-static void print_report_json(const Unit *u) {
+static void print_report_json(const TomProgramLoad *pl) {
     fputs("{\"contracts\":{\"obligations\":[", stdout);
-    for (size_t i = 0; i < u->ver.count; i++) {
-        const TomObligation *ob = &u->ver.items[i];
-        TomSpan span = ob->clause->token ? ob->clause->token->span : ob->clause->span;
-        if (i) fputc(',', stdout);
-        fputs("{\"function\":", stdout);
-        char fn[640];
-        snprintf(fn, sizeof fn, "%.*s", (int)ob->fn->name_len, ob->fn->name);
-        json_string(stdout, fn);
-        fputs(",\"kind\":", stdout);
-        json_string(stdout, ob->is_requires ? "requires" : "ensures");
-        fputs(",\"clause\":", stdout);
-        json_string(stdout, ob->clause_text);
-        fprintf(stdout, ",\"position\":{\"file\":");
-        json_string(stdout, u->path);
-        fprintf(stdout, ",\"line\":%u,\"column\":%u}", (unsigned)span.line,
-                (unsigned)span.column);
-        fputs(",\"status\":", stdout);
-        json_string(stdout, proof_status_name(ob->status));
-        fputs(",\"level\":", stdout);
-        json_string(stdout, ob->level);
-        fputs(",\"rules\":[", stdout);
-        if (ob->rules[0]) {
-            char rules[16];
-            snprintf(rules, sizeof rules, "%s", ob->rules);
-            char *save = NULL;
-            char *tok = strtok_r(rules, ",", &save);
-            bool first = true;
-            while (tok) {
-                if (!first) fputc(',', stdout);
-                first = false;
-                json_string(stdout, tok);
-                tok = strtok_r(NULL, ",", &save);
+    bool first_ob = true;
+    for (size_t u = 0; u < pl->prog.nmodules; u++) {
+        const TomModule *m = pl->prog.modules[u];
+        if (!m->ver) continue;
+        for (size_t i = 0; i < m->ver->count; i++) {
+            const TomObligation *ob = &m->ver->items[i];
+            TomSpan span = ob->clause->token ? ob->clause->token->span : ob->clause->span;
+            if (!first_ob) fputc(',', stdout);
+            first_ob = false;
+            fputs("{\"function\":", stdout);
+            char fn[640];
+            snprintf(fn, sizeof fn, "%.*s", (int)ob->fn->name_len, ob->fn->name);
+            json_string(stdout, fn);
+            fputs(",\"kind\":", stdout);
+            json_string(stdout, ob->is_requires ? "requires" : "ensures");
+            fputs(",\"clause\":", stdout);
+            json_string(stdout, ob->clause_text);
+            fprintf(stdout, ",\"position\":{\"file\":");
+            json_string(stdout, m->path);
+            fprintf(stdout, ",\"line\":%u,\"column\":%u}", (unsigned)span.line,
+                    (unsigned)span.column);
+            fputs(",\"status\":", stdout);
+            json_string(stdout, proof_status_name(ob->status));
+            fputs(",\"level\":", stdout);
+            json_string(stdout, ob->level);
+            fputs(",\"rules\":[", stdout);
+            if (ob->rules[0]) {
+                char rules[16];
+                snprintf(rules, sizeof rules, "%s", ob->rules);
+                char *save = NULL;
+                char *tok = strtok_r(rules, ",", &save);
+                bool first = true;
+                while (tok) {
+                    if (!first) fputc(',', stdout);
+                    first = false;
+                    json_string(stdout, tok);
+                    tok = strtok_r(NULL, ",", &save);
+                }
             }
+            fputs("],\"reason\":", stdout);
+            json_string(stdout, ob->reason);
+            fputc('}', stdout);
         }
-        fputs("],\"reason\":", stdout);
-        json_string(stdout, ob->reason);
-        fputc('}', stdout);
     }
     fputs("]}}\n", stdout);
 }
 
 static int cmd_check(const char *path, bool json, bool contracts) {
-    Unit u;
-    int rc = load(&u, path);
+    TomProgramLoad pl;
+    bool ok = false;
+    int rc = load_prog(&pl, path, &ok);
     if (rc) return rc;
     if (contracts) {
-        /* Les diagnostics (dont TOM-VERIFY-002) vont sur stderr, en
-         * humain, pour ne pas polluer le rapport sur stdout. */
-        tom_diag_print_human(stderr, &u.diags);
-        if (u.ok) {
-            if (json) print_report_json(&u);
-            else print_report_human(&u);
+        tom_program_print_diags(&pl, false);
+        if (ok) {
+            if (json) print_report_json(&pl);
+            else print_report_human(&pl);
         }
     } else {
-        print_diags(&u.diags, json);
+        print_diags(&pl, json);
     }
-    rc = u.ok ? EXIT_OK : EXIT_COMPILE;
-    free_unit(&u);
+    rc = ok ? EXIT_OK : EXIT_COMPILE;
+    tom_program_free(&pl);
     return rc;
 }
 
@@ -329,19 +337,23 @@ static int by_position(const void *pa, const void *pb) {
  * compilation sont signalées comme par check (code 1) ; sinon le code est 0,
  * avec ou sans avertissement. */
 static int cmd_lint(const char *path, bool json) {
-    Unit u;
-    int rc = load(&u, path);
+    TomProgramLoad pl;
+    bool ok = false;
+    int rc = load_prog(&pl, path, &ok);
     if (rc) return rc;
-    if (u.ok) {
-        size_t before = u.diags.count;
-        tom_lint(&u.ast, &u.res, &u.diags);
-        if (u.diags.count - before > 1)
-            qsort(u.diags.items + before, u.diags.count - before, sizeof *u.diags.items,
-                  by_position);
+    if (ok) {
+        for (size_t u = 0; u < pl.prog.nmodules; u++) {
+            TomModule *m = pl.prog.modules[u];
+            size_t before = m->diags.count;
+            tom_lint(&m->ast, &m->res, &m->diags);
+            if (m->diags.count - before > 1)
+                qsort(m->diags.items + before, m->diags.count - before,
+                      sizeof *m->diags.items, by_position);
+        }
     }
-    print_diags(&u.diags, json);
-    rc = u.ok ? EXIT_OK : EXIT_COMPILE;
-    free_unit(&u);
+    print_diags(&pl, json);
+    rc = ok ? EXIT_OK : EXIT_COMPILE;
+    tom_program_free(&pl);
     return rc;
 }
 
@@ -379,12 +391,13 @@ static void build_cc_command(char *cmd, size_t cap, const char *exe) {
 
 static int cmd_build(const char *path, const char *out, const char *emit_c, const char *manifest,
                      bool json) {
-    Unit u;
-    int rc = load(&u, path);
+    TomProgramLoad pl;
+    bool ok = false;
+    int rc = load_prog(&pl, path, &ok);
     if (rc) return rc;
-    if (!u.ok) {
-        print_diags(&u.diags, json);
-        free_unit(&u);
+    if (!ok) {
+        print_diags(&pl, json);
+        tom_program_free(&pl);
         return EXIT_COMPILE;
     }
     char exe[4096], cpath[4096 + 64];
@@ -402,45 +415,44 @@ static int cmd_build(const char *path, const char *out, const char *emit_c, cons
     char tmpdir[4096];
     const char *tmp = getenv("TMPDIR");
     snprintf(tmpdir, sizeof tmpdir, "%s/tomc-XXXXXX", tmp && *tmp ? tmp : "/tmp");
+    TomDiagList *ediags = &pl.prog.entry->diags;
     if (!mkdtemp(tmpdir)) {
-        build_diag(&u, "TOM-BUILD-001", "création d'un répertoire temporaire impossible", tmpdir);
-        print_diags(&u.diags, json);
-        free_unit(&u);
+        build_diag(ediags, "TOM-BUILD-001", "création d'un répertoire temporaire impossible", tmpdir);
+        print_diags(&pl, json);
+        tom_program_free(&pl);
         return EXIT_CC;
     }
     if ((size_t)snprintf(cpath, sizeof cpath, "%s/programme.c", tmpdir) >= sizeof cpath) {
         rmdir(tmpdir);
-        build_diag(&u, "TOM-BUILD-001", "chemin temporaire trop long", tmpdir);
-        print_diags(&u.diags, json);
-        free_unit(&u);
+        build_diag(ediags, "TOM-BUILD-001", "chemin temporaire trop long", tmpdir);
+        print_diags(&pl, json);
+        tom_program_free(&pl);
         return EXIT_CC;
     }
-    rc = emit_and_cc(&u, path, cpath, exe, json);
+    rc = emit_and_cc(&pl, cpath, exe, json);
     if (emit_c && (rc == EXIT_OK || rc == EXIT_CC) && !copy_file(cpath, emit_c)) {
-        build_diag(&u, "TOM-BUILD-001", "écriture du fichier C impossible", emit_c);
-        print_diags(&u.diags, json);
+        build_diag(ediags, "TOM-BUILD-001", "écriture du fichier C impossible", emit_c);
+        print_diags(&pl, json);
         rc = EXIT_CC;
     }
-    /* Manifeste (DR-10) : seulement après un build réussi ; le C produit
-     * est lu avant sa suppression, le binaire après le succès du
-     * compilateur C. En cas d'échec, aucun manifeste n'est créé et un
-     * manifeste préexistant n'est pas supprimé. */
+    /* Manifeste (DR-10) : seulement après un build réussi. */
     if (manifest && rc == EXIT_OK) {
         size_t clen = 0, elen = 0;
         unsigned char *c_src = read_file(cpath, &clen);
         unsigned char *exe_bin = read_file(exe, &elen);
         if (!c_src || !exe_bin) {
-            build_diag(&u, "TOM-BUILD-001", "lecture du C produit ou du binaire impossible",
+            build_diag(ediags, "TOM-BUILD-001", "lecture du C produit ou du binaire impossible",
                        manifest);
-            print_diags(&u.diags, json);
+            print_diags(&pl, json);
             rc = EXIT_CC;
         } else {
             char cmd[8192];
             build_cc_command(cmd, sizeof cmd, exe);
+            const TomModule *entry = pl.prog.entry;
             if (tom_write_manifest(manifest, TOMC_VERSION, "native", cmd, base_name(path),
-                                   u.src, u.len, c_src, clen, exe_bin, elen) != 0) {
-                build_diag(&u, "TOM-BUILD-001", "écriture du manifeste impossible", manifest);
-                print_diags(&u.diags, json);
+                                   entry->src, entry->len, c_src, clen, exe_bin, elen) != 0) {
+                build_diag(ediags, "TOM-BUILD-001", "écriture du manifeste impossible", manifest);
+                print_diags(&pl, json);
                 rc = EXIT_CC;
             }
         }
@@ -449,8 +461,8 @@ static int cmd_build(const char *path, const char *out, const char *emit_c, cons
     }
     remove(cpath);
     rmdir(tmpdir);
-    if (rc == EXIT_OK) print_diags(&u.diags, json); /* avertissements éventuels */
-    free_unit(&u);
+    if (rc == EXIT_OK) print_diags(&pl, json); /* avertissements éventuels */
+    tom_program_free(&pl);
     return rc;
 }
 
@@ -485,6 +497,215 @@ static int cmd_run(const char *path, int nargs, char **args) {
         return 128 + WTERMSIG(st);
     }
     return EXIT_USAGE;
+}
+
+
+/* « tomc test » (0.5, spec/cli.toml) : exécute les fonctions
+ * « pub def test_<nom>() -> Bool » (true = succès) ou « -> Unit »
+ * (succès sans erreur) des fichiers du répertoire « tests » sous la racine du
+ * projet. Chaque fonction tourne dans son propre processus, via un
+ * harnais généré qui l'appelle depuis un main synthétique. */
+static int cmp_str(const void *a, const void *b) {
+    return strcmp(*(const char *const *)a, *(const char *const *)b);
+}
+
+static int cmd_test(const char *root_arg) {
+    char root[PATH_MAX];
+    char single[PATH_MAX]; /* fichier de test unique (mode fichier) */
+    single[0] = '\0';
+    if (root_arg) {
+        struct stat st;
+        if (stat(root_arg, &st) == 0 && S_ISREG(st.st_mode)) {
+            /* Fichier donné directement : la racine est le parent du
+             * répertoire « tests » qui le contient (ou son répertoire). */
+            snprintf(single, sizeof single, "%s", root_arg);
+            char dirbuf[PATH_MAX];
+            const char *slash = strrchr(root_arg, '/');
+            if (slash) {
+                size_t n = (size_t)(slash - root_arg);
+                if (n == 0) n = 1;
+                if (n >= sizeof dirbuf) n = sizeof dirbuf - 1;
+                memcpy(dirbuf, root_arg, n);
+                dirbuf[n] = '\0';
+            } else snprintf(dirbuf, sizeof dirbuf, ".");
+            const char *dslash = strrchr(dirbuf, '/');
+            const char *dbase = dslash ? dslash + 1 : dirbuf;
+            if (!strcmp(dbase, "tests") && dslash) {
+                size_t n = (size_t)(dslash - dirbuf);
+                if (n == 0) n = 1;
+                if (n >= sizeof root) n = sizeof root - 1;
+                memcpy(root, dirbuf, n);
+                root[n] = '\0';
+            } else {
+                snprintf(root, sizeof root, "%s", dirbuf);
+            }
+        } else {
+            snprintf(root, sizeof root, "%s", root_arg);
+        }
+    } else {
+        snprintf(root, sizeof root, ".");
+    }
+    TomDiagList diags;
+    tom_diag_init(&diags, "tom.toml");
+    char entry[256];
+    if (tom_read_manifest(root, entry, sizeof entry, &diags) != 0) {
+        tom_diag_print_human(stderr, &diags);
+        tom_diag_free(&diags);
+        return EXIT_USAGE;
+    }
+    tom_diag_free(&diags);
+    char tdir[PATH_MAX];
+    if (single[0]) {
+        const char *slash = strrchr(single, '/');
+        if (slash) {
+            size_t n = (size_t)(slash - single);
+            if (n == 0) n = 1;
+            if (n >= sizeof tdir) n = sizeof tdir - 1;
+            memcpy(tdir, single, n);
+            tdir[n] = '\0';
+        } else snprintf(tdir, sizeof tdir, ".");
+    } else {
+        snprintf(tdir, sizeof tdir, "%.*s/tests", (int)sizeof tdir - 8, root);
+    }
+    DIR *d = opendir(tdir);
+    if (!d) {
+        fprintf(stderr, "tomc: répertoire de tests introuvable : %s\n", tdir);
+        return EXIT_USAGE;
+    }
+    char **files = NULL;
+    size_t nfiles = 0, capfiles = 0;
+    struct dirent *de;
+    while ((de = readdir(d)) != NULL) {
+        size_t n = strlen(de->d_name);
+        if (single[0]) {
+            const char *sb = strrchr(single, '/');
+            sb = sb ? sb + 1 : single;
+            if (strcmp(de->d_name, sb)) continue;
+        }
+        if (n > 4 && !strcmp(de->d_name + n - 4, ".tom")) {
+            if (nfiles == capfiles) {
+                capfiles = capfiles ? capfiles * 2 : 16;
+                files = realloc(files, capfiles * sizeof *files);
+                if (!files) exit(70);
+            }
+            files[nfiles] = strdup(de->d_name);
+            if (!files[nfiles]) exit(70);
+            nfiles++;
+        }
+    }
+    closedir(d);
+    qsort(files, nfiles, sizeof *files, cmp_str);
+    int npass = 0, nfail = 0;
+    const char *tmp = getenv("TMPDIR");
+    for (size_t fi = 0; fi < nfiles; fi++) {
+        char base[512];
+        snprintf(base, sizeof base, "%s", files[fi]);
+        base[strlen(base) - 4] = '\0';
+        char fpath[PATH_MAX];
+        snprintf(fpath, sizeof fpath, "%.*s/%.*s", (int)sizeof fpath - 520, tdir, 512, files[fi]);
+        TomProgramLoad pl;
+        if (!tom_program_load(&pl, fpath, root)) {
+            for (size_t q = 0; q < nfiles; q++) free(files[q]);
+            free(files);
+            return EXIT_USAGE;
+        }
+        /* Fonctions de test déclarées dans le fichier (AST). */
+        const TomNode *tfns[256];
+        size_t ntf = 0;
+        const TomNodeList *items = &pl.prog.entry->ast.root->list;
+        for (size_t i = 0; i < items->count && ntf < 256; i++) {
+            const TomNode *f = items->items[i];
+            if (f->kind == TOM_N_FUNC && f->is_pub && f->list3.count == 0 &&
+                f->name_len > 5 && !memcmp(f->name, "test_", 5))
+                tfns[ntf++] = f;
+        }
+        pl.prog.require_main = false; /* pas de main exigé dans un test */
+        bool ok = tom_program_compile(&pl);
+        if (!ok) {
+            tom_program_print_diags(&pl, false);
+            for (size_t t = 0; t < ntf; t++) {
+                printf("FAIL %s::%.*s\n", base, (int)tfns[t]->name_len, tfns[t]->name);
+                nfail++;
+            }
+            tom_program_free(&pl);
+            continue;
+        }
+        for (size_t t = 0; t < ntf; t++) {
+            const TomNode *f = tfns[t];
+            TomType rt = pl.prog.entry->types->fn_ret[f->id];
+            bool valid = f->list.count == 0 && (rt == TOM_TY_BOOL || rt == TOM_TY_UNIT);
+            bool passed = false;
+            if (!valid) {
+                TomSpan none = {0, 0, 1, 1};
+                tom_diag_add(&pl.prog.entry->diags, "TOM-BUILD-003", TOM_SEV_ERROR, none,
+                             NULL,
+                             "fonction de test mal formée « %.*s » : signature attendue "
+                             "test_<nom>() -> Bool ou -> Unit",
+                             (int)f->name_len, f->name);
+                tom_program_print_diags(&pl, false);
+            } else {
+                /* Harnais : un programme frais par fonction. */
+                TomProgramLoad hp;
+                if (tom_program_load(&hp, fpath, root)) {
+                    char hsrc[4096];
+                    if (rt == TOM_TY_BOOL)
+                        snprintf(hsrc, sizeof hsrc,
+                                 "import tests.%s\n\ndef main() -> Int:\n"
+                                 "    if %s.%.*s():\n        return 0\n    return 1\n",
+                                 base, base, (int)f->name_len, f->name);
+                    else
+                        snprintf(hsrc, sizeof hsrc,
+                                 "import tests.%s\n\ndef main() -> Int:\n"
+                                 "    %s.%.*s()\n    return 0\n",
+                                 base, base, (int)f->name_len, f->name);
+                    TomModule *h = tom_program_add_source(&hp, "harnais", "<harnais>", hsrc,
+                                                          strlen(hsrc));
+                    if (h && !hp.load_failed) {
+                        h->imports = malloc(sizeof *h->imports);
+                        if (!h->imports) exit(70);
+                        h->imports[0] = hp.prog.entry;
+                        h->nimports = 1;
+                        hp.prog.entry = h;
+                        if (tom_program_compile(&hp)) {
+                            char exe[PATH_MAX];
+                            snprintf(exe, sizeof exe, "%s/tomc-test-XXXXXX",
+                                     tmp && *tmp ? tmp : "/tmp");
+                            int fd = mkstemp(exe);
+                            if (fd >= 0) {
+                                close(fd);
+                                char cpath[PATH_MAX];
+                                snprintf(cpath, sizeof cpath, "%.*s.c", (int)sizeof cpath - 3, exe);
+                                if (emit_and_cc(&hp, cpath, exe, false) == EXIT_OK) {
+                                    char *pargv[] = {exe, NULL};
+                                    int st = spawn_wait(pargv);
+                                    passed = st != -1 && WIFEXITED(st) &&
+                                             WEXITSTATUS(st) == 0;
+                                }
+                                remove(cpath);
+                                remove(exe);
+                            }
+                        } else {
+                            tom_program_print_diags(&hp, false);
+                        }
+                    }
+                    tom_program_free(&hp);
+                }
+            }
+            if (passed) {
+                printf("PASS %s::%.*s\n", base, (int)f->name_len, f->name);
+                npass++;
+            } else {
+                printf("FAIL %s::%.*s\n", base, (int)f->name_len, f->name);
+                nfail++;
+            }
+            fflush(stdout);
+        }
+        tom_program_free(&pl);
+    }
+    for (size_t q = 0; q < nfiles; q++) free(files[q]);
+    free(files);
+    printf("tests : %d PASS, %d FAIL\n", npass, nfail);
+    return nfail ? EXIT_COMPILE : EXIT_OK;
 }
 
 /* « tomc fmt » (DR-10, 0.2) : reformate chaque fichier sur place, sauf
@@ -524,7 +745,7 @@ static int cmd_fmt(int argc, char **argv) {
         char *formatted = NULL;
         bool ok = tom_fmt(src, len, &formatted, &diags);
         if (!ok) {
-            print_diags(&diags, false);
+            tom_diag_print_human(stderr, &diags);
             tom_diag_free(&diags);
             free(src);
             if (rc == EXIT_OK) rc = EXIT_COMPILE;
@@ -610,7 +831,7 @@ int main(int argc, char **argv) {
     }
     const char *cmd = argv[1];
     if (!strcmp(cmd, "--version")) {
-        puts("tomc " TOMC_VERSION " (TOM sous-ensemble 0.1, backend C11)");
+        puts("tomc " TOMC_VERSION " (TOM 0.5, backend C11)");
         return EXIT_OK;
     }
     if (!strcmp(cmd, "--help") || !strcmp(cmd, "help")) {
@@ -618,8 +839,8 @@ int main(int argc, char **argv) {
         return EXIT_OK;
     }
     if (!strcmp(cmd, "test")) {
-        fprintf(stderr, "tomc: « %s » n'est pas implémenté en 0.1 (spec/cli.toml)\n", cmd);
-        return EXIT_USAGE;
+        if (argc > 3) { usage(); return EXIT_USAGE; }
+        return cmd_test(argc == 3 ? argv[2] : NULL);
     }
     if (!strcmp(cmd, "fmt")) return cmd_fmt(argc, argv);
     if (!strcmp(cmd, "explain")) {
