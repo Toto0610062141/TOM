@@ -292,6 +292,16 @@ Plan de tests : `docs/milestones/0.4-plan-tests.md`.
 - Différentiel (`scripts/fuzz_compiler.py`, graine 20261209) : 200 programmes, 0 échec ; oracle contrôlé par mutation validé (3 échecs / 100 détectés).
 - Rapport : `docs/milestones/0.2.md`. Archive : `~/workspace/your_files/TOM-Developer-Kit-0.2.zip`.
 
+## Jalon 0.5 — démarrage le 2026-12-09 (en cours)
+
+Enregistrements faits avant tout code (spec d'abord) :
+
+- **DR-13 (OD-068)** : option B ratifiée par Thomas — traits et opérations monadiques concrètes sans HKT ; nommage `map`/`flat_map`/`filter`/`map_error`/`unwrap_or` ; lambdas `x => expression` ; captures immuables par défaut ; **règle d'orphelin tranchée** (module du trait ou module du type — point ouvert d'OD-007 fermé). Opérations monadiques : jalon 0.6.
+- **Contrats (OD-069)** : les six questions du 0.4, décidées par Muse sur délégation de Thomas — FAILED non bloquant ; contrôle runtime conservé même quand PROVED ; `result` non réservé ; égalité structurelle partout en 0.5 ; ordre P0–P5 conservé ; pas de clauses sur le prélude.
+- **Formes de détail décidées par Muse** (autonomie complète accordée par Thomas le 2026-12-09) : modules (OD-070 : imports en tête de fichier, noms qualifiés obligatoires, `std.*` embarqué, codes TOM-NAME-006 à 009, `tom.toml`), lambdas et types fonction (OD-071 : `fn(P) -> R`, inférence depuis le type attendu, captures par valeur immuables, aucune capture mutable en 0.5), traits (OD-072 : signatures sans corps, `Self`, `impl[T] Nom for Type:`, appel comme fonction ordinaire, bornes `[T: Trait]`, affichage générique par le trait `Affichable` — pas d'interpolation, OD-022), égalité structurelle (OD-073).
+
+Périmètre du jalon : DR-07 (modules, `import`, `pub`, cycles, `tom.toml`), bibliothèque standard écrite en TOM (`std.text`, `std.collections`, `std.io`, `std.time`), `tomc test`, DR-02 partie 2 (traits), DR-13 part 0.5 (fonctions comme valeurs, lambdas, captures), égalité structurelle. Hors périmètre : opérations monadiques (0.6), IR/LLVM (0.6, arbitrage de Thomas à son démarrage), ZÊTA (touche finale).
+
 ## Baseline vérifiée le 2026-12-09 (étape 0 de la mission 0.1 → 1.0)
 
 - `make CC=gcc test` : lexer 47, parser 55, compilateur 59, lint 10, outillage 48 = **219 PASS**, exit 0.
@@ -305,7 +315,7 @@ Compilateur complet du sous-ensemble 0.2 : `tomc` (voir `docs/COMPILER.md`).
 Audit du 2026-12-09 (`docs/audit/`) : 55 constats, 12 décisions proposées (DR-01 à DR-12, **non ratifiées**). Corrections faites sans nouvelle sémantique : garde de pile (TOM-RUN-007), `tomc lint` (TOM-LINT-001 à 004, dont le lint d'OD-032), labels secondaires, pilote sans shell et builds reproductibles.
 
 ## À ratifier
-Opérateurs bit à bit sous forme d'opérateurs (OD-004, reporté : fonctions en 0.2), wrapping explicite (OD-001), règle d'orphelin des traits (OD-007, 0.5), concurrence (OD-013), héritage (OD-008), ABI/FFI détaillée (OD-009, OD-011), GC (OD-010, après 0.3). La syntaxe des génériques (OD-007, 0.3) est ratifiée depuis le 2026-12-09 et retirée de cette liste.
+Opérateurs bit à bit sous forme d'opérateurs (OD-004, reporté : fonctions en 0.2), wrapping explicite (OD-001), concurrence (OD-013), héritage (OD-008), ABI/FFI détaillée (OD-009, OD-011), GC (OD-010, après 0.3). La syntaxe des génériques (OD-007, 0.3) est ratifiée depuis le 2026-12-09 et retirée de cette liste. La règle d'orphelin des traits est tranchée par DR-13 (OD-068, 2026-12-09).
 
 ## Projets de test supplémentaires (hors AGENT_MISSION.md)
 
