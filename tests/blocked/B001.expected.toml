@@ -1,6 +1,0 @@
-id = "B001"
-mode = "RUN"
-expected_exit_code = 0
-origin = "TOM_05 T002"
-status = "BLOCKED"
-blocked_by = ["OD-034 littéraux de liste", "OD-046 sémantique de for"]

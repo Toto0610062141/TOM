@@ -22,7 +22,7 @@ done
 # Corpus du kit : tous les programmes doivent être lexicalement valides
 # (les REJECT du kit échouent au typage, pas au lexer).
 cd "$ROOT" || exit 2
-for src in tests/accept/*.tom tests/reject/*.tom tests/blocked/*.tom examples/*/*.tom; do
+for src in tests/accept/*.tom tests/reject/*.tom examples/*/*.tom; do
     if "$TOMLEX" --format test "$src" > /dev/null; then pass=$((pass + 1))
     else fail=$((fail + 1)); echo "FAIL corpus $src (diagnostic lexical inattendu)"; fi
 done

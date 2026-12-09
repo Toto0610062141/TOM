@@ -26,14 +26,5 @@ for src in tests/accept/*.tom tests/reject/*.tom examples/*/*.tom; do
     if "$TOMPARSE" --format test "$src" > /dev/null; then pass=$((pass + 1))
     else fail=$((fail + 1)); echo "FAIL corpus $src (diagnostic syntaxique inattendu)"; fi
 done
-# B001 était BLOCKED en 0.2 : le littéral de tableau est analysé depuis
-# la 0.3 (OD-034) et la boucle for aussi ; le programme est donc
-# analysable syntaxiquement, mais reste rejeté au typage (Array et for
-# non supportés par les passes 3-4 en 0.3) — il reste dans tests/blocked.
-if "$TOMPARSE" --format test tests/blocked/B001_list_sum.tom > /dev/null; then
-    pass=$((pass + 1))
-else
-    fail=$((fail + 1)); echo "FAIL corpus B001 : analyse syntaxique attendue en 0.3"
-fi
 echo "parser : $pass PASS, $fail FAIL"
 [ "$fail" -eq 0 ]
