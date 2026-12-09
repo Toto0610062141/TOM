@@ -1,0 +1,6 @@
+--- stdout
+--- stderr
+K026_conversion_mauvais_type.tom:2:26: erreur[TOM-TYPE-001]: types incompatibles : attendu Int, obtenu String
+K026_conversion_mauvais_type.tom:3:5: avertissement[TOM-TYPE-007]: valeur Result ignorée
+  aide : examiner le Result avec match ou le propager avec ? (OD-065)
+--- exit 1

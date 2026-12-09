@@ -159,6 +159,17 @@ void tom_prelude_init(void) {
     def(TOM_B_RANDOM_INT, "random_int", TOM_TY_INT, 2, TOM_TY_INT, TOM_TY_INT);
     def(TOM_B_MIN, "min", TOM_TY_INT, 2, TOM_TY_INT, TOM_TY_INT);
     def(TOM_B_MAX, "max", TOM_TY_INT, 2, TOM_TY_INT, TOM_TY_INT);
+    def(TOM_B_INT_TO_FLOAT, "int_to_float", TOM_TY_FLOAT, 1, TOM_TY_INT, E);
+    def(TOM_B_FLOAT_TO_INT, "float_to_int", TOM_TY_INT, 1, TOM_TY_FLOAT, E);
+    def(TOM_B_INT_TO_UINT, "int_to_uint", TOM_TY_UINT, 1, TOM_TY_INT, E);
+    def(TOM_B_UINT_TO_INT, "uint_to_int", TOM_TY_INT, 1, TOM_TY_UINT, E);
+    def(TOM_B_FLOAT_TO_STRING, "float_to_string", TOM_TY_STRING, 1, TOM_TY_FLOAT, E);
+    def(TOM_B_UINT_TO_STRING, "uint_to_string", TOM_TY_STRING, 1, TOM_TY_UINT, E);
+    def(TOM_B_BOOL_TO_STRING, "bool_to_string", TOM_TY_STRING, 1, TOM_TY_BOOL, E);
+    def(TOM_B_CONCAT, "concat", TOM_TY_STRING, 2, TOM_TY_STRING, TOM_TY_STRING);
+    def(TOM_B_BYTE_LEN, "byte_len", TOM_TY_INT, 1, TOM_TY_STRING, E);
+    def(TOM_B_PARSE_FLOAT, "parse_float", tom_type_result(TOM_TY_FLOAT, TOM_TY_PARSEERROR), 1,
+        TOM_TY_STRING, E);
     builtins_ready = true;
 }
 

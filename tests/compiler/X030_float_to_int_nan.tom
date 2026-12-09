@@ -1,0 +1,4 @@
+def main() -> Int:
+    let x = float_to_int(0.0 / 0.0)
+    stdout_write(to_string(x))
+    return 0

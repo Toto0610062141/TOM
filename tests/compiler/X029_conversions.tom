@@ -1,0 +1,93 @@
+def afficher(s: String):
+    stdout_write(s)
+
+def afficher_int(n: Int):
+    afficher(to_string(n))
+
+def afficher_float(x: Float):
+    afficher(float_to_string(x))
+
+def main() -> Int:
+    # Conversions numériques et aller-retour.
+    afficher_int(float_to_int(3.9))
+    afficher("\n")
+    afficher_int(float_to_int(-3.9))
+    afficher("\n")
+    afficher_int(float_to_int(0.0))
+    afficher("\n")
+    afficher_float(int_to_float(7))
+    afficher("\n")
+    afficher_float(int_to_float(-123456789))
+    afficher("\n")
+    afficher_int(uint_to_int(int_to_uint(42)))
+    afficher("\n")
+    afficher_int(float_to_int(int_to_float(9007199254740993)))
+    afficher("\n")
+    # Affichage des flottants : plus courte représentation qui relit.
+    afficher_float(0.1)
+    afficher("\n")
+    afficher_float(1.0e-9)
+    afficher("\n")
+    afficher_float(100000.0)
+    afficher("\n")
+    afficher_float(1.0e20)
+    afficher("\n")
+    afficher_float(0.0)
+    afficher("\n")
+    afficher_float(-0.0)
+    afficher("\n")
+    afficher_float(2.5)
+    afficher("\n")
+    afficher_float(1.0 / 3.0)
+    afficher("\n")
+    # Chaînes.
+    afficher(concat("ab", "cd"))
+    afficher("\n")
+    afficher(concat("", "x"))
+    afficher("\n")
+    afficher(uint_to_string(18446744073709551615))
+    afficher("\n")
+    afficher(bool_to_string(true))
+    afficher(" ")
+    afficher(bool_to_string(false))
+    afficher("\n")
+    afficher_int(byte_len("abc"))
+    afficher("\n")
+    afficher_int(byte_len("é"))
+    afficher("\n")
+    afficher_int(byte_len(""))
+    afficher("\n")
+    # parse_float : aller-retour et erreurs.
+    match parse_float(float_to_string(2.5)):
+        Ok(v):
+            afficher_float(v)
+            afficher("\n")
+        Err(_):
+            afficher("erreur\n")
+    match parse_float("  -12.5e2 "):
+        Ok(v):
+            afficher_float(v)
+            afficher("\n")
+        Err(_):
+            afficher("erreur\n")
+    match parse_float("abc"):
+        Ok(_):
+            afficher("accepté\n")
+        Err(_):
+            afficher("refusé\n")
+    match parse_float("1.0e999"):
+        Ok(_):
+            afficher("accepté\n")
+        Err(_):
+            afficher("refusé\n")
+    match parse_float(".5"):
+        Ok(_):
+            afficher("accepté\n")
+        Err(_):
+            afficher("refusé\n")
+    match parse_float("nan"):
+        Ok(_):
+            afficher("accepté\n")
+        Err(_):
+            afficher("refusé\n")
+    return 0

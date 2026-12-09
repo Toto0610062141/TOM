@@ -371,3 +371,38 @@ file = "K025_float_exposant_hors_plage.tom"
 mode = "REJECT"
 object = "littéral flottant avec exposant hors plage de Float"
 rule = "DR-12 / TOM-TYPE-003"
+
+[[case]]
+id = "X029"
+file = "X029_conversions.tom"
+mode = "RUN"
+object = "Conversions et chaînes : aller-retour, float_to_string le plus court, parse_float"
+rule = "DR-03"
+
+[[case]]
+id = "X030"
+file = "X030_float_to_int_nan.tom"
+mode = "RUN"
+object = "float_to_int(NaN) : TOM-RUN-009, code 101"
+rule = "DR-03 / TOM-RUN-009"
+
+[[case]]
+id = "X031"
+file = "X031_int_to_uint_negatif.tom"
+mode = "RUN"
+object = "int_to_uint(-1) : TOM-RUN-009, code 101"
+rule = "DR-03 / TOM-RUN-009"
+
+[[case]]
+id = "X032"
+file = "X032_uint_to_int_trop_grand.tom"
+mode = "RUN"
+object = "uint_to_int(UINT_MAX) : TOM-RUN-009, code 101"
+rule = "DR-03 / TOM-RUN-009"
+
+[[case]]
+id = "K026"
+file = "K026_conversion_mauvais_type.tom"
+mode = "REJECT"
+object = "int_to_float avec une chaîne : types incompatibles"
+rule = "DR-03 / TOM-TYPE-001"

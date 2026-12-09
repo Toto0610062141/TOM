@@ -1,0 +1,6 @@
+--- stdout
+--- stderr
+X032_uint_to_int_trop_grand.tom:4:5: avertissement[TOM-TYPE-007]: valeur Result ignorée
+  aide : examiner le Result avec match ou le propager avec ? (OD-065)
+X032_uint_to_int_trop_grand.tom:3:13: erreur d'exécution[TOM-RUN-009]: uint_to_int : 18446744073709551615 dépasse INT64_MAX
+--- exit 101

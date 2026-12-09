@@ -16,6 +16,12 @@ règles ratifiées :
   DR-04 (0.2) break/continue dans while : Break/Continue ; l'incrément du
   compteur synthétique est la première instruction du corps, donc un
   continue ne peut pas l'éviter.
+  DR-03 (0.2) conversions numériques : int_to_float, float_to_int
+  (troncature ; NaN, infini ou hors plage TOM-RUN-009), int_to_uint et
+  uint_to_int (hors plage TOM-RUN-009). Les conversions vers ou depuis
+  String (float_to_string, concat, parse_float…) ne sont pas modélisées :
+  l'interpréteur ne connaît pas les chaînes ; elles sont couvertes par
+  les tests RUN X029 à X032.
 Comparaison : sortie standard, code de sortie, et code TOM-RUN en cas d'erreur.
 Un contre-exemple est écrit dans build/fuzz-compiler-<n>.tom.
 """
@@ -134,6 +140,24 @@ class Interp:
             return self.call(e[1], args)
         if k == "abs":
             return check("Int", abs(self.expr(e[1], env)))
+        if k == "conv":
+            fn, a = e[1], self.expr(e[2], env)
+            if fn == "int_to_float":
+                return float(a)
+            if fn == "float_to_int":
+                if math.isnan(a) or math.isinf(a) or a >= 9223372036854775808.0 or \
+                        a < -9223372036854775808.0:
+                    raise RunError("TOM-RUN-009")
+                return math.trunc(a)
+            if fn == "int_to_uint":
+                if a < 0:
+                    raise RunError("TOM-RUN-009")
+                return a
+            if fn == "uint_to_int":
+                if a > INT_MAX:
+                    raise RunError("TOM-RUN-009")
+                return a
+            raise AssertionError(fn)
         raise AssertionError(k)
 
     def block(self, stmts, env):
@@ -198,9 +222,11 @@ class Gen:
             return ("lit", ty, r.choice([0, 1, 2, 3, 7, -1, -5, 10, 100, 12345, -98765, 3037000499,
                                          INT_MAX, INT_MIN, r.randint(-1000, 1000)]))
         if ty == "UInt":
-            return ("lit", ty, r.choice([0, 1, 2, 3, 5, 10, 255, 4294967296, UINT_MAX, r.randint(0, 1000)]))
+            return ("lit", ty, r.choice([0, 1, 2, 3, 5, 10, 255, 4294967296, INT_MAX,
+                                         INT_MAX + 1, UINT_MAX, r.randint(0, 1000)]))
         if ty == "Float":
-            return ("lit", ty, r.choice([0.0, 0.5, 1.0, 2.0, 3.25, 1000.0, 0.1]))
+            return ("lit", ty, r.choice([0.0, 0.5, 1.0, 2.0, 3.25, 1000.0, 0.1,
+                                         1.0e300, -1.0e300, 9223372036854775808.0]))
         return ("lit", ty, r.random() < 0.5)
 
     def anchored(self, e):
@@ -233,6 +259,15 @@ class Gen:
                 return ("neg", self.expr(ty, scope, depth - 1), ty)
             if ty == "Int" and k < 0.25:
                 return ("abs", self.expr(ty, scope, depth - 1))
+            if k < 0.32:
+                # Conversions numériques (DR-03).
+                if ty == "Int":
+                    src = r.choice(["Float", "UInt"])
+                    return ("conv", "float_to_int" if src == "Float" else "uint_to_int",
+                            self.expr(src, scope, depth - 1))
+                if ty == "UInt":
+                    return ("conv", "int_to_uint", self.expr("Int", scope, depth - 1))
+                return ("conv", "int_to_float", self.expr("Int", scope, depth - 1))
             ops = ["+", "-", "*", "/"] + (["%"] if ty != "Float" else [])
             return ("bin", r.choice(ops), self.expr(ty, scope, depth - 1), self.expr(ty, scope, depth - 1), ty)
         # Bool
@@ -319,6 +354,20 @@ class Gen:
 # ------------------------------------------------------------- impression TOM
 
 
+def show_float(v):
+    """Littéral Float TOM : une fraction est obligatoire (OD-021), donc
+    « 1e+300 » doit s'écrire « 1.0e+300 »."""
+    s = repr(float(v))
+    if "e" in s or "E" in s:
+        mant, _, exp = s.partition("e") if "e" in s else s.partition("E")
+        if "." not in mant:
+            mant += ".0"
+        return mant + "e" + exp
+    if "." not in s:
+        s += ".0"
+    return s
+
+
 def show(e):
     k = e[0]
     if k == "lit":
@@ -326,7 +375,7 @@ def show(e):
         if e[1] == "Bool":
             return "true" if v else "false"
         if e[1] == "Float":
-            return repr(float(v))
+            return show_float(v)
         return str(v)
     if k == "var":
         return e[2]
@@ -342,6 +391,8 @@ def show(e):
         return f"{e[1]}({', '.join(show(a) for a in e[2])})"
     if k == "abs":
         return f"abs({show(e[1])})"
+    if k == "conv":
+        return f"{e[1]}({show(e[2])})"
     raise AssertionError(k)
 
 

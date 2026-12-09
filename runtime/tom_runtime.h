@@ -50,6 +50,7 @@ typedef struct { int code; } tom_parseerror;
 typedef struct { bool ok; tom_unit value; tom_ioerror error; } tom_res__unit__ioerror;
 typedef struct { bool ok; tom_str value; tom_ioerror error; } tom_res__str__ioerror;
 typedef struct { bool ok; int64_t value; tom_parseerror error; } tom_res__int__parseerror;
+typedef struct { bool ok; double value; tom_parseerror error; } tom_res__float__parseerror;
 typedef struct { bool some; tom_str value; } tom_opt__str;
 
 static const char *tom_rt_file = "<source>";
@@ -253,6 +254,153 @@ static tom_res__int__parseerror tom_b_parse_int(tom_str s) {
     }
     r.ok = true;
     r.value = neg ? (v == (uint64_t)INT64_MAX + 1u ? INT64_MIN : -(int64_t)v) : (int64_t)v;
+    return r;
+}
+
+/* ---- Conversions et chaînes (DR-03, 0.2) ---- */
+
+static inline double tom_b_int_to_float(int64_t v) { return (double)v; }
+
+static inline int64_t tom_b_float_to_int(double v, int l, int c) {
+    if (isnan(v))
+        tom_rt_fail("TOM-RUN-009", l, c, "float_to_int : NaN n'a pas d'équivalent entier");
+    if (isinf(v) || v >= 9223372036854775808.0 || v < -9223372036854775808.0)
+        tom_rt_fail("TOM-RUN-009", l, c, "float_to_int : %g hors de la plage de Int", v);
+    return (int64_t)v; /* troncature vers zéro, valeur vérifiée dans la plage */
+}
+
+static inline uint64_t tom_b_int_to_uint(int64_t v, int l, int c) {
+    if (v < 0)
+        tom_rt_fail("TOM-RUN-009", l, c, "int_to_uint : %" PRId64 " est négatif", v);
+    return (uint64_t)v;
+}
+
+static inline int64_t tom_b_uint_to_int(uint64_t v, int l, int c) {
+    if (v > (uint64_t)INT64_MAX)
+        tom_rt_fail("TOM-RUN-009", l, c, "uint_to_int : %" PRIu64 " dépasse INT64_MAX", v);
+    return (int64_t)v;
+}
+
+/* Plus courte représentation décimale qui relit la même valeur (DR-03) :
+ * on essaie les précisions de 1 à 17 chiffres significatifs, la première
+ * qui relit la même valeur gagne. %.17g relit toujours la même valeur. */
+static tom_str tom_b_float_to_string(double v) {
+    const char *special = NULL;
+    if (isnan(v)) special = "nan";
+    else if (isinf(v)) special = v > 0 ? "inf" : "-inf";
+    if (special) {
+        size_t n = strlen(special);
+        char *p = malloc(n + 1); /* pas de GC en 0.1 (OD-010) */
+        if (!p) {
+            fputs("tom: mémoire insuffisante\n", stderr);
+            exit(TOM_RT_EXIT_RUNTIME_ERROR);
+        }
+        memcpy(p, special, n + 1);
+        return (tom_str){p, (int64_t)n};
+    }
+    char buf[32];
+    for (int prec = 1; prec <= 17; prec++) {
+        int n = snprintf(buf, sizeof buf, "%.*g", prec, v);
+        double back = strtod(buf, NULL);
+        if (back == v && (signbit(back) != 0) == (signbit(v) != 0)) {
+            char *p = malloc((size_t)n + 1);
+            if (!p) {
+                fputs("tom: mémoire insuffisante\n", stderr);
+                exit(TOM_RT_EXIT_RUNTIME_ERROR);
+            }
+            memcpy(p, buf, (size_t)n + 1);
+            return (tom_str){p, n};
+        }
+    }
+    /* Inatteignable : %.17g relit toujours la même valeur. */
+    fputs("tom: erreur interne dans float_to_string\n", stderr);
+    exit(TOM_RT_EXIT_RUNTIME_ERROR);
+}
+
+static tom_str tom_b_uint_to_string(uint64_t v) {
+    char buf[32];
+    int n = snprintf(buf, sizeof buf, "%" PRIu64, v);
+    char *p = malloc((size_t)n + 1); /* pas de GC en 0.1 (OD-010) */
+    if (!p) {
+        fputs("tom: mémoire insuffisante\n", stderr);
+        exit(TOM_RT_EXIT_RUNTIME_ERROR);
+    }
+    memcpy(p, buf, (size_t)n + 1);
+    return (tom_str){p, n};
+}
+
+static tom_str tom_b_bool_to_string(bool v) {
+    const char *s = v ? "true" : "false";
+    size_t n = strlen(s);
+    char *p = malloc(n + 1); /* pas de GC en 0.1 (OD-010) */
+    if (!p) {
+        fputs("tom: mémoire insuffisante\n", stderr);
+        exit(TOM_RT_EXIT_RUNTIME_ERROR);
+    }
+    memcpy(p, s, n + 1);
+    return (tom_str){p, (int64_t)n};
+}
+
+static tom_str tom_b_concat(tom_str a, tom_str b) {
+    if (a.len > INT64_MAX - b.len) {
+        fputs("tom: mémoire insuffisante\n", stderr);
+        exit(TOM_RT_EXIT_RUNTIME_ERROR);
+    }
+    int64_t n = a.len + b.len;
+    char *p = malloc((size_t)n + 1); /* pas de GC en 0.1 (OD-010) */
+    if (!p) {
+        fputs("tom: mémoire insuffisante\n", stderr);
+        exit(TOM_RT_EXIT_RUNTIME_ERROR);
+    }
+    if (a.len > 0) memcpy(p, a.ptr, (size_t)a.len);
+    if (b.len > 0) memcpy(p + a.len, b.ptr, (size_t)b.len);
+    p[n] = '\0';
+    return (tom_str){p, n};
+}
+
+static inline int64_t tom_b_byte_len(tom_str s) { return s.len; }
+
+/* [espaces] [+-]? chiffres [. chiffres] [(e|E) [+-]? chiffres] [espaces].
+ * « .5 », « 5. », « nan », « inf » et l'hexadécimal sont rejetés (DR-03).
+ * Débordement vers l'infini : Err (code 2, hors plage) ; dépassement
+ * inférieur : Ok(0.0), avec le signe. */
+static tom_res__float__parseerror tom_b_parse_float(tom_str s) {
+    tom_res__float__parseerror r = { .ok = false };
+    int64_t i = 0, n = s.len;
+    while (i < n && (s.ptr[i] == ' ' || s.ptr[i] == '\t')) i++;
+    while (n > i && (s.ptr[n - 1] == ' ' || s.ptr[n - 1] == '\t')) n--;
+    int64_t start = i;
+    if (i < n && (s.ptr[i] == '+' || s.ptr[i] == '-')) i++;
+    int64_t digits = i;
+    while (i < n && s.ptr[i] >= '0' && s.ptr[i] <= '9') i++;
+    if (i == digits) { r.error.code = 1; return r; }
+    if (i < n && s.ptr[i] == '.') {
+        i++;
+        int64_t frac = i;
+        while (i < n && s.ptr[i] >= '0' && s.ptr[i] <= '9') i++;
+        if (i == frac) { r.error.code = 1; return r; }
+    }
+    if (i < n && (s.ptr[i] == 'e' || s.ptr[i] == 'E')) {
+        i++;
+        if (i < n && (s.ptr[i] == '+' || s.ptr[i] == '-')) i++;
+        int64_t exp = i;
+        while (i < n && s.ptr[i] >= '0' && s.ptr[i] <= '9') i++;
+        if (i == exp) { r.error.code = 1; return r; }
+    }
+    if (i != n) { r.error.code = 1; return r; }
+    size_t len = (size_t)(n - start);
+    char *buf = malloc(len + 1);
+    if (!buf) {
+        fputs("tom: mémoire insuffisante\n", stderr);
+        exit(TOM_RT_EXIT_RUNTIME_ERROR);
+    }
+    memcpy(buf, s.ptr + start, len);
+    buf[len] = '\0';
+    double v = strtod(buf, NULL);
+    free(buf);
+    if (isinf(v)) { r.error.code = 2; return r; }
+    r.ok = true;
+    r.value = v;
     return r;
 }
 

@@ -1,0 +1,5 @@
+def main() -> Int:
+    let u: UInt = 18446744073709551615
+    let n = uint_to_int(u)
+    stdout_write(to_string(n))
+    return 0

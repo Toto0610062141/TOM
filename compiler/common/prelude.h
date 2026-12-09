@@ -56,6 +56,16 @@ typedef enum {
     TOM_B_RANDOM_INT,
     TOM_B_MIN,
     TOM_B_MAX,
+    TOM_B_INT_TO_FLOAT,
+    TOM_B_FLOAT_TO_INT,
+    TOM_B_INT_TO_UINT,
+    TOM_B_UINT_TO_INT,
+    TOM_B_FLOAT_TO_STRING,
+    TOM_B_UINT_TO_STRING,
+    TOM_B_BOOL_TO_STRING,
+    TOM_B_CONCAT,
+    TOM_B_BYTE_LEN,
+    TOM_B_PARSE_FLOAT,
     TOM_B__COUNT
 } TomBuiltinId;
 

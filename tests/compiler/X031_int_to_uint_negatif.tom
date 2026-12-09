@@ -1,0 +1,4 @@
+def main() -> Int:
+    let u = int_to_uint(-1)
+    stdout_write(uint_to_string(u))
+    return 0

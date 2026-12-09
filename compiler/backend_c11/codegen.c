@@ -38,7 +38,8 @@ static const char *ctype(TomType t) {
 static bool predefined(TomType t) {
     const char *m = tom_type_mangle(t);
     return !strcmp(m, "res__unit__ioerror") || !strcmp(m, "res__str__ioerror") ||
-           !strcmp(m, "res__int__parseerror") || !strcmp(m, "opt__str");
+           !strcmp(m, "res__int__parseerror") || !strcmp(m, "res__float__parseerror") ||
+           !strcmp(m, "opt__str");
 }
 
 /* Une structure par Option/Result utilisé, dans l'ordre de création : les
@@ -157,6 +158,22 @@ static unsigned call(Gen *g, const TomNode *e) {
             break;
         case TOM_B_MIN: fprintf(g->out, "tom_b_min(t%u, t%u);\n", args[0], args[1]); break;
         case TOM_B_MAX: fprintf(g->out, "tom_b_max(t%u, t%u);\n", args[0], args[1]); break;
+        case TOM_B_INT_TO_FLOAT: fprintf(g->out, "tom_b_int_to_float(t%u);\n", args[0]); break;
+        case TOM_B_FLOAT_TO_INT:
+            fprintf(g->out, "tom_b_float_to_int(t%u, %d, %d);\n", args[0], POS(e));
+            break;
+        case TOM_B_INT_TO_UINT:
+            fprintf(g->out, "tom_b_int_to_uint(t%u, %d, %d);\n", args[0], POS(e));
+            break;
+        case TOM_B_UINT_TO_INT:
+            fprintf(g->out, "tom_b_uint_to_int(t%u, %d, %d);\n", args[0], POS(e));
+            break;
+        case TOM_B_FLOAT_TO_STRING: fprintf(g->out, "tom_b_float_to_string(t%u);\n", args[0]); break;
+        case TOM_B_UINT_TO_STRING: fprintf(g->out, "tom_b_uint_to_string(t%u);\n", args[0]); break;
+        case TOM_B_BOOL_TO_STRING: fprintf(g->out, "tom_b_bool_to_string(t%u);\n", args[0]); break;
+        case TOM_B_CONCAT: fprintf(g->out, "tom_b_concat(t%u, t%u);\n", args[0], args[1]); break;
+        case TOM_B_BYTE_LEN: fprintf(g->out, "tom_b_byte_len(t%u);\n", args[0]); break;
+        case TOM_B_PARSE_FLOAT: fprintf(g->out, "tom_b_parse_float(t%u);\n", args[0]); break;
         case TOM_B__COUNT: break;
         }
         return k;
