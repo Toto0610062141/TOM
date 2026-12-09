@@ -434,3 +434,31 @@ file = "X033_pure_ok.tom"
 mode = "RUN"
 object = "fonctions pures qui se composent, main non pure qui affiche"
 rule = "DR-01"
+
+[[case]]
+id = "X034"
+file = "X034_bit.tom"
+mode = "RUN"
+object = "bit_and/or/xor/not, shl, shr, littéraux 0x/0b, ~0 = UInt max"
+rule = "DR-05"
+
+[[case]]
+id = "X035"
+file = "X035_shl_trop_grand.tom"
+mode = "RUN"
+object = "shl(1, 64) : TOM-RUN-010, exit 101"
+rule = "DR-05 / TOM-RUN-010"
+
+[[case]]
+id = "K030"
+file = "K030_bit_mauvais_type.tom"
+mode = "REJECT"
+object = "bit_and avec des Int : TOM-TYPE-001"
+rule = "DR-05 / TOM-TYPE-001"
+
+[[case]]
+id = "K031"
+file = "K031_hex_hors_plage.tom"
+mode = "REJECT"
+object = "0xFFFFFFFFFFFFFFFF dans un Int : TOM-TYPE-003"
+rule = "DR-05 / TOM-TYPE-003"

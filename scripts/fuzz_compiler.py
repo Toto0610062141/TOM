@@ -22,6 +22,8 @@ règles ratifiées :
   String (float_to_string, concat, parse_float…) ne sont pas modélisées :
   l'interpréteur ne connaît pas les chaînes ; elles sont couvertes par
   les tests RUN X029 à X032.
+  DR-05 (0.2) opérations bit à bit sur UInt : bit_and, bit_or, bit_xor,
+  bit_not, shl, shr (décalage supérieur ou égal à 64 : TOM-RUN-010).
 Comparaison : sortie standard, code de sortie, et code TOM-RUN en cas d'erreur.
 Un contre-exemple est écrit dans build/fuzz-compiler-<n>.tom.
 """
@@ -135,6 +137,23 @@ class Interp:
             a = self.expr(e[2], env)
             b = self.expr(e[3], env)
             return {"==": a == b, "!=": a != b, "<": a < b, "<=": a <= b, ">": a > b, ">=": a >= b}[e[1]]
+        if k == "bit":  # DR-05 : bit_and/or/xor/not, shl, shr sur UInt
+            fn = e[1]
+            if fn == "bit_not":
+                return (~self.expr(e[2], env)) & UINT_MAX
+            a = self.expr(e[2], env)
+            b = self.expr(e[3], env)
+            if fn == "bit_and":
+                return a & b
+            if fn == "bit_or":
+                return a | b
+            if fn == "bit_xor":
+                return a ^ b
+            if b >= 64:
+                raise RunError("TOM-RUN-010")
+            if fn == "shl":
+                return (a << b) & UINT_MAX
+            return a >> b  # shr
         if k == "call":
             args = [self.expr(a, env) for a in e[2]]
             return self.call(e[1], args)
@@ -268,6 +287,15 @@ class Gen:
                 if ty == "UInt":
                     return ("conv", "int_to_uint", self.expr("Int", scope, depth - 1))
                 return ("conv", "int_to_float", self.expr("Int", scope, depth - 1))
+            if ty == "UInt" and k < 0.40:  # opérations bit à bit (DR-05)
+                fn = r.choice(["bit_and", "bit_or", "bit_xor", "shl", "shr"])
+                if fn in ("shl", "shr"):
+                    shift = ("lit", "UInt", r.choice([0, 1, 63, 64, 65, r.randint(0, 70)]))
+                    return ("bit", fn, self.expr("UInt", scope, depth - 1), shift)
+                return ("bit", fn, self.expr("UInt", scope, depth - 1),
+                        self.expr("UInt", scope, depth - 1))
+            if ty == "UInt" and k < 0.45:
+                return ("bit", "bit_not", self.expr("UInt", scope, depth - 1), None)
             ops = ["+", "-", "*", "/"] + (["%"] if ty != "Float" else [])
             return ("bin", r.choice(ops), self.expr(ty, scope, depth - 1), self.expr(ty, scope, depth - 1), ty)
         # Bool
@@ -387,6 +415,10 @@ def show(e):
         return f"({show(e[1])} {k} {show(e[2])})"
     if k in ("bin", "cmp"):
         return f"({show(e[2])} {e[1]} {show(e[3])})"
+    if k == "bit":
+        if e[1] == "bit_not":
+            return f"bit_not({show(e[2])})"
+        return f"{e[1]}({show(e[2])}, {show(e[3])})"
     if k == "call":
         return f"{e[1]}({', '.join(show(a) for a in e[2])})"
     if k == "abs":

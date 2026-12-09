@@ -1,0 +1,43 @@
+--- stdout
+8
+14
+6
+18446744073709551615
+9223372036854775808
+1
+255
+5
+--- stderr
+X034_bit.tom:4:5: avertissement[TOM-TYPE-007]: valeur Result ignorée
+  aide : examiner le Result avec match ou le propager avec ? (OD-065)
+X034_bit.tom:5:5: avertissement[TOM-TYPE-007]: valeur Result ignorée
+  aide : examiner le Result avec match ou le propager avec ? (OD-065)
+X034_bit.tom:6:5: avertissement[TOM-TYPE-007]: valeur Result ignorée
+  aide : examiner le Result avec match ou le propager avec ? (OD-065)
+X034_bit.tom:7:5: avertissement[TOM-TYPE-007]: valeur Result ignorée
+  aide : examiner le Result avec match ou le propager avec ? (OD-065)
+X034_bit.tom:8:5: avertissement[TOM-TYPE-007]: valeur Result ignorée
+  aide : examiner le Result avec match ou le propager avec ? (OD-065)
+X034_bit.tom:9:5: avertissement[TOM-TYPE-007]: valeur Result ignorée
+  aide : examiner le Result avec match ou le propager avec ? (OD-065)
+X034_bit.tom:10:5: avertissement[TOM-TYPE-007]: valeur Result ignorée
+  aide : examiner le Result avec match ou le propager avec ? (OD-065)
+X034_bit.tom:11:5: avertissement[TOM-TYPE-007]: valeur Result ignorée
+  aide : examiner le Result avec match ou le propager avec ? (OD-065)
+X034_bit.tom:12:5: avertissement[TOM-TYPE-007]: valeur Result ignorée
+  aide : examiner le Result avec match ou le propager avec ? (OD-065)
+X034_bit.tom:13:5: avertissement[TOM-TYPE-007]: valeur Result ignorée
+  aide : examiner le Result avec match ou le propager avec ? (OD-065)
+X034_bit.tom:14:5: avertissement[TOM-TYPE-007]: valeur Result ignorée
+  aide : examiner le Result avec match ou le propager avec ? (OD-065)
+X034_bit.tom:15:5: avertissement[TOM-TYPE-007]: valeur Result ignorée
+  aide : examiner le Result avec match ou le propager avec ? (OD-065)
+X034_bit.tom:16:5: avertissement[TOM-TYPE-007]: valeur Result ignorée
+  aide : examiner le Result avec match ou le propager avec ? (OD-065)
+X034_bit.tom:17:5: avertissement[TOM-TYPE-007]: valeur Result ignorée
+  aide : examiner le Result avec match ou le propager avec ? (OD-065)
+X034_bit.tom:18:5: avertissement[TOM-TYPE-007]: valeur Result ignorée
+  aide : examiner le Result avec match ou le propager avec ? (OD-065)
+X034_bit.tom:19:5: avertissement[TOM-TYPE-007]: valeur Result ignorée
+  aide : examiner le Result avec match ou le propager avec ? (OD-065)
+--- exit 0

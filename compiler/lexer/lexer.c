@@ -364,10 +364,85 @@ static bool digits_ok(const unsigned char *a, const unsigned char *b) {
     return true;
 }
 
+static bool base_digit(unsigned char c, int base) {
+    if (base == 16)
+        return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+    return c == '0' || c == '1';
+}
+
+/* Vérifie digit { ["_"] digit } sur [a, b) pour la base donnée. */
+static bool base_digits_ok(const unsigned char *a, const unsigned char *b, int base) {
+    if (a == b || !base_digit(*a, base) || !base_digit(b[-1], base)) return false;
+    for (const unsigned char *q = a; q < b; q++) {
+        if (*q == '_') {
+            if (!base_digit(q[1], base)) return false; /* « __ » ; b[-1] est un chiffre */
+        } else if (!base_digit(*q, base)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* Littéral 0x (hexadécimal) ou 0b (binaire) : valeur entière 64 bits (DR-05).
+ * La plage du type cible est vérifiée au typage (TOM-TYPE-003), comme pour
+ * les décimaux. */
+static void lex_based(Lexer *L, int base) {
+    TomSpan s = span_here(L);
+    const unsigned char *src = L->src;
+    size_t p = L->pos + 2; /* après 0x / 0b */
+    while (p < L->len && (base_digit(src[p], base) || src[p] == '_')) p++;
+    size_t digits_end = p;
+    size_t junk_start = p;
+    while (p < L->len && is_id_continue(src[p])) p++;
+    bool has_junk = p > junk_start;
+
+    bool ok = !has_junk && base_digits_ok(src + L->pos + 2, src + digits_end, base);
+
+    size_t n = p - L->pos;
+    L->col += (uint32_t)n; /* ASCII uniquement */
+    L->pos = p;
+    TomSpan sp = span_from(L, s);
+
+    if (!ok) {
+        const char *help;
+        if (digits_end == s.start + 2)
+            help = base == 16 ? "un littéral 0x doit contenir au moins un chiffre hexadécimal"
+                              : "un littéral 0b doit contenir au moins un chiffre binaire";
+        else if (has_junk)
+            help = "un nombre ne peut pas être immédiatement suivi d'une lettre ou de « _ »";
+        else
+            help = "« _ » n'est admis qu'entre deux chiffres";
+        ERR(L, "TOM-LEX-006", sp, help, "littéral numérique mal formé « %.*s »",
+            (int)n, (const char *)(src + s.start));
+        emit(L, TOM_TK_ERROR, sp);
+        return;
+    }
+
+    uint64_t v = 0;
+    bool ovf = false;
+    for (const unsigned char *q = src + s.start + 2; q < src + digits_end; q++) {
+        if (*q == '_') continue;
+        unsigned d;
+        if (*q >= '0' && *q <= '9') d = (unsigned)(*q - '0');
+        else if (*q >= 'a' && *q <= 'f') d = (unsigned)(*q - 'a') + 10;
+        else d = (unsigned)(*q - 'A') + 10;
+        if (v > (UINT64_MAX - d) / (uint64_t)base) ovf = true;
+        v = v * (uint64_t)base + d;
+    }
+    TomToken *t = emit(L, TOM_TK_INT, sp);
+    t->int_value = ovf ? 0 : v;
+    t->int_overflow = ovf;
+}
+
 static void lex_number(Lexer *L) {
     TomSpan s = span_here(L);
     const unsigned char *src = L->src;
     size_t p = L->pos;
+    if (p + 1 < L->len && src[p] == '0' &&
+        (src[p + 1] == 'x' || src[p + 1] == 'X' || src[p + 1] == 'b' || src[p + 1] == 'B')) {
+        lex_based(L, src[p + 1] == 'x' || src[p + 1] == 'X' ? 16 : 2);
+        return;
+    }
     size_t int_end, frac_start = 0, frac_end = 0;
     while (p < L->len && (is_digit(src[p]) || src[p] == '_')) p++;
     int_end = p;
@@ -408,9 +483,8 @@ static void lex_number(Lexer *L) {
     if (!ok) {
         const char *help;
         const unsigned char *t = src + s.start;
-        if (n >= 2 && t[0] == '0' && (t[1] == 'x' || t[1] == 'X' || t[1] == 'b' ||
-                                      t[1] == 'B' || t[1] == 'o' || t[1] == 'O'))
-            help = "les préfixes 0x, 0b et 0o ne sont pas supportés en 0.1 (OD-020)";
+        if (n >= 2 && t[0] == '0' && (t[1] == 'o' || t[1] == 'O'))
+            help = "le préfixe 0o n'est pas supporté (OD-020)";
         else if (has_exp && exp_start == exp_end)
             help = "un exposant doit contenir au moins un chiffre";
         else if (has_junk && (src[junk_start] == 'e' || src[junk_start] == 'E'))

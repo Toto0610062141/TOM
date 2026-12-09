@@ -1,0 +1,6 @@
+--- stdout
+--- stderr
+X035_shl_trop_grand.tom:2:5: avertissement[TOM-TYPE-007]: valeur Result ignorée
+  aide : examiner le Result avec match ou le propager avec ? (OD-065)
+X035_shl_trop_grand.tom:2:33: erreur d'exécution[TOM-RUN-010]: shl : décalage 64 supérieur ou égal à 64
+--- exit 101

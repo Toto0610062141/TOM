@@ -174,6 +174,16 @@ static unsigned call(Gen *g, const TomNode *e) {
         case TOM_B_CONCAT: fprintf(g->out, "tom_b_concat(t%u, t%u);\n", args[0], args[1]); break;
         case TOM_B_BYTE_LEN: fprintf(g->out, "tom_b_byte_len(t%u);\n", args[0]); break;
         case TOM_B_PARSE_FLOAT: fprintf(g->out, "tom_b_parse_float(t%u);\n", args[0]); break;
+        case TOM_B_BIT_AND: fprintf(g->out, "tom_b_bit_and(t%u, t%u);\n", args[0], args[1]); break;
+        case TOM_B_BIT_OR: fprintf(g->out, "tom_b_bit_or(t%u, t%u);\n", args[0], args[1]); break;
+        case TOM_B_BIT_XOR: fprintf(g->out, "tom_b_bit_xor(t%u, t%u);\n", args[0], args[1]); break;
+        case TOM_B_BIT_NOT: fprintf(g->out, "tom_b_bit_not(t%u);\n", args[0]); break;
+        case TOM_B_SHL:
+            fprintf(g->out, "tom_b_shl(t%u, t%u, %d, %d);\n", args[0], args[1], POS(e));
+            break;
+        case TOM_B_SHR:
+            fprintf(g->out, "tom_b_shr(t%u, t%u, %d, %d);\n", args[0], args[1], POS(e));
+            break;
         case TOM_B__COUNT: break;
         }
         return k;

@@ -11,7 +11,7 @@ status = "catalogue-proposed"
 [prelude_0_1]
 status = "ratified"             # OD-058, étendu par OD-066 et OD-067 ; DR-03 en 0.2
 note = "Fonctions disponibles sans import. Pas de surcharge. Un Result ignoré produit TOM-TYPE-007."
-apis = ["to_string(Int) -> String", "assert(Bool, String) -> Unit", "stdout_write(String) -> Result[Unit, IoError]", "abs(Int) -> Int", "sqrt(Float) -> Float", "sin(Float) -> Float", "cos(Float) -> Float", "log(Float) -> Float", "pow(Float, Float) -> Float", "stdin_read_line() -> Result[String, IoError]", "parse_int(String) -> Result[Int, ParseError]", "arg_count() -> Int", "arg(Int) -> Option[String]", "random_int(Int, Int) -> Int", "min(Int, Int) -> Int", "max(Int, Int) -> Int", "int_to_float(Int) -> Float", "float_to_int(Float) -> Int", "int_to_uint(Int) -> UInt", "uint_to_int(UInt) -> Int", "float_to_string(Float) -> String", "uint_to_string(UInt) -> String", "bool_to_string(Bool) -> String", "concat(String, String) -> String", "byte_len(String) -> Int", "parse_float(String) -> Result[Float, ParseError]"]
+apis = ["to_string(Int) -> String", "assert(Bool, String) -> Unit", "stdout_write(String) -> Result[Unit, IoError]", "abs(Int) -> Int", "sqrt(Float) -> Float", "sin(Float) -> Float", "cos(Float) -> Float", "log(Float) -> Float", "pow(Float, Float) -> Float", "stdin_read_line() -> Result[String, IoError]", "parse_int(String) -> Result[Int, ParseError]", "arg_count() -> Int", "arg(Int) -> Option[String]", "random_int(Int, Int) -> Int", "min(Int, Int) -> Int", "max(Int, Int) -> Int", "int_to_float(Int) -> Float", "float_to_int(Float) -> Int", "int_to_uint(Int) -> UInt", "uint_to_int(UInt) -> Int", "float_to_string(Float) -> String", "uint_to_string(UInt) -> String", "bool_to_string(Bool) -> String", "concat(String, String) -> String", "byte_len(String) -> Int", "parse_float(String) -> Result[Float, ParseError]", "bit_and(UInt, UInt) -> UInt", "bit_or(UInt, UInt) -> UInt", "bit_xor(UInt, UInt) -> UInt", "bit_not(UInt) -> UInt", "shl(UInt, UInt) -> UInt", "shr(UInt, UInt) -> UInt"]
 semantics = [
   "assert faux : TOM-RUN-003, message affiché",
   "abs(INT_MIN) : TOM-RUN-001",
@@ -32,6 +32,8 @@ semantics = [
   "byte_len : nombre d'octets UTF-8 de la chaîne, pas de caractères",
   "parse_float : accepte [espaces][+-]?chiffres[.chiffres][(e|E)[+-]?chiffres][espaces] ; « .5 », « 5. », « nan », « inf » et l'hexadécimal sont rejetés ; débordement vers l'infini : Err (hors plage) ; le dépassement inférieur rend 0.0 (avec le signe)",
   "pureté (DR-01, 0.2) : impures — stdout_write, stdin_read_line, random_int ; toutes les autres fonctions du prélude sont pures, y compris arg, arg_count et assert (ni E/S ni hasard) ; une fonction pure ne peut appeler qu'une fonction pure (TOM-TYPE-013) ; une « pure def main » est admise (elle ne peut rien afficher)",
+  "bit_and, bit_or, bit_xor, bit_not : opérations bit à bit sur UInt (DR-05) ; bit_not(0) vaut UInt max",
+  "shl, shr : décalage de UInt ; décalage supérieur ou égal à 64 : TOM-RUN-010",
 ]
 implementation_points_to_confirm = ["espaces autour du nombre acceptés par parse_int", "ligne non UTF-8 traitée comme une erreur de lecture", "générateur : splitmix64 + tirage sans biais par rejet"]
 

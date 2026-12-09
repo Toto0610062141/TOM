@@ -1,0 +1,20 @@
+def main() -> Int:
+    let a: UInt = 0b1100
+    let b: UInt = 0b1010
+    stdout_write(uint_to_string(bit_and(a, b)))
+    stdout_write("\n")
+    stdout_write(uint_to_string(bit_or(a, b)))
+    stdout_write("\n")
+    stdout_write(uint_to_string(bit_xor(a, b)))
+    stdout_write("\n")
+    stdout_write(uint_to_string(bit_not(0)))
+    stdout_write("\n")
+    stdout_write(uint_to_string(shl(1, 63)))
+    stdout_write("\n")
+    stdout_write(uint_to_string(shr(0x8000000000000000, 63)))
+    stdout_write("\n")
+    stdout_write(uint_to_string(0xFF))
+    stdout_write("\n")
+    stdout_write(uint_to_string(0b101))
+    stdout_write("\n")
+    return 0

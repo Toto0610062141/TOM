@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+K031_hex_hors_plage.tom:2:18: erreur[TOM-TYPE-003]: littéral « 0xFFFFFFFFFFFFFFFF » hors de la plage de Int
+  aide : plage de Int : -9223372036854775808 à 9223372036854775807
+--- exit 1

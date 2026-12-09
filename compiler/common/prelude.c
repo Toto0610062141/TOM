@@ -171,6 +171,12 @@ void tom_prelude_init(void) {
     def(TOM_B_BYTE_LEN, "byte_len", TOM_TY_INT, 1, TOM_TY_STRING, E, true);
     def(TOM_B_PARSE_FLOAT, "parse_float", tom_type_result(TOM_TY_FLOAT, TOM_TY_PARSEERROR), 1,
         TOM_TY_STRING, E, true);
+    def(TOM_B_BIT_AND, "bit_and", TOM_TY_UINT, 2, TOM_TY_UINT, TOM_TY_UINT, true);
+    def(TOM_B_BIT_OR, "bit_or", TOM_TY_UINT, 2, TOM_TY_UINT, TOM_TY_UINT, true);
+    def(TOM_B_BIT_XOR, "bit_xor", TOM_TY_UINT, 2, TOM_TY_UINT, TOM_TY_UINT, true);
+    def(TOM_B_BIT_NOT, "bit_not", TOM_TY_UINT, 1, TOM_TY_UINT, E, true);
+    def(TOM_B_SHL, "shl", TOM_TY_UINT, 2, TOM_TY_UINT, TOM_TY_UINT, true);
+    def(TOM_B_SHR, "shr", TOM_TY_UINT, 2, TOM_TY_UINT, TOM_TY_UINT, true);
     builtins_ready = true;
 }
 

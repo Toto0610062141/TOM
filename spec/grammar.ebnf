@@ -75,8 +75,13 @@ id_continue      = letter | digit | "_" ;
 letter           = "A".."Z" | "a".."z" ;
 digit            = "0".."9" ;
 
-(* OD-020 : pas de préfixe 0x/0b ni de suffixe ; zéros en tête : ouvert. *)
-integer_literal  = digit { [ "_" ] digit } ;
+(* OD-020 : préfixes 0x/0b ratifiés en 0.2 (DR-05) ; 0o toujours refusé ;
+   pas de suffixe ; zéros en tête des décimaux : ouvert. *)
+integer_literal  = digit { [ "_" ] digit }
+                 | "0x" hex_digit { [ "_" ] hex_digit }
+                 | "0b" binary_digit { [ "_" ] binary_digit } ;
+hex_digit        = digit | "a".."f" | "A".."F" ;
+binary_digit     = "0" | "1" ;
 (* OD-021 : exposant ratifié en 0.2 (DR-12) ; il exige une partie
    fractionnaire, donc « 1.0e-9 » est accepté mais « 1e3 » est rejeté ;
    « _ » est admis entre deux chiffres de l'exposant. *)

@@ -66,6 +66,12 @@ typedef enum {
     TOM_B_CONCAT,
     TOM_B_BYTE_LEN,
     TOM_B_PARSE_FLOAT,
+    TOM_B_BIT_AND,
+    TOM_B_BIT_OR,
+    TOM_B_BIT_XOR,
+    TOM_B_BIT_NOT,
+    TOM_B_SHL,
+    TOM_B_SHR,
     TOM_B__COUNT
 } TomBuiltinId;
 

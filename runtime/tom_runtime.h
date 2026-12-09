@@ -360,6 +360,25 @@ static tom_str tom_b_concat(tom_str a, tom_str b) {
 
 static inline int64_t tom_b_byte_len(tom_str s) { return s.len; }
 
+/* ---- Opérations bit à bit sur UInt (DR-05, 0.2) ---- */
+
+static inline uint64_t tom_b_bit_and(uint64_t a, uint64_t b) { return a & b; }
+static inline uint64_t tom_b_bit_or(uint64_t a, uint64_t b) { return a | b; }
+static inline uint64_t tom_b_bit_xor(uint64_t a, uint64_t b) { return a ^ b; }
+static inline uint64_t tom_b_bit_not(uint64_t a) { return ~a; }
+
+static inline uint64_t tom_b_shl(uint64_t a, uint64_t b, int l, int c) {
+    if (b >= 64)
+        tom_rt_fail("TOM-RUN-010", l, c, "shl : décalage %" PRIu64 " supérieur ou égal à 64", b);
+    return a << b;
+}
+
+static inline uint64_t tom_b_shr(uint64_t a, uint64_t b, int l, int c) {
+    if (b >= 64)
+        tom_rt_fail("TOM-RUN-010", l, c, "shr : décalage %" PRIu64 " supérieur ou égal à 64", b);
+    return a >> b;
+}
+
 /* [espaces] [+-]? chiffres [. chiffres] [(e|E) [+-]? chiffres] [espaces].
  * « .5 », « 5. », « nan », « inf » et l'hexadécimal sont rejetés (DR-03).
  * Débordement vers l'infini : Err (code 2, hors plage) ; dépassement

@@ -1,0 +1,3 @@
+def main() -> Int:
+    stdout_write(uint_to_string(shl(1, 64)))
+    return 0

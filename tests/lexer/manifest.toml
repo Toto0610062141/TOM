@@ -245,3 +245,10 @@ file = "L112_columns_after_unicode.tom"
 mode = "REJECT"
 object = "Colonnes comptées en scalaires Unicode"
 rule = "A01 §1"
+
+[[case]]
+id = "L015"
+file = "L015_hex_bin.tom"
+mode = "ACCEPT"
+object = "littéraux 0x/0b, _ entre chiffres, casse mixte"
+rule = "DR-05"

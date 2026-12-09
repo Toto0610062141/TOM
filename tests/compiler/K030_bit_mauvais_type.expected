@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+K030_bit_mauvais_type.tom:2:12: erreur[TOM-TYPE-001]: types incompatibles : attendu Int, obtenu UInt
+  aide : aucune conversion implicite entre Int, UInt et Float
+--- exit 1

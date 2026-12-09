@@ -267,6 +267,12 @@ severity = "error"
 summary = "Conversion hors plage ou valeur non convertible (DR-03, 0.2) : float_to_int sur NaN, infini ou valeur hors de Int ; int_to_uint sur un Int négatif ; uint_to_int sur un UInt supérieur à INT64_MAX"
 status = "registered"
 
+[[diagnostic]]
+code = "TOM-RUN-010"
+severity = "error"
+summary = "Décalage bit à bit supérieur ou égal à 64 (DR-05, 0.2) : shl, shr"
+status = "registered"
+
 # --- Lint (tomc lint) : avertissements consultatifs, sans effet sur check/build/run (AUD-TOOL-002)
 [[diagnostic]]
 code = "TOM-LINT-001"
