@@ -41,6 +41,17 @@ règles ratifiées :
   clause garde son propre code. Le générateur produit des clauses du
   fragment prouvable (comparaisons linéaires sur Int, constantes) et des
   clauses hors fragment (Float, appels, multiplication).
+  OD-071 (0.5) fonctions comme valeurs et lambdas : fermetures à captures
+  lexicales figées par valeur (instantané des liaisons à la création),
+  références de fonctions nommées, appels de valeurs fonctions, tableaux
+  de fonctions ; l'oracle représente une fermeture par un objet Clo
+  (paramètres, corps, captures figées) ou par le nom d'une fonction.
+  OD-073 (0.5) égalité structurelle : == et != profonds sur enum, struct,
+  Array, Option (comparaison récursive ; Float reste IEEE-754, donc
+  NaN != NaN et -0.0 == 0.0, comme en Python).
+  Les modules et les traits ne sont pas générés (limite documentée au
+  plan du jalon 0.5 §5) : ils sont couverts par les corpus X105-X110,
+  M001-M006 et le projet de « tomc test ».
 Comparaison : sortie standard, code de sortie, et code TOM-RUN en cas d'erreur.
 Un contre-exemple est écrit dans build/fuzz-compiler-<n>.tom.
 """
@@ -88,6 +99,35 @@ def detach(a):
             share(e)
         return n
     return a
+
+
+class Clo:
+    """Valeur fonction (0.5, OD-071) : soit une lambda (paramètres, corps
+    d'expression, captures figées par valeur à la création), soit une
+    référence à une fonction nommée du programme."""
+
+    __slots__ = ("params", "body", "caps", "name")
+
+    def __init__(self, params, body, caps, name=None):
+        self.params = params
+        self.body = body
+        self.caps = caps
+        self.name = name
+
+
+def deep_eq(a, b):
+    """Égalité structurelle (0.5, OD-073) : récursive sur les tableaux
+    (Arr), les tuples (enum, struct, Option, Result) ; les scalaires se
+    comparent par == (Float : IEEE-754, comme le C produit)."""
+    if isinstance(a, Arr) or isinstance(b, Arr):
+        return (isinstance(a, Arr) and isinstance(b, Arr) and len(a.items) == len(b.items)
+                and all(deep_eq(x, y) for x, y in zip(a.items, b.items)))
+    if isinstance(a, tuple) or isinstance(b, tuple):
+        return (isinstance(a, tuple) and isinstance(b, tuple) and len(a) == len(b)
+                and all(deep_eq(x, y) for x, y in zip(a, b)))
+    if isinstance(a, Clo) or isinstance(b, Clo):
+        return a is b  # jamais généré : les fonctions ne sont pas comparables
+    return a == b
 
 
 class RunError(Exception):
@@ -177,6 +217,15 @@ class Interp:
             return r.value
         raise AssertionError("fonction sans return")
 
+    def call_value(self, fn, args):
+        """Appel d'une valeur fonction (0.5) : fermeture (environnement =
+        captures figées + paramètres) ou fonction nommée."""
+        if fn.name is not None:
+            return self.call(fn.name, args)
+        env = dict(fn.caps)
+        env.update(zip(fn.params, args))
+        return self.expr(fn.body, env)
+
     def expr(self, e, env):
         k = e[0]
         if k == "lit":
@@ -202,7 +251,11 @@ class Interp:
         if k == "cmp":
             a = self.expr(e[2], env)
             b = self.expr(e[3], env)
-            return {"==": a == b, "!=": a != b, "<": a < b, "<=": a <= b, ">": a > b, ">=": a >= b}[e[1]]
+            if e[1] == "==":
+                return deep_eq(a, b)
+            if e[1] == "!=":
+                return not deep_eq(a, b)
+            return {"<": a < b, "<=": a <= b, ">": a > b, ">=": a >= b}[e[1]]
         if k == "bit":  # DR-05 : bit_and/or/xor/not, shl, shr sur UInt
             fn = e[1]
             if fn == "bit_not":
@@ -223,6 +276,19 @@ class Interp:
         if k == "call":
             args = [self.expr(a, env) for a in e[2]]
             return self.call(e[1], args)
+        if k == "lam":  # 0.5 : captures figées (instantané des liaisons)
+            caps = {n: share(env[n]) for n in e[3]}
+            return Clo([p for p, _ in e[1]], e[2], caps)
+        if k == "fref":  # 0.5 : fonction nommée comme valeur
+            return Clo(None, None, None, name=e[1])
+        if k == "vcall":  # 0.5 : appel d'une valeur fonction
+            fn = self.expr(e[1], env)
+            args = [self.expr(a, env) for a in e[2]]
+            return self.call_value(fn, args)
+        if k == "some":
+            return ("Some", share(self.expr(e[1], env)))
+        if k == "none":
+            return ("None",)
         if k == "arr":  # littéral de tableau Array[Int]
             items = [self.expr(x, env) for x in e[1]]
             for v in items:
@@ -622,12 +688,25 @@ class Gen:
                          "requires": req, "ensures": ens})
             self.funcs.append((name, [t for _, t in params], ret))
         body = self.block({}, 0, None, 0)
+        # gen05 d'abord : ses constructions ne peuvent pas échouer, elle
+        # est donc toujours atteinte (gen03 contient des lectures
+        # d'indices parfois hors bornes, qui arrêtent le programme).
+        body.extend(self.gen05())
         body.extend(self.gen03())
         body.append(("mark", "\n"))
         body.append(("return", ("lit", "Int", r.randrange(0, 256))))
         req, ens = self.contracts([], "Int")
         prog.append({"name": "main", "params": [], "ret": "Int", "body": body,
                      "requires": req, "ensures": ens})
+        # Fonctions fixes 0.5 : ordre supérieur et référence nommée
+        # (imprimées par to_tom depuis ces dictionnaires).
+        prog += [
+            {"name": "applique", "params": [("f", "fn(Int) -> Int"), ("x", "Int")], "ret": "Int",
+             "body": [("return", ("vcall", ("var", "fn(Int) -> Int", "f"),
+                                  [("var", "Int", "x")]))]},
+            {"name": "double", "params": [("n", "Int")], "ret": "Int",
+             "body": [("return", ("bin", "*", ("var", "Int", "n"), ("lit", "Int", 2), "Int"))]},
+        ]
         # Fonctions génériques (dictionnaires pour l'oracle ; le texte TOM
         # vient du préambule de to_tom, qui doit rester identique).
         prog += [
@@ -754,6 +833,85 @@ class Gen:
         out.append(("match", ("gcall", "premier", ["Choix"], [("var", "Array[Choix]", cs)]), arms))
         return out
 
+    def gen05(self):
+        """Section 0.5 : lambdas et fermetures (OD-071), égalité
+        structurelle (OD-073). Modules et traits hors générateur."""
+        r = self.rng
+        out = []
+
+        def li(v):
+            return ("lit", "Int", v)
+
+        # --- lambda à capture figée, appelée directement et via applique ---
+        base = self.fresh("b")
+        bv = r.randrange(-5, 10)
+        out.append(("let", base, False, "Int", li(bv)))
+        aj = self.fresh("g")
+        out.append(("let", aj, False, "fn(Int) -> Int",
+                    ("lam", [("x", "Int")],
+                     ("bin", "+", ("var", "Int", "x"), ("var", "Int", base), "Int"), [base])))
+        k1 = r.randrange(-5, 10)
+        out.append(("print_int", ("vcall", ("var", "fn(Int) -> Int", aj), [li(k1)])))
+        out.append(("print_int", ("call", "applique",
+                                  [("var", "fn(Int) -> Int", aj), li(k1 + 1)], "Int")))
+        # Figement : muter la source après coup ne change pas la capture.
+        mb = self.fresh("b")
+        out.append(("let", mb, True, "Int", li(bv)))
+        aj2 = self.fresh("g")
+        out.append(("let", aj2, False, "fn(Int) -> Int",
+                    ("lam", [("x", "Int")],
+                     ("bin", "+", ("var", "Int", "x"), ("var", "Int", mb), "Int"), [mb])))
+        out.append(("assign", mb, "=", li(bv + 100), "Int"))
+        out.append(("print_int", ("vcall", ("var", "fn(Int) -> Int", aj2), [li(0)])))
+        # --- référence de fonction nommée comme valeur ---
+        out.append(("print_int", ("call", "applique", [("fref", "double"), li(21)], "Int")))
+        # --- lambda sans annotation (type attendu par le let) ---
+        inc = self.fresh("g")
+        out.append(("let", inc, False, "fn(Int) -> Int",
+                    ("lam", [("x", None)],
+                     ("bin", "+", ("var", "Int", "x"), li(1), "Int"), [])))
+        out.append(("print_int", ("vcall", ("var", "fn(Int) -> Int", inc), [li(41)])))
+        # --- lambda imbriquée : capture d'une valeur fonction et d'un Int ---
+        ap = self.fresh("g")
+        out.append(("let", ap, False, "fn(Int) -> Int",
+                    ("lam", [("y", "Int")],
+                     ("bin", "+",
+                      ("vcall", ("var", "fn(Int) -> Int", aj), [("var", "Int", "y")]),
+                      ("var", "Int", base), "Int"), [aj, base])))
+        out.append(("print_int", ("vcall", ("var", "fn(Int) -> Int", ap), [li(3)])))
+        # --- tableau de fonctions ---
+        fs = self.fresh("t")
+        out.append(("let", fs, False, "Array[fn(Int) -> Int]",
+                    ("arr", [("fref", "double"), ("var", "fn(Int) -> Int", aj)])))
+        out.append(("print_int", ("vcall", ("idx", ("var", "Array[fn(Int) -> Int]", fs), li(0)),
+                                  [li(5)])))
+        out.append(("print_int", ("vcall", ("idx", ("var", "Array[fn(Int) -> Int]", fs), li(1)),
+                                  [li(5)])))
+        # --- égalité structurelle : tableaux, struct, enum, Option ---
+        def arr_lit(vals):
+            return ("arr", [li(v) for v in vals])
+
+        v1 = [r.randrange(0, 4) for _ in range(r.randrange(1, 4))]
+        v2 = list(v1) if r.random() < 0.5 else [r.randrange(0, 4) for _ in range(r.randrange(1, 4))]
+        out.append(("print_bool", ("cmp", r.choice(["==", "!="]), arr_lit(v1), arr_lit(v2))))
+        p1 = (r.randrange(0, 4), r.randrange(0, 4))
+        p2 = p1 if r.random() < 0.5 else (r.randrange(0, 4), r.randrange(0, 4))
+        out.append(("print_bool", ("cmp", "==", ("point", li(p1[0]), li(p1[1])),
+                                   ("point", li(p2[0]), li(p2[1])))))
+        e1 = ("enum", "Un", [li(r.randrange(0, 4))])
+        e2 = ("enum", "Un", [li(r.randrange(0, 4))]) if r.random() < 0.6 else ("enum", "Rien", [])
+        out.append(("print_bool", ("cmp", r.choice(["==", "!="]), e1, e2)))
+        o1 = ("some", li(r.randrange(0, 4)))
+        o2 = ("some", li(r.randrange(0, 4))) if r.random() < 0.6 else ("none",)
+        out.append(("print_bool", ("cmp", "==", o1, o2)))
+        out.append(("print_bool", ("cmp", "==",
+                                   ("arr", [("some", li(1)), ("none",)]),
+                                   ("arr", [("some", li(1)), ("none",)]))))
+        out.append(("print_bool", ("cmp", "==",
+                                   ("arr", [("point", li(1), li(2))]),
+                                   ("arr", [("point", li(1), li(2))]))))
+        return out
+
 # ------------------------------------------------------------- impression TOM
 
 
@@ -816,6 +974,21 @@ def show(e):
         return f"{show(e[1])}.{e[2]}"
     if k == "gcall":
         return f"{e[1]}[{', '.join(e[2])}]({', '.join(show(a) for a in e[3])})"
+    if k == "lam":  # 0.5 : « x => e » si un paramètre sans annotation
+        ps = e[1]
+        if len(ps) == 1 and ps[0][1] is None:
+            head = ps[0][0]
+        else:
+            head = "(" + ", ".join(p if t is None else f"{p}: {t}" for p, t in ps) + ")"
+        return f"{head} => {show(e[2])}"
+    if k == "fref":
+        return e[1]
+    if k == "vcall":
+        return f"{show(e[1])}({', '.join(show(a) for a in e[2])})"
+    if k == "some":
+        return f"Some({show(e[1])})"
+    if k == "none":
+        return "None"
     if k == "abs":
         return f"abs({show(e[1])})"
     if k == "conv":

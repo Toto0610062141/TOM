@@ -118,7 +118,7 @@ semantics = [
   "affiche : Int/UInt/Float/Bool comme to_string et variantes du prélude ; String : la chaîne elle-même",
   "repeat(s, n) : s répété n fois ; n <= 0 : chaîne vide",
   "is_empty(s) : byte_len(s) == 0",
-  "slice(s, debut, longueur) : la sous-chaîne d'octets [debut, debut+longueur), bornes ramenées dans la chaîne ; debut négatif traité comme 0 ; le résultat peut couper un caractère UTF-8 multi-octets (travail au niveau octet, documenté)",
+  "slice(s, debut, longueur) : la sous-chaîne d'octets [debut, debut+longueur), bornes ramenées dans la chaîne ; debut négatif traité comme 0 ; travail au niveau octet ; si la coupe traverse un caractère UTF-8 multi-octets, les octets de ce caractère sont omis du résultat (OD-074 : aucune primitive ne permet de produire une chaîne d'octets invalide)",
   "starts_with(s, prefixe) : vrai si les octets de s commencent par ceux de prefixe",
   "trim_ascii(s) : retire en tête et en queue les octets d'espacement ASCII (espace, tabulation, LF, CR)",
   "to_upper_ascii(s) : a-z deviennent A-Z ; les autres octets sont inchangés (les octets UTF-8 >= 0x80 ne sont pas modifiés)",

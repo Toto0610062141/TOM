@@ -187,7 +187,7 @@ prover = "R1 évaluation constante (littéraux Int/UInt/Bool seulement ; débord
 
 [modules]                        # DR-07 option A, OD-070
 status = "ratified-2026-12-09"
-rule = "un fichier = un module ; « import a.b.c » en tête de fichier (TOM-PARSE-010 sinon) charge a/b/c.tom relatif au fichier important ; « import std.<nom> » charge un module embarqué de la bibliothèque standard ; alias = dernier segment ; noms étrangers toujours qualifiés (alias.nom) ; seuls les noms « pub » sont accessibles (TOM-NAME-006) ; module introuvable TOM-NAME-007 ; cycle TOM-NAME-008 ; alias déjà pris TOM-NAME-009 ; double import du même module admis, sans effet"
+rule = "un fichier = un module ; « import a.b.c » en tête de fichier (TOM-PARSE-010 sinon) charge a/b/c.tom relatif au fichier important, puis à défaut relatif à la racine du projet (OD-075) ; « import std.<nom> » charge un module embarqué de la bibliothèque standard ; alias = dernier segment ; noms étrangers toujours qualifiés (alias.nom) ; seuls les noms « pub » sont accessibles (TOM-NAME-006) ; module introuvable TOM-NAME-007 ; cycle TOM-NAME-008 ; alias déjà pris TOM-NAME-009 ; double import du même module admis, sans effet"
 visibility = "un type « pub » expose son constructeur, ses champs et ses variants ; les fonctions et types non « pub » sont invisibles des autres modules ; « main » n'est jamais importé et doit être dans le fichier d'entrée"
 identity = "un type utilisateur est identifié par (module, nom) : deux modules peuvent déclarer chacun un type « Point » sans collision ; dans les messages, un type étranger s'écrit « module.Nom »"
 project_file = "tom.toml (OD-070) : champs name, version, entry (chaînes) ; facultatif ; mal formé : TOM-BUILD-003"
