@@ -1,0 +1,2 @@
+C015_intervalles_refutation.tom:3:5: avertissement[TOM-VERIFY-002]: obligation de contrat prouvée fausse dans « f » : ensures result < 5
+  aide : corriger la clause ou le corps de la fonction ; le détail (fonction, clause, règle) figure dans le rapport « tomc check --contracts »

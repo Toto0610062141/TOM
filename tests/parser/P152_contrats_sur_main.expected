@@ -1,0 +1,10 @@
+(program
+  (def main @1:1
+    (params)
+    (returns Int)
+    (body
+      (requires (== (int 1 @2:14) (int 1 @2:19) @2:14) @2:5)
+      (ensures (== (ident result @3:13) (int 0 @3:23) @3:13) @3:5)
+      (return (int 0 @4:12) @4:5)
+    ))
+)

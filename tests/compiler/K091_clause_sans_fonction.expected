@@ -1,0 +1,4 @@
+--- stdout
+--- stderr
+K091_clause_sans_fonction.tom:2:13: erreur[TOM-NAME-001]: nom inconnu « inexistant »
+--- exit 1

@@ -1,0 +1,13 @@
+# Commentaire avant la fonction
+def diviser(a: Int, b: Int) -> Int:
+    # avant les clauses
+    requires   b != 0
+
+    # entre les clauses
+    ensures result * b + a % b == a
+
+    # avant le corps
+    return a / b
+
+def main() -> Int:
+    return diviser(10, 2)

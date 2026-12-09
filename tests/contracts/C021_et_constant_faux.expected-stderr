@@ -1,0 +1,2 @@
+C021_et_constant_faux.tom:2:5: avertissement[TOM-VERIFY-002]: obligation de contrat prouvée fausse dans « f » : requires x > 0 and 1 == 2
+  aide : corriger la clause ou le corps de la fonction ; le détail (fonction, clause, règle) figure dans le rapport « tomc check --contracts »

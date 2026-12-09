@@ -1,0 +1,1 @@
+{"contracts":{"obligations":[{"function":"f","kind":"requires","clause":"0.1 + 0.2 == 0.3","position":{"file":"C007_flottant_constant.tom","line":2,"column":5},"status":"RUNTIME_CHECKED","level":"P2","rules":[],"reason":""}]}}

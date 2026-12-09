@@ -1,0 +1,4 @@
+--- stdout
+--- stderr
+K084_clause_arite.tom:5:14: erreur[TOM-TYPE-005]: « pair » attend 1 argument, 2 fournis
+--- exit 1

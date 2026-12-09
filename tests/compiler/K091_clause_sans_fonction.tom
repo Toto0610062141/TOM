@@ -1,0 +1,7 @@
+def f():
+    ensures inexistant > 0
+    let _y = 1
+
+def main() -> Int:
+    f()
+    return 0

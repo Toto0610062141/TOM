@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+K075_question_dans_clause.tom:2:14: erreur[TOM-TYPE-018]: opérateur « ? » interdit dans une clause de contrat
+  aide : retirer « ? » de la clause ; « ? » reste utilisable dans le corps, où il déclenche la vérification des clauses « ensures »
+--- exit 1

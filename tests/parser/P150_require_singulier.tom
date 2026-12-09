@@ -1,0 +1,6 @@
+def f(x: Int) -> Int:
+    require x != 0
+    return x
+
+def main() -> Int:
+    return f(1)

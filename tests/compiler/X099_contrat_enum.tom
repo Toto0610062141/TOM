@@ -1,0 +1,19 @@
+enum Couleur:
+    Rouge
+    Vert
+    Bleu
+
+pure def est_rouge(c: Couleur) -> Bool:
+    match c:
+        Rouge:
+            return true
+        _:
+            return false
+
+def peindre(c: Couleur) -> Couleur:
+    ensures est_rouge(result)
+    return c
+
+def main() -> Int:
+    let _r = peindre(Vert)
+    return 0

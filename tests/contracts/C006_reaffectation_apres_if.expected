@@ -1,0 +1,1 @@
+{"contracts":{"obligations":[{"function":"f","kind":"ensures","clause":"result > 0","position":{"file":"C006_reaffectation_apres_if.tom","line":2,"column":5},"status":"RUNTIME_CHECKED","level":"P3","rules":[],"reason":""}]}}

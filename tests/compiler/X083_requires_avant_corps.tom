@@ -1,0 +1,12 @@
+def faux(c: String) -> Bool:
+    let _r = stdout_write(c)
+    return false
+
+def f(x: Int) -> Int:
+    requires faux("R")
+    let _s = stdout_write("C")
+    return x
+
+def main() -> Int:
+    let _t = stdout_write(to_string(f(1)))
+    return 0

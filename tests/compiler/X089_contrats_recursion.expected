@@ -1,0 +1,4 @@
+--- stdout
+--- stderr
+X089_contrats_recursion.tom:2:5: erreur d'exécution[TOM-RUN-011]: contrat « requires » violé dans « f » : n >= 0
+--- exit 101

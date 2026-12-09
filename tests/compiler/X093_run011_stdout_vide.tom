@@ -1,0 +1,8 @@
+def g() -> Int:
+    requires 1 == 2
+    return 0
+
+def main() -> Int:
+    let _r = stdout_write("A")
+    let _s = stdout_write(to_string(g()))
+    return 0

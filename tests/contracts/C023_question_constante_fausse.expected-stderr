@@ -1,0 +1,2 @@
+C023_question_constante_fausse.tom:2:5: avertissement[TOM-VERIFY-002]: obligation de contrat prouvée fausse dans « f » : ensures 1 == 2
+  aide : corriger la clause ou le corps de la fonction ; le détail (fonction, clause, règle) figure dans le rapport « tomc check --contracts »

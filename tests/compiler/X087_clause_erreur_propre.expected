@@ -1,0 +1,4 @@
+--- stdout
+--- stderr
+X087_clause_erreur_propre.tom:2:14: erreur d'exécution[TOM-RUN-008]: indice 0 hors bornes (longueur 0)
+--- exit 101

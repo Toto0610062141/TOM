@@ -1,0 +1,4 @@
+--- stdout
+--- stderr
+X101_contrat_imbrique_appels.tom:2:5: erreur d'exécution[TOM-RUN-011]: contrat « requires » violé dans « niveau3 » : x > 10
+--- exit 101

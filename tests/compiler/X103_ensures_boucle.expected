@@ -1,0 +1,6 @@
+--- stdout
+5--- stderr
+X103_ensures_boucle.tom:2:5: avertissement[TOM-VERIFY-002]: obligation de contrat prouvée fausse dans « f » : ensures result > 0
+  aide : corriger la clause ou le corps de la fonction ; le détail (fonction, clause, règle) figure dans le rapport « tomc check --contracts »
+X103_ensures_boucle.tom:2:5: erreur d'exécution[TOM-RUN-011]: contrat « ensures » violé dans « f » : result > 0
+--- exit 101

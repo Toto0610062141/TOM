@@ -1,0 +1,4 @@
+--- stdout
+--- stderr
+X097_contrat_appel_imbrique.tom:2:5: erreur d'exécution[TOM-RUN-011]: contrat « requires » violé dans « interne » : x > 0
+--- exit 101

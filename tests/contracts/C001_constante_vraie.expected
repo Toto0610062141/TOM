@@ -1,0 +1,1 @@
+{"contracts":{"obligations":[{"function":"f","kind":"requires","clause":"1 == 1","position":{"file":"C001_constante_vraie.tom","line":2,"column":5},"status":"PROVED","level":"P4","rules":["R1"],"reason":"constante vraie"}]}}

@@ -1,0 +1,4 @@
+--- stdout
+--- stderr
+X099_contrat_enum.tom:14:5: erreur d'exécution[TOM-RUN-011]: contrat « ensures » violé dans « peindre » : est_rouge(result)
+--- exit 101

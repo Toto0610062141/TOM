@@ -1,0 +1,6 @@
+def identite[T](x: T) -> T:
+    ensures result == x
+    return x
+
+def main() -> Int:
+    return identite[Int](1)

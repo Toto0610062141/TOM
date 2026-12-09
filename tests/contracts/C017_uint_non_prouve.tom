@@ -1,0 +1,6 @@
+def f(u: UInt) -> UInt:
+    requires u >= 0
+    return u
+
+def main() -> Int:
+    return 0

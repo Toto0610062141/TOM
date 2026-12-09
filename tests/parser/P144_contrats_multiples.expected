@@ -1,0 +1,19 @@
+(program
+  (def f @1:1
+    (params (x : Int @1:7) (y : Int @1:15))
+    (returns Int)
+    (body
+      (ensures (>= (ident result @2:13) (int 0 @2:23) @2:13) @2:5)
+      (requires (>= (ident x @3:14) (int 0 @3:19) @3:14) @3:5)
+      (requires (>= (ident y @4:14) (int 0 @4:19) @4:14) @4:5)
+      (ensures (<= (ident result @5:13) (+ (ident x @5:23) (ident y @5:27) @5:23) @5:13) @5:5)
+      (requires (<= (ident x @6:14) (int 10 @6:19) @6:14) @6:5)
+      (return (+ (ident x @7:12) (ident y @7:16) @7:12) @7:5)
+    ))
+  (def main @9:1
+    (params)
+    (returns Int)
+    (body
+      (return (call (ident f @10:12) (int 1 @10:14) (int 2 @10:17) @10:12) @10:5)
+    ))
+)

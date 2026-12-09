@@ -1,0 +1,4 @@
+--- stdout
+--- stderr
+K087_clause_type_melange.tom:2:14: erreur[TOM-TYPE-001]: types incompatibles pour « + » : Int et String
+--- exit 1

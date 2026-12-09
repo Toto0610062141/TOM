@@ -1,0 +1,4 @@
+--- stdout
+--- stderr
+X096_contrat_tableau.tom:2:5: erreur d'exécution[TOM-RUN-011]: contrat « requires » violé dans « f » : array_len[Int](a) == 3
+--- exit 101

@@ -1,0 +1,15 @@
+def niveau3(x: Int) -> Int:
+    requires x > 10
+    return x
+
+def niveau2(x: Int) -> Int:
+    requires x > 0
+    return niveau3(x)
+
+def niveau1(x: Int) -> Int:
+    requires x >= 0
+    return niveau2(x)
+
+def main() -> Int:
+    let _r = stdout_write(to_string(niveau1(5)))
+    return 0

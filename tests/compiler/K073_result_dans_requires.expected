@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+K073_result_dans_requires.tom:2:14: erreur[TOM-TYPE-017]: « result » n'est disponible que dans une clause « ensures »
+  aide : utiliser « result » seulement dans une clause « ensures » ; dans « requires », ne parler que des paramètres
+--- exit 1

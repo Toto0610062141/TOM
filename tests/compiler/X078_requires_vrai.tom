@@ -1,0 +1,7 @@
+def diviser(a: Int, b: Int) -> Int:
+    requires b != 0
+    return a / b
+
+def main() -> Int:
+    let _r = stdout_write(to_string(diviser(10, 2)))
+    return 0

@@ -1,0 +1,16 @@
+def faux(c: String) -> Bool:
+    let _r = stdout_write(c)
+    return false
+
+def vrai(c: String) -> Bool:
+    let _r = stdout_write(c)
+    return true
+
+def f(x: Int) -> Int:
+    ensures faux("1")
+    ensures vrai("2")
+    return x
+
+def main() -> Int:
+    let _s = stdout_write(to_string(f(0)))
+    return 0

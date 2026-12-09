@@ -1,0 +1,1 @@
+{"contracts":{"obligations":[{"function":"f","kind":"ensures","clause":"result >= 0","position":{"file":"C004_if_sans_requires.tom","line":2,"column":5},"status":"PROVED","level":"P5","rules":["R2","R3"],"reason":"intervalles : comparaison toujours vraie"}]}}

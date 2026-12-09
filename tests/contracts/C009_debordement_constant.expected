@@ -1,0 +1,1 @@
+{"contracts":{"obligations":[{"function":"f","kind":"requires","clause":"9223372036854775807 + 1 == 0","position":{"file":"C009_debordement_constant.tom","line":2,"column":5},"status":"RUNTIME_CHECKED","level":"P2","rules":[],"reason":""}]}}

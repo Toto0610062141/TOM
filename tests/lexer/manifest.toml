@@ -296,3 +296,11 @@ file = "L113_enum_struct_keywords.tom"
 mode = "ACCEPT"
 object = "enum et struct reconnus comme mots-clés actifs (for déjà actif)"
 rule = "keywords.txt / DR-02, DR-06"
+
+[[case]]
+id = "L114"
+alias = "LEX-114"
+file = "L114_requires_ensures_keywords.tom"
+mode = "ACCEPT"
+object = "requires et ensures reconnus comme mots-clés actifs ; require et ensure (singulier) restent réservés"
+rule = "keywords.txt / OD-056"

@@ -1,0 +1,6 @@
+--- stdout
+A--- stderr
+X093_run011_stdout_vide.tom:2:5: avertissement[TOM-VERIFY-002]: obligation de contrat prouvée fausse dans « g » : requires 1 == 2
+  aide : corriger la clause ou le corps de la fonction ; le détail (fonction, clause, règle) figure dans le rapport « tomc check --contracts »
+X093_run011_stdout_vide.tom:2:5: erreur d'exécution[TOM-RUN-011]: contrat « requires » violé dans « g » : 1 == 2
+--- exit 101

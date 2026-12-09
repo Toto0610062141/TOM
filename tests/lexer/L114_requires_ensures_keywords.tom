@@ -1,0 +1,11 @@
+def diviser(a: Int, b: Int) -> Int:
+    requires b != 0
+    ensures result * b + a % b == a
+    return a / b
+
+def main() -> Int:
+    return diviser(10, 2)
+
+# Les singuliers restent des mots réservés (lexés RESERVED).
+require
+ensure

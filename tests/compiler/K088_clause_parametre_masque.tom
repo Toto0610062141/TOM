@@ -1,0 +1,6 @@
+def f(result: Int) -> Int:
+    ensures result >= 0
+    return result
+
+def main() -> Int:
+    return f(1)

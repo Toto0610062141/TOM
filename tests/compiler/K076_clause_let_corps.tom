@@ -1,0 +1,7 @@
+def f(x: Int) -> Int:
+    requires y > 0
+    let y = x + 1
+    return y
+
+def main() -> Int:
+    return f(1)

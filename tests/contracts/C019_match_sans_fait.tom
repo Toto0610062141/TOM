@@ -1,0 +1,10 @@
+def f(o: Option[Int]) -> Int:
+    ensures result >= 0
+    match o:
+        Some(v):
+            return v
+        None:
+            return 0
+
+def main() -> Int:
+    return f(Some(1))

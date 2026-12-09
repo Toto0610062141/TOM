@@ -1,0 +1,18 @@
+(program
+  (def f @1:1
+    (params (x : Int @1:7))
+    (returns Int)
+    (body
+      (let y = (+ (ident x @2:13) (int 1 @2:17) @2:13) @2:5)
+      (return (ident y @4:12) @4:5)
+    ))
+  (def main @6:1
+    (params)
+    (returns Int)
+    (body
+      (return (call (ident f @7:12) (int 1 @7:14) @7:12) @7:5)
+    ))
+)
+--- diagnostics
+tests/parser/P145_clause_apres_instruction.tom:3:5: erreur[TOM-PARSE-009]: clause de contrat mal placée
+  aide : placer les clauses « requires » / « ensures » juste après la ligne « def …: », avant la première instruction du corps

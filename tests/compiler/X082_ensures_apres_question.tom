@@ -1,0 +1,18 @@
+def marqueur() -> Bool:
+    let _r = stdout_write("E")
+    return true
+
+def f(o: Option[Int]) -> Option[Int]:
+    ensures marqueur()
+    let y = o?
+    return Some(y)
+
+def main() -> Int:
+    let r = f(None)
+    match r:
+        None:
+            let _s = stdout_write("N")
+            return 0
+        Some(v):
+            let _t = stdout_write("S")
+            return 0

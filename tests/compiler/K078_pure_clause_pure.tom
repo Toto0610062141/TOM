@@ -1,0 +1,9 @@
+pure def pair(x: Int) -> Bool:
+    return x % 2 == 0
+
+pure def f(x: Int) -> Int:
+    requires pair(x)
+    return x
+
+def main() -> Int:
+    return f(2)

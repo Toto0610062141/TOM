@@ -1,0 +1,6 @@
+def f(x: Float) -> Float:
+    requires x == x
+    return x
+
+def main() -> Int:
+    return 0

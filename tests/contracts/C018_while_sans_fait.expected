@@ -1,0 +1,1 @@
+{"contracts":{"obligations":[{"function":"f","kind":"ensures","clause":"result > 0","position":{"file":"C018_while_sans_fait.tom","line":2,"column":5},"status":"RUNTIME_CHECKED","level":"P3","rules":[],"reason":""}]}}

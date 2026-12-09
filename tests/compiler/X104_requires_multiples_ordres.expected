@@ -1,0 +1,4 @@
+--- stdout
+12--- stderr
+X104_requires_multiples_ordres.tom:11:5: erreur d'exécution[TOM-RUN-011]: contrat « requires » violé dans « f » : faux("2")
+--- exit 101

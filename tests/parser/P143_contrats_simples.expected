@@ -1,0 +1,16 @@
+(program
+  (def diviser @1:1
+    (params (a : Int @1:13) (b : Int @1:21))
+    (returns Int)
+    (body
+      (requires (!= (ident b @2:14) (int 0 @2:19) @2:14) @2:5)
+      (ensures (== (+ (* (ident result @3:13) (ident b @3:22) @3:13) (% (ident a @3:26) (ident b @3:30) @3:26) @3:13) (ident a @3:35) @3:13) @3:5)
+      (return (/ (ident a @4:12) (ident b @4:16) @4:12) @4:5)
+    ))
+  (def main @6:1
+    (params)
+    (returns Int)
+    (body
+      (return (call (ident diviser @7:12) (int 10 @7:20) (int 2 @7:24) @7:12) @7:5)
+    ))
+)

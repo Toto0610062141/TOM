@@ -1,0 +1,4 @@
+--- stdout
+--- stderr
+X088_ensures_div_zero.tom:2:13: erreur d'exécution[TOM-RUN-002]: division entière par zéro
+--- exit 101

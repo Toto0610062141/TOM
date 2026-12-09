@@ -1,0 +1,4 @@
+def main() -> Int:
+    requires 1 == 2
+    ensures true
+    return 0

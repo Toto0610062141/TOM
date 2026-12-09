@@ -1,0 +1,23 @@
+(program
+  (def f @1:1
+    (params (o : Option[Int] @1:7))
+    (returns Int)
+    (body
+      (match (ident o @2:11) @2:5
+        (arm Some(v) @3:9
+          (return (ident v @5:20) @5:13)
+        )
+        (arm None @6:9
+          (return (int 0 @7:20) @7:13)
+        ))
+    ))
+  (def main @9:1
+    (params)
+    (returns Int)
+    (body
+      (return (call (ident f @10:12) (call (ident Some @10:14) (int 1 @10:19) @10:14) @10:12) @10:5)
+    ))
+)
+--- diagnostics
+tests/parser/P148_clause_dans_match.tom:4:13: erreur[TOM-PARSE-009]: clause de contrat mal placée
+  aide : placer les clauses « requires » / « ensures » juste après la ligne « def …: », avant la première instruction du corps

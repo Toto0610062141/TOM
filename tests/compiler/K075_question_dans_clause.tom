@@ -1,0 +1,6 @@
+def f(o: Option[Int]) -> Int:
+    requires o? == 1
+    return 0
+
+def main() -> Int:
+    return f(Some(1))

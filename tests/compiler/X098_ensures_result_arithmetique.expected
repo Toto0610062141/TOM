@@ -1,0 +1,4 @@
+--- stdout
+0--- stderr
+X098_ensures_result_arithmetique.tom:2:5: erreur d'exécution[TOM-RUN-011]: contrat « ensures » violé dans « f » : result + 1 > 0
+--- exit 101

@@ -1,0 +1,4 @@
+--- stdout
+R--- stderr
+X083_requires_avant_corps.tom:6:5: erreur d'exécution[TOM-RUN-011]: contrat « requires » violé dans « f » : faux("R")
+--- exit 101

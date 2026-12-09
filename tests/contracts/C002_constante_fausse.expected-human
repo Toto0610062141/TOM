@@ -1,0 +1,1 @@
+f requires "1 == 2" C002_constante_fausse.tom:2:5 FAILED P0 [R1] constante fausse

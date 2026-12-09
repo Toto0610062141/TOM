@@ -1,0 +1,12 @@
+def marquer(c: String) -> Bool:
+    let _r = stdout_write(c)
+    return true
+
+def f(x: Int) -> Int:
+    requires marquer("R")
+    ensures marquer("E")
+    return x
+
+def main() -> Int:
+    let _s = stdout_write(to_string(f(7)))
+    return 0

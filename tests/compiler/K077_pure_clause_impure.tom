@@ -1,0 +1,10 @@
+def ecrire() -> Bool:
+    let _r = stdout_write("x")
+    return true
+
+pure def f(x: Int) -> Int:
+    requires ecrire()
+    return x
+
+def main() -> Int:
+    return f(1)

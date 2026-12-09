@@ -1,0 +1,17 @@
+(program
+  (def f @1:1
+    (params (x : Int @1:7))
+    (returns Int)
+    (body
+      (return (ident x @3:12) @3:5)
+    ))
+  (def main @5:1
+    (params)
+    (returns Int)
+    (body
+      (return (call (ident f @6:12) (int 1 @6:14) @6:12) @6:5)
+    ))
+)
+--- diagnostics
+tests/parser/P150_require_singulier.tom:2:5: erreur[TOM-PARSE-004]: « require » n'est pas supporté en 0.3
+  aide : mot réservé pour une version future (spec/keywords.txt)

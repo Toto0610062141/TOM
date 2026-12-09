@@ -1,0 +1,6 @@
+def f(x: Int) -> Int:
+    let y = result
+    return y
+
+def main() -> Int:
+    return f(1)

@@ -512,3 +512,91 @@ file = "P142_assign_targets.tom"
 mode = "ACCEPT"
 object = "cibles a[0], p.x, a[0] += 2, p.x %= 2, a[0] = p.x"
 rule = "grammar.ebnf / OD-029"
+
+[[case]]
+id = "P143"
+alias = "PARSE-143"
+file = "P143_contrats_simples.tom"
+mode = "ACCEPT"
+object = "def diviser + requires b != 0 + ensures result * b + a % b == a, AST"
+rule = "grammar.ebnf"
+
+[[case]]
+id = "P144"
+alias = "PARSE-144"
+file = "P144_contrats_multiples.tom"
+mode = "ACCEPT"
+object = "plusieurs requires et plusieurs ensures, ensures avant requires, ordre conservé dans l'AST"
+rule = "contracts.toml §1"
+
+[[case]]
+id = "P145"
+alias = "PARSE-145"
+file = "P145_clause_apres_instruction.tom"
+mode = "REJECT"
+object = "clause après un let dans le corps → TOM-PARSE-009"
+rule = "TOM-PARSE-009"
+
+[[case]]
+id = "P146"
+alias = "PARSE-146"
+file = "P146_clause_dans_if.tom"
+mode = "REJECT"
+object = "clause dans un bloc if → TOM-PARSE-009"
+rule = "TOM-PARSE-009"
+
+[[case]]
+id = "P147"
+alias = "PARSE-147"
+file = "P147_clause_niveau_fichier.tom"
+mode = "REJECT"
+object = "clause au niveau fichier → TOM-PARSE-009"
+rule = "TOM-PARSE-009"
+
+[[case]]
+id = "P148"
+alias = "PARSE-148"
+file = "P148_clause_dans_match.tom"
+mode = "REJECT"
+object = "clause dans un bras de match → TOM-PARSE-009"
+rule = "TOM-PARSE-009"
+
+[[case]]
+id = "P149"
+alias = "PARSE-149"
+file = "P149_contrats_commentaires.tom"
+mode = "ACCEPT"
+object = "clauses séparées par des commentaires et des lignes vides, indentation et espaces variés"
+rule = "TEST_PLAN §3"
+
+[[case]]
+id = "P150"
+alias = "PARSE-150"
+file = "P150_require_singulier.tom"
+mode = "REJECT"
+object = "require b != 0 (singulier, mot réservé) → TOM-PARSE-004"
+rule = "OD-056"
+
+[[case]]
+id = "P151"
+alias = "PARSE-151"
+file = "P151_clause_sans_expression.tom"
+mode = "REJECT"
+object = "requires seul sur sa ligne → TOM-PARSE-001"
+rule = "grammar.ebnf"
+
+[[case]]
+id = "P152"
+alias = "PARSE-152"
+file = "P152_contrats_sur_main.tom"
+mode = "ACCEPT"
+object = "clauses sur def main() -> Int:"
+rule = "contracts.toml §4.3"
+
+[[case]]
+id = "P153"
+alias = "PARSE-153"
+file = "P153_contrats_imbriques.tom"
+mode = "ACCEPT"
+object = "clauses sur une fonction appelée depuis une autre fonction avec clauses ; programme avec enum, struct, génériques"
+rule = "grammar.ebnf"

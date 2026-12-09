@@ -1,0 +1,11 @@
+def f(x: Int) -> Int:
+    ensures result > 0
+    let mut y = x
+    if y > 0:
+        y = 0
+        return y
+    else:
+        return 1
+
+def main() -> Int:
+    return f(1)

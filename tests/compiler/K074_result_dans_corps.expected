@@ -1,0 +1,4 @@
+--- stdout
+--- stderr
+K074_result_dans_corps.tom:2:13: erreur[TOM-NAME-001]: nom inconnu « result »
+--- exit 1

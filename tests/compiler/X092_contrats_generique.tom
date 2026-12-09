@@ -1,0 +1,12 @@
+def marquer() -> Bool:
+    let _r = stdout_write("E")
+    return true
+
+def identite[T](x: T) -> T:
+    ensures marquer()
+    return x
+
+def main() -> Int:
+    let _a = identite[Int](3)
+    let _b = identite[String]("s")
+    return 0

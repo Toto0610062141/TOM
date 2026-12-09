@@ -1,0 +1,7 @@
+def f(o: Option[Int]) -> Option[Int]:
+    ensures 1 == 1
+    let y = o?
+    return Some(y)
+
+def main() -> Int:
+    return 0

@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+K072_clause_non_bool_ensures.tom:2:13: erreur[TOM-TYPE-016]: attendu : Bool, trouvé : Int
+  aide : écrire une condition de type Bool (comparaison, and, or, not, appel rendant Bool)
+--- exit 1

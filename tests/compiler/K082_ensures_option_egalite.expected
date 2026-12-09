@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+K082_ensures_option_egalite.tom:2:13: erreur[TOM-TYPE-006]: « == » non supporté en 0.1 pour Option[Int]
+  aide : voir OD-049
+--- exit 1

@@ -1,0 +1,7 @@
+def f(x: Int) -> Int:
+    requires x > 9223372036854775807
+    ensures result == 42
+    return x
+
+def main() -> Int:
+    return f(1)

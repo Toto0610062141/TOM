@@ -1168,3 +1168,395 @@ file = "X077_variant_nu_generique.tom"
 mode = "RUN"
 object = "variant nu d'un enum générique (Boite[Int]) : type déduit du type attendu, exception à l'amendement 2026-12-09"
 rule = "OD-007 / types.toml"
+
+[[case]]
+id = "K071"
+alias = "TYPE-071"
+file = "K071_clause_non_bool_requires.tom"
+mode = "REJECT"
+object = "requires x avec x: Int → TOM-TYPE-016, « attendu : Bool, trouvé : Int »"
+rule = "TOM-TYPE-016"
+
+[[case]]
+id = "K072"
+alias = "TYPE-072"
+file = "K072_clause_non_bool_ensures.tom"
+mode = "REJECT"
+object = "ensures result avec result: Int → TOM-TYPE-016"
+rule = "TOM-TYPE-016"
+
+[[case]]
+id = "K073"
+alias = "TYPE-073"
+file = "K073_result_dans_requires.tom"
+mode = "REJECT"
+object = "requires result > 0 → TOM-TYPE-017"
+rule = "TOM-TYPE-017"
+
+[[case]]
+id = "K074"
+alias = "TYPE-074"
+file = "K074_result_dans_corps.tom"
+mode = "REJECT"
+object = "result utilisé dans le corps sans liaison → TOM-NAME-001"
+rule = "contracts.toml §2"
+
+[[case]]
+id = "K075"
+alias = "TYPE-075"
+file = "K075_question_dans_clause.tom"
+mode = "REJECT"
+object = "requires o? == 1 → TOM-TYPE-018"
+rule = "TOM-TYPE-018"
+
+[[case]]
+id = "K076"
+alias = "TYPE-076"
+file = "K076_clause_let_corps.tom"
+mode = "REJECT"
+object = "clause qui mentionne un let du corps → TOM-NAME-001"
+rule = "contracts.toml §2"
+
+[[case]]
+id = "K077"
+alias = "TYPE-077"
+file = "K077_pure_clause_impure.tom"
+mode = "REJECT"
+object = "pure def dont une clause appelle stdout_write → TOM-TYPE-013"
+rule = "TOM-TYPE-013"
+
+[[case]]
+id = "K078"
+alias = "TYPE-078"
+file = "K078_pure_clause_pure.tom"
+mode = "ACCEPT"
+object = "pure def dont une clause appelle une pure def → accepté"
+rule = "TOM-TYPE-013"
+
+[[case]]
+id = "K079"
+alias = "TYPE-079"
+file = "K079_clause_impure_non_pure.tom"
+mode = "ACCEPT"
+object = "fonction non pure dont une clause appelle stdout_write → accepté"
+rule = "contracts.toml §3"
+
+[[case]]
+id = "K080"
+alias = "TYPE-080"
+file = "K080_generique_result_egalite.tom"
+mode = "REJECT"
+object = "ensures result == x dans def identite[T](x: T) -> T: → TOM-TYPE-001 (T abstrait)"
+rule = "types.toml [contracts]"
+
+[[case]]
+id = "K081"
+alias = "TYPE-081"
+file = "K081_generique_result_passe.tom"
+mode = "ACCEPT"
+object = "ensures f[T](result) (result passé tel quel en argument) dans une fonction générique → accepté"
+rule = "types.toml [generics]"
+
+[[case]]
+id = "K082"
+alias = "TYPE-082"
+file = "K082_ensures_option_egalite.tom"
+mode = "REJECT"
+object = "ensures result == Some(1) (fonction -> Option[Int]) → TOM-TYPE-006 (== refusé sur Option, comme dans le corps)"
+rule = "types.toml"
+
+[[case]]
+id = "K083"
+alias = "TYPE-083"
+file = "K083_clause_fonction_inconnue.tom"
+mode = "REJECT"
+object = "clause qui appelle une fonction inexistante → TOM-NAME-001"
+rule = "OD-045"
+
+[[case]]
+id = "K084"
+alias = "TYPE-084"
+file = "K084_clause_arite.tom"
+mode = "REJECT"
+object = "clause qui appelle une fonction avec un mauvais nombre d'arguments → TOM-TYPE-005"
+rule = "TOM-TYPE-005"
+
+[[case]]
+id = "K085"
+alias = "TYPE-085"
+file = "K085_ensures_unit_result.tom"
+mode = "REJECT"
+object = "ensures result == 0 dans une fonction -> Unit → TOM-TYPE-001 (result: Unit)"
+rule = "types.toml [contracts]"
+
+[[case]]
+id = "K086"
+alias = "TYPE-086"
+file = "K086_ensures_unit_vrai.tom"
+mode = "ACCEPT"
+object = "ensures true dans une fonction -> Unit → accepté"
+rule = "types.toml [contracts]"
+
+[[case]]
+id = "K087"
+alias = "TYPE-087"
+file = "K087_clause_type_melange.tom"
+mode = "REJECT"
+object = "requires x + "a" == 1 → TOM-TYPE-001"
+rule = "TOM-TYPE-001"
+
+[[case]]
+id = "K088"
+alias = "TYPE-088"
+file = "K088_clause_parametre_masque.tom"
+mode = "ACCEPT"
+object = "paramètre nommé result dans une fonction avec ensures : dans ensures, result désigne la valeur rendue (masquage documenté)"
+rule = "contracts.toml §2"
+
+[[case]]
+id = "K089"
+alias = "TYPE-089"
+file = "K089_clause_appel_recursif.tom"
+mode = "ACCEPT"
+object = "clause qui appelle la fonction elle-même (récursion dans un contrat) → accepté au typage"
+rule = "contracts.toml §4.3"
+
+[[case]]
+id = "K090"
+alias = "TYPE-090"
+file = "K090_clauses_multiples_types.tom"
+mode = "ACCEPT"
+object = "deux requires et deux ensures de types Bool variés (comparaison, and, appel rendant Bool) → accepté"
+rule = "contracts.toml §1"
+
+[[case]]
+id = "K091"
+alias = "TYPE-091"
+file = "K091_clause_sans_fonction.tom"
+mode = "REJECT"
+object = "ensures dans une fonction -> Unit qui mentionne un paramètre inexistant → TOM-NAME-001"
+rule = "OD-045"
+
+[[case]]
+id = "K092"
+alias = "TYPE-092"
+file = "K092_clause_tableau_type.tom"
+mode = "REJECT"
+object = "requires a[0] (clause de type Int, pas Bool) → TOM-TYPE-016"
+rule = "TOM-TYPE-016"
+
+[[case]]
+id = "X078"
+alias = "RUN-078"
+file = "X078_requires_vrai.tom"
+mode = "RUN"
+object = "requires b != 0, appel avec b = 2 → code 0"
+rule = "contracts.toml §4.1"
+
+[[case]]
+id = "X079"
+alias = "RUN-079"
+file = "X079_requires_faux.tom"
+mode = "RUN"
+object = "requires b != 0, appel avec b = 0 → TOM-RUN-011, code 101, message exact avec position du requires"
+rule = "TOM-RUN-011"
+
+[[case]]
+id = "X080"
+alias = "RUN-080"
+file = "X080_ensures_vrai.tom"
+mode = "RUN"
+object = "ensures result >= 0, retour positif → code 0"
+rule = "contracts.toml §4.2"
+
+[[case]]
+id = "X081"
+alias = "RUN-081"
+file = "X081_ensures_faux.tom"
+mode = "RUN"
+object = "ensures result >= 0, retour -1 → TOM-RUN-011, code 101, message exact avec position du ensures et texte result >= 0"
+rule = "TOM-RUN-011"
+
+[[case]]
+id = "X082"
+alias = "RUN-082"
+file = "X082_ensures_apres_question.tom"
+mode = "RUN"
+object = "ensures vérifiés sur le retour anticipé par ? : marqueur écrit une fois, None propagé, code 0"
+rule = "contracts.toml §4.2"
+
+[[case]]
+id = "X083"
+alias = "RUN-083"
+file = "X083_requires_avant_corps.tom"
+mode = "RUN"
+object = "requires faux (marqueur) et corps qui écrirait un autre marqueur : seul le marqueur du requires apparaît"
+rule = "contracts.toml §4.1"
+
+[[case]]
+id = "X084"
+alias = "RUN-084"
+file = "X084_clauses_une_fois.tom"
+mode = "RUN"
+object = "requires et ensures qui écrivent chacun un marqueur : chaque marqueur apparaît exactement une fois par appel"
+rule = "contracts.toml §4"
+
+[[case]]
+id = "X085"
+alias = "RUN-085"
+file = "X085_ordre_requires.tom"
+mode = "RUN"
+object = "deux requires, le premier faux (marqueur « 1 »), le second avec marqueur « 2 » : seul « 1 » apparaît"
+rule = "contracts.toml §4.1"
+
+[[case]]
+id = "X086"
+alias = "RUN-086"
+file = "X086_ordre_ensures.tom"
+mode = "RUN"
+object = "deux ensures, le premier faux (marqueur « 1 »), le second avec marqueur « 2 » : seul « 1 » apparaît, la valeur n'est pas rendue"
+rule = "contracts.toml §4.2"
+
+[[case]]
+id = "X087"
+alias = "RUN-087"
+file = "X087_clause_erreur_propre.tom"
+mode = "RUN"
+object = "requires a[0] > 0 sur un tableau vide → TOM-RUN-008 (et non TOM-RUN-011)"
+rule = "contracts.toml §4.1"
+
+[[case]]
+id = "X088"
+alias = "RUN-088"
+file = "X088_ensures_div_zero.tom"
+mode = "RUN"
+object = "ensures 1 / result == 0 avec result = 0 → TOM-RUN-002 (et non TOM-RUN-011)"
+rule = "contracts.toml §4.2"
+
+[[case]]
+id = "X089"
+alias = "RUN-089"
+file = "X089_contrats_recursion.tom"
+mode = "RUN"
+object = "fonction récursive avec requires n >= 0, appelée avec -1 au deuxième niveau de récursion → TOM-RUN-011"
+rule = "contracts.toml §4.3"
+
+[[case]]
+id = "X090"
+alias = "RUN-090"
+file = "X090_contrats_main.tom"
+mode = "RUN"
+object = "requires faux sur main → TOM-RUN-011 au démarrage, code 101"
+rule = "contracts.toml §4.3"
+
+[[case]]
+id = "X091"
+alias = "RUN-091"
+file = "X091_ensures_unit_fin_implicite.tom"
+mode = "RUN"
+object = "fonction -> Unit sans return, ensures avec marqueur : le marqueur apparaît une fois à la fin implicite du corps"
+rule = "contracts.toml §4.2"
+
+[[case]]
+id = "X092"
+alias = "RUN-092"
+file = "X092_contrats_generique.tom"
+mode = "RUN"
+object = "fonction générique avec ensures à marqueur, appelée avec Int puis avec String : le marqueur apparaît deux fois"
+rule = "types.toml [generics]"
+
+[[case]]
+id = "X093"
+alias = "RUN-093"
+file = "X093_run011_stdout_vide.tom"
+mode = "RUN"
+object = "texte écrit sur stdout avant un appel qui viole un requires : stdout vidée avant le message TOM-RUN-011, code 101"
+rule = "error-model.md §3"
+
+[[case]]
+id = "X094"
+alias = "RUN-094"
+file = "X094_contrat_flottant.tom"
+mode = "RUN"
+object = "requires x > 0.0 avec x = 0.5 → code 0 ; avec x = -1.0 → TOM-RUN-011"
+rule = "contracts.toml §6.1"
+
+[[case]]
+id = "X095"
+alias = "RUN-095"
+file = "X095_contrat_chaine.tom"
+mode = "RUN"
+object = "requires byte_len(s) > 0 avec s = "" → TOM-RUN-011 ; avec s = "a" → code 0"
+rule = "contracts.toml §6.1"
+
+[[case]]
+id = "X096"
+alias = "RUN-096"
+file = "X096_contrat_tableau.tom"
+mode = "RUN"
+object = "requires array_len[Int](a) == 3 sur [1, 2] → TOM-RUN-011 ; sur [1, 2, 3] → code 0"
+rule = "contracts.toml §6.1"
+
+[[case]]
+id = "X097"
+alias = "RUN-097"
+file = "X097_contrat_appel_imbrique.tom"
+mode = "RUN"
+object = "violation d'un requires dans une fonction appelée par une autre : le message nomme la fonction appelée"
+rule = "contracts.toml §4.3"
+
+[[case]]
+id = "X098"
+alias = "RUN-098"
+file = "X098_ensures_result_arithmetique.tom"
+mode = "RUN"
+object = "ensures result + 1 > 0 avec result = 0 → code 0 ; avec result = -2 → TOM-RUN-011"
+rule = "contracts.toml §4.2"
+
+[[case]]
+id = "X099"
+alias = "RUN-099"
+file = "X099_contrat_enum.tom"
+mode = "RUN"
+object = "fonction sur un enum dont ensures appelle une fonction pure qui rend Bool : violation → TOM-RUN-011"
+rule = "DR-02, DR-08"
+
+[[case]]
+id = "X100"
+alias = "RUN-100"
+file = "X100_contrats_commentaires.tom"
+mode = "RUN"
+object = "programme avec contrats, commentaires et lignes vides entre les clauses et le corps"
+rule = "TEST_PLAN §3"
+
+[[case]]
+id = "X101"
+alias = "RUN-131"
+file = "X101_contrat_imbrique_appels.tom"
+mode = "RUN"
+object = "fonction avec contrats qui appelle une fonction avec contrats, violation au niveau le plus profond → TOM-RUN-011"
+rule = "contracts.toml §4.3"
+
+[[case]]
+id = "X102"
+alias = "RUN-132"
+file = "X102_ensures_else.tom"
+mode = "RUN"
+object = "ensures vérifiés sur la sortie d'une branche else (et d'un elif) : violation dans le else → TOM-RUN-011"
+rule = "contracts.toml §4.2"
+
+[[case]]
+id = "X103"
+alias = "RUN-133"
+file = "X103_ensures_boucle.tom"
+mode = "RUN"
+object = "return dans une boucle while et dans une boucle for : les ensures sont vérifiés à ce return"
+rule = "contracts.toml §4.2"
+
+[[case]]
+id = "X104"
+alias = "RUN-134"
+file = "X104_requires_multiples_ordres.tom"
+mode = "RUN"
+object = "trois requires dont le deuxième est faux : le troisième n'est pas évalué (marqueur)"
+rule = "contracts.toml §4.1"

@@ -1,0 +1,8 @@
+def f(s: String) -> String:
+    requires byte_len(s) > 0
+    return s
+
+def main() -> Int:
+    let _a = f("a")
+    let _b = f("")
+    return 0

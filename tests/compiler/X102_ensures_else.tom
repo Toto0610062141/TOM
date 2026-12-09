@@ -1,0 +1,13 @@
+def f(x: Int) -> Int:
+    ensures result >= 0
+    if x > 0:
+        return x
+    elif x == 0:
+        return 0
+    else:
+        return -1
+
+def main() -> Int:
+    let _a = stdout_write(to_string(f(0)))
+    let _b = stdout_write(to_string(f(-5)))
+    return 0

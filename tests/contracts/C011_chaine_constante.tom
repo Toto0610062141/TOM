@@ -1,0 +1,6 @@
+def f(s: String) -> String:
+    requires "a" == "a"
+    return s
+
+def main() -> Int:
+    return 0

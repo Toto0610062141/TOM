@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+K077_pure_clause_impure.tom:6:14: erreur[TOM-TYPE-013]: la fonction pure « f » appelle « ecrire », qui n'est pas pure
+  aide : appeler une fonction pure, ou retirer « pure » de la déclaration
+--- exit 1

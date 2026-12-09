@@ -1,0 +1,4 @@
+--- stdout
+--- stderr
+K076_clause_let_corps.tom:2:14: erreur[TOM-NAME-001]: nom inconnu « y »
+--- exit 1

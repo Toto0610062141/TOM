@@ -1,0 +1,35 @@
+enum Couleur:
+    Rouge
+    Vert
+    Bleu
+
+struct Point:
+    x: Int
+    y: Int
+
+def est_rouge(c: Couleur) -> Bool:
+    match c:
+        Rouge:
+            return true
+        _:
+            return false
+
+def norme(p: Point) -> Int:
+    requires p.x >= 0
+    ensures result >= 0
+    return p.x + p.y
+
+def identite[T](x: T) -> T:
+    ensures true
+    return x
+
+def peindre(c: Couleur) -> Couleur:
+    requires est_rouge(c) or true
+    ensures est_rouge(result) or true
+    return identite[Couleur](c)
+
+def main() -> Int:
+    let p = Point(1, 2)
+    let _n = norme(p)
+    let _c = peindre(Rouge)
+    return 0

@@ -1,0 +1,4 @@
+--- stdout
+--- stderr
+X081_ensures_faux.tom:2:5: erreur d'exécution[TOM-RUN-011]: contrat « ensures » violé dans « f » : result >= 0
+--- exit 101

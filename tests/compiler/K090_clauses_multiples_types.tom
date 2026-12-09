@@ -1,0 +1,12 @@
+def pair(x: Int) -> Bool:
+    return x % 2 == 0
+
+def f(x: Int) -> Int:
+    requires x >= 0
+    requires x % 2 == 0 or pair(x)
+    ensures result >= 0
+    ensures pair(result) or result % 2 == 1
+    return x
+
+def main() -> Int:
+    return f(2)

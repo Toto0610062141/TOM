@@ -1297,7 +1297,12 @@ int tom_verify(const TomAst *ast, const TomResolution *res, const TomTypes *type
                     use.r2 = true;
                 } else if (r == PR_PROVED) status = TOM_PROOF_PROVED;
                 else if (r == PR_FAILED) status = TOM_PROOF_FAILED;
-                else status = TOM_PROOF_RUNTIME_CHECKED;
+                else {
+                    /* RUNTIME_CHECKED : aucune règle n'a établi le statut,
+                     * les règles partielles ne sont pas créditées. */
+                    status = TOM_PROOF_RUNTIME_CHECKED;
+                    memset(&use, 0, sizeof use);
+                }
             } else {
                 bool any_failed = false, all_proved = ex.n > 0;
                 bool all_vacuous = ex.n > 0;

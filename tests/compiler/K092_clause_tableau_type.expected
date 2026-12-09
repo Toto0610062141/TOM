@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+K092_clause_tableau_type.tom:2:14: erreur[TOM-TYPE-016]: attendu : Bool, trouvé : Int
+  aide : écrire une condition de type Bool (comparaison, and, or, not, appel rendant Bool)
+--- exit 1

@@ -1,0 +1,10 @@
+def f(x: Int) -> Int:
+    ensures result > 0
+    if x > 0:
+        let x = 0
+        return x
+    else:
+        return 1
+
+def main() -> Int:
+    return f(1)

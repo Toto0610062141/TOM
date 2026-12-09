@@ -1,0 +1,7 @@
+def f(x: Int) -> Int:
+    ensures result >= 0
+    return x
+
+def main() -> Int:
+    let _r = stdout_write(to_string(f(3)))
+    return 0

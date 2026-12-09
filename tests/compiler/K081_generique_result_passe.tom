@@ -1,0 +1,9 @@
+def g[T](x: T) -> Bool:
+    return true
+
+def identite[T](x: T) -> T:
+    ensures g[T](result)
+    return x
+
+def main() -> Int:
+    return identite[Int](1)

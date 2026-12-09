@@ -1,0 +1,4 @@
+--- stdout
+--- stderr
+C027_erreur_compile.tom:2:14: erreur[TOM-NAME-001]: nom inconnu « y »
+--- exit 1

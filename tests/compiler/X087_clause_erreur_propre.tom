@@ -1,0 +1,8 @@
+def f(a: Array[Int]) -> Int:
+    requires a[0] > 0
+    return a[0]
+
+def main() -> Int:
+    let a: Array[Int] = []
+    let _r = stdout_write(to_string(f(a)))
+    return 0

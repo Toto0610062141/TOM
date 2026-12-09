@@ -1,0 +1,11 @@
+(program
+  (def main @3:1
+    (params)
+    (returns Int)
+    (body
+      (return (int 0 @4:12) @4:5)
+    ))
+)
+--- diagnostics
+tests/parser/P147_clause_niveau_fichier.tom:1:1: erreur[TOM-PARSE-009]: clause de contrat mal placée : une clause ne se place que dans un corps de fonction
+  aide : placer les clauses « requires » / « ensures » juste après la ligne « def …: », avant la première instruction du corps

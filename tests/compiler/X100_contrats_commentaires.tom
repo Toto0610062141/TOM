@@ -1,0 +1,15 @@
+# Commentaire avant la fonction
+def diviser(a: Int, b: Int) -> Int:
+    # avant les clauses
+    requires b != 0
+
+    # entre les clauses
+    ensures result * b + a % b == a
+    # avant le corps
+    return a / b
+
+def main() -> Int:
+    requires 1 == 1
+    ensures true
+    let _r = stdout_write(to_string(diviser(10, 3)))
+    return 0

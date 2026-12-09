@@ -1,0 +1,260 @@
+# Corpus des contrats — rapport « tomc check --contracts » (0.4).
+# CONTRACT : JSON comparé à <cas>.expected ; .expected-human comparé si présent.
+# CONTRACT_FAIL / CONTRACT_NOFLAG / CONTRACT_USAGE : stdout, stderr et code comparés à <cas>.expected.
+version = "0.4.0"
+
+[[case]]
+id = "C001"
+alias = "RUN-101"
+file = "C001_constante_vraie.tom"
+mode = "CONTRACT"
+object = "requires 1 == 1 → PROVED, règle R1, niveau P4"
+rule = "R1"
+
+[[case]]
+id = "C002"
+alias = "RUN-102"
+file = "C002_constante_fausse.tom"
+mode = "CONTRACT"
+object = "requires 1 == 2 → FAILED, règle R1, niveau P0, avertissement TOM-VERIFY-002 présent (sortie humaine et JSON)"
+rule = "R1, TOM-VERIFY-002"
+
+[[case]]
+id = "C003"
+alias = "RUN-103"
+file = "C003_preuve_combinee.tom"
+mode = "CONTRACT"
+object = "requires x >= 0 ; ensures result >= 0 ; if x >= 0: return x sinon return 0 → PROVED, niveau P5"
+rule = "R1+R2+R3"
+
+[[case]]
+id = "C004"
+alias = "RUN-104"
+file = "C004_if_sans_requires.tom"
+mode = "CONTRACT"
+object = "ensures result >= 0 ; if x > 0: return x sinon return 0 → PROVED"
+rule = "R3"
+
+[[case]]
+id = "C005"
+alias = "RUN-105"
+file = "C005_if_non_englobant.tom"
+mode = "CONTRACT"
+object = "if x > 0: (corps sans retour) puis return x hors du if, ensures result > 0 → RUNTIME_CHECKED, niveau P3 (PIÈGE)"
+rule = "R3(c)"
+
+[[case]]
+id = "C006"
+alias = "RUN-106"
+file = "C006_reaffectation_apres_if.tom"
+mode = "CONTRACT"
+object = "if y > 0: puis y = 0 puis return y, ensures result > 0 → RUNTIME_CHECKED, niveau P3 (PIÈGE)"
+rule = "R3(b)"
+
+[[case]]
+id = "C007"
+alias = "RUN-107"
+file = "C007_flottant_constant.tom"
+mode = "CONTRACT"
+object = "requires 0.1 + 0.2 == 0.3 → RUNTIME_CHECKED (PIÈGE : R1 ne touche jamais aux flottants)"
+rule = "R1, §6.7"
+
+[[case]]
+id = "C008"
+alias = "RUN-108"
+file = "C008_nan.tom"
+mode = "CONTRACT"
+object = "requires x == x avec x: Float → RUNTIME_CHECKED (PIÈGE : NaN != NaN)"
+rule = "§6.1, §6.7"
+
+[[case]]
+id = "C009"
+alias = "RUN-109"
+file = "C009_debordement_constant.tom"
+mode = "CONTRACT"
+object = "requires 9223372036854775807 + 1 == 0 → RUNTIME_CHECKED (PIÈGE : débordement en constante)"
+rule = "R1"
+
+[[case]]
+id = "C010"
+alias = "RUN-110"
+file = "C010_div_zero_constante.tom"
+mode = "CONTRACT"
+object = "requires 1 / 0 == 0 → RUNTIME_CHECKED (PIÈGE : division par zéro en constante)"
+rule = "R1"
+
+[[case]]
+id = "C011"
+alias = "RUN-111"
+file = "C011_chaine_constante.tom"
+mode = "CONTRACT"
+object = "requires "a" == "a" → RUNTIME_CHECKED (PIÈGE : R1 ne touche jamais aux chaînes)"
+rule = "R1, §6.7"
+
+[[case]]
+id = "C012"
+alias = "RUN-112"
+file = "C012_tableau_longueur.tom"
+mode = "CONTRACT"
+object = "requires array_len[Int](a) >= 0 → RUNTIME_CHECKED (PIÈGE : tableau hors fragment)"
+rule = "§6.1, §6.7"
+
+[[case]]
+id = "C013"
+alias = "RUN-113"
+file = "C013_appel_impur.tom"
+mode = "CONTRACT"
+object = "requires random_int(0, 1) >= 0 → RUNTIME_CHECKED (PIÈGE : appel jamais prouvé)"
+rule = "§6.1, §6.7"
+
+[[case]]
+id = "C014"
+alias = "RUN-114"
+file = "C014_intervalles.tom"
+mode = "CONTRACT"
+object = "requires x >= 0 et requires x <= 10 ; ensures result <= 10 avec return x → PROVED, règle R2, niveau P5"
+rule = "R2"
+
+[[case]]
+id = "C015"
+alias = "RUN-115"
+file = "C015_intervalles_refutation.tom"
+mode = "CONTRACT"
+object = "requires x >= 5 ; ensures result < 5 avec return x → FAILED, règle R2, niveau P0, TOM-VERIFY-002"
+rule = "R2"
+
+[[case]]
+id = "C016"
+alias = "RUN-116"
+file = "C016_faits_contradictoires.tom"
+mode = "CONTRACT"
+object = "requires x > 9223372036854775807 ; ensures result == 42 avec return x → PROVED par vacuité (R2), niveau P5"
+rule = "R2"
+
+[[case]]
+id = "C017"
+alias = "RUN-117"
+file = "C017_uint_non_prouve.tom"
+mode = "CONTRACT"
+object = "requires u >= 0 avec u: UInt → RUNTIME_CHECKED (PIÈGE : R2 ne traite que Int)"
+rule = "R2"
+
+[[case]]
+id = "C018"
+alias = "RUN-118"
+file = "C018_while_sans_fait.tom"
+mode = "CONTRACT"
+object = "ensures result > 0 ; while x > 0: return x puis return 1 → RUNTIME_CHECKED (PIÈGE : while sans fait)"
+rule = "R3"
+
+[[case]]
+id = "C019"
+alias = "RUN-119"
+file = "C019_match_sans_fait.tom"
+mode = "CONTRACT"
+object = "ensures result >= 0 ; match sur un Option avec return dans un bras → RUNTIME_CHECKED (PIÈGE : match sans fait)"
+rule = "R3"
+
+[[case]]
+id = "C020"
+alias = "RUN-120"
+file = "C020_ou_constant.tom"
+mode = "CONTRACT"
+object = "requires x > 0 or 1 == 1 → PROVED par composition (or, R1)"
+rule = "§6.6"
+
+[[case]]
+id = "C021"
+alias = "RUN-121"
+file = "C021_et_constant_faux.tom"
+mode = "CONTRACT"
+object = "requires x > 0 and 1 == 2 → FAILED par composition (and, R1)"
+rule = "§6.6"
+
+[[case]]
+id = "C022"
+alias = "RUN-122"
+file = "C022_question_constante.tom"
+mode = "CONTRACT"
+object = "fonction -> Option[Int] avec ensures 1 == 1 et retour anticipé par ? (let y = o?) → PROVED (R1)"
+rule = "§6.5"
+
+[[case]]
+id = "C023"
+alias = "RUN-123"
+file = "C023_question_constante_fausse.tom"
+mode = "CONTRACT"
+object = "même forme avec ensures 1 == 2 → FAILED (R1, même sur une sortie par ?)"
+rule = "§6.5, §6.6"
+
+[[case]]
+id = "C024"
+alias = "RUN-124"
+file = "C024_generique_rapport.tom"
+mode = "CONTRACT"
+object = "def identite[T](x: T) -> T: avec ensures true → PROVED (R1) ; variante avec ensures f[T](result) (appel) → RUNTIME_CHECKED"
+rule = "§6.1, §6.7"
+
+[[case]]
+id = "C025"
+alias = "RUN-125"
+file = "C025_masquage_if.tom"
+mode = "CONTRACT"
+object = "if x > 0: puis let x = 0 puis return x, ensures result > 0 → RUNTIME_CHECKED (PIÈGE : let masque la liaison)"
+rule = "R3(b)"
+
+[[case]]
+id = "C026"
+alias = "RUN-126"
+file = "C026_niveaux_ordre.tom"
+mode = "CONTRACT"
+object = "un fichier avec une obligation FAILED, une RUNTIME_CHECKED et une PROVED → sortie humaine triée par position, niveaux P0, P2, P4"
+rule = "§5 [levels]"
+
+[[case]]
+id = "C027"
+alias = "RUN-127"
+file = "C027_erreur_compile.tom"
+mode = "CONTRACT_FAIL"
+object = "tomc check --contracts sur un fichier avec une erreur de compilation → code 1, aucun rapport"
+rule = "cli.toml"
+
+[[case]]
+id = "C028"
+alias = "RUN-128"
+file = "C028_sans_flag.tom"
+mode = "CONTRACT_NOFLAG"
+object = "tomc check (sans --contracts) sur un fichier avec une obligation FAILED → code 0, avertissement TOM-VERIFY-002 présent, aucun rapport affiché"
+rule = "cli.toml"
+
+[[case]]
+id = "C029"
+alias = "RUN-129"
+file = "C029_flag_mauvaise_commande.tom"
+mode = "CONTRACT_USAGE"
+object = "tomc build --contracts f.tom → code 2 (usage)"
+rule = "cli.toml"
+
+[[case]]
+id = "C030"
+alias = "RUN-130"
+file = "C030_json_schema.tom"
+mode = "CONTRACT"
+object = "le JSON contient exactement les clés function, kind, clause, position{file, line, column}, status, level, rules, reason, dans cet ordre, pour chaque obligation"
+rule = "cli.toml"
+
+[[case]]
+id = "C031"
+alias = "RUN-135"
+file = "C031_multiplication_non_lineaire.tom"
+mode = "CONTRACT"
+object = "requires x <= 5 ; ensures 2 * x <= 10 avec return x → RUNTIME_CHECKED (PIÈGE : multiplication exclue de R2)"
+rule = "R2"
+
+[[case]]
+id = "C032"
+alias = "RUN-136"
+file = "C032_ou_faux.tom"
+mode = "CONTRACT"
+object = "requires x > 0 or 1 == 2 → RUNTIME_CHECKED (ni PROVED ni FAILED : un seul côté est réfuté)"
+rule = "§6.6"

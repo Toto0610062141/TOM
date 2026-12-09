@@ -1,0 +1,2 @@
+C026_niveaux_ordre.tom:2:5: avertissement[TOM-VERIFY-002]: obligation de contrat prouvée fausse dans « a » : requires 1 == 2
+  aide : corriger la clause ou le corps de la fonction ; le détail (fonction, clause, règle) figure dans le rapport « tomc check --contracts »

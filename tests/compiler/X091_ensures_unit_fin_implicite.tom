@@ -1,0 +1,11 @@
+def marquer() -> Bool:
+    let _r = stdout_write("E")
+    return true
+
+def faire():
+    ensures marquer()
+    let _r = stdout_write("B")
+
+def main() -> Int:
+    faire()
+    return 0

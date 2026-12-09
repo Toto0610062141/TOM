@@ -1,0 +1,4 @@
+--- stdout
+--- stderr
+K083_clause_fonction_inconnue.tom:2:14: erreur[TOM-NAME-001]: nom inconnu « inconnue »
+--- exit 1

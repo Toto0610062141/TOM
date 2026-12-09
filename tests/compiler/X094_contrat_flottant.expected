@@ -1,0 +1,4 @@
+--- stdout
+--- stderr
+X094_contrat_flottant.tom:2:5: erreur d'exécution[TOM-RUN-011]: contrat « requires » violé dans « f » : x > 0.0
+--- exit 101

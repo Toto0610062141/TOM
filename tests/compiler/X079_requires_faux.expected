@@ -1,0 +1,4 @@
+--- stdout
+--- stderr
+X079_requires_faux.tom:2:5: erreur d'exécution[TOM-RUN-011]: contrat « requires » violé dans « diviser » : b != 0
+--- exit 101

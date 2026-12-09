@@ -1,0 +1,1 @@
+{"contracts":{"obligations":[{"function":"f","kind":"requires","clause":"x > 0 and 1 == 2","position":{"file":"C021_et_constant_faux.tom","line":2,"column":5},"status":"FAILED","level":"P0","rules":["R1"],"reason":"constante fausse"}]}}

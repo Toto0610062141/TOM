@@ -1,0 +1,53 @@
+(program
+  (enum Couleur @1:1
+    (variant Rouge @2:5)
+    (variant Vert @3:5)
+    (variant Bleu @4:5))
+  (struct Point @6:1
+    (field x : Int @7:5)
+    (field y : Int @8:5))
+  (def est_rouge @10:1
+    (params (c : Couleur @10:15))
+    (returns Bool)
+    (body
+      (match (ident c @11:11) @11:5
+        (arm Rouge @12:9
+          (return (bool true @13:20) @13:13)
+        )
+        (arm _ @14:9
+          (return (bool false @15:20) @15:13)
+        ))
+    ))
+  (def norme @17:1
+    (params (p : Point @17:11))
+    (returns Int)
+    (body
+      (requires (>= (member (ident p @18:14) x @18:14) (int 0 @18:21) @18:14) @18:5)
+      (ensures (>= (ident result @19:13) (int 0 @19:23) @19:13) @19:5)
+      (return (+ (member (ident p @20:12) x @20:12) (member (ident p @20:18) y @20:18) @20:12) @20:5)
+    ))
+  (def identite[T] @22:1
+    (params (x : T @22:17))
+    (returns T)
+    (body
+      (ensures (bool true @23:13) @23:5)
+      (return (ident x @24:12) @24:5)
+    ))
+  (def peindre @26:1
+    (params (c : Couleur @26:13))
+    (returns Couleur)
+    (body
+      (requires (or (call (ident est_rouge @27:14) (ident c @27:24) @27:14) (bool true @27:30) @27:14) @27:5)
+      (ensures (or (call (ident est_rouge @28:13) (ident result @28:23) @28:13) (bool true @28:34) @28:13) @28:5)
+      (return (call (ident identite @29:12) [Couleur] (ident c @29:30) @29:12) @29:5)
+    ))
+  (def main @31:1
+    (params)
+    (returns Int)
+    (body
+      (let p = (call (ident Point @32:13) (int 1 @32:19) (int 2 @32:22) @32:13) @32:5)
+      (let _n = (call (ident norme @33:14) (ident p @33:20) @33:14) @33:5)
+      (let _c = (call (ident peindre @34:14) (ident Rouge @34:22) @34:14) @34:5)
+      (return (int 0 @35:12) @35:5)
+    ))
+)

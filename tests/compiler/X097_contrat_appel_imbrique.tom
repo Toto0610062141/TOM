@@ -1,0 +1,11 @@
+def interne(x: Int) -> Int:
+    requires x > 0
+    return x
+
+def externe(x: Int) -> Int:
+    requires x >= 0
+    return interne(x - 1)
+
+def main() -> Int:
+    let _r = stdout_write(to_string(externe(0)))
+    return 0

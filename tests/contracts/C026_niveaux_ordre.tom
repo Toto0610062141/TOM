@@ -1,0 +1,14 @@
+def a(x: Int) -> Int:
+    requires 1 == 2
+    return x
+
+def b(x: Int) -> Int:
+    requires x >= 0
+    return x
+
+def c(x: Int) -> Int:
+    requires 1 == 1
+    return x
+
+def main() -> Int:
+    return a(0) + b(0) + c(0)

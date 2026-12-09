@@ -1,0 +1,16 @@
+(program
+  (def f @1:1
+    (params (x : Int @1:7))
+    (returns Int)
+    (body
+      (return (ident x @3:12) @3:5)
+    ))
+  (def main @5:1
+    (params)
+    (returns Int)
+    (body
+      (return (call (ident f @6:12) (int 1 @6:14) @6:12) @6:5)
+    ))
+)
+--- diagnostics
+tests/parser/P151_clause_sans_expression.tom:2:13: erreur[TOM-PARSE-001]: attendu : une expression, trouvé : une fin de ligne

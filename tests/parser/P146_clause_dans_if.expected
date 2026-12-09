@@ -1,0 +1,21 @@
+(program
+  (def f @1:1
+    (params (x : Int @1:7))
+    (returns Int)
+    (body
+      (if @2:5
+        (branch (> (ident x @2:8) (int 0 @2:12) @2:8)
+          (return (ident x @4:16) @4:9)
+        ))
+      (return (int 0 @5:12) @5:5)
+    ))
+  (def main @7:1
+    (params)
+    (returns Int)
+    (body
+      (return (call (ident f @8:12) (int 1 @8:14) @8:12) @8:5)
+    ))
+)
+--- diagnostics
+tests/parser/P146_clause_dans_if.tom:3:9: erreur[TOM-PARSE-009]: clause de contrat mal placée
+  aide : placer les clauses « requires » / « ensures » juste après la ligne « def …: », avant la première instruction du corps
