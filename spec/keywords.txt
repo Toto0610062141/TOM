@@ -1,8 +1,10 @@
-# TOM 0.4 — mots-clés (OD-017, ratifié le 2026-12-09 ; match actif : OD-064 ;
+# TOM 0.5 — mots-clés (OD-017, ratifié le 2026-12-09 ; match actif : OD-064 ;
 # enum/struct actifs : DR-02, OD-007 ratifié le 2026-12-09 ; for actif : DR-06 ;
 # requires/ensures actifs : DR-08, OD-012, OD-056 ratifié le 2026-12-09,
 # spécifiés au jalon 0.4 — voir spec/contracts.toml ; require/ensure restent
-# réservés, le pluriel seul est le mot-clé)
+# réservés, le pluriel seul est le mot-clé ;
+# import/trait/impl/fn/Self actifs : DR-07, DR-02 partie 2, DR-13 — OD-070,
+# OD-071, OD-072, spécifiés au jalon 0.5)
 # Tous sont réservés : ils ne peuvent pas servir d'identifiants.
 # Format : un mot par ligne, puis le statut.
 # Statuts (DR-12, OD-059) : active (mot-clé du langage), parsed-only
@@ -34,20 +36,21 @@ enum       active
 struct     active
 requires   active
 ensures    active
+import     active
+trait      active
+impl       active
+fn         active
+Self       active
 
 # --- Analysés mais rejetés par une passe ultérieure
 # (aucun en 0.3 : for est accepté sur les tableaux depuis DR-06.)
 
 # --- Réservés pour une version future (diagnostic TOM-PARSE-004)
-fn         reserved
 function   reserved
 type       reserved
-trait      reserved
-impl       reserved
 class      reserved
 interface  reserved
 module     reserved
-import     reserved
 export     reserved
 const      reserved
 unsafe     reserved
@@ -70,4 +73,3 @@ protected  reserved
 require    reserved
 ensure     reserved
 self       reserved
-Self       reserved

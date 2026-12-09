@@ -106,6 +106,13 @@ summary = "Clause de contrat « requires » ou « ensures » mal placée (DR-08,
 help = "Placer les clauses « requires » / « ensures » juste après la ligne « def …: », avant la première instruction du corps"
 status = "registered"
 
+[[diagnostic]]
+code = "TOM-PARSE-010"
+severity = "error"
+summary = "Déclaration « import » mal placée (DR-07, OD-070, 0.5) : les imports se placent en tête de fichier, avant toute autre déclaration"
+help = "Déplacer l'import en tête du fichier, avant la première déclaration"
+status = "registered"
+
 # --- Resolver
 [[diagnostic]]
 code = "TOM-NAME-001"
@@ -135,6 +142,48 @@ status = "registered"
 code = "TOM-NAME-005"
 severity = "error"
 summary = "Nom de type utilisateur, de variant ou de champ redéfini (noms de types uniques dans le fichier, noms de variants uniques dans tout le fichier, champs uniques dans leur struct ; un paramètre de type ne peut pas porter le nom d'un type existant)"
+status = "registered"
+
+[[diagnostic]]
+code = "TOM-NAME-006"
+severity = "error"
+summary = "Nom non public d'un autre module (DR-07, OD-070, 0.5) : seuls les noms déclarés « pub » sont accessibles depuis un autre module"
+help = "Déclarer le nom « pub » dans son module, ou passer par un nom public qui l'expose"
+status = "registered"
+
+[[diagnostic]]
+code = "TOM-NAME-007"
+severity = "error"
+summary = "Module introuvable (DR-07, OD-070, 0.5) : aucun fichier ne correspond au chemin de l'import, et ce n'est pas un module « std.* » de la bibliothèque standard"
+help = "Vérifier le chemin de l'import : « a.b » désigne le fichier « a/b.tom » relatif au fichier important"
+status = "registered"
+
+[[diagnostic]]
+code = "TOM-NAME-008"
+severity = "error"
+summary = "Cycle d'imports (DR-07, OD-070, 0.5) : un module s'importe lui-même, directement ou par une chaîne d'imports"
+help = "Rompre le cycle : extraire les déclarations communes dans un troisième module"
+status = "registered"
+
+[[diagnostic]]
+code = "TOM-NAME-009"
+severity = "error"
+summary = "Alias de module déjà pris (DR-07, OD-070, 0.5) : le dernier segment de l'import désigne déjà un autre module importé ou une déclaration du fichier"
+help = "Renommer le module ou la déclaration en conflit"
+status = "registered"
+
+[[diagnostic]]
+code = "TOM-NAME-010"
+severity = "error"
+summary = "Deux implémentations du même couple (trait, type) (DR-13, OD-068, OD-072, 0.5) : une seule implémentation applicable par couple est admise"
+help = "Supprimer l'une des deux implémentations"
+status = "registered"
+
+[[diagnostic]]
+code = "TOM-NAME-011"
+severity = "error"
+summary = "Implémentation orpheline (DR-13, OD-068, OD-072, 0.5) : une implémentation doit être définie dans le module qui possède le trait ou dans celui qui possède le type"
+help = "Déplacer l'implémentation dans le module du trait ou dans celui du type"
 status = "registered"
 
 # --- Typage
@@ -253,9 +302,23 @@ summary = "Opérateur « ? » interdit dans une clause de contrat (DR-08, 0.4) :
 help = "Retirer « ? » de la clause ; « ? » reste utilisable dans le corps, où il déclenche la vérification des clauses « ensures »"
 status = "registered"
 
-# TOM-TYPE-019 reste non alloué en 0.4 : aucun cas nouveau ne l'exige.
-# (TOM-TYPE-016, non alloué en 0.3, est alloué ici aux clauses de
-# contrat de type non Bool — voir spec/contracts.toml §8.)
+# TOM-TYPE-019 et TOM-TYPE-020 sont alloués en 0.5 (traits et lambdas,
+# voir ci-dessous). (TOM-TYPE-016, non alloué en 0.3, a été alloué en
+# 0.4 aux clauses de contrat de type non Bool — voir spec/contracts.toml §8.)
+
+[[diagnostic]]
+code = "TOM-TYPE-019"
+severity = "error"
+summary = "Trait non satisfait (DR-02 partie 2, DR-13, OD-072, 0.5) : pas d'implémentation du trait pour le type du premier argument, implémentation qui ne respecte pas la signature (méthode manquante, en trop, ou de type différent), borne de trait non satisfaite à la spécialisation, ou appel de méthode ambigu entre deux traits"
+help = "Ajouter l'implémentation manquante dans le module du trait ou du type, ou corriger sa signature"
+status = "registered"
+
+[[diagnostic]]
+code = "TOM-TYPE-020"
+severity = "error"
+summary = "Type d'une lambda non inférable (DR-13, OD-071, 0.5) : les paramètres sans annotation n'ont pas de type attendu par le contexte (argument d'un paramètre de type fonction, annotation de « let », type de retour)"
+help = "Annoter les paramètres de la lambda, ou l'utiliser à une place où un type fonction est attendu"
+status = "registered"
 
 [[diagnostic]]
 code = "TOM-MUT-001"
@@ -393,4 +456,11 @@ status = "registered"
 code = "TOM-BUILD-002"
 severity = "error"
 summary = "Backend non disponible en 0.1 (llvm)"
+status = "registered"
+
+[[diagnostic]]
+code = "TOM-BUILD-003"
+severity = "error"
+summary = "Fichier projet « tom.toml » mal formé ou projet invalide pour « tomc test » (OD-070, 0.5) : champ inconnu, valeur qui n'est pas une chaîne, ou aucun fichier de test trouvé"
+help = "Le fichier tom.toml ne connaît que les champs « name », « version » et « entry », à valeurs chaînes ; les tests vivent dans « tests/*.tom » à la racine du projet"
 status = "registered"

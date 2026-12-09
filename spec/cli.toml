@@ -1,6 +1,11 @@
-version = "0.4.0"
-revision = "2026-12-09 (jalon 0.4, spécification des contrats)"
+version = "0.5.0"
+revision = "2026-12-09 (jalon 0.5 : tomc test, tom.toml, programmes multi-modules)"
 status = "proposed"
+
+[project]                       # OD-070, 0.5
+file = "tom.toml, dans le répertoire du fichier d'entrée (build/run/check) ou à la racine du projet (test)"
+fields = "name, version, entry : chaînes entre guillemets, une par ligne « champ = \"valeur\" » ; champ inconnu ou valeur non chaîne : TOM-BUILD-003 ; fichier facultatif"
+modules = "build, run, check et lint acceptent un programme multi-modules : les imports du fichier d'entrée sont chargés récursivement (DR-07, OD-070) ; les diagnostics portent le nom du fichier où ils se produisent"
 
 [exit_codes]                    # OD-014, ratifié
 success = 0
@@ -10,8 +15,8 @@ c_compiler_failure = 3
 run = "tomc run rend le code de sortie du programme (101 pour une erreur d'exécution)"
 
 [implementation_0_1]
-implemented = ["check", "build", "run", "lint", "explain", "fmt"]
-not_implemented = ["test"]
+implemented = ["check", "build", "run", "lint", "explain", "fmt", "test"]
+not_implemented = []
 build_output = "-o <exécutable> (par défaut : nom du source sans .tom) ; --emit-c <fichier.c> pour conserver le C produit ; --manifest <fichier.json> pour écrire un manifeste de build (SHA-256, DR-10)"
 format = "--format human|json pour check, build et lint"
 lint = "avertissements consultatifs TOM-LINT-001 à 004 ; code 0 même avec avertissements, 1 si erreurs de compilation ; n'affecte ni check ni build (audit 2026-12-09, AUD-TOOL-002)"
@@ -28,7 +33,8 @@ manifest = "tomc build <source.tom> --manifest <fichier.json> : écrit après un
 [commands.run]
 syntax = "tomc run <source.tom> [-- arguments du programme...]"
 [commands.test]
-syntax = "tomc test"
+syntax = "tomc test [chemin]"
+spec = "chemin : un fichier .tom de test, ou un répertoire de projet (par défaut : le répertoire courant). Racine du projet : le répertoire donné, ou le premier répertoire contenant « tom.toml » en remontant depuis le chemin ; fichiers de test : « tests/*.tom » sous la racine (plus le fichier donné directement). Une fonction de test est une fonction « pub def test_<nom>() -> Bool » (succès si elle rend true) ou « -> Unit » (succès si elle s'exécute sans erreur ; « assert » est utilisable) d'un fichier de test. Le pilote génère, pour chaque fonction, un programme harnais temporaire qui importe le module du fichier de test et appelle la fonction, et l'exécute dans un processus séparé (une erreur d'exécution ne masque pas les autres tests). Sortie : une ligne « PASS <module>::<fonction> » ou « FAIL <module>::<fonction> » par test, dans l'ordre des fichiers puis des fonctions, puis une ligne de résumé « tests : N PASS, M FAIL ». Codes de sortie : 0 si tous les tests passent, 1 si au moins un test échoue ou si un fichier de test ne compile pas, 2 si usage ou lecture impossible (dont projet invalide : TOM-BUILD-003). Identifiant d'un test : « <module>::<fonction> » (module = nom du fichier sans .tom)."
 [commands.fmt]
 syntax = "tomc fmt [--check] <fichier.tom>..."
 exit_codes = "0 : fichiers déjà formatés (ou réécrits) ; 1 : au moins un fichier non analysable ou, avec --check, au moins un fichier qui changerait ; 2 : usage ou lecture/écriture impossible"

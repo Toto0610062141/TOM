@@ -588,3 +588,35 @@ command = "tomc check <source.tom> --contracts [--format human|json]"
 json_keys = ["function", "kind", "clause", "position{file, line, column}", "status", "level", "rules", "reason"]
 order = "par position dans le source (fichier, ligne, colonne)"
 exit_codes = "0 : programme compile (FAILED = avertissement seulement) ; 1 : erreurs de compilation ; 2 : usage ou lecture"
+
+# ======================================================================
+# 10. Décisions 0.5 sur les contrats (OD-069)
+# ======================================================================
+# Décidées le 2026-12-09 par Muse, sur délégation de Thomas
+# (spec/OPEN_DECISIONS.md, OD-069) :
+# 1. FAILED reste NON BLOQUANT (avertissement TOM-VERIFY-002) : le
+#    code de sortie de « tomc check --contracts » est 0 si le programme
+#    compile, même avec des obligations FAILED (voir [report]).
+# 2. Le contrôle à l'exécution est CONSERVÉ même pour une obligation
+#    PROVED : la passe 6 émet le contrôle TOM-RUN-011 pour toutes les
+#    clauses, prouvées ou non.
+# 3. « result » n'est PAS un mot réservé : c'est une liaison
+#    contextuelle des clauses « ensures » (TOM-TYPE-017 hors ensures).
+# 4. L'égalité structurelle de la 0.5 (OD-073) s'applique dans les
+#    clauses comme ailleurs : « ensures result == Some(1) » est
+#    désormais acceptée. Le prouveur ne prouve AUCUNE obligation dont
+#    la clause contient une égalité composite (enum, struct, Array,
+#    Option, Result) : statut RUNTIME_CHECKED au mieux — les règles
+#    R1/R2/R3 ne portent que sur Int/UInt/Bool et les littéraux
+#    scalaires, comme en 0.4.
+# 5. L'ordre des niveaux P0 à P5 (§5) est conservé.
+# 6. Le prélude n'a pas de clauses : ses préconditions sont spécifiées
+#    dans spec/stdlib-api.toml et signalées par leurs codes dédiés.
+
+[decisions_0_5]
+failed_blocking = false
+runtime_check_when_proved = true
+result_reserved = false
+structural_equality_in_clauses = "oui, mêmes règles que le corps (OD-073) ; jamais prouvée par R1/R2/R3"
+levels_order = "P0..P5 conservé (§5)"
+prelude_clauses = false

@@ -1,7 +1,9 @@
-(* TOM — grammaire du sous-ensemble 0.4                                  *)
-(* Révision 2026-12-09 (jalon 0.4, spécification ; OD-012, OD-056,      *)
-(* DR-08 option A). Contrats requires/ensures en tête de corps de       *)
-(* fonction (spec/contracts.toml) ; le reste est la révision 0.3.        *)
+(* TOM — grammaire du sous-ensemble 0.5                                  *)
+(* Révision 2026-12-09 (jalon 0.5, spécification ; DR-07, DR-02 partie 2, *)
+(* DR-13 part 0.5, OD-068 à OD-073). Ajouts : import en tête de fichier,  *)
+(* déclarations trait et impl, lambdas (x => expression), types fonction *)
+(* fn(...) -> ..., types qualifiés module.Type, bornes de paramètres de  *)
+(* type [T: Trait]. Le reste est la révision 0.4 (contrats).              *)
 (* Décisions appliquées : OD-016 def ; OD-025 NEWLINE ; OD-026 seules    *)
 (* des déclarations au niveau fichier ; OD-027 pas de def imbriquée ;    *)
 (* OD-028 pas de bloc vide ; OD-029 cible = identifiant (étendue en 0.3  *)
@@ -14,8 +16,29 @@
 
 (* ===== Syntaxe ===== *)
 
-program          = { NEWLINE } { top_decl { NEWLINE } } EOF ;
-top_decl         = function_decl | type_decl ;
+program          = { NEWLINE } { import_decl } { top_decl { NEWLINE } } EOF ;
+top_decl         = function_decl | type_decl | trait_decl | impl_decl ;
+
+(* Imports (DR-07, OD-070) : en tête de fichier, avant toute autre
+   déclaration ; un import après une déclaration est TOM-PARSE-010.
+   « import a.b.c » charge a/b/c.tom relatif au fichier important ;
+   « import std.nom » charge un module embarqué de la stdlib.
+   L'alias local est le dernier segment (« c »). *)
+import_decl      = "import" identifier { "." identifier } NEWLINE ;
+
+(* Traits (DR-02 partie 2, OD-072) : un trait déclare des signatures
+   sans corps ; « Self » désigne le type receveur dans les signatures
+   et les implémentations. *)
+trait_decl       = [ "pub" ] "trait" identifier ":"
+                   NEWLINE INDENT trait_method { trait_method } DEDENT ;
+trait_method     = [ "pure" ] "def" identifier [ type_params ]
+                   "(" [ parameters ] ")" [ "->" type_expr ] NEWLINE ;
+(* Implémentations : les paramètres de type de l'implémentation se
+   déclarent entre crochets après « impl ». Le nom du trait peut être
+   qualifié (module.Trait). *)
+impl_decl        = [ "pub" ] "impl" [ type_params ] [ identifier "." ]
+                   identifier "for" type_expr ":"
+                   NEWLINE INDENT function_decl { function_decl } DEDENT ;
 
 (* Déclarations de types (DR-02). Un type générique déclare ses paramètres
    entre crochets après le nom : struct Pile[T]: — OD-007. Les paramètres
@@ -31,7 +54,11 @@ struct_decl      = [ "pub" ] "struct" identifier [ type_params ] ":"
 (* Au moins un champ ; un struct sans champ est TOM-PARSE-008. *)
 field_decl       = identifier ":" type_expr NEWLINE ;
 
-type_params      = "[" identifier { "," identifier } "]" ;
+(* Paramètres de type, avec borne de trait facultative (OD-072) :
+   « [T: Affichable] » ; la borne est un nom de trait, éventuellement
+   qualifié. Sans borne en 0.3 ; les bornes arrivent avec les traits. *)
+type_params      = "[" type_param { "," type_param } "]" ;
+type_param       = identifier [ ":" [ identifier "." ] identifier ] ;
 
 function_decl    = [ "pub" ] [ "pure" ] "def" identifier [ type_params ]
                    "(" [ parameters ] ")"
@@ -44,8 +71,13 @@ parameter        = identifier ":" type_expr ;
 (* Un nom de type suivi de crochets : Array[Int], Option[T], Pile[Int].
    Un paramètre de type (T) s'écrit comme un nom de type simple ; le
    resolver le rattache au paramètre de type de la déclaration englobante,
-   sinon c'est un nom inconnu (TOM-NAME-001). *)
-type_expr        = identifier [ "[" type_expr { "," type_expr } "]" ] ;
+   sinon c'est un nom inconnu (TOM-NAME-001).
+   En 0.5 : un type peut être qualifié par son module (temps.Instant —
+   voir import_decl) et un type fonction s'écrit fn(P, ...) -> R
+   (OD-071) ; « Self » est un type spécial des signatures de trait et
+   des implémentations (OD-072). *)
+type_expr        = [ identifier "." ] identifier [ "[" type_expr { "," type_expr } "]" ]
+                 | "fn" "(" [ type_expr { "," type_expr } ] ")" "->" type_expr ;
 
 block            = NEWLINE INDENT statement { statement } DEDENT ;
 (* Contrats (DR-08, OD-012, OD-056 ; spec/contracts.toml) : une clause
@@ -141,7 +173,17 @@ arguments        = expression { "," expression } ;
 member_suffix    = "." identifier ;
 index_suffix     = "[" expression "]" ;
 primary          = identifier | integer_literal | float_literal | string_literal
-                 | "true" | "false" | "(" expression ")" | array_literal ;
+                 | "true" | "false" | "(" expression ")" | array_literal
+                 | lambda ;
+(* Lambdas (DR-13, OD-071) : le corps est une expression unique ; les
+   paramètres peuvent être annotés ; sans annotation, leurs types sont
+   inférés du type fonction attendu par le contexte, sinon
+   TOM-TYPE-020. Une parenthèse ouvrante suivie de paramètres puis de
+   « => » est une lambda ; sinon, c'est une expression parenthésée —
+   le parser tranche par anticipation jusqu'à la parenthèse fermante. *)
+lambda           = identifier "=>" expression
+                 | "(" [ lambda_param { "," lambda_param } ] ")" "=>" expression ;
+lambda_param     = identifier [ ":" type_expr ] ;
 (* Littéral de tableau (OD-034, DR-06) : éléments de même type ;
    « [] » vide exige un type attendu par le contexte, sinon
    TOM-TYPE-009. Un « [ » en tête d'expression est un littéral ; après
@@ -185,6 +227,11 @@ string_char      = ? tout scalaire Unicode sauf '"', '\', LF, CR et contrôles ?
 
 (* ## et ### sont de simples commentaires (OD-019). *)
 comment          = "#" { ? tout caractère sauf fin de ligne ? } ;
+
+(* « => » (lambdas, OD-071) est un seul jeton du lexer, distinct de
+   « = » suivi de « > » : dans « x => e », le lexer émet FATARROW ;
+   « a = > b » n'est pas une lambda (le « = » d'affectation termine
+   l'instruction simple avant le « > » de comparaison). *)
 
 (* ===== Mise en page (OD-018, OD-023, OD-024) ===== *)
 (* - Fichier UTF-8 ; BOM initial ignoré ; CRLF et LF normalisés en LF ;  *)

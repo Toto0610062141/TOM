@@ -1,6 +1,8 @@
-version = "0.3.0"
+version = "0.5.0"
 revision = "2026-12-09"
 status = "catalogue-proposed"
+# 0.5 : [prelude_0_5] (primitives runtime du jalon 0.5) et [stdlib_0_5]
+# (modules écrits en TOM, stdlib/).
 # Signatures DOCUMENTAIRES en 0.1, analysables en 0.3 : la notation
 # f[T](...) est analysable depuis OD-007/OD-033 (appel générique).
 # Aucun import en 0.3 ; prélude ratifié (OD-058, OD-066) : voir la section prelude_0_1,
@@ -88,3 +90,65 @@ apis = []
 [[module]]
 name = "crypto"
 apis = []
+
+[prelude_0_5]
+status = "decided-2026-12-09"   # jalon 0.5 : couche runtime minimale des modules std.*
+note = "Primitives ajoutées en 0.5, disponibles sans import (prélude). Elles forment la couche runtime minimale sur laquelle les modules std.* écrits en TOM s'appuient (fichiers, octets des chaînes, horloge monotone). Pas de surcharge."
+apis = ["read_file(String) -> Result[Array[UInt], IoError]", "write_file(String, Array[UInt]) -> Result[Unit, IoError]", "read_file_text(String) -> Result[String, IoError]", "write_file_text(String, String) -> Result[Unit, IoError]", "string_bytes(String) -> Array[UInt]", "string_from_bytes(Array[UInt]) -> Result[String, ParseError]", "byte_at(String, Int) -> Int", "monotonic_ns() -> Int"]
+semantics = [
+  "read_file : contenu complet du fichier en octets ; fichier absent, illisible ou erreur de lecture : Err(IoError)",
+  "write_file : écrit (crée ou tronque) le fichier avec les octets donnés ; chaque octet est la valeur modulo 256 de l'élément UInt ; erreur d'ouverture ou d'écriture : Err(IoError) ; succès : Ok(unit)",
+  "read_file_text : comme read_file, avec validation UTF-8 du contenu ; contenu non UTF-8 : Err(IoError)",
+  "write_file_text : écrit la chaîne telle quelle (UTF-8) ; erreur : Err(IoError)",
+  "string_bytes : les octets UTF-8 de la chaîne, dans l'ordre",
+  "string_from_bytes : la chaîne formée par les octets (chaque élément modulo 256) ; octets non UTF-8 : Err(ParseError)",
+  "byte_at(s, i) : l'octet d'indice i (0 = premier), valeur de 0 à 255 ; i hors de [0, byte_len(s)) : TOM-RUN-008, comme un indice de tableau",
+  "monotonic_ns : horloge monotone en nanosecondes (origine arbitraire, jamais décroissante dans un même processus) ; destinée aux mesures de durée, pas à l'heure civile",
+  "pureté (DR-01) : impures — read_file, write_file, read_file_text, write_file_text, monotonic_ns ; pures — string_bytes, string_from_bytes, byte_at",
+]
+
+[stdlib_0_5]
+status = "decided-2026-12-09"   # mission 0.5 : bibliothèque standard écrite en TOM
+note = "Modules écrits en TOM (répertoire stdlib/ du kit), embarqués dans tomc et importables par « import std.<nom> ». Tous leurs noms publics sont « pub ». Les signatures ci-dessous sont celles des sources stdlib/*.tom, qui font foi avec elles."
+
+[[stdlib_module]]
+name = "std.text"
+apis = ["trait Affichable (affiche(x: Self) -> String) ; implémentations pour Int, UInt, Float, Bool, String", "vers_chaine[T: Affichable](x: T) -> String", "repeat(String, Int) -> String", "is_empty(String) -> Bool", "slice(String, Int, Int) -> String", "starts_with(String, String) -> Bool", "trim_ascii(String) -> String", "to_upper_ascii(String) -> String"]
+semantics = [
+  "affiche : Int/UInt/Float/Bool comme to_string et variantes du prélude ; String : la chaîne elle-même",
+  "repeat(s, n) : s répété n fois ; n <= 0 : chaîne vide",
+  "is_empty(s) : byte_len(s) == 0",
+  "slice(s, debut, longueur) : la sous-chaîne d'octets [debut, debut+longueur), bornes ramenées dans la chaîne ; debut négatif traité comme 0 ; le résultat peut couper un caractère UTF-8 multi-octets (travail au niveau octet, documenté)",
+  "starts_with(s, prefixe) : vrai si les octets de s commencent par ceux de prefixe",
+  "trim_ascii(s) : retire en tête et en queue les octets d'espacement ASCII (espace, tabulation, LF, CR)",
+  "to_upper_ascii(s) : a-z deviennent A-Z ; les autres octets sont inchangés (les octets UTF-8 >= 0x80 ne sont pas modifiés)",
+]
+
+[[stdlib_module]]
+name = "std.collections"
+apis = ["fold[T, U](Array[T], U, fn(U, T) -> U) -> U", "find[T](Array[T], fn(T) -> Bool) -> Option[T]", "count_if[T](Array[T], fn(T) -> Bool) -> Int", "reverse[T](Array[T]) -> Array[T]", "concat_arrays[T](Array[T], Array[T]) -> Array[T]", "slice_array[T](Array[T], Int, Int) -> Array[T]"]
+semantics = [
+  "fold(a, init, f) : f(...f(f(init, a[0]), a[1])..., a[n-1]), de gauche à droite",
+  "find(a, pred) : le premier élément qui satisfait pred, ou None",
+  "count_if(a, pred) : nombre d'éléments qui satisfont pred",
+  "reverse(a) : nouveau tableau, éléments en ordre inverse ; a inchangé",
+  "concat_arrays(a, b) : nouveau tableau, éléments de a puis de b",
+  "slice_array(a, debut, longueur) : sous-tableau, bornes ramenées dans le tableau ; debut négatif traité comme 0",
+  "map, flat_map et filter ne sont PAS dans la 0.5 : opérations monadiques au jalon 0.6 (DR-13)",
+]
+
+[[stdlib_module]]
+name = "std.io"
+apis = ["read_text(String) -> Result[String, IoError]", "write_text(String, String) -> Result[Unit, IoError]", "read_bytes(String) -> Result[Array[UInt], IoError]", "write_bytes(String, Array[UInt]) -> Result[Unit, IoError]"]
+semantics = ["enveloppes des primitives read_file_text, write_file_text, read_file, write_file du prélude (mêmes comportements)"]
+
+[[stdlib_module]]
+name = "std.time"
+apis = ["struct Instant (ns: Int)", "struct Duration (ns: Int)", "now() -> Instant", "elapsed_since(Instant) -> Duration", "between(Instant, Instant) -> Duration", "duration_ms(Duration) -> Int", "duration_ns(Duration) -> Int", "add(Duration, Duration) -> Duration", "sub(Duration, Duration) -> Duration"]
+semantics = [
+  "now() : Instant de l'horloge monotone (monotonic_ns)",
+  "elapsed_since(i) : durée entre i et maintenant (négative si i est dans le futur de l'horloge)",
+  "between(a, b) : b - a, en nanosecondes",
+  "duration_ms(d) : nanosecondes / 1_000_000, tronqué vers zéro",
+  "add/sub : somme et différence de durées, arithmétique vérifiée de TOM",
+]

@@ -56,23 +56,23 @@ status = "established"
 usable = ["Option[T]", "Result[T, E]"]
 arguments = "types de base, IoError, ParseError, Option et Result imbriqués"
 constructors = ["Some(x)", "None", "Ok(x)", "Err(e)"]
-note = "None, Ok et Err exigent un type attendu (TOM-TYPE-009). == refusé sur Option et Result."
+note = "None, Ok et Err exigent un type attendu (TOM-TYPE-009). == refusé sur Option et Result en 0.1-0.4 ; égalité structurelle depuis la 0.5, voir [equality_0_5]."
 
 [opaque_0_1]
 names = ["IoError", "ParseError"]
 note = "Utilisables comme type d'erreur d'un Result ; aucune opération en 0.1."
 
 [declared_only]
-names = ["Map", "Instant", "Duration"]
+names = ["Map"]
 status = "open"
-note = "Refusés dans les annotations en 0.3 (TOM-TYPE-006). Nom retenu : IoError. Char : ouvert (OD-022). Array sort de cette liste en 0.3 (voir [composite.Array])."
+note = "Refusés dans les annotations en 0.5 (TOM-TYPE-006). Nom retenu : IoError. Char : ouvert (OD-022). Array est sorti de cette liste en 0.3 (voir [composite.Array]) ; Instant et Duration en sortent en 0.5 : ce sont des struct du module std.time (voir [stdlib_0_5])."
 
 [operators_0_1]                 # OD-048 à OD-050, OD-053, OD-002 — ratifiés
 arithmetic = "+ - * / sur Int, UInt, Float (même type) ; % sur Int, UInt"
 integer_overflow = "erreur d'exécution TOM-RUN-001"
 integer_division = "troncature vers zéro ; reste du signe du dividende ; /0 : TOM-RUN-002"
 float = "IEEE-754 (inf, NaN, -0)"
-equality = "== != sur Int, UInt, Float, Bool, String"
+equality = "== != sur Int, UInt, Float, Bool, String ; depuis la 0.5, égalité structurelle récursive sur enum, struct, Array, Option, Result à composants comparables (voir [equality_0_5])"
 ordering = "< <= > >= sur Int, UInt, Float"
 logic = "and or (court-circuit), not sur Bool"
 unary_minus = "Int (dépassement vérifié), Float ; refusé sur UInt"
@@ -105,7 +105,8 @@ status = "ratified-2026-12-09"   # DR-02 option A ; OD-007 (syntaxe des généri
 # dans tout le fichier, comme les fonctions (OD-045).
 # == et != restent refusés sur enum, struct et Array en 0.3
 # (TOM-TYPE-001) ; l'égalité structurelle est reportée (question
-# ouverte, voir docs/milestones/0.3-plan-tests.md).
+# ouverte, voir docs/milestones/0.3-plan-tests.md). [Note 0.5 :
+# introduite en 0.5, voir [equality_0_5].]
 
 [user_types.enum]
 syntax = "enum Nom: puis variants indentés ; Variant ou Variant(T1, T2) (0..n charges positionnelles)"
@@ -178,3 +179,53 @@ violation = "clause fausse : erreur d'exécution fatale TOM-RUN-011 (code dédi�
 obligations = "une obligation par clause (fonction générique : une par clause, sur la définition) ; statuts PROVED, RUNTIME_CHECKED (défaut en 0.4), FAILED, UNKNOWN (non produit en 0.4) ; niveaux P0 à P5 = présentation seulement (P0 FAILED, P1 UNKNOWN, P2 RUNTIME_CHECKED requires, P3 RUNTIME_CHECKED ensures, P4 PROVED requires, P5 PROVED ensures)"
 prover = "R1 évaluation constante (littéraux Int/UInt/Bool seulement ; débordement ou division par zéro en constante : ni PROVED ni FAILED), R2 intervalles sur Int (expressions linéaires seulement ; pas d'UInt, pas de multiplication/division), R3 conditions d'un `if` englobant (par sortie, sans réaffectation entre la condition et la sortie ; ni while ni match) ; composition and/or/not ; ne prouve JAMAIS : flottants/NaN, chaînes, tableaux, appels de fonctions, effets de bord, aliasing/mutation, while, match, type T abstrait, sortie par `?` mentionnant `result`"
 
+
+# ======================================================================
+# 0.5 — Modules, lambdas, traits, égalité (DR-07, DR-02 partie 2,
+# DR-13 part 0.5 ; OD-068 à OD-073)
+# ======================================================================
+
+[modules]                        # DR-07 option A, OD-070
+status = "ratified-2026-12-09"
+rule = "un fichier = un module ; « import a.b.c » en tête de fichier (TOM-PARSE-010 sinon) charge a/b/c.tom relatif au fichier important ; « import std.<nom> » charge un module embarqué de la bibliothèque standard ; alias = dernier segment ; noms étrangers toujours qualifiés (alias.nom) ; seuls les noms « pub » sont accessibles (TOM-NAME-006) ; module introuvable TOM-NAME-007 ; cycle TOM-NAME-008 ; alias déjà pris TOM-NAME-009 ; double import du même module admis, sans effet"
+visibility = "un type « pub » expose son constructeur, ses champs et ses variants ; les fonctions et types non « pub » sont invisibles des autres modules ; « main » n'est jamais importé et doit être dans le fichier d'entrée"
+identity = "un type utilisateur est identifié par (module, nom) : deux modules peuvent déclarer chacun un type « Point » sans collision ; dans les messages, un type étranger s'écrit « module.Nom »"
+project_file = "tom.toml (OD-070) : champs name, version, entry (chaînes) ; facultatif ; mal formé : TOM-BUILD-003"
+
+[function_types]                 # OD-071
+status = "decided-2026-12-09"
+syntax = "fn(P1, P2) -> R ; fn() -> R pour zéro paramètre ; « fn » est un mot-clé actif en position de type seulement"
+semantics = "une valeur de type fonction est une fermeture : fonction nommée référencée sans appel, ou lambda ; l'appel se fait par la syntaxe d'appel ordinaire sur la valeur ; arité et types vérifiés statiquement"
+comparable = false               # == sur un type fonction : TOM-TYPE-001
+layout_c = "par signature distincte : struct { R (*call)(void *env, P1, P2); void *env; } ; env = captures par valeur, NULL pour une fonction nommée"
+
+[lambdas]                        # DR-13, OD-071
+status = "decided-2026-12-09"
+syntax = "x => expression ; (x, y) => expression ; () => expression ; paramètres annotés admis : (x: Int) => ..."
+inference = "sans annotation, les types des paramètres sont inférés du type fonction attendu par le contexte (paramètre de type fonction d'une fonction appelée, annotation d'un « let », type de retour de la fonction englobante) ; sans type attendu : TOM-TYPE-020 ; le type de retour de la lambda est le type de son expression, confronté au type attendu"
+captures = "lexicales, par valeur : la valeur de chaque nom capturé est figée à la création de la lambda ; un nom capturé est immuable dans la lambda (l'affecter : TOM-MUT-001) ; capturer une variable « let mut » fige sa valeur courante ; les captures Array/String sont retenues (compteur +1) et jamais relâchées (limite mémoire, comme les temporaires) ; aucune forme de capture mutable en 0.5"
+purity = "le corps est vérifié au point de définition avec les règles de la fonction englobante ; appeler une valeur fonction dans une « pure def » : TOM-TYPE-013, sauf lambda littérale ou fonction nommée pure (la pureté d'une valeur reçue est inconnue)"
+generic_reference = "une fonction générique ne peut pas être référencée comme valeur sans spécialisation ; « f[T] » comme valeur n'est pas admis en 0.5 (limite) : passer par une lambda « x => f[T](x) »"
+
+[traits]                         # DR-02 partie 2, DR-13, OD-068, OD-072
+status = "decided-2026-12-09"
+decl = "[pub] trait Nom: puis des signatures indentées « def nom(params) -> Type » sans corps ; « pure def » admis en signature (l'implémentation doit alors être « pure ») ; un trait sans signature est TOM-PARSE-008"
+self = "« Self » désigne le type receveur dans les signatures et les implémentations ; ailleurs : TOM-TYPE-006"
+impl = "[pub] impl[T, ...] Nom for Type: puis les définitions complètes ; le nom du trait peut être qualifié (module.Nom) ; l'implémentation doit définir exactement les méthodes de la signature, après substitution de Self et des paramètres de l'impl (manquante, en trop ou de type différent : TOM-TYPE-019)"
+conflict = "deux implémentations du même couple (trait, type) dans le programme : TOM-NAME-010"
+orphan = "l'implémentation doit être dans le module du trait ou dans celui du type (TOM-NAME-011 sinon) ; les types primitifs, Option, Result et Array appartiennent au module racine « std » : leurs implémentations vivent dans la bibliothèque standard, ou dans le module d'un trait utilisateur"
+call = "appel comme une fonction ordinaire, par le nom de la méthode ; résolution statique par le type du premier argument ; aucune implémentation applicable, ou ambiguïté entre deux traits ayant chacun une implémentation pour ce type : TOM-TYPE-019 ; un nom de fonction ordinaire (hors trait) garde la priorité sur les méthodes de trait"
+bounds = "paramètre de type « [T: Trait] » : dans le corps générique, les méthodes du trait borne sont appelables sur les valeurs de type T ; à la spécialisation, l'implémentation doit exister pour le type concret (TOM-TYPE-019 au point d'appel sinon)"
+display = "trait Affichable (std.text) : méthode « affiche(x: Self) -> String » ; fonction std.text.vers_chaine[T: Affichable](x: T) -> String ; pas d'interpolation de chaînes (OD-022 inchangé)"
+
+[equality_0_5]                   # OD-069 n°4, OD-073
+status = "decided-2026-12-09"
+rule = "== et != définis sur enum, struct, Array[T], Option[T], Result[T, E] si tous les composants sont comparables ; comparables : Int, UInt, Float (IEEE-754), Bool, String, et récursivement ces composites ; non comparables : Unit (TOM-TYPE-006), types fonction (TOM-TYPE-001), IoError, ParseError, paramètre de type abstrait (TOM-TYPE-001)"
+semantics = "enum : même variant et charges égales ; struct : champs égaux dans l'ordre de déclaration ; Array : même longueur, éléments égaux dans l'ordre ; Option/Result : même constructeur et charge égale ; != est la négation de =="
+ordering = "les opérateurs d'ordre (<, <=, >, >=) restent refusés sur les composites"
+contracts = "dans une clause de contrat, l'égalité suit les mêmes règles ; le prouveur ne prouve aucune obligation contenant une égalité composite (RUNTIME_CHECKED au mieux)"
+
+[stdlib_0_5]                     # mission 0.5 : bibliothèque standard en TOM
+status = "decided-2026-12-09"
+modules = ["std.text", "std.collections", "std.io", "std.time"]
+note = "Sources TOM dans stdlib/, embarquées dans tomc ; signatures dans spec/stdlib-api.toml [stdlib_0_5]. Instant et Duration sont des struct de std.time (champ unique ns: Int), plus des types déclarés seulement."
