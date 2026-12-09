@@ -1,0 +1,23 @@
+pub pure def calculer(a:Int,b:Int)->Result[Int,ParseError]:
+    let x=a+ b*2
+    let mut total=0xFF
+    total+=x
+    if total>=255 and not (a==b):
+        return Ok(total)
+    elif total<0:
+        return Err(e)
+    else:
+        return Ok(0)
+def main()->Int:
+    let r=calculer( 1,2 )?
+    match r:
+        Ok(v):
+            stdout_write(v)
+        Err(e):
+            stdout_write(e)
+    while total<10:
+        total+=1
+    for i in range(3):
+        stdout_write(i)
+    return f(  1,
+        2 )

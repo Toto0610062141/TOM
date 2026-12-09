@@ -10,9 +10,9 @@ c_compiler_failure = 3
 run = "tomc run rend le code de sortie du programme (101 pour une erreur d'exécution)"
 
 [implementation_0_1]
-implemented = ["check", "build", "run", "lint", "explain"]
-not_implemented = ["test", "fmt"]
-build_output = "-o <exécutable> (par défaut : nom du source sans .tom) ; --emit-c <fichier.c> pour conserver le C produit"
+implemented = ["check", "build", "run", "lint", "explain", "fmt"]
+not_implemented = ["test"]
+build_output = "-o <exécutable> (par défaut : nom du source sans .tom) ; --emit-c <fichier.c> pour conserver le C produit ; --manifest <fichier.json> pour écrire un manifeste de build (SHA-256, DR-10)"
 format = "--format human|json pour check, build et lint"
 lint = "avertissements consultatifs TOM-LINT-001 à 004 ; code 0 même avec avertissements, 1 si erreurs de compilation ; n'affecte ni check ni build (audit 2026-12-09, AUD-TOOL-002)"
 process = "le compilateur C et le programme (tomc run) sont lancés sans shell (fork/execvp) ; TOM_CC est découpé sur les blancs (AUD-BACK-003)"
@@ -23,12 +23,15 @@ platform = "POSIX (Linux, macOS) en 0.1"
 syntax = "tomc check <source.tom>"
 [commands.build]
 syntax = "tomc build <source.tom> --target native --backend c11|llvm"
+manifest = "tomc build <source.tom> --manifest <fichier.json> : écrit après un build réussi un JSON déterministe {tomc, target, command, source, source_sha256, c_sha256, binary_sha256} ; commande C normalisée (TOM_CC découpé sur les blancs, puis -std=c11 -O2 -w -o <sortie> programme.c -lm ; le C est nommé « programme.c », aucun chemin temporaire) ; aucun manifeste si le build échoue ; un manifeste préexistant n'est pas supprimé en cas d'échec ; vérifié par scripts/check_manifest.sh"
 [commands.run]
 syntax = "tomc run <source.tom> [-- arguments du programme...]"
 [commands.test]
 syntax = "tomc test"
 [commands.fmt]
-syntax = "tomc fmt [--check]"
+syntax = "tomc fmt [--check] <fichier.tom>..."
+exit_codes = "0 : fichiers déjà formatés (ou réécrits) ; 1 : au moins un fichier non analysable ou, avec --check, au moins un fichier qui changerait ; 2 : usage ou lecture/écriture impossible"
+rules = 'indentation 4 espaces ; une espace autour des opérateurs binaires et après chaque virgule ; aucune espace intérieure aux parenthèses ni avant une virgule ; une ligne vide entre deux fonctions ; fichier terminé par un seul « \n » ; littéraux repris tels quels (0xFF reste 0xFF) ; parenthèses explicites conservées ; commentaires conservés (seuls sur leur ligne à l’indentation de l’instruction suivante, en fin de ligne après deux espaces) ; formatage idempotent ; aucune limite de longueur de ligne (une longue expression reste sur une seule ligne)'
 [commands.lint]
 syntax = "tomc lint <source.tom> [--format human|json]"
 [commands.explain]

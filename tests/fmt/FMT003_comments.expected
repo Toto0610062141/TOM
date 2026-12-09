@@ -1,0 +1,14 @@
+# En-tête du fichier.
+# Deuxième ligne d'en-tête.
+def f(n: Int) -> Int:
+    # Commentaire seul dans le corps.
+    let x = n + 1  # fin de ligne sur let
+    if x > 0:  # commentaire sur if
+        return x  # retour positif
+    # Avant le return final.
+    return 0
+
+# Entre les deux fonctions.
+def main() -> Int:
+    return f(1)  # appel final
+# Dernier commentaire du fichier.

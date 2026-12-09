@@ -1,6 +1,6 @@
 /* tomc 0.1 — compilateur de référence TOM (bootstrap C11).
- * Commandes (spec/cli.toml) : check, build, run, lint, explain ; test et fmt
- * ne sont pas implémentés en 0.1.
+ * Commandes (spec/cli.toml) : check, build, run, lint, fmt, explain ;
+ * test n'est pas implémenté en 0.1.
  * Codes de sortie (OD-014) : 0 succès, 1 erreurs de compilation, 2 usage ou
  * lecture, 3 échec du compilateur C. « tomc run » rend le code du programme.
  * Plateforme : POSIX (mkdtemp, mkstemp, fork/execvp, sys/wait.h) ; aucun shell. */
@@ -16,6 +16,7 @@
 
 #include "../backend_c11/codegen.h"
 #include "../diag/diag.h"
+#include "../fmt/fmt.h"
 #include "../lexer/lexer.h"
 #include "../lint/lint.h"
 #include "../parser/parser.h"
@@ -23,6 +24,7 @@
 #include "../typecheck/typecheck.h"
 #include "../verifier/verifier.h"
 #include "embedded.h"
+#include "manifest.h"
 
 #define TOMC_VERSION "0.1.0"
 
@@ -34,8 +36,10 @@ static void usage(void) {
           "  tomc check <source.tom> [--format human|json]\n"
           "  tomc build <source.tom> [-o <exécutable>] [--emit-c <fichier.c>]\n"
           "             [--backend c11] [--target native] [--format human|json]\n"
+          "             [--manifest <fichier.json>]\n"
           "  tomc run <source.tom> [-- arguments du programme...]\n"
           "  tomc lint <source.tom> [--format human|json]\n"
+          "  tomc fmt [--check] <fichier.tom>...\n"
           "  tomc explain <code-de-diagnostic>\n"
           "  tomc --version\n\n"
           "Compilateur C : variable TOM_CC, sinon cc.\n",
@@ -244,7 +248,28 @@ static int cmd_lint(const char *path, bool json) {
     return rc;
 }
 
-static int cmd_build(const char *path, const char *out, const char *emit_c, bool json) {
+/* Commande C normalisée pour le manifeste (DR-10, 0.2) : TOM_CC découpé
+ * sur les blancs, puis les options fixes ; le C produit est nommé
+ * « programme.c », jamais par son chemin temporaire. */
+static void build_cc_command(char *cmd, size_t cap, const char *exe) {
+    const char *cc_env = getenv("TOM_CC");
+    if (!cc_env || !*cc_env) cc_env = "cc";
+    char ccbuf[1024];
+    snprintf(ccbuf, sizeof ccbuf, "%s", cc_env);
+    size_t k = 0;
+    cmd[0] = '\0';
+    for (char *t = strtok(ccbuf, " \t"); t; t = strtok(NULL, " \t")) {
+        if (k + 2 >= cap) break;
+        int w = snprintf(cmd + k, cap - k, k ? " %s" : "%s", t);
+        if (w < 0 || (size_t)w >= cap - k) break;
+        k += (size_t)w;
+    }
+    if (k + 2 < cap)
+        snprintf(cmd + k, cap - k, " -std=c11 -O2 -w -o %s programme.c -lm", exe);
+}
+
+static int cmd_build(const char *path, const char *out, const char *emit_c, const char *manifest,
+                     bool json) {
     Unit u;
     int rc = load(&u, path);
     if (rc) return rc;
@@ -287,6 +312,32 @@ static int cmd_build(const char *path, const char *out, const char *emit_c, bool
         print_diags(&u.diags, json);
         rc = EXIT_CC;
     }
+    /* Manifeste (DR-10) : seulement après un build réussi ; le C produit
+     * est lu avant sa suppression, le binaire après le succès du
+     * compilateur C. En cas d'échec, aucun manifeste n'est créé et un
+     * manifeste préexistant n'est pas supprimé. */
+    if (manifest && rc == EXIT_OK) {
+        size_t clen = 0, elen = 0;
+        unsigned char *c_src = read_file(cpath, &clen);
+        unsigned char *exe_bin = read_file(exe, &elen);
+        if (!c_src || !exe_bin) {
+            build_diag(&u, "TOM-BUILD-001", "lecture du C produit ou du binaire impossible",
+                       manifest);
+            print_diags(&u.diags, json);
+            rc = EXIT_CC;
+        } else {
+            char cmd[4096];
+            build_cc_command(cmd, sizeof cmd, exe);
+            if (tom_write_manifest(manifest, TOMC_VERSION, "native", cmd, base_name(path),
+                                   u.src, u.len, c_src, clen, exe_bin, elen) != 0) {
+                build_diag(&u, "TOM-BUILD-001", "écriture du manifeste impossible", manifest);
+                print_diags(&u.diags, json);
+                rc = EXIT_CC;
+            }
+        }
+        free(c_src);
+        free(exe_bin);
+    }
     remove(cpath);
     rmdir(tmpdir);
     if (rc == EXIT_OK) print_diags(&u.diags, json); /* avertissements éventuels */
@@ -304,7 +355,7 @@ static int cmd_run(const char *path, int nargs, char **args) {
         return EXIT_USAGE;
     }
     close(fd);
-    int rc = cmd_build(path, exe, NULL, false);
+    int rc = cmd_build(path, exe, NULL, NULL, false);
     if (rc != EXIT_OK) {
         remove(exe);
         return rc;
@@ -325,6 +376,74 @@ static int cmd_run(const char *path, int nargs, char **args) {
         return 128 + WTERMSIG(st);
     }
     return EXIT_USAGE;
+}
+
+/* « tomc fmt » (DR-10, 0.2) : reformate chaque fichier sur place, sauf
+ * avec --check (aucune réécriture, code 1 si un fichier changerait).
+ * Un fichier non analysable affiche ses diagnostics et vaut 1 ; un
+ * fichier illisible ou non inscriptible vaut 2 ; chaque fichier est
+ * traité indépendamment (le premier code d'erreur rencontré est rendu). */
+static int cmd_fmt(int argc, char **argv) {
+    bool check = false;
+    int nfiles = 0;
+    for (int i = 2; i < argc; i++) {
+        const char *a = argv[i];
+        if (!strcmp(a, "--check")) check = true;
+        else if (a[0] == '-') {
+            fprintf(stderr, "tomc: option inconnue : %s\n", a);
+            usage();
+            return EXIT_USAGE;
+        } else nfiles++;
+    }
+    if (nfiles == 0) {
+        usage();
+        return EXIT_USAGE;
+    }
+    int rc = EXIT_OK;
+    for (int i = 2; i < argc; i++) {
+        const char *path = argv[i];
+        if (!strcmp(path, "--check")) continue;
+        size_t len = 0;
+        unsigned char *src = read_file(path, &len);
+        if (!src) {
+            fprintf(stderr, "tomc: lecture impossible : %s\n", path);
+            if (rc == EXIT_OK) rc = EXIT_USAGE;
+            continue;
+        }
+        TomDiagList diags;
+        tom_diag_init(&diags, path);
+        char *formatted = NULL;
+        bool ok = tom_fmt(src, len, &formatted, &diags);
+        if (!ok) {
+            print_diags(&diags, false);
+            tom_diag_free(&diags);
+            free(src);
+            if (rc == EXIT_OK) rc = EXIT_COMPILE;
+            continue;
+        }
+        tom_diag_free(&diags);
+        size_t flen = strlen(formatted);
+        if (check) {
+            if (flen != len || (len > 0 && memcmp(src, formatted, len) != 0)) {
+                fprintf(stderr, "tomc: %s : le formatage modifierait le fichier\n", path);
+                if (rc == EXIT_OK) rc = EXIT_COMPILE;
+            }
+        } else {
+            FILE *f = fopen(path, "wb");
+            bool wok = false;
+            if (f) {
+                wok = fwrite(formatted, 1, flen, f) == flen;
+                if (fclose(f) != 0) wok = false;
+            }
+            if (!wok) {
+                fprintf(stderr, "tomc: écriture impossible : %s\n", path);
+                if (rc == EXIT_OK) rc = EXIT_USAGE;
+            }
+        }
+        free(formatted);
+        free(src);
+    }
+    return rc;
 }
 
 /* Lit le registre intégré (spec/diagnostics.toml) : bloc du code demandé. */
@@ -389,10 +508,11 @@ int main(int argc, char **argv) {
         usage();
         return EXIT_OK;
     }
-    if (!strcmp(cmd, "test") || !strcmp(cmd, "fmt")) {
+    if (!strcmp(cmd, "test")) {
         fprintf(stderr, "tomc: « %s » n'est pas implémenté en 0.1 (spec/cli.toml)\n", cmd);
         return EXIT_USAGE;
     }
+    if (!strcmp(cmd, "fmt")) return cmd_fmt(argc, argv);
     if (!strcmp(cmd, "explain")) {
         if (argc != 3) { usage(); return EXIT_USAGE; }
         return cmd_explain(argv[2]);
@@ -402,7 +522,7 @@ int main(int argc, char **argv) {
         usage();
         return EXIT_USAGE;
     }
-    const char *path = NULL, *out = NULL, *emit_c = NULL;
+    const char *path = NULL, *out = NULL, *emit_c = NULL, *manifest = NULL;
     bool json = false;
     int prog_argc = 0;
     char **prog_argv = NULL;
@@ -417,6 +537,7 @@ int main(int argc, char **argv) {
         const char *v = i + 1 < argc ? argv[i + 1] : NULL;
         if (!strcmp(a, "-o") && v) { out = v; i++; }
         else if (!strcmp(a, "--emit-c") && v) { emit_c = v; i++; }
+        else if (!strcmp(a, "--manifest") && v && !strcmp(cmd, "build")) { manifest = v; i++; }
         else if (!strcmp(a, "--format") && v) {
             if (!strcmp(v, "json")) json = true;
             else if (strcmp(v, "human")) { usage(); return EXIT_USAGE; }
@@ -444,6 +565,6 @@ int main(int argc, char **argv) {
     if (!path) { usage(); return EXIT_USAGE; }
     if (!strcmp(cmd, "check")) return cmd_check(path, json);
     if (!strcmp(cmd, "lint")) return cmd_lint(path, json);
-    if (!strcmp(cmd, "build")) return cmd_build(path, out, emit_c, json);
+    if (!strcmp(cmd, "build")) return cmd_build(path, out, emit_c, manifest, json);
     return cmd_run(path, prog_argc, prog_argv);
 }

@@ -1,7 +1,7 @@
 # TOM — compilateur de bootstrap en C11 (OD-055).
 # Cibles :
 #   make            construit build/tomc, build/tomlex et build/tomparse
-#   make test       mots-clés + lexer + parser + compilateur + lint + outillage (253 tests)
+#   make test       mots-clés + lexer + parser + compilateur + lint + fmt + outillage
 #   make sanitize   construit avec ASan/UBSan et relance les tests
 #   make fuzz       fuzzing lexer/parser et test différentiel du compilateur (python3), sous sanitizers
 #   make pdf        régénère docs/pdf/ (exemples vérifiés par tomc ; nécessite reportlab)
@@ -18,11 +18,13 @@ SAN     := -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-re
 LIB     := compiler/common/utf8.c compiler/common/prelude.c compiler/diag/diag.c \
            compiler/lexer/lexer.c compiler/parser/parser.c compiler/resolver/resolver.c \
            compiler/typecheck/typecheck.c compiler/verifier/verifier.c compiler/backend_c11/codegen.c \
-           compiler/lint/lint.c
+           compiler/lint/lint.c compiler/fmt/fmt.c compiler/common/sha256.c \
+           compiler/driver/manifest.c
 HDR     := compiler/common/utf8.h compiler/common/prelude.h compiler/diag/diag.h \
            compiler/lexer/lexer.h compiler/parser/parser.h compiler/resolver/resolver.h \
            compiler/typecheck/typecheck.h compiler/verifier/verifier.h compiler/backend_c11/codegen.h \
-           compiler/lint/lint.h
+           compiler/lint/lint.h compiler/fmt/fmt.h compiler/common/sha256.h \
+           compiler/driver/manifest.h
 
 BUILD   ?= build
 TOMLEX  := $(BUILD)/tomlex
@@ -63,7 +65,9 @@ test: $(TOMLEX) $(TOMPARSE) $(TOMC)
 	sh scripts/run_parser_tests.sh $(TOMPARSE)
 	sh scripts/run_compiler_tests.sh $(TOMC)
 	sh scripts/run_lint_tests.sh $(TOMC)
+	sh scripts/run_fmt_tests.sh $(TOMC) $(TOMPARSE)
 	sh scripts/check_tooling.sh $(TOMC)
+	sh scripts/check_manifest.sh $(TOMC)
 
 sanitize:
 	$(MAKE) BUILD=build-san EXTRA="$(SAN)" OPT=-O1 test

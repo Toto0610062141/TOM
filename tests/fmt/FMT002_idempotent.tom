@@ -1,0 +1,10 @@
+def f(a: Int, b: Int) -> Bool:
+    return (a + b) * 2 > 10 and not (a == b)
+
+def g(x: Int) -> Int:
+    let y = -x
+    let z = +y
+    return y + z
+
+def h() -> String:
+    return "a\nb"
