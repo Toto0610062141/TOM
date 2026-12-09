@@ -289,7 +289,7 @@ def main():
     seed = int(sys.argv[3]) if len(sys.argv) > 3 else 20261209
     rng = random.Random(seed)
     corpus = []
-    for d in ("tests/parser", "tests/accept", "tests/reject", "tests/blocked"):
+    for d in ("tests/parser", "tests/accept", "tests/reject"):
         for name in sorted(os.listdir(os.path.join(ROOT, d))):
             if name.endswith(".tom") and not name.startswith("P116"):
                 with open(os.path.join(ROOT, d, name), "rb") as f:

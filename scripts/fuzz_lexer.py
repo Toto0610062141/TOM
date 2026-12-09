@@ -89,7 +89,7 @@ def main():
     seed = int(sys.argv[3]) if len(sys.argv) > 3 else 20261209
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     corpus = []
-    for d in ("tests/lexer", "tests/accept", "tests/reject", "tests/blocked"):
+    for d in ("tests/lexer", "tests/accept", "tests/reject"):
         for name in sorted(os.listdir(os.path.join(root, d))):
             if name.endswith(".tom"):
                 with open(os.path.join(root, d, name), "rb") as f:
