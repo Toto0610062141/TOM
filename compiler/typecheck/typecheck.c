@@ -14,6 +14,8 @@ typedef struct {
     TomDiagList *diags;
     TomType ret;            /* type de retour de la fonction courante */
     bool bad_annotation;    /* annotation refusée : pas de TOM-TYPE-009 en cascade */
+    bool in_pure;           /* la fonction courante est déclarée pure (DR-01) */
+    const TomNode *cur_fn;  /* fonction courante, pour les messages */
 } Checker;
 
 #define NONE TOM_TY_ERROR /* « aucun type attendu » */
@@ -171,6 +173,7 @@ static TomType call(Checker *c, const TomNode *e, TomType expected) {
     TomType ret;
     const char *fname;
     char sig[64];
+    bool callee_pure = true; /* pureté déclarée de l'appelé (DR-01) */
     if (s->kind == TOM_SYM_CTOR) return ctor_call(c, e, s->ctor, expected);
     if (s->kind == TOM_SYM_BUILTIN) {
         const TomBuiltin *b = tom_builtin(s->builtin);
@@ -178,6 +181,7 @@ static TomType call(Checker *c, const TomNode *e, TomType expected) {
         for (int i = 0; i < np; i++) params[i] = b->params[i];
         ret = b->ret;
         fname = b->name;
+        callee_pure = b->pure;
     } else if (s->kind == TOM_SYM_FUNC) {
         const TomNode *f = s->decl;
         np = (int)f->list.count;
@@ -186,6 +190,7 @@ static TomType call(Checker *c, const TomNode *e, TomType expected) {
         ret = c->ty->fn_ret[f->id];
         snprintf(sig, sizeof sig, "%.*s", (int)s->name_len, s->name);
         fname = sig;
+        callee_pure = f->is_pure;
     } else {
         for (size_t i = 0; i < e->list.count; i++) expr(c, e->list.items[i], NONE);
         err(c, "TOM-TYPE-006", callee->span, "seules les fonctions peuvent être appelées",
@@ -193,6 +198,14 @@ static TomType call(Checker *c, const TomNode *e, TomType expected) {
         return set(c, e, TOM_TY_ERROR);
     }
     set(c, callee, TOM_TY_ERROR); /* le nom appelé n'a pas de type valeur */
+    /* Pureté (DR-01) : vérification nominale, transitive par site d'appel.
+     * Une fonction pure qui appelle une fonction non pure est rejetée, même
+     * si celle-ci ne fait que du calcul. */
+    if (c->in_pure && !callee_pure && c->cur_fn)
+        err(c, "TOM-TYPE-013", callee->span,
+            "appeler une fonction pure, ou retirer « pure » de la déclaration",
+            "la fonction pure « %.*s » appelle « %s », qui n'est pas pure",
+            (int)c->cur_fn->name_len, c->cur_fn->name, fname);
     if ((int)e->list.count != np) {
         for (size_t i = 0; i < e->list.count; i++) expr(c, e->list.items[i], NONE);
         err(c, "TOM-TYPE-005", e->span, NULL, "« %s » attend %d argument%s, %zu fourni%s", fname,
@@ -597,6 +610,8 @@ bool tom_typecheck(const TomAst *ast, const TomResolution *res, TomTypes *types,
     for (size_t i = 0; i < fns->count; i++) {
         const TomNode *f = fns->items[i];
         c.ret = types->fn_ret[f->id];
+        c.in_pure = f->is_pure;
+        c.cur_fn = f;
         stmts(&c, &f->list2);
         if (c.ret != TOM_TY_UNIT && c.ret != TOM_TY_ERROR && !list_returns(&f->list2))
             err(&c, "TOM-TYPE-004", f->span, "ajouter un « return » sur chaque chemin (OD-038)",

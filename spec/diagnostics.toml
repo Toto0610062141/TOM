@@ -192,6 +192,13 @@ summary = "Motif de match invalide ou branche inaccessible"
 status = "registered"
 
 [[diagnostic]]
+code = "TOM-TYPE-013"
+severity = "error"
+summary = "Une fonction pure appelle une fonction qui n'est pas pure (DR-01, 0.2)"
+help = "Appeler une fonction pure, ou retirer « pure » de la déclaration"
+status = "registered"
+
+[[diagnostic]]
 code = "TOM-MUT-001"
 severity = "error"
 summary = "Réaffectation d'une liaison immuable"

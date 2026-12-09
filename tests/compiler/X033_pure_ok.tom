@@ -1,0 +1,10 @@
+pure def carre(n: Int) -> Int:
+    return n * n
+
+pure def somme_carres(a: Int, b: Int) -> Int:
+    return carre(a) + carre(b)
+
+def main() -> Int:
+    stdout_write(to_string(somme_carres(3, 4)))
+    stdout_write("\n")
+    return 0

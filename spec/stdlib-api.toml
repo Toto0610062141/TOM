@@ -31,6 +31,7 @@ semantics = [
   "concat : concaténation des deux chaînes, dans l'ordre",
   "byte_len : nombre d'octets UTF-8 de la chaîne, pas de caractères",
   "parse_float : accepte [espaces][+-]?chiffres[.chiffres][(e|E)[+-]?chiffres][espaces] ; « .5 », « 5. », « nan », « inf » et l'hexadécimal sont rejetés ; débordement vers l'infini : Err (hors plage) ; le dépassement inférieur rend 0.0 (avec le signe)",
+  "pureté (DR-01, 0.2) : impures — stdout_write, stdin_read_line, random_int ; toutes les autres fonctions du prélude sont pures, y compris arg, arg_count et assert (ni E/S ni hasard) ; une fonction pure ne peut appeler qu'une fonction pure (TOM-TYPE-013) ; une « pure def main » est admise (elle ne peut rien afficher)",
 ]
 implementation_points_to_confirm = ["espaces autour du nombre acceptés par parse_int", "ligne non UTF-8 traitée comme une erreur de lecture", "générateur : splitmix64 + tirage sans biais par rejet"]
 

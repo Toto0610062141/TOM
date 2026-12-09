@@ -1,0 +1,7 @@
+--- stdout
+--- stderr
+K027_pure_appelle_io.tom:2:5: erreur[TOM-TYPE-013]: la fonction pure « afficher » appelle « stdout_write », qui n'est pas pure
+  aide : appeler une fonction pure, ou retirer « pure » de la déclaration
+K027_pure_appelle_io.tom:2:5: avertissement[TOM-TYPE-007]: valeur Result ignorée
+  aide : examiner le Result avec match ou le propager avec ? (OD-065)
+--- exit 1

@@ -15,7 +15,7 @@
 
 typedef enum {
     TOM_N_PROGRAM,   /* list : fonctions */
-    TOM_N_FUNC,      /* name, is_pub, list : PARAM, a : TYPE ou NULL, list2 : corps */
+    TOM_N_FUNC,      /* name, is_pub, is_pure, list : PARAM, a : TYPE ou NULL, list2 : corps */
     TOM_N_PARAM,     /* name, a : TYPE */
     TOM_N_TYPE,      /* name, list : arguments de type */
     TOM_N_LET,       /* name, is_mut, a : TYPE ou NULL, b : valeur */
@@ -60,7 +60,7 @@ struct TomNode {
     const char *name;       /* tranche du source, non possédée */
     uint32_t name_len;
     const TomToken *token;  /* littéraux (non possédé : la liste de tokens doit survivre à l'AST) */
-    bool is_pub, is_mut, has_else, bool_value, has_args;
+    bool is_pub, is_mut, is_pure, has_else, bool_value, has_args;
     uint32_t parens;        /* nombre de paires de parenthèses autour de l'expression */
     TomNode *a, *b;
     TomNodeList list, list2;

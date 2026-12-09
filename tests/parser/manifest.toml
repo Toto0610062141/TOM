@@ -322,3 +322,10 @@ file = "P125_break_avec_valeur.tom"
 mode = "REJECT"
 object = "break suivi d'une valeur"
 rule = "DR-04 / TOM-PARSE-001"
+
+[[case]]
+id = "P022"
+file = "P022_pure.tom"
+mode = "ACCEPT"
+object = "pure def, pub pure def, pure appelant pure"
+rule = "DR-01"

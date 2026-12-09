@@ -1,0 +1,5 @@
+pure def tirage() -> Int:
+    return random_int(1, 6)
+
+def main() -> Int:
+    return tirage()

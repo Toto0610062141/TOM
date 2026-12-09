@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+K028_pure_appelle_non_pure.tom:5:12: erreur[TOM-TYPE-013]: la fonction pure « double » appelle « calcul », qui n'est pas pure
+  aide : appeler une fonction pure, ou retirer « pure » de la déclaration
+--- exit 1

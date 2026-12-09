@@ -406,3 +406,31 @@ file = "K026_conversion_mauvais_type.tom"
 mode = "REJECT"
 object = "int_to_float avec une chaîne : types incompatibles"
 rule = "DR-03 / TOM-TYPE-001"
+
+[[case]]
+id = "K027"
+file = "K027_pure_appelle_io.tom"
+mode = "REJECT"
+object = "fonction pure appelant stdout_write"
+rule = "DR-01 / TOM-TYPE-013"
+
+[[case]]
+id = "K028"
+file = "K028_pure_appelle_non_pure.tom"
+mode = "REJECT"
+object = "fonction pure appelant une fonction non pure qui ne fait que du calcul"
+rule = "DR-01 / TOM-TYPE-013"
+
+[[case]]
+id = "K029"
+file = "K029_pure_appelle_random.tom"
+mode = "REJECT"
+object = "fonction pure appelant random_int"
+rule = "DR-01 / TOM-TYPE-013"
+
+[[case]]
+id = "X033"
+file = "X033_pure_ok.tom"
+mode = "RUN"
+object = "fonctions pures qui se composent, main non pure qui affiche"
+rule = "DR-01"

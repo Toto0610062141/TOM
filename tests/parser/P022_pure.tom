@@ -1,0 +1,11 @@
+pure def double(n: Int) -> Int:
+    return n * 2
+
+pub pure def triple(n: Int) -> Int:
+    return n * 3
+
+pure def somme(a: Int, b: Int) -> Int:
+    return double(a) + triple(b)
+
+def main() -> Int:
+    return somme(1, 2) - 8

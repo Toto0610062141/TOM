@@ -8,6 +8,7 @@
 # --- Actifs dans le sous-ensemble 0.1
 def        active
 pub        active
+pure       active
 let        active
 mut        active
 return     active
@@ -44,7 +45,6 @@ module     reserved
 import     reserved
 export     reserved
 const      reserved
-pure       reserved
 unsafe     reserved
 case       reserved
 do         reserved

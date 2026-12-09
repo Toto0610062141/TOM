@@ -24,7 +24,7 @@
     X(KW_ELSE, "else") X(KW_WHILE, "while") X(KW_FOR, "for") X(KW_IN, "in")   \
     X(KW_AND, "and") X(KW_OR, "or") X(KW_NOT, "not") X(KW_TRUE, "true")       \
     X(KW_FALSE, "false") X(KW_MATCH, "match") X(KW_BREAK, "break")            \
-    X(KW_CONTINUE, "continue")                                 \
+    X(KW_CONTINUE, "continue") X(KW_PURE, "pure")                                 \
     /* ponctuation et opérateurs */                                           \
     X(LPAREN, "(") X(RPAREN, ")") X(LBRACKET, "[") X(RBRACKET, "]")           \
     X(COMMA, ",") X(COLON, ":") X(DOT, ".") X(QUESTION, "?") X(ARROW, "->")   \

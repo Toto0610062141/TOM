@@ -1,0 +1,6 @@
+pure def afficher(n: Int):
+    stdout_write(to_string(n))
+
+def main() -> Int:
+    afficher(1)
+    return 0

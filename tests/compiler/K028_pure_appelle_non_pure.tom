@@ -1,0 +1,8 @@
+def calcul(n: Int) -> Int:
+    return n * 2
+
+pure def double(n: Int) -> Int:
+    return calcul(n)
+
+def main() -> Int:
+    return double(1)

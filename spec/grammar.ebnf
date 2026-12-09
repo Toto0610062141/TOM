@@ -11,7 +11,7 @@
 
 program          = { NEWLINE } { function_decl { NEWLINE } } EOF ;
 
-function_decl    = [ "pub" ] "def" identifier "(" [ parameters ] ")"
+function_decl    = [ "pub" ] [ "pure" ] "def" identifier "(" [ parameters ] ")"
                    [ "->" type_expr ] ":" block ;
 parameters       = parameter { "," parameter } ;
 parameter        = identifier ":" type_expr ;

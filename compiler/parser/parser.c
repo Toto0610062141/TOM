@@ -724,6 +724,10 @@ static TomNode *parse_function(Parser *p) {
         advance(p);
         f->is_pub = true;
     }
+    if (at(p, TOM_TK_KW_PURE)) {
+        advance(p);
+        f->is_pure = true;
+    }
     const TomToken *name;
     if (!expect(p, TOM_TK_KW_DEF, "« def »")) goto fail;
     name = peek(p);
@@ -775,7 +779,8 @@ bool tom_parse(const TomTokenList *toks, TomAst *ast, TomDiagList *diags) {
             advance(&p);
             break;
         case TOM_TK_KW_DEF:
-        case TOM_TK_KW_PUB: {
+        case TOM_TK_KW_PUB:
+        case TOM_TK_KW_PURE: {
             TomNode *f = parse_function(&p);
             if (f) list_push(&ast->root->list, f);
             break;
@@ -1019,7 +1024,8 @@ void tom_ast_dump(FILE *out, const TomNode *root) {
     fputs("(program\n", out);
     for (size_t i = 0; i < root->list.count; i++) {
         const TomNode *f = root->list.items[i];
-        fprintf(out, "  (def%s %.*s ", f->is_pub ? " pub" : "", (int)f->name_len, f->name);
+        fprintf(out, "  (def%s%s %.*s ", f->is_pub ? " pub" : "", f->is_pure ? " pure" : "",
+                (int)f->name_len, f->name);
         dump_pos(out, f);
         fputs("\n    (params", out);
         for (size_t j = 0; j < f->list.count; j++) {

@@ -74,6 +74,7 @@ typedef struct {
     TomType ret;
     int nparams;
     TomType params[2];
+    bool pure; /* DR-01 : impurs — stdout_write, stdin_read_line, random_int */
 } TomBuiltin;
 
 /* Constructeurs de Option et Result (portée du prélude). */

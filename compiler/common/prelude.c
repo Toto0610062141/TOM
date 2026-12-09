@@ -132,44 +132,45 @@ const char *const tom_ctor_names[TOM_C__COUNT] = {"Some", "None", "Ok", "Err"};
 static TomBuiltin builtins[TOM_B__COUNT];
 static bool builtins_ready;
 
-static void def(TomBuiltinId id, const char *name, TomType ret, int np, TomType p0, TomType p1) {
-    builtins[id] = (TomBuiltin){name, ret, np, {p0, p1}};
+static void def(TomBuiltinId id, const char *name, TomType ret, int np, TomType p0,
+                TomType p1, bool pure) {
+    builtins[id] = (TomBuiltin){name, ret, np, {p0, p1}, pure};
 }
 
 void tom_prelude_init(void) {
     if (builtins_ready) return;
     init_types();
     const TomType E = TOM_TY_ERROR;
-    def(TOM_B_TO_STRING, "to_string", TOM_TY_STRING, 1, TOM_TY_INT, E);
-    def(TOM_B_ASSERT, "assert", TOM_TY_UNIT, 2, TOM_TY_BOOL, TOM_TY_STRING);
+    def(TOM_B_TO_STRING, "to_string", TOM_TY_STRING, 1, TOM_TY_INT, E, true);
+    def(TOM_B_ASSERT, "assert", TOM_TY_UNIT, 2, TOM_TY_BOOL, TOM_TY_STRING, true);
     def(TOM_B_STDOUT_WRITE, "stdout_write", tom_type_result(TOM_TY_UNIT, TOM_TY_IOERROR), 1,
-        TOM_TY_STRING, E);
-    def(TOM_B_ABS, "abs", TOM_TY_INT, 1, TOM_TY_INT, E);
-    def(TOM_B_SQRT, "sqrt", TOM_TY_FLOAT, 1, TOM_TY_FLOAT, E);
-    def(TOM_B_SIN, "sin", TOM_TY_FLOAT, 1, TOM_TY_FLOAT, E);
-    def(TOM_B_COS, "cos", TOM_TY_FLOAT, 1, TOM_TY_FLOAT, E);
-    def(TOM_B_LOG, "log", TOM_TY_FLOAT, 1, TOM_TY_FLOAT, E);
-    def(TOM_B_POW, "pow", TOM_TY_FLOAT, 2, TOM_TY_FLOAT, TOM_TY_FLOAT);
+        TOM_TY_STRING, E, false);
+    def(TOM_B_ABS, "abs", TOM_TY_INT, 1, TOM_TY_INT, E, true);
+    def(TOM_B_SQRT, "sqrt", TOM_TY_FLOAT, 1, TOM_TY_FLOAT, E, true);
+    def(TOM_B_SIN, "sin", TOM_TY_FLOAT, 1, TOM_TY_FLOAT, E, true);
+    def(TOM_B_COS, "cos", TOM_TY_FLOAT, 1, TOM_TY_FLOAT, E, true);
+    def(TOM_B_LOG, "log", TOM_TY_FLOAT, 1, TOM_TY_FLOAT, E, true);
+    def(TOM_B_POW, "pow", TOM_TY_FLOAT, 2, TOM_TY_FLOAT, TOM_TY_FLOAT, true);
     def(TOM_B_STDIN_READ_LINE, "stdin_read_line", tom_type_result(TOM_TY_STRING, TOM_TY_IOERROR),
-        0, E, E);
+        0, E, E, false);
     def(TOM_B_PARSE_INT, "parse_int", tom_type_result(TOM_TY_INT, TOM_TY_PARSEERROR), 1,
-        TOM_TY_STRING, E);
-    def(TOM_B_ARG_COUNT, "arg_count", TOM_TY_INT, 0, E, E);
-    def(TOM_B_ARG, "arg", tom_type_option(TOM_TY_STRING), 1, TOM_TY_INT, E);
-    def(TOM_B_RANDOM_INT, "random_int", TOM_TY_INT, 2, TOM_TY_INT, TOM_TY_INT);
-    def(TOM_B_MIN, "min", TOM_TY_INT, 2, TOM_TY_INT, TOM_TY_INT);
-    def(TOM_B_MAX, "max", TOM_TY_INT, 2, TOM_TY_INT, TOM_TY_INT);
-    def(TOM_B_INT_TO_FLOAT, "int_to_float", TOM_TY_FLOAT, 1, TOM_TY_INT, E);
-    def(TOM_B_FLOAT_TO_INT, "float_to_int", TOM_TY_INT, 1, TOM_TY_FLOAT, E);
-    def(TOM_B_INT_TO_UINT, "int_to_uint", TOM_TY_UINT, 1, TOM_TY_INT, E);
-    def(TOM_B_UINT_TO_INT, "uint_to_int", TOM_TY_INT, 1, TOM_TY_UINT, E);
-    def(TOM_B_FLOAT_TO_STRING, "float_to_string", TOM_TY_STRING, 1, TOM_TY_FLOAT, E);
-    def(TOM_B_UINT_TO_STRING, "uint_to_string", TOM_TY_STRING, 1, TOM_TY_UINT, E);
-    def(TOM_B_BOOL_TO_STRING, "bool_to_string", TOM_TY_STRING, 1, TOM_TY_BOOL, E);
-    def(TOM_B_CONCAT, "concat", TOM_TY_STRING, 2, TOM_TY_STRING, TOM_TY_STRING);
-    def(TOM_B_BYTE_LEN, "byte_len", TOM_TY_INT, 1, TOM_TY_STRING, E);
+        TOM_TY_STRING, E, true);
+    def(TOM_B_ARG_COUNT, "arg_count", TOM_TY_INT, 0, E, E, true);
+    def(TOM_B_ARG, "arg", tom_type_option(TOM_TY_STRING), 1, TOM_TY_INT, E, true);
+    def(TOM_B_RANDOM_INT, "random_int", TOM_TY_INT, 2, TOM_TY_INT, TOM_TY_INT, false);
+    def(TOM_B_MIN, "min", TOM_TY_INT, 2, TOM_TY_INT, TOM_TY_INT, true);
+    def(TOM_B_MAX, "max", TOM_TY_INT, 2, TOM_TY_INT, TOM_TY_INT, true);
+    def(TOM_B_INT_TO_FLOAT, "int_to_float", TOM_TY_FLOAT, 1, TOM_TY_INT, E, true);
+    def(TOM_B_FLOAT_TO_INT, "float_to_int", TOM_TY_INT, 1, TOM_TY_FLOAT, E, true);
+    def(TOM_B_INT_TO_UINT, "int_to_uint", TOM_TY_UINT, 1, TOM_TY_INT, E, true);
+    def(TOM_B_UINT_TO_INT, "uint_to_int", TOM_TY_INT, 1, TOM_TY_UINT, E, true);
+    def(TOM_B_FLOAT_TO_STRING, "float_to_string", TOM_TY_STRING, 1, TOM_TY_FLOAT, E, true);
+    def(TOM_B_UINT_TO_STRING, "uint_to_string", TOM_TY_STRING, 1, TOM_TY_UINT, E, true);
+    def(TOM_B_BOOL_TO_STRING, "bool_to_string", TOM_TY_STRING, 1, TOM_TY_BOOL, E, true);
+    def(TOM_B_CONCAT, "concat", TOM_TY_STRING, 2, TOM_TY_STRING, TOM_TY_STRING, true);
+    def(TOM_B_BYTE_LEN, "byte_len", TOM_TY_INT, 1, TOM_TY_STRING, E, true);
     def(TOM_B_PARSE_FLOAT, "parse_float", tom_type_result(TOM_TY_FLOAT, TOM_TY_PARSEERROR), 1,
-        TOM_TY_STRING, E);
+        TOM_TY_STRING, E, true);
     builtins_ready = true;
 }
 

@@ -1,0 +1,8 @@
+--- stdout
+25
+--- stderr
+X033_pure_ok.tom:8:5: avertissement[TOM-TYPE-007]: valeur Result ignorée
+  aide : examiner le Result avec match ou le propager avec ? (OD-065)
+X033_pure_ok.tom:9:5: avertissement[TOM-TYPE-007]: valeur Result ignorée
+  aide : examiner le Result avec match ou le propager avec ? (OD-065)
+--- exit 0

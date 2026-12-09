@@ -19,6 +19,7 @@ Abréviations des sources : voir `docs/AUDIT_T0.md` §0 (K = kit, D01–D06, A01
 | DR | Décision ratifiée | Version visée |
 |---|---|---|
 | DR-01 | Option A : `pure def`, pureté sur option, vérifiée ; classification des builtins ; nouveau code TOM-TYPE-013 | 0.2 |
+| (DR-01, précision 2026-12-09) | Classification des builtins : impurs — `stdout_write`, `stdin_read_line`, `random_int` ; purs — tous les autres, y compris `arg`, `arg_count` et `assert` (ni E/S ni hasard, au sens de la recommandation « le reste l'est ») ; une `pure def main` est admise (elle ne peut rien afficher) ; ordre des modificateurs : `[ "pub" ] [ "pure" ] "def"` | 0.2 |
 | DR-02 | Option A : `enum` et `struct` en 0.3, traits en 0.5 ; `match` étendu aux variants utilisateur et aux motifs imbriqués | 0.3 / 0.5 |
 | DR-03 | Option A : conversions et fonctions de chaînes explicites, vérifiées (`int_to_float`, `float_to_int`, `int_to_uint`, `uint_to_int`, `float_to_string`, `uint_to_string`, `bool_to_string`, `concat`, `byte_len`, `parse_float`) ; `float_to_string` = plus courte représentation qui relit la même valeur | 0.2 |
 | DR-04 | Option A : `break` et `continue`, ciblant le `while` qui les contient lexicalement ; nouveau code TOM-PARSE-007 hors boucle ; `while true` avec `break` n'est plus divergent | 0.2 |
