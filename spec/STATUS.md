@@ -49,33 +49,29 @@ Voir `spec/OPEN_DECISIONS.md`, section « Ratifications du 2026-12-09 (DR-01 à 
 - OD-007 (syntaxe des génériques) : ratifié par l'humain le 2026-12-09 — crochets après le nom (voir `spec/OPEN_DECISIONS.md`, section « Ratification OD-007 »).
 - DR-12 : exposant des flottants, nom « TOM », identifiants de tests `<PHASE>-<NNN>`, colonne de statut dans `keywords.txt` — 0.2.
 
-## Jalon 0.3 — spécification livrée le 2026-12-09 (implémentation à venir)
+## Jalon 0.3 livré le 2026-12-09 — Données (DR-02 partie 1, DR-06, génériques OD-007, DR-11)
 
-Spécification seule (agent de spécification) : `grammar.ebnf`,
-`types.toml`, `stdlib-api.toml`, `diagnostics.toml`, `keywords.txt`,
-`OPEN_DECISIONS.md` (OD-007), `error-model.md` (DR-11), `docs/COMPILER.md`
-(conception 0.3) et `docs/milestones/0.3-plan-tests.md` (plan de tests et
-programme de démonstration). Aucun code du compilateur n'est modifié à
-cette étape ; les 7 suites de tests sont vertes (lexer 49, parser 59,
-compilateur 77, lint 11, fmt 23, outillage 100, manifeste 15 = 334 PASS),
-mais `make test` s'arrête sur `scripts/check_keywords.sh` — attendu :
-`keywords.txt` (0.3) dit déjà `enum` / `struct` / `for` actifs alors que
-la table du lexer (code 0.2) les marque encore réservés ; première
-modification de code attendue de l'agent d'implémentation (voir
-`docs/milestones/0.3-plan-tests.md` §10).
+Commits : `aa0afad` (spec), `e1b3db4` (parser), `b9d4fc5` (types),
+`9d319db` (codegen), clôture (STATUS, COMPILER, rapport de jalon,
+journal, PDF régénérés). Rapport : `docs/milestones/0.3.md`. Archive :
+`~/workspace/your_files/TOM-Developer-Kit-0.3.zip`.
 
 - OD-007 ratifié par l'humain le 2026-12-09 : génériques utilisateur,
   crochets après le nom (`def identite[T](x: T) -> T:`,
   `identite[Int](42)`, `struct Pile[T]:`, `enum ...[T]:`), arguments de
   type explicites obligatoires à l'appel (TOM-TYPE-014), paramètres de
-  type capitalisés, aucune borne en 0.3, monomorphisation.
+  type capitalisés (TOM-TYPE-015, alloué à l'implémentation), aucune
+  borne en 0.3, monomorphisation (une spécialisation C par combinaison
+  d'arguments utilisée, cap 1024).
 - DR-02 partie 1 : `enum` (variants avec 0..n charges positionnelles,
   constructeur = appel, variant sans charge utilisable nu) et `struct`
-  (champs `nom: Type`, constructeur positionnel, accès `p.nom`) ;
-  `match` étendu (motifs variant, struct positionnel, imbriqués,
-  littéraux, `_`) ; exhaustivité par type ; bras redondant =
-  avertissement TOM-LINT-005 (TOM-TYPE-012 ne couvre plus la branche
-  inaccessible — migration des tests existants à prévoir).
+  (champs `nom: Type`, constructeur positionnel, accès `p.nom`,
+  affectation `p.nom = v` et `p.nom += v`) ; `match` étendu (motifs
+  variant, struct positionnel, imbriqués, littéraux, `_`) ; exhaustivité
+  par type (TOM-TYPE-011, règle conservative : un bras à sous-motif
+  littéral ne couvre pas le variant) ; bras redondant = avertissement
+  TOM-LINT-005 (TOM-TYPE-012 ne couvre plus la branche inaccessible —
+  migration des tests existants faite).
 - DR-06 : `Array[T]` par valeur (littéral `[1, 2, 3]`, `array_new[T]()`,
   `array_len[T]() -> Int`, `array_push[T]() -> Array[T]`), indexation
   `a[i]` (i: Int, hors bornes TOM-RUN-008), `for x in tableau`
@@ -84,22 +80,53 @@ modification de code attendue de l'agent d'implémentation (voir
   `a[i]` ; `array_len` rend `Int` (divergence avec l'ancien texte
   documentaire qui donnait `UInt`, consignée dans `stdlib-api.toml`).
 - Chaînes au comptage de références (ferme AUD-SEM-003) ; littéraux
-  immortels ; limite 0.3 : le compteur ne fait que croître pour les
-  temporaires, la libération par décrément des variables nommées est à
-  implémenter et à documenter comme limite si elle n'est pas complète.
+  immortels. Limites exactes (0.3, voir `docs/COMPILER.md`) : les
+  temporaires ne sont jamais libérés ; le `return` anticipé de `?` ne
+  libère pas les variables nommées ; `break` / `continue` sautent les
+  releases de fin d'itération ; `ASAN_OPTIONS=detect_leaks=0` conservé.
+  Cap de 1024 spécialisations génériques. Récursion par valeur via
+  `Option` / `Result` acceptée au typage mais C produit incompilable
+  (taille infinie) — hors périmètre du codegen 0.3.
 - DR-11 : modèle d'erreur formalisé dans `spec/error-model.md` (deux
   familles, table TOM-RUN-001 à TOM-RUN-010, erreur d'exécution non
   rattrapable, contrats hors 0.3 → jalon 0.4).
-- Nouveaux diagnostics (statut `proposed`, à passer à `registered` à
-  l'implémentation) : TOM-TYPE-014, TOM-NAME-005, TOM-PARSE-008,
-  TOM-LINT-005. Non alloués par décision : TOM-TYPE-015 (réutilisation
-  de TOM-TYPE-011/012) et TOM-TYPE-016 (type inconnu : TOM-NAME-001 ;
-  redéfinition : TOM-NAME-005). TOM-RUN-008 déjà `registered`.
-- Programme de démonstration choisi (critère de sortie) : un petit
-  interpréteur d'expressions (`enum Expr`, `struct`, `match` imbriqué,
-  `Array`) — voir `docs/milestones/0.3-plan-tests.md` §9. Le noyau
-  SYBIL de `examples/sybil-kernel` reste un placeholder (bitboards
-  seuls : il exercerait moins de fonctionnalités 0.3).
+- Nouveaux diagnostics `registered` : TOM-TYPE-014, TOM-NAME-005,
+  TOM-PARSE-008, TOM-LINT-005, TOM-TYPE-015. TOM-TYPE-016 reste non
+  alloué (type inconnu : TOM-NAME-001 ; redéfinition : TOM-NAME-005).
+  TOM-RUN-008 déjà `registered`.
+- Amendements de clôture 0.3 (décision du coordinateur, code gardé tel
+  quel, spec amendée) : indexation d'un non-`Array` → TOM-TYPE-006 (la
+  spec disait TOM-TYPE-001) ; arité en annotation générique (ex.
+  `Pile[Int, String]`) → TOM-TYPE-006 (TOM-TYPE-014 réservé aux
+  appels/constructeurs). Mis à jour : `spec/types.toml`,
+  `spec/diagnostics.toml`, `docs/milestones/0.3-plan-tests.md` (cas
+  TYPE-051 / K051 et TYPE-066 / K066).
+- Décisions d'interprétation : constructeur générique sans crochets
+  déduit du type attendu (comme `Ok` / `None`), sinon TOM-TYPE-009 ;
+  `==` / `!=` refusés sur enum, struct et `Array` (TOM-TYPE-001,
+  égalité structurelle reportée) ; TOM-RUN-008 prime sur TOM-RUN-001
+  dans une écriture indexée. Voir `docs/milestones/0.3.md`.
+- Correctif de bug bloquant (resolver, 0.3) : `r.tparams` remis à NULL
+  avant le parcours des corps — appel générique récursif ou annotation
+  `x: T` rejetés en TOM-NAME-001 ; `r.tparams = NULL` déplacé après le
+  parcours des corps.
+- Programme de démonstration (critère de sortie) : petit interpréteur
+  d'expressions (`examples/interpreteur/main.tom`, affiche 50, code 0),
+  tests RUN X072–X076. Le noyau SYBIL de `examples/sybil-kernel` reste
+  un placeholder.
+- Gates : `make CC=gcc test` 536 PASS (lexer 51, parser 77,
+  compilateur 156, lint 13, fmt 38, outillage 186, manifeste 15) ;
+  `make CC=clang test` 536 PASS (clang 18.1.3) ; `make sanitize` 536
+  PASS ; `make fuzz` vert (lexer 3 000 entrées, parser volet A 1 500
+  entrées + volet B 300 paires, différentiel 500 programmes, 0 échec,
+  graine 20261209) ; `make pdf` 7 PDF régénérés, exit 0. Environnement :
+  VM reconstruite pendant la clôture — clang 18.1.3 et reportlab 5.1.3
+  réinstallés (cache apt local + pip), polices DejaVu extra 2.37-8
+  installées ; état dpkg final : 0 paquet non configuré.
+- Restes connus : contrôle de l'oracle différentiel par mutation non
+  rejoué pour le 0.3 (validé en 0.2 seulement) ; sources des PDF
+  (`docs/pdf_src/`) non mises à jour pour le contenu 0.3 (ex. TOM_03
+  dit encore qu'`Array` est refusé en annotation).
 
 ## Jalon 0.2 livré le 2026-12-09 — langage utilisable (DR-12, DR-04, DR-03, DR-01, DR-05, DR-10)
 

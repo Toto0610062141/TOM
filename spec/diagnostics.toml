@@ -165,7 +165,7 @@ status = "registered"
 [[diagnostic]]
 code = "TOM-TYPE-006"
 severity = "error"
-summary = "Construction ou opération non supportée (types génériques hors Option/Result/Array et types utilisateur en 0.1-0.2 ; fonction comme valeur, + unaire, - sur UInt…)"
+summary = "Construction ou opération non supportée (types génériques hors Option/Result/Array et types utilisateur en 0.1-0.2 ; fonction comme valeur, + unaire, - sur UInt… ; en 0.3 : indexation d'un non-Array, arité d'une annotation générique — voir spec/types.toml, amendements de clôture 0.3)"
 status = "registered"
 
 [[diagnostic]]
@@ -214,7 +214,7 @@ status = "registered"
 [[diagnostic]]
 code = "TOM-TYPE-014"
 severity = "error"
-summary = "Appel générique sans arguments de type, ou nombre d'arguments de type incorrect (OD-007 : les crochets sont obligatoires, avec le bon nombre d'arguments ; aucun argument de type n'est inféré à l'appel)"
+summary = "Appel générique ou constructeur générique sans arguments de type, ou nombre d'arguments de type incorrect (OD-007 : les crochets sont obligatoires, avec le bon nombre d'arguments ; aucun argument de type n'est inféré à l'appel). Réservé aux appels et aux constructeurs : une annotation de type avec un mauvais nombre d'arguments relève de TOM-TYPE-006 (amendement de clôture 0.3)"
 help = "Écrire f[T](...) avec un argument de type par paramètre de type déclaré"
 status = "registered"
 

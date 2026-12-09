@@ -125,3 +125,125 @@ par le verrou du rejeu d'intention système (PID 966).
 Rapport : docs/milestones/0.2.md. Archive :
 ~/workspace/your_files/TOM-Developer-Kit-0.2.zip.
 Prochain jalon : 0.3 Données.
+
+## 2026-12-09 — Jalon 0.3 (spécification)
+
+Commit aa0afad : `grammar.ebnf` (révision 0.3), `types.toml` (0.3.0),
+`stdlib-api.toml` (prélude 0.3), `diagnostics.toml` (TOM-TYPE-014,
+TOM-NAME-005, TOM-PARSE-008, TOM-LINT-005 en `proposed`), `error-model.md`
+(DR-11, formalisation sans règle nouvelle), `OPEN_DECISIONS.md` (OD-007
+ratifié par l'humain : crochets après le nom, arguments explicites,
+monomorphisation), `docs/milestones/0.3-plan-tests.md` (plan de tests
+LEX-113, PARSE-126 à 141, TYPE-032 à 061, RUN-036 à 076, LINT-006/007 et
+programme de démonstration : petit interpréteur d'expressions),
+`docs/COMPILER.md` (section « Conception 0.3 »). `keywords.txt` dit déjà
+`enum` / `struct` / `for` actifs : `make test` s'arrête alors sur
+`check_keywords.sh` (attendu, première modification de code du parser).
+
+## 2026-12-09 — Jalon 0.3 (parser)
+
+Commit e1b3db4 : `enum` / `struct` (déclarations, variants avec 0..n
+charges, champs), génériques (`def f[T]`, `struct Pile[T]`, `enum ...[T]`,
+appel `f[T](x)` tranché par anticipation sur le segment entre crochets
+contre l'indexation `a[i]`), littéraux de tableau, motifs étendus
+(variant, struct positionnel, imbriqués, littéraux, `_`), `for` basculé
+en mot-clé actif dans le lexer et retiré de la liste `PARSED_ONLY` de
+`check_keywords.sh` (le check redevient vert). `tomc fmt` couvre les
+nouvelles constructions (FMT006–008 : enum/struct, générique/tableau,
+match étendu ; idempotence et AST identique avant/après). Tests :
+lexer L113, parser P126–P141 (16 cas), migration P123 (branche
+inaccessible : TOM-TYPE-012 → TOM-LINT-005).
+
+## 2026-12-09 — Jalon 0.3 (types)
+
+Commit b9d4fc5 : table des types internés étendue (`ARRAY`, `USER`,
+`TYPE_PARAM`) ; resolver (types utilisateur visibles dans tout le
+fichier, noms de variants uniques dans tout le fichier, TOM-NAME-005 ;
+paramètre de type minuscule → TOM-TYPE-015, alloué) ; typecheck (enum /
+struct / `Array[T]` / génériques / `match` étendu avec exhaustivité
+conservative TOM-TYPE-011 et motif invalide TOM-TYPE-012 ; appel
+générique sans crochets ou de mauvaise arité → TOM-TYPE-014 ;
+constructeur générique déduit du type attendu, sinon TOM-TYPE-009 ;
+récursion directe par valeur refusée TOM-TYPE-001 ; `==` refusé sur
+enum, struct et `Array` TOM-TYPE-001) ; prélude (`array_new[T]()`,
+`array_len[T]()`, `array_push[T]()`, purs). Diagnostics TOM-TYPE-014,
+TOM-NAME-005, TOM-PARSE-008, TOM-LINT-005, TOM-TYPE-015 passés à
+`registered`. Tests : K032–K068 (dont cas supplémentaires TYPE-062 à
+068 : affectation champ/indice immuable TOM-MUT-001, égalité
+TOM-TYPE-001, prélude sans crochets TOM-TYPE-014, arité d'annotation
+TOM-TYPE-006, récursion directe TOM-TYPE-001, récursion indirecte
+acceptée).
+
+Divergences spec/code consignées (code gardé tel quel, à trancher par
+le coordinateur à la clôture) : indexation d'un non-`Array` →
+TOM-TYPE-006 (la spec disait TOM-TYPE-001) ; arité en annotation
+générique (`Pile[Int, String]`) → TOM-TYPE-006 (et non TOM-TYPE-014,
+réservé aux appels/constructeurs).
+
+## 2026-12-09 — Jalon 0.3 (codegen)
+
+Commit 9d319db : monomorphisation par re-dérivation (substitution à la
+volée, file de travail avec déduplication, cap 1024 spécialisations,
+`exit(70)` si dépassé ; typedefs en ordre topologique) ; layout C
+(`enum` = tag + union, `struct` = champs dans l'ordre, `Array[T]` /
+`String` = en-tête à compteur) ; comptage de références et copie à
+l'écriture (`tom_arr_detach`, retain profond, release des variables
+nommées) ; `match` étendu abaissé en chaîne `if` / `else if` ;
+`for x in tableau` (tableau et longueur figés à l'entrée) ; `array_push`
+rend un nouveau tableau. Correctif de bug bloquant : `r.tparams` remis
+à NULL avant le parcours des corps — un appel générique récursif ou une
+annotation `x: T` dans un corps générique était rejeté en TOM-NAME-001
+(`compiler/resolver/resolver.c`, `r.tparams = NULL` déplacé après le
+parcours des corps). Démonstration : `examples/interpreteur/main.tom`
+(`enum Op` / `enum Expr` avec `Bin(Op, Array[Expr])`, `struct Binding`,
+`tete[T]`, `eval` avec `match` imbriqué ; affiche 50, code 0). Différentiel
+mis à jour (`scripts/fuzz_compiler.py` : tableaux, indexation,
+affectation indexée, `for`, `array_new` / `len` / `push`, enum/struct,
+`match` étendu, appels génériques). Tests RUN X036–X076 (dont X072–X076
+pour l'interpréteur).
+
+## 2026-12-09 — Jalon 0.3 livré (clôture)
+
+Amendements de spec (décision du coordinateur, code gardé tel quel) :
+indexation d'un non-`Array` → TOM-TYPE-006 (spec/types.toml,
+diagnostics.toml, plan-tests TYPE-051 / K051) ; arité en annotation
+générique → TOM-TYPE-006, TOM-TYPE-014 réservé aux appels/constructeurs
+(types.toml [generics] `annotation_rule`, diagnostics.toml, plan-tests
+TYPE-066 / K066 ajouté au §6). Documentation : `spec/STATUS.md`
+(jalon 0.3 livré), `docs/COMPILER.md` (titre 0.3, divergences tranchées,
+limites 0.3, tableau de vérifications à 536 PASS),
+`docs/milestones/0.3.md` (rapport de jalon), journal (étapes spec /
+parser / types / codegen ci-dessus).
+
+Gates : `make CC=gcc test` 536 PASS, `make CC=clang test` 536 PASS
+(clang 18.1.3), `make sanitize` 536 PASS, `make fuzz` vert (lexer
+3 000 entrées, parser volet A 1 500 + volet B 300 paires, différentiel
+500 programmes, 0 échec, graine 20261209 ; 21 programmes terminés
+normalement, 479 arrêtés par une erreur d'exécution — comparaison des
+diagnostics), `make pdf` 7 PDF régénérés, exit 0. Démonstration :
+`examples/interpreteur/main.tom` affiche 50, code 0.
+
+Incident d'environnement : VM reconstruite pendant la clôture — clang
+18.1.3 et reportlab disparus (polices DejaVu core présentes, extra
+absente : `make pdf` échouait sur DejaVuSans-Oblique.ttf manquante).
+Réinstallés depuis le cache apt local (`dpkg -i` clang-18 et
+dépendances ; `libclang-rt-18-dev` retiré, ses dépendances 32 bits
+incompatibles avec la libc 2.39-0ubuntu8.12 ; libpfm4, libobjc4 +
+libgc1, libobjc-13-dev, libncurses-dev, libxml2-dev, libz3-dev,
+python3-pygments ; `apt-get install -f` avait d'abord supprimé
+clang au lieu de le réparer, réinstallé ensuite par `dpkg -i` ;
+état dpkg final : 0 paquet non configuré), reportlab 5.1.3 via pip
+(`--break-system-packages`), `fonts-dejavu-extra` 2.37-8 via apt.
+Un premier `make CC=clang test` avant réinstallation donnait 2 échecs
+d'outillage (clang introuvable) et 451 PASS côté gcc : cause
+environnementale, pas le code — après réinstallation, 536 PASS des
+deux côtés.
+
+Restes connus (voir `docs/milestones/0.3.md`) : contrôle de l'oracle
+différentiel par mutation non rejoué pour le 0.3 ; sources des PDF non
+mises à jour pour le contenu 0.3 ; égalité structurelle reportée ;
+noyau SYBIL toujours placeholder.
+
+Rapport : docs/milestones/0.3.md. Archive :
+~/workspace/your_files/TOM-Developer-Kit-0.3.zip.
+Prochain jalon : 0.4 Contrats (DR-08).

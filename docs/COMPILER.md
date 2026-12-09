@@ -1,6 +1,6 @@
-# tomc 0.2 — compilateur TOM complet (sous-ensemble 0.2)
+# tomc 0.3 — compilateur TOM complet (sous-ensemble 0.3)
 
-Jalons T3 à T6, puis 0.2 (DR-12, DR-04, DR-03, DR-01, DR-05, DR-10). `tomc` compile un fichier `.tom` en exécutable natif via C11.
+Jalons T3 à T6, puis 0.2 (DR-12, DR-04, DR-03, DR-01, DR-05, DR-10), puis 0.3 (DR-02 partie 1, DR-06, génériques OD-007, DR-11). `tomc` compile un fichier `.tom` en exécutable natif via C11.
 
 ## Utilisation
 
@@ -39,7 +39,7 @@ Compilateur C : variable `TOM_CC` (par défaut `cc`), appelé avec `-std=c11 -O2
 
 Chaque passe ne s'exécute que si les précédentes n'ont produit aucune erreur. Les passes 3 et 4 produisent des tables indexées par identifiant de nœud ; l'AST n'est jamais modifié (D04 §2).
 
-## Le langage compilé (0.2)
+## Le langage compilé (0.3)
 
 ```
 # Commentaire
@@ -64,7 +64,7 @@ def main() -> Int:
 - **Option et Result** (OD-065) : `Option[T]`, `Result[T, E]`, constructeurs `Some`, `None`, `Ok`, `Err`, instruction `match` exhaustive (OD-064), opérateur `?`.
 - **Bibliothèque, sans import** : `to_string`, `assert`, `stdout_write`, `abs`, `sqrt`, `sin`, `cos`, `log`, `pow`, `stdin_read_line`, `parse_int`, `arg_count`, `arg`, `random_int`, `min`, `max`, `int_to_float`, `float_to_int`, `int_to_uint`, `uint_to_int`, `float_to_string`, `uint_to_string`, `bool_to_string`, `concat`, `byte_len`, `parse_float` (DR-03), `bit_and`, `bit_or`, `bit_xor`, `bit_not`, `shl`, `shr` (DR-05).
 - **Littéraux (DR-12, DR-05, 0.2)** : exposant flottant après partie fractionnaire (`1.0e-9`, `1e3` refusé) ; entiers `0x` et `0b` (`0o` refusé).
-- **Refusés au typage en 0.2** (`TOM-TYPE-006`) : `for`, `.`, `[]`, types génériques autres qu'Option et Result, fonctions comme valeurs, `+` unaire, `-` sur UInt, `==` sur Option et Result. En 0.3, `for` (sur `Array`), `.`, `[]`, les types génériques utilisateur et `Array[T]` sont acceptés (voir la section « Conception 0.3 » ci-dessus) ; restent refusés : fonctions comme valeurs, `+` unaire, `-` sur UInt, `==` sur Option, Result, enum, struct et `Array`.
+- **Refusés au typage en 0.2** (`TOM-TYPE-006`) : `for`, `.`, `[]`, types génériques autres qu'Option et Result, fonctions comme valeurs, `+` unaire, `-` sur UInt, `==` sur Option et Result. En 0.3, `for` (sur `Array`), `.`, `[]`, les types génériques utilisateur et `Array[T]` sont acceptés (voir la section « Conception 0.3 » ci-dessus) ; restent refusés : fonctions comme valeurs, `+` unaire, `-` sur UInt, `==` sur Option, Result, enum, struct et `Array`. En 0.3, TOM-TYPE-006 garde deux cas : l'indexation d'un non-`Array` et l'arité d'une annotation générique (voir « Divergences spec / code » ci-dessous).
 
 ## Conception 0.3 — implémentation
 
@@ -187,15 +187,27 @@ capitalisé », émis par le resolver) ; TOM-TYPE-016 n'est pas alloué :
 la non-exhaustivité étendue reste TOM-TYPE-011, le motif invalide
 TOM-TYPE-012, le type inconnu TOM-NAME-001.
 
-### Divergences connues spec / code (à trancher par le coordinateur)
+### Divergences spec / code — tranchées par amendement à la clôture 0.3
 
-- Indexation d'un non-`Array` → TOM-TYPE-006 (la spec disait TOM-TYPE-001).
-- Arité en annotation générique → TOM-TYPE-006.
-- Correctif de bug bloquant (resolver, 0.3) : `r.tparams` était remis à
-  NULL avant le parcours du corps des fonctions, donc un appel générique
-  récursif (`compte[T](...)`) ou une annotation `x: T` dans un corps
-  générique était rejeté en TOM-NAME-001. `r.tparams = NULL` est
-  désormais déplacé après le parcours des corps (`compiler/resolver/resolver.c`).
+Deux divergences spec/code consignées par les agents d'implémentation,
+code gardé tel quel pour sa cohérence interne, **spec amendée par le
+coordinateur à la clôture du jalon** (`spec/types.toml`, `spec/diagnostics.toml`,
+`docs/milestones/0.3-plan-tests.md`, `spec/STATUS.md`) :
+
+- Indexation d'un non-`Array` → **TOM-TYPE-006** (la spec disait TOM-TYPE-001
+  par erreur), par cohérence avec l'accès membre sur non-struct
+  (TOM-TYPE-006). Test K051.
+- Arité en annotation générique (ex. `Pile[Int, String]`) → **TOM-TYPE-006**
+  (et non TOM-TYPE-014, réservé aux appels de fonctions génériques et aux
+  constructeurs génériques). Test K066.
+
+### Correctif de bug bloquant (resolver, 0.3)
+
+`r.tparams` était remis à NULL avant le parcours du corps des fonctions,
+donc un appel générique récursif (`compte[T](...)`) ou une annotation
+`x: T` dans un corps générique était rejeté en TOM-NAME-001.
+`r.tparams = NULL` est désormais déplacé après le parcours des corps
+(`compiler/resolver/resolver.c`).
 
 ### Démonstration 0.3
 
@@ -250,17 +262,20 @@ Un diagnostic peut porter un label secondaire : ligne `note :` en sortie humaine
 | Vérification | Résultat |
 |---|---|
 | gcc 13 et clang 18, `-std=c11 -Wall -Wextra -Wpedantic -Wconversion -Werror`, de -O0 à -O3 | aucun avertissement |
-| `make test` (gcc, clang, ASan/UBSan) | 334 PASS : lexer 49, parser 59, compilateur 77, lint 11, fmt 23, outillage 100, manifeste 15 |
+| `make test` (gcc, clang, ASan/UBSan) | 536 PASS : lexer 51, parser 77, compilateur 156, lint 13, fmt 38, outillage 186, manifeste 15 (gcc 13 et clang 18.1.3 ; l'outillage compte les contrôles stricts C des deux compilateurs quand ils sont présents) |
 | Tests du kit | A001, A002, A003 : exécutés, code 0 ; R001 : TOM-MUT-001 ; R002 : TOM-TYPE-002 |
-| Test différentiel contre un interpréteur Python indépendant (`scripts/fuzz_compiler.py`) | 500 programmes générés sous ASan/UBSan : 0 écart (sorties, codes de sortie, codes d'erreur) ; 200 programmes, graine 20261209 : 0 écart |
-| Même test, programmes produits compilés sous ASan/UBSan | 1 500 programmes : aucun comportement indéfini dans le C produit ni dans le runtime |
+| Test différentiel contre un interpréteur Python indépendant (`scripts/fuzz_compiler.py`) | 500 programmes générés sous ASan/UBSan, graine 20261209 : 0 écart (sorties, codes de sortie, codes d'erreur) ; 21 terminés normalement, 479 arrêtés par une erreur d'exécution (comparaison des diagnostics) |
+| Même test, programmes produits compilés sous ASan/UBSan | 500 programmes : aucun comportement indéfini dans le C produit ni dans le runtime |
+| Fuzzing lexer / parser (`make fuzz`, graine 20261209) | lexer 3 000 entrées 0 échec ; parser volet A 1 500 entrées 0 échec, volet B 300 paires 0 échec |
 | Jeu des allumettes (`examples/allumettes`) joué par un joueur automatique qui dialogue avec le programme | 600 parties (dont 300 sous ASan/UBSan) : 0 échec |
 | Contrôle du test différentiel : deux bugs injectés (reste arrondi vers le bas ; opérandes évalués de droite à gauche) | les deux détectés |
 | C produit compilé en `-std=c11 -pedantic -Wall -Wextra -Werror` (gcc et clang) | sans erreur |
 
-## Limites annoncées de la 0.2
+## Limites annoncées de la 0.3
 
 - Pas de ramasse-miettes : la mémoire des chaînes produites par `to_string` est rendue à la fin du programme (OD-010). Un détecteur de fuites la signale ; c'est attendu.
+- Limites exactes du comptage de références (0.3, voir « Comptage de références et copie à l'écriture ») : les temporaires ne sont jamais libérés ; le `return` anticipé de `?` ne libère pas les variables nommées ; `break` / `continue` sautent les releases de fin d'itération ; `ASAN_OPTIONS=detect_leaks=0` est conservé. Cap de 1024 spécialisations génériques par programme.
+- Récursion par valeur via `Option` / `Result` (ex. `enum E: A(Option[E])`) acceptée au typage mais C produit incompilable (taille infinie) — hors périmètre du codegen 0.3.
 - Chaque `stdout_write` dont le Result est ignoré produit l'avertissement `TOM-TYPE-007`, comme ratifié ; un `match` sur ce Result le fait disparaître.
 - Une récursion trop profonde produit TOM-RUN-007 (code 101) sur les systèmes POSIX ; ailleurs, le comportement dépend de la plateforme.
 - Un seul fichier source ; `pub` est accepté sans effet (pas de modules).
