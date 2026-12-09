@@ -1,0 +1,34 @@
+enum Coup:
+    Prendre(Int)
+    Abandonner
+
+def affiche(n: Int):
+    let _r = stdout_write(to_string(n))
+    let _s = stdout_write("\n")
+
+def main() -> Int:
+    let c = Prendre(3)
+    let mut total = 0
+    match c:
+        Prendre(n):
+            total = n
+        Abandonner:
+            total = 0
+    let a = [total]
+    match arg(0):
+        Some(choix):
+            if choix == "1":
+                let x = 9223372036854775807 + a[0]
+                affiche(x)
+            elif choix == "2":
+                let y = float_to_int(0.0 / 0.0)
+                affiche(y)
+            elif choix == "3":
+                let z = shl(1, 64)
+                let _r = stdout_write(uint_to_string(z))
+                let _s = stdout_write("\n")
+            else:
+                affiche(0)
+        None:
+            affiche(0)
+    return 0

@@ -1,0 +1,4 @@
+--- stdout
+--- stderr
+X050_tableau_indice_negatif.tom:7:13: erreur d'exécution[TOM-RUN-008]: indice -1 hors bornes (longueur 3)
+--- exit 101

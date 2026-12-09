@@ -1,0 +1,4 @@
+--- stdout
+--- stderr
+X049_tableau_hors_bornes.tom:7:13: erreur d'exécution[TOM-RUN-008]: indice 3 hors bornes (longueur 3)
+--- exit 101

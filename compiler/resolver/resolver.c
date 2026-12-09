@@ -603,8 +603,12 @@ bool tom_resolve(const TomAst *ast, TomResolution *res, TomDiagList *diags) {
             declare(&r, s, prm->span);
         }
         check_type(&r, f->a);
-        r.tparams = NULL;
+        /* Les paramètres de type restent visibles dans le corps : un appel
+         * générique récursif f[T](...) ou une annotation « x: T » s'y
+         * réfèrent (correctif 0.3 codegen : r.tparams était remis à NULL
+         * avant stmts, ce qui rejetait ces usages en TOM-NAME-001). */
         stmts(&r, &f->list2);
+        r.tparams = NULL;
         pop_scope(&r);
     }
     pop_scope(&r);

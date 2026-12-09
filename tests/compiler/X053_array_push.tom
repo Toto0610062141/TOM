@@ -1,0 +1,11 @@
+def affiche(n: Int):
+    let _r = stdout_write(to_string(n))
+    let _s = stdout_write("\n")
+
+def main() -> Int:
+    let a = [1, 2, 3]
+    let b = array_push[Int](a, 4)
+    affiche(array_len[Int](a))
+    affiche(array_len[Int](b))
+    affiche(b[3])
+    return 0

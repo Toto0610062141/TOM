@@ -1,0 +1,16 @@
+struct Point:
+    x: Int
+    y: Int
+
+struct Ligne:
+    a: Point
+    b: Point
+
+def affiche(n: Int):
+    let _r = stdout_write(to_string(n))
+    let _s = stdout_write("\n")
+
+def main() -> Int:
+    let l = Ligne(Point(1, 2), Point(3, 4))
+    affiche(l.a.x + l.b.y)
+    return 0

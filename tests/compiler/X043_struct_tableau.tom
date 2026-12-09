@@ -1,0 +1,12 @@
+struct Serie:
+    vals: Array[Int]
+    n: Int
+
+def affiche(n: Int):
+    let _r = stdout_write(to_string(n))
+    let _s = stdout_write("\n")
+
+def main() -> Int:
+    let s = Serie([10, 20, 30], 3)
+    affiche(s.vals[0] + s.vals[2])
+    return 0

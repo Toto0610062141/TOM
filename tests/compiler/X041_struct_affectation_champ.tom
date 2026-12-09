@@ -1,0 +1,14 @@
+struct Point:
+    x: Int
+    y: Int
+
+def affiche(n: Int):
+    let _r = stdout_write(to_string(n))
+    let _s = stdout_write("\n")
+
+def main() -> Int:
+    let mut p = Point(1, 2)
+    p.x = 5
+    p.x += 1
+    affiche(p.x)
+    return 0

@@ -1,0 +1,12 @@
+def identite[T](x: T) -> T:
+    return x
+
+def affiche(n: Int):
+    let _r = stdout_write(to_string(n))
+    let _s = stdout_write("\n")
+
+def main() -> Int:
+    affiche(identite[Int](42))
+    let _r = stdout_write(identite[String]("ok"))
+    let _s = stdout_write("\n")
+    return 0

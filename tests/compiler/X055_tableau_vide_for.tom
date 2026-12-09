@@ -1,0 +1,11 @@
+def affiche(n: Int):
+    let _r = stdout_write(to_string(n))
+    let _s = stdout_write("\n")
+
+def main() -> Int:
+    let a: Array[Int] = []
+    let mut total = 0
+    for x in a:
+        total += x
+    affiche(total)
+    return 0

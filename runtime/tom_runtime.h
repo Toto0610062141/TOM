@@ -1,4 +1,4 @@
-/* TOM runtime 0.1 — inclus dans chaque programme C produit par tomc.
+/* TOM runtime 0.3 — inclus dans chaque programme C produit par tomc.
  * C11 standard ; aucune dépendance hors bibliothèque C et libm.
  * Sémantique : OD-001/053 (dépassement vérifié), OD-002 (division),
  * OD-040 (code de sortie), OD-058 (prélude), OD-010 (pas de GC en 0.1).
@@ -34,12 +34,143 @@
 typedef uint8_t tom_unit;
 #define TOM_UNIT ((tom_unit)0)
 
-typedef struct {
-    const char *ptr;
-    int64_t len;
-} tom_str;
+/* ---- Chaînes et tableaux à comptage de références (0.3, DR-06) ----
+ * tom_str : pointeur vers un en-tête { compteur, longueur } suivi des
+ * données UTF-8 (sans terminateur imposé, un octet nul est ajouté par
+ * commodité après les données). Les littéraux sont immortels (compteur
+ * TOM_REF_IMMORTAL, jamais libérés) ; les chaînes produites ont un
+ * compteur à 1, détenu par le temporaire qui les reçoit. tom_str_retain /
+ * tom_str_release partagent et libèrent (voir docs/COMPILER.md). */
+#define TOM_REF_IMMORTAL ((size_t)-1)
 
-#define TOM_STR(lit, n) ((tom_str){(lit), (n)})
+/* Déclaration anticipée (tom_arr_at émet TOM-RUN-008) ; la définition
+ * suit plus bas, après les types du prélude. */
+static _Noreturn void tom_rt_fail(const char *code, int line, int col, const char *fmt, ...);
+
+typedef struct tom_str_hdr {
+    size_t ref;
+    int64_t len;
+    char data[];
+} *tom_str;
+
+#define TOM_STR(lit, n) tom_str_lit((lit), (n))
+
+static void tom_rt_oom(void) {
+    fputs("tom: mémoire insuffisante\n", stderr);
+    exit(TOM_RT_EXIT_RUNTIME_ERROR);
+}
+
+static tom_str tom_str_alloc(int64_t n) {
+    tom_str s = malloc(sizeof(struct tom_str_hdr) + (size_t)n + 1);
+    if (!s) tom_rt_oom();
+    s->ref = 1;
+    s->len = n;
+    s->data[n] = '\0';
+    return s;
+}
+
+/* Littéral immortel : copie des données, compteur spécial, jamais libéré. */
+static tom_str tom_str_lit(const char *lit, size_t n) {
+    tom_str s = tom_str_alloc((int64_t)n);
+    s->ref = TOM_REF_IMMORTAL;
+    if (n > 0) memcpy(s->data, lit, n);
+    return s;
+}
+
+static inline tom_str tom_str_retain(tom_str s) {
+    if (s && s->ref != TOM_REF_IMMORTAL) s->ref++;
+    return s;
+}
+
+static inline void tom_str_release(tom_str s) {
+    if (s && s->ref != TOM_REF_IMMORTAL && --s->ref == 0) free(s);
+}
+
+/* ---- Tableaux Array[T] (0.3, DR-06) ----
+ * tom_arr : pointeur vers un en-tête { compteur, longueur, capacité,
+ * taille d'élément, fonctions de retain/release d'un élément } suivi des
+ * éléments. Les fonctions de retain/release d'élément sont fournies par
+ * le code produit (une par type élément) ; NULL pour les types sans
+ * composante à compteur. Sémantique de valeur par copie à l'écriture :
+ * tom_arr_detach remplace le tableau partagé par une copie privée. */
+typedef struct tom_arr_hdr {
+    size_t ref;
+    int64_t len;
+    int64_t cap;
+    size_t elem_size;
+    void (*retain_elem)(void *);
+    void (*release_elem)(void *);
+    char data[];
+} *tom_arr;
+
+static tom_arr tom_arr_new(int64_t len, size_t elem_size, void (*retain)(void *),
+                           void (*release)(void *)) {
+    tom_arr a = malloc(sizeof(struct tom_arr_hdr) + elem_size * (size_t)(len > 0 ? len : 0));
+    if (!a) tom_rt_oom();
+    a->ref = 1;
+    a->len = len;
+    a->cap = len;
+    a->elem_size = elem_size;
+    a->retain_elem = retain;
+    a->release_elem = release;
+    return a;
+}
+
+static inline int64_t tom_arr_len(tom_arr a) { return a ? a->len : 0; }
+
+static inline tom_arr tom_arr_retain(tom_arr a) {
+    if (a && a->ref != TOM_REF_IMMORTAL) a->ref++;
+    return a;
+}
+
+static inline void tom_arr_release(tom_arr a) {
+    if (!a || a->ref == TOM_REF_IMMORTAL || --a->ref != 0) return;
+    if (a->release_elem)
+        for (int64_t i = 0; i < a->len; i++)
+            a->release_elem(a->data + (size_t)i * a->elem_size);
+    free(a);
+}
+
+/* Copie à l'écriture : si le tableau est partagé (compteur > 1), le
+ * remplace par une copie privée (éléments partagés par retain) et
+ * libère la part de l'ancien. Sinon, ne fait rien. */
+static inline void tom_arr_detach(tom_arr *slot) {
+    tom_arr a = *slot;
+    if (!a || a->ref <= 1) return;
+    tom_arr n = tom_arr_new(a->len, a->elem_size, a->retain_elem, a->release_elem);
+    n->cap = a->cap;
+    if (a->len > 0) memcpy(n->data, a->data, (size_t)a->len * a->elem_size);
+    if (n->retain_elem)
+        for (int64_t i = 0; i < n->len; i++)
+            n->retain_elem(n->data + (size_t)i * n->elem_size);
+    a->ref--;
+    *slot = n;
+}
+
+/* array_push : rend un NOUVEAU tableau égal à a suivi de l'élément ; a
+ * n'est pas modifié (sémantique de valeur). */
+static tom_arr tom_arr_push(tom_arr a, const void *elem) {
+    int64_t len = a ? a->len : 0;
+    size_t es = a ? a->elem_size : 0;
+    tom_arr n = tom_arr_new(len + 1, es, a ? a->retain_elem : NULL,
+                            a ? a->release_elem : NULL);
+    if (len > 0) memcpy(n->data, a->data, (size_t)len * es);
+    if (n->retain_elem)
+        for (int64_t i = 0; i < len; i++)
+            n->retain_elem(n->data + (size_t)i * es);
+    if (es > 0) memcpy(n->data + (size_t)len * es, elem, es);
+    if (n->retain_elem) n->retain_elem(n->data + (size_t)len * es);
+    return n;
+}
+
+/* Élément vérifié : hors bornes -> TOM-RUN-008, code 101. */
+static inline void *tom_arr_at(tom_arr a, int64_t i, int l, int c) {
+    int64_t len = a ? a->len : 0;
+    if (i < 0 || i >= len)
+        tom_rt_fail("TOM-RUN-008", l, c, "indice %" PRId64 " hors bornes (longueur %" PRId64 ")",
+                    i, len);
+    return a->data + (size_t)i * a->elem_size;
+}
 
 /* Erreurs opaques (OD-065). Codes : errno, -1 fin de fichier, -2 ligne non UTF-8. */
 typedef struct { int code; } tom_ioerror;
@@ -151,7 +282,9 @@ static inline uint64_t tom_mod_u64(uint64_t a, uint64_t b, int l, int c) {
 /* ---- String ---- */
 
 static inline bool tom_str_eq(tom_str a, tom_str b) {
-    return a.len == b.len && (a.len == 0 || memcmp(a.ptr, b.ptr, (size_t)a.len) == 0);
+    if (a == b) return true;
+    if (!a || !b) return false;
+    return a->len == b->len && (a->len == 0 || memcmp(a->data, b->data, (size_t)a->len) == 0);
 }
 
 /* ---- Prélude (OD-058) ---- */
@@ -159,23 +292,20 @@ static inline bool tom_str_eq(tom_str a, tom_str b) {
 static tom_str tom_b_to_string(int64_t v) {
     char buf[32];
     int n = snprintf(buf, sizeof buf, "%" PRId64, v);
-    char *p = malloc((size_t)n + 1); /* pas de GC en 0.1 (OD-010) */
-    if (!p) {
-        fputs("tom: mémoire insuffisante\n", stderr);
-        exit(TOM_RT_EXIT_RUNTIME_ERROR);
-    }
-    memcpy(p, buf, (size_t)n + 1);
-    return (tom_str){p, n};
+    tom_str s = tom_str_alloc(n);
+    memcpy(s->data, buf, (size_t)n);
+    return s;
 }
 
 static tom_unit tom_b_assert(bool cond, tom_str msg, int l, int c) {
-    if (!cond) tom_rt_fail("TOM-RUN-003", l, c, "assertion échouée : %.*s", (int)msg.len, msg.ptr);
+    if (!cond)
+        tom_rt_fail("TOM-RUN-003", l, c, "assertion échouée : %.*s", (int)msg->len, msg->data);
     return TOM_UNIT;
 }
 
 static tom_res__unit__ioerror tom_b_stdout_write(tom_str s) {
     tom_res__unit__ioerror r = { .ok = true };
-    if (s.len > 0 && fwrite(s.ptr, 1, (size_t)s.len, stdout) != (size_t)s.len) {
+    if (s->len > 0 && fwrite(s->data, 1, (size_t)s->len, stdout) != (size_t)s->len) {
         r.ok = false;
         r.error.code = errno;
     }
@@ -229,24 +359,25 @@ static tom_res__str__ioerror tom_b_stdin_read_line(void) {
     if (!any) { free(buf); r.error.code = -1; return r; } /* fin de fichier */
     if (n > 0 && buf[n - 1] == '\r') n--;
     if (!tom_rt_utf8_valid((const unsigned char *)buf, n)) { free(buf); r.error.code = -2; return r; }
-    buf[n] = '\0';
     r.ok = true;
-    r.value = (tom_str){buf, (int64_t)n};
+    r.value = tom_str_alloc((int64_t)n);
+    if (n > 0) memcpy(r.value->data, buf, n);
+    free(buf);
     return r;
 }
 
 /* [espaces] [+-] chiffres [espaces] ; hors plage de Int : erreur. */
 static tom_res__int__parseerror tom_b_parse_int(tom_str s) {
     tom_res__int__parseerror r = { .ok = false };
-    int64_t i = 0, n = s.len;
-    while (i < n && (s.ptr[i] == ' ' || s.ptr[i] == '\t')) i++;
-    while (n > i && (s.ptr[n - 1] == ' ' || s.ptr[n - 1] == '\t')) n--;
+    int64_t i = 0, n = s->len;
+    while (i < n && (s->data[i] == ' ' || s->data[i] == '\t')) i++;
+    while (n > i && (s->data[n - 1] == ' ' || s->data[n - 1] == '\t')) n--;
     bool neg = false;
-    if (i < n && (s.ptr[i] == '+' || s.ptr[i] == '-')) neg = s.ptr[i++] == '-';
+    if (i < n && (s->data[i] == '+' || s->data[i] == '-')) neg = s->data[i++] == '-';
     if (i >= n) { r.error.code = 1; return r; }
     uint64_t v = 0, limit = neg ? (uint64_t)INT64_MAX + 1u : (uint64_t)INT64_MAX;
     for (; i < n; i++) {
-        char c = s.ptr[i];
+        char c = s->data[i];
         if (c < '0' || c > '9') { r.error.code = 1; return r; }
         unsigned d = (unsigned)(c - '0');
         if (v > (limit - d) / 10) { r.error.code = 2; return r; } /* hors plage */
@@ -290,26 +421,18 @@ static tom_str tom_b_float_to_string(double v) {
     else if (isinf(v)) special = v > 0 ? "inf" : "-inf";
     if (special) {
         size_t n = strlen(special);
-        char *p = malloc(n + 1); /* pas de GC en 0.1 (OD-010) */
-        if (!p) {
-            fputs("tom: mémoire insuffisante\n", stderr);
-            exit(TOM_RT_EXIT_RUNTIME_ERROR);
-        }
-        memcpy(p, special, n + 1);
-        return (tom_str){p, (int64_t)n};
+        tom_str s = tom_str_alloc((int64_t)n);
+        memcpy(s->data, special, n);
+        return s;
     }
     char buf[32];
     for (int prec = 1; prec <= 17; prec++) {
         int n = snprintf(buf, sizeof buf, "%.*g", prec, v);
         double back = strtod(buf, NULL);
         if (back == v && (signbit(back) != 0) == (signbit(v) != 0)) {
-            char *p = malloc((size_t)n + 1);
-            if (!p) {
-                fputs("tom: mémoire insuffisante\n", stderr);
-                exit(TOM_RT_EXIT_RUNTIME_ERROR);
-            }
-            memcpy(p, buf, (size_t)n + 1);
-            return (tom_str){p, n};
+            tom_str s = tom_str_alloc(n);
+            memcpy(s->data, buf, (size_t)n);
+            return s;
         }
     }
     /* Inatteignable : %.17g relit toujours la même valeur. */
@@ -320,45 +443,32 @@ static tom_str tom_b_float_to_string(double v) {
 static tom_str tom_b_uint_to_string(uint64_t v) {
     char buf[32];
     int n = snprintf(buf, sizeof buf, "%" PRIu64, v);
-    char *p = malloc((size_t)n + 1); /* pas de GC en 0.1 (OD-010) */
-    if (!p) {
-        fputs("tom: mémoire insuffisante\n", stderr);
-        exit(TOM_RT_EXIT_RUNTIME_ERROR);
-    }
-    memcpy(p, buf, (size_t)n + 1);
-    return (tom_str){p, n};
+    tom_str s = tom_str_alloc(n);
+    memcpy(s->data, buf, (size_t)n);
+    return s;
 }
 
 static tom_str tom_b_bool_to_string(bool v) {
-    const char *s = v ? "true" : "false";
-    size_t n = strlen(s);
-    char *p = malloc(n + 1); /* pas de GC en 0.1 (OD-010) */
-    if (!p) {
-        fputs("tom: mémoire insuffisante\n", stderr);
-        exit(TOM_RT_EXIT_RUNTIME_ERROR);
-    }
-    memcpy(p, s, n + 1);
-    return (tom_str){p, (int64_t)n};
+    const char *txt = v ? "true" : "false";
+    size_t n = strlen(txt);
+    tom_str s = tom_str_alloc((int64_t)n);
+    memcpy(s->data, txt, n);
+    return s;
 }
 
 static tom_str tom_b_concat(tom_str a, tom_str b) {
-    if (a.len > INT64_MAX - b.len) {
+    if (a->len > INT64_MAX - b->len) {
         fputs("tom: mémoire insuffisante\n", stderr);
         exit(TOM_RT_EXIT_RUNTIME_ERROR);
     }
-    int64_t n = a.len + b.len;
-    char *p = malloc((size_t)n + 1); /* pas de GC en 0.1 (OD-010) */
-    if (!p) {
-        fputs("tom: mémoire insuffisante\n", stderr);
-        exit(TOM_RT_EXIT_RUNTIME_ERROR);
-    }
-    if (a.len > 0) memcpy(p, a.ptr, (size_t)a.len);
-    if (b.len > 0) memcpy(p + a.len, b.ptr, (size_t)b.len);
-    p[n] = '\0';
-    return (tom_str){p, n};
+    int64_t n = a->len + b->len;
+    tom_str s = tom_str_alloc(n);
+    if (a->len > 0) memcpy(s->data, a->data, (size_t)a->len);
+    if (b->len > 0) memcpy(s->data + a->len, b->data, (size_t)b->len);
+    return s;
 }
 
-static inline int64_t tom_b_byte_len(tom_str s) { return s.len; }
+static inline int64_t tom_b_byte_len(tom_str s) { return s ? s->len : 0; }
 
 /* ---- Opérations bit à bit sur UInt (DR-05, 0.2) ---- */
 
@@ -385,25 +495,25 @@ static inline uint64_t tom_b_shr(uint64_t a, uint64_t b, int l, int c) {
  * inférieur : Ok(0.0), avec le signe. */
 static tom_res__float__parseerror tom_b_parse_float(tom_str s) {
     tom_res__float__parseerror r = { .ok = false };
-    int64_t i = 0, n = s.len;
-    while (i < n && (s.ptr[i] == ' ' || s.ptr[i] == '\t')) i++;
-    while (n > i && (s.ptr[n - 1] == ' ' || s.ptr[n - 1] == '\t')) n--;
+    int64_t i = 0, n = s->len;
+    while (i < n && (s->data[i] == ' ' || s->data[i] == '\t')) i++;
+    while (n > i && (s->data[n - 1] == ' ' || s->data[n - 1] == '\t')) n--;
     int64_t start = i;
-    if (i < n && (s.ptr[i] == '+' || s.ptr[i] == '-')) i++;
+    if (i < n && (s->data[i] == '+' || s->data[i] == '-')) i++;
     int64_t digits = i;
-    while (i < n && s.ptr[i] >= '0' && s.ptr[i] <= '9') i++;
+    while (i < n && s->data[i] >= '0' && s->data[i] <= '9') i++;
     if (i == digits) { r.error.code = 1; return r; }
-    if (i < n && s.ptr[i] == '.') {
+    if (i < n && s->data[i] == '.') {
         i++;
         int64_t frac = i;
-        while (i < n && s.ptr[i] >= '0' && s.ptr[i] <= '9') i++;
+        while (i < n && s->data[i] >= '0' && s->data[i] <= '9') i++;
         if (i == frac) { r.error.code = 1; return r; }
     }
-    if (i < n && (s.ptr[i] == 'e' || s.ptr[i] == 'E')) {
+    if (i < n && (s->data[i] == 'e' || s->data[i] == 'E')) {
         i++;
-        if (i < n && (s.ptr[i] == '+' || s.ptr[i] == '-')) i++;
+        if (i < n && (s->data[i] == '+' || s->data[i] == '-')) i++;
         int64_t exp = i;
-        while (i < n && s.ptr[i] >= '0' && s.ptr[i] <= '9') i++;
+        while (i < n && s->data[i] >= '0' && s->data[i] <= '9') i++;
         if (i == exp) { r.error.code = 1; return r; }
     }
     if (i != n) { r.error.code = 1; return r; }
@@ -413,7 +523,7 @@ static tom_res__float__parseerror tom_b_parse_float(tom_str s) {
         fputs("tom: mémoire insuffisante\n", stderr);
         exit(TOM_RT_EXIT_RUNTIME_ERROR);
     }
-    memcpy(buf, s.ptr + start, len);
+    memcpy(buf, s->data + start, len);
     buf[len] = '\0';
     double v = strtod(buf, NULL);
     free(buf);
@@ -432,7 +542,7 @@ static tom_opt__str tom_b_arg(int64_t i) {
     size_t n = strlen(a);
     if (!tom_rt_utf8_valid((const unsigned char *)a, n)) return r; /* argument non UTF-8 */
     r.some = true;
-    r.value = (tom_str){a, (int64_t)n};
+    r.value = tom_str_lit(a, n);
     return r;
 }
 

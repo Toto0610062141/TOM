@@ -824,3 +824,331 @@ file = "K068_recursion_indirecte_acceptee.tom"
 mode = "ACCEPT"
 object = "récursion via Array autorisée, constructeur générique déduit du type attendu"
 rule = "types.toml / DR-02, DR-06, OD-007"
+
+[[case]]
+id = "X036"
+alias = "RUN-036"
+file = "X036_enum_nu.tom"
+mode = "RUN"
+object = "variant nu comme valeur, match dessus"
+rule = "DR-02"
+
+[[case]]
+id = "X037"
+alias = "RUN-037"
+file = "X037_enum_charge.tom"
+mode = "RUN"
+object = "Prendre(3) construit puis déconstruit par match"
+rule = "DR-02"
+
+[[case]]
+id = "X038"
+alias = "RUN-038"
+file = "X038_enum_commentaires.tom"
+mode = "RUN"
+object = "enum avec commentaires et lignes vides entre variants"
+rule = "TEST_PLAN §3"
+
+[[case]]
+id = "X039"
+alias = "RUN-039"
+file = "X039_enum_dans_struct.tom"
+mode = "RUN"
+object = "champ de struct de type enum, match dessus"
+rule = "DR-02"
+
+[[case]]
+id = "X040"
+alias = "RUN-040"
+file = "X040_struct_construction.tom"
+mode = "RUN"
+object = "Point(1, 2), accès p.x / p.y, somme affichée"
+rule = "DR-02"
+
+[[case]]
+id = "X041"
+alias = "RUN-041"
+file = "X041_struct_affectation_champ.tom"
+mode = "RUN"
+object = "let mut p, p.x = 5, p.x += 1, valeur finale"
+rule = "types.toml"
+
+[[case]]
+id = "X042"
+alias = "RUN-042"
+file = "X042_struct_imbrique.tom"
+mode = "RUN"
+object = "struct contenant un struct, accès l.a.x"
+rule = "DR-02"
+
+[[case]]
+id = "X043"
+alias = "RUN-043"
+file = "X043_struct_tableau.tom"
+mode = "RUN"
+object = "champ Array[Int], indexation p.vals[0]"
+rule = "DR-02, DR-06"
+
+[[case]]
+id = "X044"
+alias = "RUN-044"
+file = "X044_match_imbrique.tom"
+mode = "RUN"
+object = "motif imbriqué Prendre(Point(x, y)), match dans un bras"
+rule = "DR-02"
+
+[[case]]
+id = "X045"
+alias = "RUN-045"
+file = "X045_match_litteraux.tom"
+mode = "RUN"
+object = "motifs littéraux entier, chaîne, booléen + _"
+rule = "DR-02"
+
+[[case]]
+id = "X046"
+alias = "RUN-046"
+file = "X046_match_joker_nom.tom"
+mode = "RUN"
+object = "Err(_) et _ comme nom ignoré"
+rule = "OD-064"
+
+[[case]]
+id = "X047"
+alias = "RUN-047"
+file = "X047_match_commentaires.tom"
+mode = "RUN"
+object = "bras avec commentaires et lignes vides"
+rule = "TEST_PLAN §3"
+
+[[case]]
+id = "X048"
+alias = "RUN-048"
+file = "X048_tableau_lecture.tom"
+mode = "RUN"
+object = "littéral, lecture a[0], a[2], array_len[Int](a)"
+rule = "DR-06"
+
+[[case]]
+id = "X049"
+alias = "RUN-049"
+file = "X049_tableau_hors_bornes.tom"
+mode = "RUN"
+object = "a[3] sur longueur 3 : TOM-RUN-008, code 101"
+rule = "TOM-RUN-008"
+
+[[case]]
+id = "X050"
+alias = "RUN-050"
+file = "X050_tableau_indice_negatif.tom"
+mode = "RUN"
+object = "a[-1] : TOM-RUN-008, code 101"
+rule = "TOM-RUN-008"
+
+[[case]]
+id = "X051"
+alias = "RUN-051"
+file = "X051_tableau_copie_ecriture.tom"
+mode = "RUN"
+object = "let a = b puis a[0] = 1 : b[0] inchangé (CoW)"
+rule = "DR-06"
+
+[[case]]
+id = "X052"
+alias = "RUN-052"
+file = "X052_tableau_affectation_composee.tom"
+mode = "RUN"
+object = "a[i] += 2, a[i] *= 3 sur élément indexé"
+rule = "grammar.ebnf"
+
+[[case]]
+id = "X053"
+alias = "RUN-053"
+file = "X053_array_push.tom"
+mode = "RUN"
+object = "array_push : ancien tableau inchangé, nouveau allongé"
+rule = "stdlib-api"
+
+[[case]]
+id = "X054"
+alias = "RUN-054"
+file = "X054_array_new_len.tom"
+mode = "RUN"
+object = "array_new, array_len vaut 0 puis croît par array_push"
+rule = "stdlib-api"
+
+[[case]]
+id = "X055"
+alias = "RUN-055"
+file = "X055_tableau_vide_for.tom"
+mode = "RUN"
+object = "for sur tableau vide : zéro itération"
+rule = "DR-06"
+
+[[case]]
+id = "X056"
+alias = "RUN-056"
+file = "X056_tableau_imbrique.tom"
+mode = "RUN"
+object = "Array[Array[Int]], a[0][1]"
+rule = "DR-06"
+
+[[case]]
+id = "X057"
+alias = "RUN-057"
+file = "X057_tableau_struct_enum.tom"
+mode = "RUN"
+object = "Array[Point], Array[Coup] : indexation, match sur élément"
+rule = "DR-02, DR-06"
+
+[[case]]
+id = "X058"
+alias = "RUN-058"
+file = "X058_for_somme.tom"
+mode = "RUN"
+object = "somme des éléments d'un tableau par for"
+rule = "DR-06"
+
+[[case]]
+id = "X059"
+alias = "RUN-059"
+file = "X059_for_fige.tom"
+mode = "RUN"
+object = "tableau réaffecté dans le corps : itération sur le tableau capturé"
+rule = "types.toml"
+
+[[case]]
+id = "X060"
+alias = "RUN-060"
+file = "X060_for_break.tom"
+mode = "RUN"
+object = "break dans un for et continue"
+rule = "DR-04, DR-06"
+
+[[case]]
+id = "X061"
+alias = "RUN-061"
+file = "X061_for_imbrique.tom"
+mode = "RUN"
+object = "for imbriqué sur Array[Array[Int]]"
+rule = "DR-06"
+
+[[case]]
+id = "X062"
+alias = "RUN-062"
+file = "X062_generique_int_string.tom"
+mode = "RUN"
+object = "identite[Int](42) et identite[String](ok) : deux spécialisations"
+rule = "OD-007"
+
+[[case]]
+id = "X063"
+alias = "RUN-063"
+file = "X063_generique_pile.tom"
+mode = "RUN"
+object = "struct Pile[T] avec champ Array[T], Pile[Int]([1, 2])"
+rule = "OD-007"
+
+[[case]]
+id = "X064"
+alias = "RUN-064"
+file = "X064_generique_recursif.tom"
+mode = "RUN"
+object = "fonction générique récursive, spécialisations Int et String"
+rule = "OD-007"
+
+[[case]]
+id = "X065"
+alias = "RUN-065"
+file = "X065_generique_constructeur_crochets.tom"
+mode = "RUN"
+object = "Pile[Int]([1]) avec crochets explicites"
+rule = "types.toml"
+
+[[case]]
+id = "X066"
+alias = "RUN-066"
+file = "X066_generique_deduit.tom"
+mode = "RUN"
+object = "let p: Pile[Int] = Pile([1]) : type déduit"
+rule = "types.toml"
+
+[[case]]
+id = "X067"
+alias = "RUN-067"
+file = "X067_chaine_partagee.tom"
+mode = "RUN"
+object = "let a = b sur String, concat ensuite : b inchangée"
+rule = "DR-06"
+
+[[case]]
+id = "X068"
+alias = "RUN-068"
+file = "X068_chaine_reaffectation.tom"
+mode = "RUN"
+object = "s = to_string(i) en boucle (100 000 itérations)"
+rule = "error-model, COMPILER.md"
+
+[[case]]
+id = "X069"
+alias = "RUN-069"
+file = "X069_tableau_boucle.tom"
+mode = "RUN"
+object = "tableaux créés en boucle puis abandonnés (variables nommées)"
+rule = "DR-06"
+
+[[case]]
+id = "X070"
+alias = "RUN-070"
+file = "X070_run008_message.tom"
+mode = "RUN"
+object = "TOM-RUN-008 : message avec position, code 101, stdout vidée avant"
+rule = "error-model §3"
+
+[[case]]
+id = "X071"
+alias = "RUN-071"
+file = "X071_run001_009_010.tom"
+mode = "RUN"
+object = "TOM-RUN-001 / 009 / 010 en présence de code 0.3 (arg 1 : RUN-001)"
+rule = "error-model §3"
+
+[[case]]
+id = "X072"
+alias = "RUN-072"
+file = "X072_interpreteur_simple.tom"
+mode = "RUN"
+object = "(2 + 3) * 4 = 20 ; littéraux et Bin imbriqués"
+rule = "0.3-plan-tests §9"
+
+[[case]]
+id = "X073"
+alias = "RUN-073"
+file = "X073_interpreteur_env.tom"
+mode = "RUN"
+object = "environnement Array[Binding], variable absente : TOM-RUN-003"
+rule = "0.3-plan-tests §9"
+
+[[case]]
+id = "X074"
+alias = "RUN-074"
+file = "X074_interpreteur_div_zero.tom"
+mode = "RUN"
+object = "division par zéro : TOM-RUN-002, code 101"
+rule = "0.3-plan-tests §9"
+
+[[case]]
+id = "X075"
+alias = "RUN-075"
+file = "X075_interpreteur_profond.tom"
+mode = "RUN"
+object = "expression imbriquée à 50 niveaux : résultat correct"
+rule = "0.3-plan-tests §9"
+
+[[case]]
+id = "X076"
+alias = "RUN-076"
+file = "X076_interpreteur_generique.tom"
+mode = "RUN"
+object = "tete[Int] et tete[Expr] : deux spécialisations"
+rule = "0.3-plan-tests §9"

@@ -1,0 +1,14 @@
+def affiche(n: Int):
+    let _r = stdout_write(to_string(n))
+    let _s = stdout_write("\n")
+
+def main() -> Int:
+    let mut total = 0
+    for x in [1, 2, 3, 4, 5]:
+        if x == 3:
+            continue
+        if x == 5:
+            break
+        total += x
+    affiche(total)
+    return 0

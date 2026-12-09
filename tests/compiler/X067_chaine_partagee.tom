@@ -1,0 +1,11 @@
+def affiche_texte(s: String):
+    let _r = stdout_write(s)
+    let _s = stdout_write("\n")
+
+def main() -> Int:
+    let b = "bonjour"
+    let a = b
+    let c = concat(a, " !")
+    affiche_texte(b)
+    affiche_texte(c)
+    return 0

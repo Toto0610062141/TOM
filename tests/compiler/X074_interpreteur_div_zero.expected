@@ -1,0 +1,4 @@
+--- stdout
+--- stderr
+X074_interpreteur_div_zero.tom:43:28: erreur d'exécution[TOM-RUN-002]: division entière par zéro
+--- exit 101

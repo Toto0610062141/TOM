@@ -1,0 +1,21 @@
+struct Rien:
+    x: Int
+
+def affiche(n: Int):
+    let _r = stdout_write(to_string(n))
+    let _s = stdout_write("\n")
+
+def main() -> Int:
+    let r: Result[Int, String] = Err("erreur")
+    match r:
+        Ok(v):
+            affiche(v)
+        Err(_):
+            affiche(1)
+    let o: Option[Int] = None
+    match o:
+        Some(v):
+            affiche(v)
+        _:
+            affiche(2)
+    return 0

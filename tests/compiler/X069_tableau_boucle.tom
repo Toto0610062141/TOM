@@ -1,0 +1,13 @@
+def affiche(n: Int):
+    let _r = stdout_write(to_string(n))
+    let _s = stdout_write("\n")
+
+def main() -> Int:
+    let mut a: Array[Int] = []
+    let mut i = 0
+    while i < 100000:
+        a = [i]
+        i += 1
+    affiche(array_len[Int](a))
+    affiche(a[0])
+    return 0

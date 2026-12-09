@@ -66,7 +66,7 @@ def main() -> Int:
 - **Littéraux (DR-12, DR-05, 0.2)** : exposant flottant après partie fractionnaire (`1.0e-9`, `1e3` refusé) ; entiers `0x` et `0b` (`0o` refusé).
 - **Refusés au typage en 0.2** (`TOM-TYPE-006`) : `for`, `.`, `[]`, types génériques autres qu'Option et Result, fonctions comme valeurs, `+` unaire, `-` sur UInt, `==` sur Option et Result. En 0.3, `for` (sur `Array`), `.`, `[]`, les types génériques utilisateur et `Array[T]` sont acceptés (voir la section « Conception 0.3 » ci-dessus) ; restent refusés : fonctions comme valeurs, `+` unaire, `-` sur UInt, `==` sur Option, Result, enum, struct et `Array`.
 
-## Conception 0.3 — données (spécification, implémentation à venir)
+## Conception 0.3 — implémentation
 
 Spécification : `spec/grammar.ebnf` (révision 0.3), `spec/types.toml`
 (version 0.3.0), `spec/stdlib-api.toml` (prélude 0.3),
@@ -135,7 +135,7 @@ Règles d'implémentation :
 |---|---|
 | `Int` / `UInt` / `Float` / `Bool` / `Unit` | inchangés (`int64_t`, `uint64_t`, `double`, `bool`, `void` / struct vide) |
 | `String` | pointeur vers un en-tête `{ compteur, longueur en octets }` suivi des données UTF-8 (sans terminateur imposé) ; les littéraux sont immortels (compteur spécial, jamais libérés) |
-| `Array[T]` | pointeur vers un en-tête `{ compteur, longueur, capacité }` suivi des éléments (capacité >= longueur) ; les éléments sont stockés par valeur C du type `T` |
+| `Array[T]` | pointeur vers un en-tête `{ compteur, longueur, capacité, taille d'élément, retain_elem, release_elem }` suivi des éléments (capacité >= longueur) ; les éléments sont stockés par valeur C du type `T` |
 | `enum` | `struct { int tag ; union { ... } }` ; `tag` = indice du variant dans l'ordre de déclaration (à partir de 0) ; chaque variant avec charges a un membre d'union qui est un struct anonyme de ses charges, dans l'ordre ; un variant sans charge n'a pas de membre |
 | `struct` | `struct` C dont les champs sont dans l'ordre de déclaration, avec le layout C du type de chaque champ |
 | `Option[T]` / `Result[T, E]` | inchangés en 0.3 (leur charge peut désormais être un `Array`, un `enum` ou un `struct` utilisateur) |
@@ -148,84 +148,33 @@ la copie C.
 
 ### Comptage de références et copie à l'écriture
 
-- `let a = b` (tableau ou chaîne) partage le stockage : compteur +1,
-  aucune copie des éléments. Une réaffectation de `a` (`a = ...`) ou
-  la sortie de portée de `a` décrémente le compteur ; à zéro, le
-  stockage est libéré. Même règle au retour de fonction (les valeurs
-  rendues voient leur compteur incrémenté par l'appelant qui les
-  reçoit).
-- Écriture `a[i] = v` (ou `a[i] += v`, ou `p.f[i] = v`) : si le compteur
-  vaut 1, écriture sur place ; si le compteur est > 1, détachement
-  d'abord — allocation d'un nouvel en-tête, copie des éléments,
-  compteur de l'ancien décrémenté, compteur du nouveau à 1 — puis
-  écriture. Conséquence garantie : `let a = b` puis `a[0] = 1` ne
-  modifie jamais `b`.
-- `array_push(a, x)` rend un nouveau tableau (l'ancien n'est pas
-  modifié) ; l'implémentation peut copier ou partager avec copie à
-  l'écriture, la sémantique observable est la même.
-- Les chaînes sont immuables : pas d'opération d'écriture, donc pas de
-  copie à l'écriture pour elles ; le compteur ne sert qu'au partage et
-  à la libération. Les littéraux de chaîne sont immortels (compteur
-  spécial, jamais libérés, jamais décrémentés).
-- **Limite 0.3 (à documenter si elle n'est pas complète)** : le
-  compteur ne fait que croître pour les temporaires (résultats
-  intermédiaires d'expressions, valeurs rendues puis ignorées) — pas de
-  libération complète des temporaires, comme en 0.1 la mémoire est
-  rendue à la fin du processus. La libération par décrément pour les
-  variables nommées (réaffectation, sortie de portée, retour) est à
-  implémenter par l'agent codegen. Conséquence pour les gates : le
-  `make sanitize` du 0.3 devra décider si `ASAN_OPTIONS=detect_leaks=0`
-  reste nécessaire (voir AGENT_MISSION.md §8) ; si la libération des
-  variables nommées est complète, réactiver la détection et faire en
-  sorte qu'elle passe sur le corpus des variables nommées.
+Implémentation (`runtime/tom_runtime.h`, `compiler/backend_c11/codegen.c`) :
+
+- `tom_str` est un pointeur vers un en-tête `{ compteur, longueur }` suivi des données UTF-8. Les littéraux sont immortels (`TOM_REF_IMMORTAL = (size_t)-1`, jamais libérés) ; `tom_str_alloc` / `tom_str_retain` / `tom_str_release` gèrent le compteur.
+- `tom_arr` est un pointeur vers un en-tête `{ compteur, longueur, capacité, taille d'élément, retain_elem, release_elem }` suivi des éléments. `tom_arr_new` / `tom_arr_len` / `tom_arr_push` (nouveau tableau, ancien inchangé) / `tom_arr_at` (hors bornes → TOM-RUN-008, avec position) / `tom_arr_retain` / `tom_arr_release` (libère les éléments via le callback puis l'en-tête) / `tom_arr_detach(slot)` (copie à l'écriture).
+- Règles de retain/release émises par le codegen : retain profond au chargement d'une variable nommée, à l'extraction (membre, indice, `?`, liaison de motif) et au stockage dans un conteneur (constructeur, littéral de tableau, push, detach) ; release des variables nommées à la réaffectation, à la sortie de portée et au retour. Des helpers `tom_retain_<mangle>` / `tom_release_<mangle>` sont générés pour chaque type composite contenant un compteur, avec prototypes émis d'abord ; les callbacks d'éléments `tom_arr_retain_<mangle>` / `tom_arr_release_<mangle>` sont passés à `tom_arr_new` (ou NULL si l'élément n'a pas de compteur).
+- Écriture `a[i] = v` (ou `a[i] += v`, ou `p.f[i] = v`) : base et indices évalués une seule fois, de gauche à droite, dans des temporaires ; détachement de l'extérieur vers l'intérieur, puis vérification des bornes (`tom_arr_at`, pointeur d'élément capturé dans un temporaire), puis seulement évaluation de la valeur et stockage — donc TOM-RUN-008 prime sur TOM-RUN-001 quand les deux sont en jeu. Conséquence garantie : `let a = b` puis `a[0] = 1` ne modifie jamais `b` (vérifié par X051, X057 et le différentiel).
+- `array_push(a, x)` rend un nouveau tableau (l'ancien n'est pas modifié) ; l'implémentation copie le tampon et retient les éléments copiés et le nouvel élément.
+- Les chaînes sont immuables : pas d'opération d'écriture, donc pas de copie à l'écriture pour elles ; le compteur ne sert qu'au partage et à la libération.
+- **Limites exactes (0.3)** : les temporaires ne sont jamais libérés (résultats intermédiaires d'expressions, valeurs rendues puis ignorées) — la mémoire est rendue à la fin du processus, comme en 0.1 ; `ASAN_OPTIONS=detect_leaks=0` est conservé. Le `return` anticipé de `?` ne libère pas les variables nommées (fuite d'une part par retour anticipé) ; `break` / `continue` sautent les releases de fin d'itération (fuite). Le compteur ne fait que croître pour les temporaires.
 
 ### Monomorphisation
 
-- Une spécialisation C est produite par combinaison d'arguments de
-  type effectivement utilisée, pour les fonctions comme pour les types
-  (`identite__int`, `pile__int`, …). Le nom C manglé se construit à
-  partir des mangles existants (`tom_type_mangle`), séparés par `__`.
-- File de travail : chaque site d'appel générique (y compris un appel
-  récursif avec de nouveaux arguments de type) ajoute sa spécialisation
-  ; une spécialisation déjà produite n'est pas reproduite. La
-  terminaison est garantie par le nombre fini de combinaisons
-  utilisées dans le programme.
-- Le corps est vérifié une fois avec les paramètres de type abstraits,
-  puis chaque spécialisation est vérifiée par substitution (les erreurs
-  de substitution — par exemple une opération non admise sur `T` —
-  sont impossibles si la vérification abstraite est correcte ; une
-  erreur de substitution restante est une erreur interne TOM-RUN-005,
-  pas un diagnostic utilisateur).
-- Les fonctions du prélude génériques (`array_new`, `array_len`,
-  `array_push`) sont monomorphisées de la même façon (ce sont des
-  fonctions C génériques par type élément, avec le compteur de
-  références du runtime).
+Implémentation (`compiler/backend_c11/codegen.c`) — **par re-dérivation (substitution à la volée)**, sans table `node_type` par spécialisation :
+
+- `Gen` garde `spec_args` / `nspec_args` de la spécialisation courante ; `type_of()` = `subst_type(node_type[id], spec_args)`, miroir de la substitution du typecheck, avec internement des types produits.
+- Une passe de collecte précède l'émission : parcours des fonctions ordinaires puis file de travail des spécialisations (`enqueue_spec`, déduplication par (fonction, arguments), cap 1024 avec message et `exit(70)` si dépassé — garde contre la récursion générique sans fin). La collecte interne tous les types concrets (via `walk_expr` / `walk_stmt` / `walk_pattern` / `walk_body`, `eval_type` pour les arguments de type des sites d'appel) avant l'émission des typedefs.
+- Nom C : `tom_f_<nom>__<mangle(arg0)>__<mangle(arg1)>…` pour les fonctions (`identite__int`), `user__pile__int` pour les types ; les appels génériques `f[Int](x)` appellent la spécialisation. Les fonctions du prélude génériques (`array_new`, `array_len`, `array_push`) restent des fonctions C du runtime, paramétrées par la taille d'élément et les callbacks, et ne sont pas monomorphisées.
+- Les typedefs sont émis en ordre topologique (`emit_type_rec` : marque émis avant de récursier pour couper les cycles ; dépendances champs/charges d'abord ; saute les types abstraits contenant `TYPE_PARAM`, les types `predefined` du runtime, et `Array` qui n'a pas de typedef — c'est `tom_arr`). Enum : `typedef struct { int tag; union { struct { <type> _0; … } v<i>; … } }` (pas d'union si aucun variant n'a de charge — une union vide est interdite en C11 strict) ; struct : champs dans l'ordre ; `Option` / `Result` inchangés.
+- **Limite** : la récursion par valeur via `Option` / `Result` (par ex. `enum E: A(Option[E])`) est acceptée par le typecheck mais de taille infinie — le C produit est incompilable. Hors périmètre du codegen 0.3.
 
 ### Match étendu
 
-- Le typecheck calcule, pour chaque `match`, la couverture : pour un
-  `enum`, l'ensemble des variants couverts ; pour un `struct`, la
-  présence d'un motif struct ou de `_` ; pour `Option` / `Result`,
-  les règles 0.1 (OD-065) ; un motif littéral ne couvre jamais à lui
-  seul son type. Un variant n'est couvert entièrement que par un bras
-  dont toutes les sous-motifs sont des liaisons ou `_` (règle
-  conservative : un bras à sous-motif littéral ne couvre pas le
-  variant, `_` reste exigé). Non exhaustif : TOM-TYPE-011.
-- Un motif invalide (type incompatible, arité incorrecte, identifiant
-  minuscule suivi de parenthèses) est TOM-TYPE-012.
-- Un bras redondant (motif déjà couvert par un bras précédent, ou bras
-  après `_`) est l'avertissement TOM-LINT-005 (lint, non bloquant) :
-  en 0.3, TOM-TYPE-012 ne couvre plus le cas « branche inaccessible ».
-  **Migration** : les tests K existants qui attendaient TOM-TYPE-012
-  pour une branche inaccessible doivent être mis à jour vers
-  TOM-LINT-005 (voir `docs/milestones/0.3-plan-tests.md` §8).
-- Le backend abaisse un `match` sur enum en `switch` sur le `tag`,
-  avec extraction des charges dans les bras ; un `match` sur struct
-  en extraction des champs ; les motifs littéraux en comparaisons
-  (`==` sur Int, UInt, Float, Bool, String) ; les motifs imbriqués
-  par descente récursive avec liaisons en temporaires. Les motifs
-  imbriqués ne créent pas de nouvelles tables : les liaisons de motif
-  sont des variables locales ordinaires de la portée du bras (OD-044).
+Implémentation (`compiler/backend_c11/codegen.c`, `pat_cond`) :
+
+- Le backend abaisse un `match` en **chaîne `if` / `else if`** (pas de `switch`) : chaque bras est une condition C (`&&` de tests : `tag`, `.some` / `.ok`, `tom_str_eq`, littéraux Int/UInt/Float/Bool) construite récursivement sur les motifs imbriqués, avec enregistrement des liaisons (valeur = sous-expression C pure). Le premier bras qui correspond est exécuté ; les bras redondants sont déjà avertis TOM-LINT-005 par le lint, le codegen ne les élimine pas.
+- Les liaisons sont des variables locales ordinaires de la portée du bras (OD-044), déclarées avec retain, libérées en fin de bras. La couverture (exhaustivité TOM-TYPE-011, motif invalide TOM-TYPE-012) reste calculée par le typecheck comme spécifié ci-dessus.
+- Boucle `for x in tableau` : tableau et longueur figés à l'entrée (capture dans un temporaire + `tom_arr_release` en fin de boucle), `x` immuable, `break` / `continue` supportés.
 
 ### Nouvelles erreurs de compilation (0.3)
 
@@ -233,9 +182,28 @@ Voir `spec/diagnostics.toml` : TOM-TYPE-014 (appel générique sans
 arguments de type ou mauvais nombre), TOM-NAME-005 (type, variant ou
 champ redéfini), TOM-PARSE-008 (déclaration `enum` / `struct` mal
 formée), TOM-LINT-005 (bras redondant). TOM-RUN-008 (hors bornes) était
-déjà `registered`. TOM-TYPE-015 et TOM-TYPE-016 ne sont pas alloués :
+déjà `registered`. TOM-TYPE-015 est alloué (« paramètre de type non
+capitalisé », émis par le resolver) ; TOM-TYPE-016 n'est pas alloué :
 la non-exhaustivité étendue reste TOM-TYPE-011, le motif invalide
 TOM-TYPE-012, le type inconnu TOM-NAME-001.
+
+### Divergences connues spec / code (à trancher par le coordinateur)
+
+- Indexation d'un non-`Array` → TOM-TYPE-006 (la spec disait TOM-TYPE-001).
+- Arité en annotation générique → TOM-TYPE-006.
+- Correctif de bug bloquant (resolver, 0.3) : `r.tparams` était remis à
+  NULL avant le parcours du corps des fonctions, donc un appel générique
+  récursif (`compte[T](...)`) ou une annotation `x: T` dans un corps
+  générique était rejeté en TOM-NAME-001. `r.tparams = NULL` est
+  désormais déplacé après le parcours des corps (`compiler/resolver/resolver.c`).
+
+### Démonstration 0.3
+
+`examples/interpreteur/main.tom` : petit interpréteur d'expressions
+(`enum Op`, `enum Expr` avec `Bin(Op, Array[Expr])`, `struct Binding`,
+fonction générique `tete[T]`, `eval` avec match imbriqué). Tests RUN
+X072–X076 (simple, environnement, division par zéro → TOM-RUN-002,
+profondeur 50, deux spécialisations génériques).
 
 ## Erreurs d'exécution (code de sortie 101)
 

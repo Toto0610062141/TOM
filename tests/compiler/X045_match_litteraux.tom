@@ -1,0 +1,32 @@
+def affiche(n: Int):
+    let _r = stdout_write(to_string(n))
+    let _s = stdout_write("\n")
+
+def main() -> Int:
+    let n = 2
+    match n:
+        0:
+            affiche(0)
+        1:
+            affiche(1)
+        2:
+            affiche(2)
+        _:
+            affiche(9)
+    let s = "oui"
+    match s:
+        "oui":
+            affiche(1)
+        "non":
+            affiche(0)
+        _:
+            affiche(9)
+    let b = true
+    match b:
+        true:
+            affiche(1)
+        false:
+            affiche(0)
+        _:
+            affiche(9)
+    return 0

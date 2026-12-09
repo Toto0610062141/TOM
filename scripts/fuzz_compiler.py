@@ -3,7 +3,7 @@
 
 Usage : python3 scripts/fuzz_compiler.py <tomc> [programmes] [graine]
 
-Le générateur produit des programmes TOM 0.1 bien typés sous forme d'arbre ;
+Le générateur produit des programmes TOM 0.3 bien typés sous forme d'arbre ;
 le même arbre est (1) imprimé en TOM puis compilé et exécuté par tomc, et
 (2) exécuté par l'interpréteur ci-dessous, écrit indépendamment à partir des
 règles ratifiées :
@@ -24,6 +24,16 @@ règles ratifiées :
   les tests RUN X029 à X032.
   DR-05 (0.2) opérations bit à bit sur UInt : bit_and, bit_or, bit_xor,
   bit_not, shl, shr (décalage supérieur ou égal à 64 : TOM-RUN-010).
+  DR-06 (0.3) tableaux Array[T] : littéral, indexation (hors bornes
+  TOM-RUN-008), array_new / array_len / array_push, for sur tableau,
+  sémantique de valeur par copie à l'écriture (partage compté, détachement
+  quand le compteur est > 1 ; le compteur de l'oracle ne fait que croître
+  sauf au détachement — sur-comptage conservateur, valeurs identiques).
+  DR-02 (0.3) enum Choix (Rien, Un(Int), Deux(Int, Int)), struct Point
+  (x, y : Int), match étendu (motifs variant/struct/littéral, liaisons).
+  OD-007 (0.3) génériques monomorphisées : identite[T], premier[T],
+  compte[T] (récursive) ; l'oracle les interprète directement (Python est
+  dynamiquement typé), le C produit les spécialise.
 Comparaison : sortie standard, code de sortie, et code TOM-RUN en cas d'erreur.
 Un contre-exemple est écrit dans build/fuzz-compiler-<n>.tom.
 """
@@ -37,6 +47,40 @@ import tempfile
 
 INT_MIN, INT_MAX = -(1 << 63), (1 << 63) - 1
 UINT_MAX = (1 << 64) - 1
+
+
+class Arr:
+    """Tableau TOM : cellule partagée, compteur de références simulé.
+
+    La sémantique de valeur est réalisée par copie à l'écriture : un
+    partage (let, argument, retour, élément) incrémente le compteur ;
+    une écriture détache d'abord si le compteur est > 1. L'oracle ne
+    décrémente jamais le compteur à la réaffectation ou en sortie de
+    portée : il ne fait que croître (sauf au détachement), ce qui ne
+    change jamais les valeurs observables (détachement conservateur).
+    """
+
+    __slots__ = ("items", "refs")
+
+    def __init__(self, items):
+        self.items = list(items)
+        self.refs = 1
+
+
+def share(v):
+    if isinstance(v, Arr):
+        v.refs += 1
+    return v
+
+
+def detach(a):
+    if a.refs > 1:
+        a.refs -= 1
+        n = Arr(list(a.items))
+        for e in n.items:
+            share(e)
+        return n
+    return a
 
 
 class RunError(Exception):
@@ -119,7 +163,10 @@ class Interp:
         if k == "lit":
             return e[2]
         if k == "var":
-            return env[e[2]]
+            # Lecture d'une variable nommée : la valeur lue est une copie
+            # (nouvelle part de référence) ; le temporaire qui la porte
+            # n'est jamais libéré (sur-comptage conservateur, cf. Arr).
+            return share(env[e[2]])
         if k == "neg":
             v = self.expr(e[1], env)
             return -v if e[2] == "Float" else check("Int", -v)
@@ -157,6 +204,44 @@ class Interp:
         if k == "call":
             args = [self.expr(a, env) for a in e[2]]
             return self.call(e[1], args)
+        if k == "arr":  # littéral de tableau Array[Int]
+            items = [self.expr(x, env) for x in e[1]]
+            for v in items:
+                share(v)
+            return Arr(items)
+        if k == "arr2":  # littéral Array[Array[Int]]
+            rows = [self.expr(r, env) for r in e[1]]
+            for v in rows:
+                share(v)
+            return Arr(rows)
+        if k == "idx":
+            a = self.expr(e[1], env)
+            i = self.expr(e[2], env)
+            if i < 0 or i >= len(a.items):
+                raise RunError("TOM-RUN-008")
+            return share(a.items[i])
+        if k == "alen":
+            return len(self.expr(e[2], env).items)
+        if k == "push":
+            a = self.expr(e[2], env)
+            x = self.expr(e[3], env)
+            items = list(a.items)
+            for v in items:
+                share(v)
+            share(x)
+            return Arr(items + [x])
+        if k == "anew":
+            return Arr([])
+        if k == "enum":
+            return (e[1],) + tuple(self.expr(x, env) for x in e[2])
+        if k == "point":
+            return (self.expr(e[1], env), self.expr(e[2], env))
+        if k == "field":
+            v = self.expr(e[1], env)
+            return share(v[0] if e[2] == "x" else v[1])
+        if k == "gcall":
+            args = [self.expr(a, env) for a in e[3]]
+            return self.call(e[1], args)
         if k == "abs":
             return check("Int", abs(self.expr(e[1], env)))
         if k == "conv":
@@ -182,6 +267,81 @@ class Interp:
     def block(self, stmts, env):
         for s in stmts:
             self.stmt(s, env)
+
+    def run_scoped(self, stmts, env, child):
+        """Exécute un bloc dans child (copie de env + liaisons) puis
+        recopie dans env les mutations des variables qui y existaient
+        déjà (les liaisons et les let du bloc ne fuient pas). La recopie
+        a lieu même si le bloc sort par break/continue (les affectations
+        déjà exécutées persistent, comme en TOM)."""
+        keys = list(env.keys())
+        try:
+            self.block(stmts, child)
+        finally:
+            for k in keys:
+                if k in child:
+                    env[k] = child[k]
+
+    def match_pat(self, pat, value, env):
+        k = pat[0]
+        if k == "pwild":
+            return True
+        if k == "pbind":
+            if pat[1] != "_":
+                env[pat[1]] = share(value)
+            return True
+        if k == "plit":
+            return value == pat[1]
+        if k == "pvar":
+            if not isinstance(value, tuple) or value[0] != pat[1]:
+                return False
+            if len(pat[2]) != len(value) - 1:
+                return False
+            for sub, v in zip(pat[2], value[1:]):
+                if not self.match_pat(sub, v, env):
+                    return False
+            return True
+        if k == "pstruct":
+            if not isinstance(value, tuple) or len(value) != len(pat[1]):
+                return False
+            for sub, v in zip(pat[1], value):
+                if not self.match_pat(sub, v, env):
+                    return False
+            return True
+        raise AssertionError(k)
+
+    def resolve(self, target, env):
+        """Cible d'affectation : renvoie (get, set). L'évaluation de la
+        base et des indices détache les tableaux traversés (copie à
+        l'écriture), comme le code produit."""
+        k = target[0]
+        if k == "tvar":
+            name = target[1]
+            return (lambda: env[name], lambda v: env.__setitem__(name, v))
+        if k == "tidx":
+            get0, set0 = self.resolve(target[1], env)
+            arr = detach(get0())
+            set0(arr)
+            i = self.expr(target[2], env)
+            if i < 0 or i >= len(arr.items):
+                raise RunError("TOM-RUN-008")
+            return (lambda: arr.items[i], lambda v: arr.items.__setitem__(i, v))
+        if k == "tfield":
+            get0, set0 = self.resolve(target[1], env)
+            cur = get0()
+            j = 0 if target[2] == "x" else 1
+            if j == 0:
+                return (lambda: cur[0], lambda v: set0((v, cur[1])))
+            return (lambda: cur[1], lambda v: set0((cur[0], v)))
+        raise AssertionError(k)
+
+    def assign_target(self, target, op, value_expr, env):
+        get, set = self.resolve(target, env)
+        if op == "=":
+            set(self.expr(value_expr, env))
+        else:
+            old = get()
+            set(arith(op[0], "Int", old, self.expr(value_expr, env)))
 
     def stmt(self, s, env):
         k = s[0]
@@ -219,6 +379,27 @@ class Interp:
             raise Continue()
         elif k == "return":
             raise Return(self.expr(s[1], env))
+        elif k == "assign_idx":
+            self.assign_target(s[1], s[2], s[3], env)
+        elif k == "match":
+            scrut = self.expr(s[1], env)
+            for pat, body in s[2]:
+                child = dict(env)
+                if self.match_pat(pat, scrut, child):
+                    self.run_scoped(body, env, child)
+                    return
+            raise AssertionError("match non exhaustif (générateur)")
+        elif k == "for":
+            a = self.expr(s[2], env)
+            for i in range(len(a.items)):
+                child = dict(env)
+                child[s[1]] = share(a.items[i])
+                try:
+                    self.run_scoped(s[3], env, child)
+                except Break:
+                    break
+                except Continue:
+                    continue
         else:
             raise AssertionError(k)
 
@@ -374,10 +555,135 @@ class Gen:
             prog.append({"name": name, "params": params, "ret": ret, "body": body})
             self.funcs.append((name, [t for _, t in params], ret))
         body = self.block({}, 0, None, 0)
+        body.extend(self.gen03())
         body.append(("mark", "\n"))
         body.append(("return", ("lit", "Int", r.randrange(0, 256))))
         prog.append({"name": "main", "params": [], "ret": "Int", "body": body})
+        # Fonctions génériques (dictionnaires pour l'oracle ; le texte TOM
+        # vient du préambule de to_tom, qui doit rester identique).
+        prog += [
+            {"name": "identite", "params": [("x", "T")], "ret": "T",
+             "body": [("return", ("var", "T", "x"))]},
+            {"name": "premier", "params": [("a", "Array[T]")], "ret": "T",
+             "body": [("return", ("idx", ("var", "Array[T]", "a"), ("lit", "Int", 0)))]},
+            {"name": "compte", "params": [("a", "Array[T]"), ("n", "Int")], "ret": "Int",
+             "body": [("if", [(("cmp", "<=", ("var", "Int", "n"), ("lit", "Int", 0)),
+                               [("return", ("lit", "Int", 0))])], None),
+                      ("return", ("bin", "+", ("lit", "Int", 1),
+                                  ("gcall", "compte", ["T"],
+                                   [("var", "Array[T]", "a"),
+                                    ("bin", "-", ("var", "Int", "n"), ("lit", "Int", 1), "Int")]), "Int"))]},
+        ]
         return prog
+
+    def gen03(self):
+        """Section 0.3 : tableaux, enum/struct, match, for, génériques.
+
+        Un bloc aléatoire de ces constructions, avec des variables aux
+        types suivis localement (noms frais, jamais réutilisés)."""
+        r = self.rng
+        out = []
+
+        def ints(n):
+            return [r.randrange(-3, 6) for _ in range(n)]
+
+        # --- tableau d'entiers : partage puis écriture (CoW observable) ---
+        a = self.fresh("t")
+        out.append(("let", a, True, "Array[Int]",
+                    ("arr", [("lit", "Int", v) for v in ints(r.randrange(1, 4))])))
+        b = self.fresh("t")
+        out.append(("let", b, False, "Array[Int]", ("var", "Array[Int]", a)))
+        for _ in range(r.randrange(1, 3)):
+            out.append(("assign_idx", ("tidx", ("tvar", a), ("lit", "Int", r.choice([0, 1, 2, -1, 3]))),
+                        r.choice(["=", "+="]), ("lit", "Int", r.randrange(1, 5))))
+        out.append(("print_int", ("idx", ("var", "Array[Int]", a), ("lit", "Int", 0))))
+        out.append(("print_int", ("idx", ("var", "Array[Int]", b), ("lit", "Int", 0))))
+        # Lecture d'indice aléatoire, parfois hors bornes (TOM-RUN-008 en
+        # lecture aussi : le contrôle par mutation l'exige).
+        out.append(("print_int", ("idx", ("var", "Array[Int]", a),
+                                  ("lit", "Int", r.choice([0, 1, 2, 3, -1])))))
+        out.append(("print_int", ("alen", "Int", ("var", "Array[Int]", a))))
+        # push : nouveau tableau, ancien inchangé
+        out.append(("assign", a, "=", ("push", "Int", ("var", "Array[Int]", a),
+                                       ("lit", "Int", r.randrange(1, 5))), "Array[Int]"))
+        out.append(("print_int", ("alen", "Int", ("var", "Array[Int]", a))))
+        # array_new + push
+        c = self.fresh("t")
+        out.append(("let", c, True, "Array[Int]", ("anew", "Int")))
+        out.append(("assign", c, "=", ("push", "Int", ("var", "Array[Int]", c),
+                                       ("lit", "Int", r.randrange(1, 5))), "Array[Int]"))
+        out.append(("print_int", ("alen", "Int", ("var", "Array[Int]", c))))
+        # for : somme (tableau figé à l'entrée ; break/continue possibles)
+        total = self.fresh("t")
+        out.append(("let", total, True, "Int", ("lit", "Int", 0)))
+        x = self.fresh("x")
+        fbody = [("assign", total, "+=", ("var", "Int", x), "Int")]
+        if r.random() < 0.5:
+            fbody.append(("if", [(("cmp", "==", ("var", "Int", x), ("lit", "Int", 2)),
+                                   [(r.choice(["break", "continue"]),)])], None))
+        out.append(("for", x, ("var", "Array[Int]", a), fbody))
+        out.append(("print_int", ("var", "Int", total)))
+        # --- enum Choix + match ---
+        ch = self.fresh("c")
+        kind = r.choice(["Rien", "Un", "Deux"])
+        if kind == "Rien":
+            val = ("enum", "Rien", [])
+        elif kind == "Un":
+            val = ("enum", "Un", [("lit", "Int", r.randrange(1, 6))])
+        else:
+            val = ("enum", "Deux", [("lit", "Int", r.randrange(1, 6)),
+                                    ("lit", "Int", r.randrange(1, 6))])
+        out.append(("let", ch, False, "Choix", val))
+        n1, n2 = self.fresh("n"), self.fresh("n")
+        arms = [
+            (("pvar", "Rien", []), [("print_int", ("lit", "Int", 0))]),
+            (("pvar", "Un", [("pbind", n1)]), [("print_int", ("var", "Int", n1))]),
+            (("pvar", "Deux", [("pbind", n1), ("pbind", n2)]),
+             [("print_int", ("bin", "+", ("var", "Int", n1), ("var", "Int", n2), "Int"))]),
+        ]
+        out.append(("match", ("var", "Choix", ch), arms))
+        # --- struct Point ---
+        p = self.fresh("p")
+        out.append(("let", p, True, "Point",
+                    ("point", ("lit", "Int", r.randrange(1, 5)), ("lit", "Int", r.randrange(1, 5)))))
+        out.append(("assign_idx", ("tfield", ("tvar", p), "x"),
+                    r.choice(["=", "+="]), ("lit", "Int", r.randrange(1, 4))))
+        out.append(("print_int", ("bin", "+", ("field", ("var", "Point", p), "x"),
+                                  ("field", ("var", "Point", p), "y"), "Int")))
+        # --- tableaux imbriqués + Array[Point] ---
+        m = self.fresh("t")
+        out.append(("let", m, True, "Array[Array[Int]]",
+                    ("arr", [("arr", [("lit", "Int", v) for v in ints(2)]),
+                             ("arr", [("lit", "Int", v) for v in ints(2)])])))
+        m2 = self.fresh("t")
+        out.append(("let", m2, False, "Array[Array[Int]]", ("var", "Array[Array[Int]]", m)))
+        out.append(("assign_idx", ("tidx", ("tidx", ("tvar", m), ("lit", "Int", 0)), ("lit", "Int", 1)),
+                    "=", ("lit", "Int", r.randrange(1, 5))))
+        out.append(("print_int", ("idx", ("idx", ("var", "Array[Array[Int]]", m),
+                                          ("lit", "Int", 0)), ("lit", "Int", 1))))
+        out.append(("print_int", ("idx", ("idx", ("var", "Array[Array[Int]]", m2),
+                                          ("lit", "Int", 0)), ("lit", "Int", 1))))
+        out.append(("print_int", ("idx", ("idx", ("var", "Array[Array[Int]]", m),
+                                          ("lit", "Int", r.choice([0, 1]))),
+                                  ("lit", "Int", r.choice([0, 1, 2, -1])))))
+        pts = self.fresh("t")
+        out.append(("let", pts, True, "Array[Point]",
+                    ("arr", [("point", ("lit", "Int", 1), ("lit", "Int", 2)),
+                             ("point", ("lit", "Int", 3), ("lit", "Int", 4))])))
+        out.append(("assign_idx", ("tfield", ("tidx", ("tvar", pts), ("lit", "Int", 0)), "x"),
+                    "=", ("lit", "Int", r.randrange(1, 9))))
+        out.append(("print_int", ("field", ("idx", ("var", "Array[Point]", pts),
+                                            ("lit", "Int", 0)), "x")))
+        # --- génériques ---
+        out.append(("print_int", ("gcall", "identite", ["Int"], [("lit", "Int", r.randrange(1, 100))])))
+        out.append(("print_int", ("gcall", "premier", ["Int"], [("var", "Array[Int]", a)])))
+        out.append(("print_int", ("gcall", "compte", ["Int"],
+                                  [("var", "Array[Int]", a), ("lit", "Int", r.randrange(0, 3))])))
+        cs = self.fresh("t")
+        out.append(("let", cs, False, "Array[Choix]",
+                    ("arr", [("enum", "Un", [("lit", "Int", 7)]), ("enum", "Rien", [])])))
+        out.append(("match", ("gcall", "premier", ["Choix"], [("var", "Array[Choix]", cs)]), arms))
+        return out
 
 # ------------------------------------------------------------- impression TOM
 
@@ -421,10 +727,61 @@ def show(e):
         return f"{e[1]}({show(e[2])}, {show(e[3])})"
     if k == "call":
         return f"{e[1]}({', '.join(show(a) for a in e[2])})"
+    if k == "arr":
+        return "[" + ", ".join(show(x) for x in e[1]) + "]"
+    if k == "idx":
+        return f"{show(e[1])}[{show(e[2])}]"
+    if k == "alen":
+        return f"array_len[{e[1]}]({show(e[2])})"
+    if k == "push":
+        return f"array_push[{e[1]}]({show(e[2])}, {show(e[3])})"
+    if k == "anew":
+        return f"array_new[{e[1]}]()"
+    if k == "enum":
+        if e[2]:
+            return f"{e[1]}({', '.join(show(x) for x in e[2])})"
+        return e[1]
+    if k == "point":
+        return f"Point({show(e[1])}, {show(e[2])})"
+    if k == "field":
+        return f"{show(e[1])}.{e[2]}"
+    if k == "gcall":
+        return f"{e[1]}[{', '.join(e[2])}]({', '.join(show(a) for a in e[3])})"
     if k == "abs":
         return f"abs({show(e[1])})"
     if k == "conv":
         return f"{e[1]}({show(e[2])})"
+    raise AssertionError(k)
+
+
+def show_target(t):
+    k = t[0]
+    if k == "tvar":
+        return t[1]
+    if k == "tidx":
+        return f"{show_target(t[1])}[{show(t[2])}]"
+    if k == "tfield":
+        return f"{show_target(t[1])}.{t[2]}"
+    raise AssertionError(k)
+
+
+def show_pattern(pat):
+    k = pat[0]
+    if k == "pwild":
+        return "_"
+    if k == "pbind":
+        return pat[1]
+    if k == "plit":
+        v = pat[1]
+        if isinstance(v, bool):
+            return "true" if v else "false"
+        return str(v)
+    if k == "pvar":
+        if pat[2]:
+            return f"{pat[1]}({', '.join(show_pattern(x) for x in pat[2])})"
+        return pat[1]
+    if k == "pstruct":
+        return f"Point({', '.join(show_pattern(x) for x in pat[1])})"
     raise AssertionError(k)
 
 
@@ -464,11 +821,46 @@ def show_block(stmts, ind, lines):
             lines.append(f"{pad}continue")
         elif k == "return":
             lines.append(f"{pad}return {show(s[1])}")
+        elif k == "assign_idx":
+            lines.append(f"{pad}{show_target(s[1])} {s[2]} {show(s[3])}")
+        elif k == "match":
+            lines.append(f"{pad}match {show(s[1])}:")
+            for pat, body in s[2]:
+                lines.append(f"{pad}    {show_pattern(pat)}:")
+                show_block(body or [("mark", "")], ind + 8, lines)
+        elif k == "for":
+            lines.append(f"{pad}for {s[1]} in {show(s[2])}:")
+            show_block(s[3] or [("mark", "")], ind + 4, lines)
+
+
+PREAMBLE_03 = """enum Choix:
+    Rien
+    Un(Int)
+    Deux(Int, Int)
+
+struct Point:
+    x: Int
+    y: Int
+
+def identite[T](x: T) -> T:
+    return x
+
+def premier[T](a: Array[T]) -> T:
+    return a[0]
+
+def compte[T](a: Array[T], n: Int) -> Int:
+    if n <= 0:
+        return 0
+    return 1 + compte[T](a, n - 1)
+
+"""
 
 
 def to_tom(prog):
-    lines = []
+    lines = [PREAMBLE_03.rstrip("\n")]
     for f in prog:
+        if f["name"] in ("identite", "premier", "compte"):
+            continue
         params = ", ".join(f"{p}: {t}" for p, t in f["params"])
         lines.append(f"def {f['name']}({params}) -> {f['ret']}:")
         show_block(f["body"], 4, lines)

@@ -1,0 +1,24 @@
+struct Point:
+    x: Int
+    y: Int
+
+enum Coup:
+    Prendre(Point)
+    Abandonner
+
+def affiche(n: Int):
+    let _r = stdout_write(to_string(n))
+    let _s = stdout_write("\n")
+
+def main() -> Int:
+    let c = Prendre(Point(3, 4))
+    match c:
+        Prendre(Point(x, y)):
+            match y:
+                4:
+                    affiche(x + y)
+                _:
+                    affiche(0)
+        Abandonner:
+            affiche(0)
+    return 0

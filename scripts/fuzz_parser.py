@@ -47,9 +47,24 @@ POSTFIX_LEVEL = LEVEL["()"]
 
 # ---------------------------------------------------------------- volet B
 
+def gen_callable(rng, depth):
+    """Base d'appel 0.3 : identifiant simple ou chaîne de membres sur un
+    identifiant. Un appel sur une indexation (a[i](x)) est valide en TOM
+    seulement si le contenu des crochets ne s'analyse pas comme un type :
+    « a[i] » suivi de « ( » avec i identifiant serait réinterprété en
+    appel générique (TOM-PARSE-001 si le callee n'est pas un identifiant
+    simple, ou AST différent si c'en est un : a[T](x)). L'impression
+    minimale et l'impression complète divergeraient alors : ces formes
+    ne sont plus générées ici."""
+    if depth <= 0 or rng.random() < 0.5:
+        return ("atom", rng.choice(["a", "b", "x1", "_y", "f", "g"]))
+    return ("member", gen_callable(rng, depth - 1), rng.choice(["f", "len", "value"]))
+
+
 def gen_expr(rng, depth):
     """Arbre : ('atom', s) | ('bin', op, l, r) | ('un', op, e) | ('call', e, [args])
-    | ('member', e, name) | ('index', e, i) | ('try', e)."""
+    | ('gcall', nom, [types], [args]) | ('member', e, name) | ('index', e, i)
+    | ('try', e)."""
     if depth <= 0 or rng.random() < 0.25:
         return ("atom", rng.choice(["a", "b", "x1", "_y", "0", "42", "1_000", "0.5", '"s"', "true", "false"]))
     k = rng.random()
@@ -65,14 +80,24 @@ def gen_expr(rng, depth):
     if k < 0.7:
         return ("un", rng.choice(list(UNOPS)), gen_expr(rng, depth - 1))
     base = gen_expr(rng, depth - 1)
-    j = rng.randrange(4)
+    j = rng.randrange(5)
     if j == 0:
-        return ("call", base, [gen_expr(rng, depth - 2) for _ in range(rng.randrange(3))])
+        # Appel simple : callee = identifiant ou chaîne de membres (0.3).
+        return ("call", gen_callable(rng, depth - 1),
+                [gen_expr(rng, depth - 2) for _ in range(rng.randrange(3))])
     if j == 1:
         return ("member", base, rng.choice(["f", "len", "value"]))
     if j == 2:
         return ("index", base, gen_expr(rng, depth - 2))
-    return ("try", base)
+    if j == 3:
+        return ("try", base)
+    # Appel générique 0.3 (OD-007) : f[T](x), Pile[Int](x) — crochets
+    # directement après un identifiant simple, identiques dans les deux
+    # impressions.
+    name = rng.choice(["f", "g", "identite", "Pile", "Choix", "array_new"])
+    tys = [rng.choice(["Int", "Bool", "T", "Array[Int]", "Option[Int]"])
+           for _ in range(rng.randrange(1, 3))]
+    return ("gcall", name, tys, [gen_expr(rng, depth - 2) for _ in range(rng.randrange(3))])
 
 
 def level_of(e):
@@ -81,7 +106,7 @@ def level_of(e):
         return LEVEL[e[1]]
     if t == "un":
         return UNARY_LEVEL
-    if t in ("call", "member", "index", "try"):
+    if t in ("call", "gcall", "member", "index", "try"):
         return POSTFIX_LEVEL
     return 100
 
@@ -108,6 +133,8 @@ def show(e, minimal):
         return f"{sub(l, nl)} {op} {sub(r, nr)}"
     if t == "un":
         return UNOPS[e[1]] + sub(e[2], level_of(e[2]) < UNARY_LEVEL)
+    if t == "gcall":
+        return e[1] + "[" + ", ".join(e[2]) + "](" + ", ".join(show(a, minimal) for a in e[3]) + ")"
     base = sub(e[1], level_of(e[1]) < POSTFIX_LEVEL)
     if t == "call":
         return base + "(" + ", ".join(show(a, minimal) for a in e[2]) + ")"

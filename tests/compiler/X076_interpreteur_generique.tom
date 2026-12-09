@@ -1,0 +1,57 @@
+enum Op:
+    Add
+    Sub
+    Mul
+    Div
+
+enum Expr:
+    Lit(Int)
+    Var(String)
+    Bin(Op, Array[Expr])
+
+struct Binding:
+    name: String
+    value: Int
+
+def tete[T](a: Array[T]) -> T:
+    return a[0]
+
+def cherche(env: Array[Binding], nom: String) -> Int:
+    for b in env:
+        if b.name == nom:
+            return b.value
+    assert(false, "variable absente")
+    return 0
+
+def eval(e: Expr, env: Array[Binding]) -> Int:
+    match e:
+        Lit(n):
+            return n
+        Var(nom):
+            return cherche(env, nom)
+        Bin(op, enfants):
+            let g = eval(tete[Expr](enfants), env)
+            let d = eval(enfants[1], env)
+            match op:
+                Add:
+                    return g + d
+                Sub:
+                    return g - d
+                Mul:
+                    return g * d
+                Div:
+                    return g / d
+
+def affiche(n: Int):
+    let _r = stdout_write(to_string(n))
+    let _s = stdout_write("\n")
+
+def main() -> Int:
+    let a = [7, 8, 9]
+    affiche(tete[Int](a))
+    let env: Array[Binding] = []
+    let e = Bin(Add, [Lit(1), Lit(2)])
+    let exprs = [e, Lit(5)]
+    let premier = tete[Expr](exprs)
+    affiche(eval(premier, env))
+    return 0

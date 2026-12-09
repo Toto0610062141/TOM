@@ -1,0 +1,20 @@
+enum Couleur:
+    Rouge
+    Vert
+
+struct Pixel:
+    couleur: Couleur
+    intensite: Int
+
+def affiche(n: Int):
+    let _r = stdout_write(to_string(n))
+    let _s = stdout_write("\n")
+
+def main() -> Int:
+    let p = Pixel(Rouge, 7)
+    match p.couleur:
+        Rouge:
+            affiche(p.intensite)
+        Vert:
+            affiche(0)
+    return 0

@@ -1,0 +1,12 @@
+def affiche_texte(s: String):
+    let _r = stdout_write(s)
+    let _s = stdout_write("\n")
+
+def main() -> Int:
+    let mut s = "a"
+    let mut i = 0
+    while i < 100000:
+        s = to_string(i)
+        i += 1
+    affiche_texte(s)
+    return 0

@@ -1,0 +1,11 @@
+struct Pile[T]:
+    vals: Array[T]
+
+def affiche(n: Int):
+    let _r = stdout_write(to_string(n))
+    let _s = stdout_write("\n")
+
+def main() -> Int:
+    let p: Pile[Int] = Pile([1])
+    affiche(p.vals[0])
+    return 0

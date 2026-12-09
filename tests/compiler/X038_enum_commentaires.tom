@@ -1,0 +1,21 @@
+# Commentaire avant l'enum
+enum Coup:
+    # Premier variant : une prise
+    Prendre(Int)
+
+    # Second variant : abandon
+    Abandonner
+
+def affiche(n: Int):
+    let _r = stdout_write(to_string(n))
+    let _s = stdout_write("\n")
+
+def main() -> Int:
+    # Un commentaire dans main
+    let c = Prendre(8)
+    match c:
+        Prendre(n):
+            affiche(n)
+        Abandonner:
+            affiche(0)
+    return 0

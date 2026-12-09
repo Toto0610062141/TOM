@@ -1,0 +1,15 @@
+def compte[T](a: Array[T], n: Int) -> Int:
+    if n <= 0:
+        return 0
+    return 1 + compte[T](a, n - 1)
+
+def affiche(n: Int):
+    let _r = stdout_write(to_string(n))
+    let _s = stdout_write("\n")
+
+def main() -> Int:
+    let a = [1, 2, 3]
+    affiche(compte[Int](a, 3))
+    let b = ["x", "y"]
+    affiche(compte[String](b, 2))
+    return 0

@@ -1,0 +1,11 @@
+def affiche(n: Int):
+    let _r = stdout_write(to_string(n))
+    let _s = stdout_write("\n")
+
+def main() -> Int:
+    let b = [1, 2, 3]
+    let mut a = b
+    a[0] = 9
+    affiche(a[0])
+    affiche(b[0])
+    return 0

@@ -1,0 +1,16 @@
+enum Coup:
+    Prendre(Int)
+    Abandonner
+
+def affiche(n: Int):
+    let _r = stdout_write(to_string(n))
+    let _s = stdout_write("\n")
+
+def main() -> Int:
+    let c = Abandonner
+    match c:
+        Prendre(n):
+            affiche(n)
+        Abandonner:
+            affiche(0)
+    return 0

@@ -1,0 +1,5 @@
+--- stdout
+13
+--- stderr
+X073_interpreteur_env.tom:23:5: erreur d'exécution[TOM-RUN-003]: assertion échouée : variable absente
+--- exit 101

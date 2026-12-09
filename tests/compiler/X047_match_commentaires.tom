@@ -1,0 +1,18 @@
+enum Coup:
+    Prendre(Int)
+    Abandonner
+
+def affiche(n: Int):
+    let _r = stdout_write(to_string(n))
+    let _s = stdout_write("\n")
+
+def main() -> Int:
+    let c = Prendre(4)
+    match c:
+        # Bras de la prise
+        Prendre(n):
+            affiche(n)
+        # Bras de l'abandon
+        Abandonner:
+            affiche(0)
+    return 0
