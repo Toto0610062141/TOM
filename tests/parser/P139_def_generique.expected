@@ -1,0 +1,14 @@
+(program
+  (def identite[T] @1:1
+    (params (x : T @1:17))
+    (returns T)
+    (body
+      (return (ident x @2:12) @2:5)
+    ))
+  (def main @4:1
+    (params)
+    (returns Int)
+    (body
+      (return (int 0 @5:12) @5:5)
+    ))
+)

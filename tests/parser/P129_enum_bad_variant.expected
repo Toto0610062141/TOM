@@ -1,0 +1,11 @@
+(program
+  (def main @5:1
+    (params)
+    (returns Int)
+    (body
+      (return (int 0 @6:12) @6:5)
+    ))
+)
+--- diagnostics
+P129_enum_bad_variant.tom:2:17: erreur[TOM-PARSE-008]: attendu : un type de charge, trouvé : « ) »
+  aide : écrire Variant(T1, T2) avec un type par charge

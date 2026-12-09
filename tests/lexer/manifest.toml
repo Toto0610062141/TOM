@@ -288,3 +288,11 @@ file = "L024_hex_bin.tom"
 mode = "ACCEPT"
 object = "littéraux 0x/0b, _ entre chiffres, casse mixte"
 rule = "DR-05"
+
+[[case]]
+id = "L113"
+alias = "LEX-113"
+file = "L113_enum_struct_keywords.tom"
+mode = "ACCEPT"
+object = "enum et struct reconnus comme mots-clés actifs (for déjà actif)"
+rule = "keywords.txt / DR-02, DR-06"

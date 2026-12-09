@@ -3,9 +3,7 @@
     (params)
     (returns Int)
     (body
+      (let xs = (array (int 1 @2:15) (int 2 @2:18) @2:14) @2:5)
       (return (int 0 @3:12) @3:5)
     ))
 )
---- diagnostics
-P107_list_literal.tom:2:14: erreur[TOM-PARSE-004]: littéral de liste non supporté en 0.1
-  aide : littéraux de liste exclus du sous-ensemble 0.1 (OD-034)

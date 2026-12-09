@@ -1,0 +1,11 @@
+(program
+  (struct Point @1:1
+    (field x : Int @2:5)
+    (field y : Int @3:5))
+  (def main @5:1
+    (params)
+    (returns Int)
+    (body
+      (return (int 0 @6:12) @6:5)
+    ))
+)

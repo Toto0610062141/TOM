@@ -1,0 +1,11 @@
+(program
+  (def main @5:1
+    (params)
+    (returns Int)
+    (body
+      (return (int 0 @6:12) @6:5)
+    ))
+)
+--- diagnostics
+P132_struct_champ_malforme.tom:2:7: erreur[TOM-PARSE-008]: attendu : un type de champ, trouvé : une fin de ligne
+  aide : écrire nom: Type

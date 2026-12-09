@@ -1,0 +1,5 @@
+def f(a: Array[Int]) -> Int:
+    let x = a[0]
+    let y = [1, 2]
+    let z = f[Int](x)
+    return x

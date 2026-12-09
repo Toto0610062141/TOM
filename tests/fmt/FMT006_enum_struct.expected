@@ -1,0 +1,10 @@
+enum Coup:
+    Prendre(Int)
+    Abandonner
+
+struct Point:
+    x: Int
+    y: Int
+
+def main() -> Int:
+    return 0

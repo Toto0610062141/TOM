@@ -97,7 +97,7 @@ code = "TOM-PARSE-008"
 severity = "error"
 summary = "Déclaration enum ou struct mal formée (enum sans variant, struct sans champ, variant ou champ mal formé, paramètres de type mal formés)"
 help = "Écrire enum Nom: suivi de variants indentés, ou struct Nom: suivi de champs nom: Type indentés"
-status = "proposed"
+status = "registered"
 
 # --- Resolver
 [[diagnostic]]

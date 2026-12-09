@@ -1,0 +1,18 @@
+(program
+  (def f @1:1
+    (params (c : Coup @1:7))
+    (returns Int)
+    (body
+      (match (ident c @2:11) @2:5
+        (arm Prendre(n) @3:9
+          (return (ident n @4:20) @4:13)
+        )
+        (arm Abandonner @5:9
+          (return (int 0 @6:20) @6:13)
+        )
+        (arm _ @7:9
+          (return (int 0 @8:20) @8:13)
+        ))
+      (return (int 0 @9:12) @9:5)
+    ))
+)

@@ -1,0 +1,7 @@
+enum Coup:
+    Prendre(Int)
+    Poser(Int, Int)
+    Abandonner
+
+def main() -> Int:
+    return 0

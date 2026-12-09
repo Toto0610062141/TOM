@@ -1,6 +1,7 @@
-# Lexer TOM 0.1 — implémentation C11
+# Lexer TOM 0.3 — implémentation C11
 
-Jalon T2a. Référence : `spec/grammar.ebnf` (Lexique, Règles de mise en page), `spec/keywords.txt`, `spec/diagnostics.toml`.
+Jalon T2a, étendu au jalon 0.3 (`enum`, `struct`, `for` actifs ; `%=`).
+Référence : `spec/grammar.ebnf` (Lexique, Règles de mise en page), `spec/keywords.txt`, `spec/diagnostics.toml`.
 
 ## Construire et tester
 
@@ -22,8 +23,15 @@ build/tomlex --format human|json|test fichier.tom
 | `compiler/diag/diag.{h,c}` | Diagnostics : code, sévérité, position (offsets, ligne, colonne), message, aide ; sorties humaine et JSON à partir du même objet |
 | `compiler/lexer/lexer.{h,c}` | Lexer ; table des mots-clés |
 | `tools/tomlex.c` | Affichage des tokens et diagnostics |
-| `tests/lexer/` | 35 cas (23 ACCEPT, 12 REJECT) avec `manifest.toml` (règle source de chaque cas) |
+| `tests/lexer/` | 37 cas (25 ACCEPT, 12 REJECT) avec `manifest.toml` (règle source de chaque cas) |
 | `scripts/` | Harnais, vérification des mots-clés, fuzzing |
+
+## Mots-clés 0.3
+
+`enum`, `struct` et `for` sont des mots-clés actifs (tokens `KW_ENUM`,
+`KW_STRUCT`, `KW_FOR`) depuis la 0.3 ; `scripts/check_keywords.sh` ne
+compte plus aucun mot `parsed-only`. L'opérateur `%=` est un token à
+part entière (`PERCENT_ASSIGN`).
 
 ## Contrat de sortie
 
@@ -39,7 +47,7 @@ build/tomlex --format human|json|test fichier.tom
 | Vérification | Résultat |
 |---|---|
 | gcc 13 et clang 18, `-std=c11 -Wall -Wextra -Wpedantic -Wconversion -Werror` | aucun avertissement |
-| Corpus lexer + kit (A001–A003, R001–R002, B001, exemples) | 43 PASS, 0 FAIL |
+| Corpus lexer + kit (A001–A003, R001–R002, B001, exemples) | 50 PASS, 0 FAIL |
 | Même corpus sous ASan/UBSan (gcc) | 43 PASS |
 | Fuzzing sous sanitizers, propriétés P1–P6 (voir `scripts/fuzz_lexer.py`) | graines 20261209 (3 000 entrées) et 7 (20 000 entrées) : 0 échec |
 | Harnais vérifié par mutation (sortie attendue et code de sortie altérés) | échecs bien détectés |

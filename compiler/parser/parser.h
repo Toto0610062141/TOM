@@ -14,12 +14,19 @@
 #include "../lexer/lexer.h"
 
 typedef enum {
-    TOM_N_PROGRAM,   /* list : fonctions */
-    TOM_N_FUNC,      /* name, is_pub, is_pure, list : PARAM, a : TYPE ou NULL, list2 : corps */
+    TOM_N_PROGRAM,   /* list : déclarations (fonctions et types) */
+    TOM_N_FUNC,      /* name, is_pub, is_pure, list : PARAM, a : TYPE ou NULL,
+                       * list2 : corps, list3 : TYPE_PARAM */
     TOM_N_PARAM,     /* name, a : TYPE */
     TOM_N_TYPE,      /* name, list : arguments de type */
+    TOM_N_TYPE_DECL, /* name, is_pub, is_enum (enum si vrai, struct sinon),
+                       * list : VARIANT ou FIELD, list3 : TYPE_PARAM */
+    TOM_N_VARIANT,   /* name, has_args, list : TYPE de charge */
+    TOM_N_FIELD,     /* name, a : TYPE */
+    TOM_N_TYPE_PARAM, /* name : paramètre de type (def, enum ou struct) */
     TOM_N_LET,       /* name, is_mut, a : TYPE ou NULL, b : valeur */
-    TOM_N_ASSIGN,    /* op (=, +=, -=, *=, /=), a : IDENT cible, b : valeur */
+    TOM_N_ASSIGN,    /* op (=, +=, -=, *=, /=, %=), a : cible IDENT, MEMBER ou
+                       * INDEX (chaînés, sans appel ni ?), b : valeur */
     TOM_N_RETURN,    /* a : valeur ou NULL */
     TOM_N_IF,        /* list : IF_BRANCH (if puis elif), list2 : corps du else, has_else */
     TOM_N_IF_BRANCH, /* a : condition, list : corps */
@@ -35,13 +42,22 @@ typedef enum {
     TOM_N_BOOL,      /* bool_value */
     TOM_N_UNARY,     /* op (not, -, +), a */
     TOM_N_BINARY,    /* op, a, b */
-    TOM_N_CALL,      /* a : appelé, list : arguments */
+    TOM_N_CALL,      /* a : appelé, list : arguments, list3 : TYPE (arguments
+                       * de type, appel générique f[T](x)) */
     TOM_N_MEMBER,    /* a : objet, name */
     TOM_N_INDEX,     /* a : objet, b : indice */
+    TOM_N_ARRAY_LIT, /* list : éléments (vide autorisé) */
     TOM_N_TRY,       /* a : opérande de ? */
     TOM_N_MATCH,     /* a : expression examinée, list : ARM (OD-064) */
-    TOM_N_ARM,       /* name : motif (Some, None, Ok, Err, _), has_args, a : BIND ou NULL, list : corps */
-    TOM_N_BIND       /* name : nom lié par le motif (peut être _) */
+    TOM_N_ARM,       /* name : nom du motif (compat 0.1 : Some, None, Ok, Err,
+                       * _), has_args, a : BIND ou NULL (compat 0.1 : la
+                       * liaison unique, quand le motif n'en a qu'une ;
+                       * NULL sinon), b : racine de l'arbre de motifs
+                       * (PAT_*), list : corps */
+    TOM_N_BIND,      /* name : nom lié par le motif (peut être _) */
+    TOM_N_PAT_VARIANT, /* name, has_args, list : sous-motifs */
+    TOM_N_PAT_BIND,  /* name : nom lié (ou _ = joker) */
+    TOM_N_PAT_LIT    /* token (entier, flottant, chaîne) ou bool_value */
 } TomNodeKind;
 
 typedef struct TomNode TomNode;
@@ -60,10 +76,10 @@ struct TomNode {
     const char *name;       /* tranche du source, non possédée */
     uint32_t name_len;
     const TomToken *token;  /* littéraux (non possédé : la liste de tokens doit survivre à l'AST) */
-    bool is_pub, is_mut, is_pure, has_else, bool_value, has_args;
+    bool is_pub, is_mut, is_pure, has_else, bool_value, has_args, is_enum;
     uint32_t parens;        /* nombre de paires de parenthèses autour de l'expression */
     TomNode *a, *b;
-    TomNodeList list, list2;
+    TomNodeList list, list2, list3;
 };
 
 typedef struct {

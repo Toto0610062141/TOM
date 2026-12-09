@@ -240,12 +240,28 @@ static void print_expr(Fmt *f, const TomNode *n, int ctx) {
         break;
     case TOM_N_CALL:
         print_expr(f, n->a, 7);
+        if (n->list3.count) {
+            sb_putc(&f->line, '[');
+            for (size_t i = 0; i < n->list3.count; i++) {
+                if (i > 0) sb_puts(&f->line, ", ");
+                print_type(f, n->list3.items[i]);
+            }
+            sb_putc(&f->line, ']');
+        }
         sb_putc(&f->line, '(');
         for (size_t i = 0; i < n->list.count; i++) {
             if (i > 0) sb_puts(&f->line, ", ");
             print_expr(f, n->list.items[i], 0);
         }
         sb_putc(&f->line, ')');
+        break;
+    case TOM_N_ARRAY_LIT:
+        sb_putc(&f->line, '[');
+        for (size_t i = 0; i < n->list.count; i++) {
+            if (i > 0) sb_puts(&f->line, ", ");
+            print_expr(f, n->list.items[i], 0);
+        }
+        sb_putc(&f->line, ']');
         break;
     case TOM_N_MEMBER:
         print_expr(f, n->a, 7);
@@ -311,6 +327,34 @@ static void emit_if(Fmt *f, const TomNode *n, int level) {
         sb_puts(&f->line, "else:");
         flush_line(f, level, line, line);
         emit_stmts(f, &n->list2, level + 1);
+    }
+}
+
+/* Motif de match (0.3) : pour les motifs simples 0.1, la sortie est
+ * identique à l'ancienne (Some(x), None, _) ; les motifs étendus sont
+ * imprimés depuis l'arbre de motifs (arm->b). */
+static void print_pattern(Fmt *f, const TomNode *n) {
+    switch (n->kind) {
+    case TOM_N_PAT_BIND:
+        print_name(f, n);
+        break;
+    case TOM_N_PAT_VARIANT:
+        print_name(f, n);
+        if (n->has_args) {
+            sb_putc(&f->line, '(');
+            for (size_t i = 0; i < n->list.count; i++) {
+                if (i > 0) sb_puts(&f->line, ", ");
+                print_pattern(f, n->list.items[i]);
+            }
+            sb_putc(&f->line, ')');
+        }
+        break;
+    case TOM_N_PAT_LIT:
+        if (n->token) sb_putn(&f->line, n->token->text, (size_t)n->token->text_len);
+        else sb_puts(&f->line, n->bool_value ? "true" : "false");
+        break;
+    default:
+        break;
     }
 }
 
@@ -384,12 +428,7 @@ static void emit_stmt(Fmt *f, const TomNode *n, int level) {
         for (size_t i = 0; i < n->list.count; i++) {
             const TomNode *arm = n->list.items[i];
             flush_standalone_before(f, arm->span.line, level + 1);
-            print_name(f, arm);
-            if (arm->has_args) {
-                sb_putc(&f->line, '(');
-                if (arm->a) print_name(f, arm->a);
-                sb_putc(&f->line, ')');
-            }
+            print_pattern(f, arm->b);
             sb_putc(&f->line, ':');
             flush_line(f, level + 1, arm->span.line, arm->span.line);
             emit_stmts(f, &arm->list, level + 2);
@@ -408,6 +447,47 @@ static void emit_stmts(Fmt *f, const TomNodeList *list, int level) {
 }
 
 /* ------------------------------------------------------------------ */
+/* Déclarations de types                                               */
+
+static void emit_type_decl(Fmt *f, const TomNode *d, bool first) {
+    if (!first) sb_putc(&f->out, '\n'); /* une ligne vide entre déclarations */
+    flush_standalone_before(f, d->span.line, 0);
+    if (d->is_pub) sb_puts(&f->line, "pub ");
+    sb_puts(&f->line, d->is_enum ? "enum " : "struct ");
+    print_name(f, d);
+    if (d->list3.count) {
+        sb_putc(&f->line, '[');
+        for (size_t i = 0; i < d->list3.count; i++) {
+            if (i > 0) sb_puts(&f->line, ", ");
+            print_name(f, d->list3.items[i]);
+        }
+        sb_putc(&f->line, ']');
+    }
+    sb_putc(&f->line, ':');
+    flush_line(f, 0, d->span.line, d->span.line);
+    for (size_t i = 0; i < d->list.count; i++) {
+        const TomNode *item = d->list.items[i];
+        flush_standalone_before(f, item->span.line, 1);
+        if (d->is_enum) {
+            print_name(f, item);
+            if (item->has_args) {
+                sb_putc(&f->line, '(');
+                for (size_t j = 0; j < item->list.count; j++) {
+                    if (j > 0) sb_puts(&f->line, ", ");
+                    print_type(f, item->list.items[j]);
+                }
+                sb_putc(&f->line, ')');
+            }
+        } else {
+            print_name(f, item);
+            sb_puts(&f->line, ": ");
+            print_type(f, item->a);
+        }
+        flush_line(f, 1, item->span.line, stmt_end_line(f, item));
+    }
+}
+
+/* ------------------------------------------------------------------ */
 /* Fonctions                                                           */
 
 static void emit_function(Fmt *f, const TomNode *fn, bool first) {
@@ -417,6 +497,14 @@ static void emit_function(Fmt *f, const TomNode *fn, bool first) {
     if (fn->is_pure) sb_puts(&f->line, "pure ");
     sb_puts(&f->line, "def ");
     print_name(f, fn);
+    if (fn->list3.count) {
+        sb_putc(&f->line, '[');
+        for (size_t i = 0; i < fn->list3.count; i++) {
+            if (i > 0) sb_puts(&f->line, ", ");
+            print_name(f, fn->list3.items[i]);
+        }
+        sb_putc(&f->line, ']');
+    }
     sb_putc(&f->line, '(');
     for (size_t i = 0; i < fn->list.count; i++) {
         const TomNode *prm = fn->list.items[i];
@@ -472,8 +560,11 @@ bool tom_fmt(const unsigned char *src, size_t len, char **out, TomDiagList *diag
             f.trailing[i] = comment_is_trailing(&f, &comments.items[i]);
     }
     const TomNode *root = ast.root;
-    for (size_t i = 0; i < root->list.count; i++)
-        emit_function(&f, root->list.items[i], i == 0);
+    for (size_t i = 0; i < root->list.count; i++) {
+        const TomNode *d = root->list.items[i];
+        if (d->kind == TOM_N_TYPE_DECL) emit_type_decl(&f, d, i == 0);
+        else emit_function(&f, d, i == 0);
+    }
     /* Commentaires après la dernière fonction (ou fichier sans fonction). */
     while (f.next < comments.count) {
         emit_comment_line(&f, 0, &comments.items[f.next]);

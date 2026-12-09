@@ -1,0 +1,11 @@
+(program
+  (def main @3:1
+    (params)
+    (returns Int)
+    (body
+      (return (int 0 @4:12) @4:5)
+    ))
+)
+--- diagnostics
+P131_struct_malformed.tom:3:1: erreur[TOM-PARSE-008]: attendu : un bloc indenté de variants ou de champs, trouvé : « def »
+  aide : un enum déclare au moins un variant, un struct au moins un champ

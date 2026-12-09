@@ -1,0 +1,7 @@
+def f(c: Coup) -> Int:
+    match c:
+        prendre(x):
+            return x
+        _:
+            return 0
+    return 0

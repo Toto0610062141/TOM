@@ -6,9 +6,7 @@ def g(o: Option[Int]) -> Int:
     match o:
         case Some(x):
             return x
-        Ok(a, b):
+        prendre(x):
             return 0
-        3:
-            return 1
         None:
             return 2

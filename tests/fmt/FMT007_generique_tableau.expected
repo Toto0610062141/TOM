@@ -1,0 +1,7 @@
+def identite[T](x: T) -> T:
+    return x
+
+def main() -> Int:
+    let a = [1, 2, 3]
+    let b = identite[Int](42)
+    return b

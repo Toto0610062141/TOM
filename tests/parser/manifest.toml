@@ -205,9 +205,9 @@ rule = "OD-028 / TOM-PARSE-005"
 id = "P107"
 alias = "PARSE-107"
 file = "P107_list_literal.tom"
-mode = "REJECT"
-object = "Littéral de liste"
-rule = "OD-034 / TOM-PARSE-004"
+mode = "ACCEPT"
+object = "Littéral de tableau [1, 2] (OD-034, 0.3 : n'est plus refusé)"
+rule = "OD-034 / grammar.ebnf array_literal"
 
 [[case]]
 id = "P108"
@@ -293,9 +293,9 @@ rule = "OD-063 / TOM-LEX-002"
 id = "P118"
 alias = "PARSE-118"
 file = "P118_percent_assign.tom"
-mode = "REJECT"
-object = "%= absent du sous-ensemble 0.1"
-rule = "OD-029 / TOM-PARSE-001"
+mode = "ACCEPT"
+object = "%= admis comme opérateur d'affectation (0.3)"
+rule = "OD-029 / grammar.ebnf assign_operator"
 
 [[case]]
 id = "P119"
@@ -342,8 +342,8 @@ id = "P123"
 alias = "PARSE-123"
 file = "P123_match_errors.tom"
 mode = "REJECT"
-object = "match : branche sur la même ligne, sans branche, case réservé, deux liaisons, motif non identifiant"
-rule = "OD-064 / TOM-PARSE-005, TOM-PARSE-004, TOM-PARSE-001"
+object = "match : branche sur la même ligne, sans branche, case réservé, motif minuscule avec parenthèses"
+rule = "OD-064 / TOM-PARSE-005, TOM-PARSE-004, TOM-TYPE-012"
 
 [[case]]
 id = "P021"
@@ -376,3 +376,139 @@ file = "P022_pure.tom"
 mode = "ACCEPT"
 object = "pure def, pub pure def, pure appelant pure"
 rule = "DR-01"
+
+[[case]]
+id = "P126"
+alias = "PARSE-126"
+file = "P126_enum_simple.tom"
+mode = "ACCEPT"
+object = "enum avec variants nus, AST"
+rule = "grammar.ebnf / DR-02"
+
+[[case]]
+id = "P127"
+alias = "PARSE-127"
+file = "P127_enum_payloads.tom"
+mode = "ACCEPT"
+object = "variants Prendre(Int), Poser(Int, Int), variant sans charge"
+rule = "grammar.ebnf / DR-02"
+
+[[case]]
+id = "P128"
+alias = "PARSE-128"
+file = "P128_enum_malformed.tom"
+mode = "REJECT"
+object = "enum sans variant"
+rule = "TOM-PARSE-008"
+
+[[case]]
+id = "P129"
+alias = "PARSE-129"
+file = "P129_enum_bad_variant.tom"
+mode = "REJECT"
+object = "variant avec charge mal formée (Prendre(Int,))"
+rule = "TOM-PARSE-008"
+
+[[case]]
+id = "P130"
+alias = "PARSE-130"
+file = "P130_struct_simple.tom"
+mode = "ACCEPT"
+object = "struct avec champs x: Int, y: Int, AST"
+rule = "grammar.ebnf / DR-02"
+
+[[case]]
+id = "P131"
+alias = "PARSE-131"
+file = "P131_struct_malformed.tom"
+mode = "REJECT"
+object = "struct sans champ"
+rule = "TOM-PARSE-008"
+
+[[case]]
+id = "P132"
+alias = "PARSE-132"
+file = "P132_struct_champ_malforme.tom"
+mode = "REJECT"
+object = "champ sans type (x:)"
+rule = "TOM-PARSE-008"
+
+[[case]]
+id = "P133"
+alias = "PARSE-133"
+file = "P133_match_variant.tom"
+mode = "ACCEPT"
+object = "bras Prendre(n), Abandonner, _"
+rule = "grammar.ebnf / DR-02, OD-064"
+
+[[case]]
+id = "P134"
+alias = "PARSE-134"
+file = "P134_match_struct.tom"
+mode = "ACCEPT"
+object = "bras Point(x, y)"
+rule = "grammar.ebnf / DR-02, OD-064"
+
+[[case]]
+id = "P135"
+alias = "PARSE-135"
+file = "P135_match_litteral.tom"
+mode = "ACCEPT"
+object = "bras 0, \"oui\", true"
+rule = "grammar.ebnf / DR-02, OD-064"
+
+[[case]]
+id = "P136"
+alias = "PARSE-136"
+file = "P136_match_motif_minuscule.tom"
+mode = "REJECT"
+object = "motif prendre(x) : identifiant minuscule suivi de parenthèses"
+rule = "TOM-TYPE-012"
+
+[[case]]
+id = "P137"
+alias = "PARSE-137"
+file = "P137_litteral_tableau.tom"
+mode = "ACCEPT"
+object = "[1, 2, 3], [], tableau multiligne entre crochets"
+rule = "OD-034 / DR-06"
+
+[[case]]
+id = "P138"
+alias = "PARSE-138"
+file = "P138_index_vs_litteral.tom"
+mode = "ACCEPT"
+object = "a[0] indexation contre [1, 2] littéral ; f[Int](x) appel générique, pas indexation"
+rule = "OD-033 / DR-06"
+
+[[case]]
+id = "P139"
+alias = "PARSE-139"
+file = "P139_def_generique.tom"
+mode = "ACCEPT"
+object = "def identite[T](x: T) -> T"
+rule = "OD-007"
+
+[[case]]
+id = "P140"
+alias = "PARSE-140"
+file = "P140_type_generique.tom"
+mode = "ACCEPT"
+object = "struct Pile[T], enum Boite[T]"
+rule = "OD-007"
+
+[[case]]
+id = "P141"
+alias = "PARSE-141"
+file = "P141_appel_generique.tom"
+mode = "ACCEPT"
+object = "identite[Int](42), array_new[Int]()"
+rule = "OD-033"
+
+[[case]]
+id = "P142"
+alias = "PARSE-142"
+file = "P142_assign_targets.tom"
+mode = "ACCEPT"
+object = "cibles a[0], p.x, a[0] += 2, p.x %= 2, a[0] = p.x"
+rule = "grammar.ebnf / OD-029"

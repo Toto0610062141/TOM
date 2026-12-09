@@ -1,0 +1,4 @@
+def main() -> Int:
+    let x = identite[Int](42)
+    let y = array_new[Int]()
+    return x

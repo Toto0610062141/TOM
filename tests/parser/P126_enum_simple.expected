@@ -1,0 +1,11 @@
+(program
+  (enum Coup @1:1
+    (variant Prendre @2:5)
+    (variant Abandonner @3:5))
+  (def main @5:1
+    (params)
+    (returns Int)
+    (body
+      (return (int 0 @6:12) @6:5)
+    ))
+)

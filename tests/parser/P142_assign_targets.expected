@@ -1,0 +1,13 @@
+(program
+  (def f @1:1
+    (params (a : Array[Int] @1:7) (p : Point @1:22))
+    (returns Int)
+    (body
+      (assign = (index (ident a @2:5) (int 0 @2:7) @2:5) (int 1 @2:12) @2:5)
+      (assign += (index (ident a @3:5) (int 0 @3:7) @3:5) (int 2 @3:13) @3:5)
+      (assign = (member (ident p @4:5) x @4:5) (int 5 @4:11) @4:5)
+      (assign %= (member (ident p @5:5) x @5:5) (int 2 @5:12) @5:5)
+      (assign = (index (ident a @6:5) (int 0 @6:7) @6:5) (member (ident p @6:12) x @6:12) @6:5)
+      (return (index (ident a @7:12) (int 0 @7:14) @7:12) @7:5)
+    ))
+)

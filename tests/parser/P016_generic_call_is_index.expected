@@ -3,6 +3,6 @@
     (params)
     (returns Int)
     (body
-      (return (call (index (ident g @2:12) (ident Int @2:14) @2:12) (ident x @2:19) @2:12) @2:5)
+      (return (call (ident g @2:12) [Int] (ident x @2:19) @2:12) @2:5)
     ))
 )

@@ -1,0 +1,7 @@
+def f(a: Array[Int], p: Point) -> Int:
+    a[0] = 1
+    a[0] += 2
+    p.x = 5
+    p.x %= 2
+    a[0] = p.x
+    return a[0]

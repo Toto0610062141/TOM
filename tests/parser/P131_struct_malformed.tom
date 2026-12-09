@@ -1,0 +1,4 @@
+struct Vide:
+
+def main() -> Int:
+    return 0

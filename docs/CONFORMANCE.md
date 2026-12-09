@@ -21,9 +21,9 @@ Dernier résultat : 43 PASS, 0 FAIL (gcc et build ASan/UBSan). Fuzzing : 23 000 
 
 ## Corpus parser (exécuté)
 
-`tests/parser/` : 43 cas (P001–P020 ACCEPT avec AST attendu, P101–P123 REJECT), règle source dans `manifest.toml`. Le corpus du kit doit être analysable ; B001 doit être refusé par TOM-PARSE-004 (OD-034).
+`tests/parser/` : 64 cas (P001–P022 ACCEPT avec AST attendu, P101–P125 et P126–P142 REJECT/ACCEPT 0.3), règle source dans `manifest.toml`. Le corpus du kit doit être analysable ; B001 est analysable depuis la 0.3 (littéral de tableau et `for` analysés, OD-034) et reste rejeté au typage.
 
-Dernier résultat : 55 PASS, 0 FAIL (gcc, clang et build ASan/UBSan). Fuzzing : 5 000 entrées et 1 000 paires de programmes générés, 0 échec.
+Dernier résultat : 76 PASS, 0 FAIL (gcc, clang et build ASan/UBSan). Fuzzing : 5 000 entrées et 1 000 paires de programmes générés, 0 échec.
 
 ## Corpus du compilateur complet (exécuté)
 

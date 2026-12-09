@@ -1,0 +1,9 @@
+struct Pile[T]:
+    vals: Array[T]
+
+enum Boite[T]:
+    Vide
+    Plein(T)
+
+def main() -> Int:
+    return 0

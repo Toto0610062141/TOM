@@ -22,10 +22,10 @@ const TomKeyword tom_keywords[] = {
     {"true", TOM_TK_KW_TRUE},     {"false", TOM_TK_KW_FALSE},
     {"match", TOM_TK_KW_MATCH},   {"break", TOM_TK_KW_BREAK},
     {"continue", TOM_TK_KW_CONTINUE}, {"pure", TOM_TK_KW_PURE},
+    {"enum", TOM_TK_KW_ENUM},       {"struct", TOM_TK_KW_STRUCT},
     {"fn", TOM_TK_RESERVED},        {"function", TOM_TK_RESERVED},
     {"type", TOM_TK_RESERVED},      {"trait", TOM_TK_RESERVED},
-    {"impl", TOM_TK_RESERVED},      {"enum", TOM_TK_RESERVED},
-    {"struct", TOM_TK_RESERVED},    {"class", TOM_TK_RESERVED},
+    {"impl", TOM_TK_RESERVED},      {"class", TOM_TK_RESERVED},
     {"interface", TOM_TK_RESERVED}, {"module", TOM_TK_RESERVED},
     {"import", TOM_TK_RESERVED},    {"export", TOM_TK_RESERVED},
     {"const", TOM_TK_RESERVED},     {"unsafe", TOM_TK_RESERVED},
@@ -677,7 +677,10 @@ bool tom_lex_with_comments(const unsigned char *src, size_t len, TomTokenList *o
         case ':': op(&L, TOM_TK_COLON, 1); break;
         case '.': op(&L, TOM_TK_DOT, 1); break;
         case '?': op(&L, TOM_TK_QUESTION, 1); break;
-        case '%': op(&L, TOM_TK_PERCENT, 1); break;
+        case '%':
+            if (peek(&L, 1) == '=') op(&L, TOM_TK_PERCENT_ASSIGN, 2);
+            else op(&L, TOM_TK_PERCENT, 1);
+            break;
         case '+':
             if (peek(&L, 1) == '=') op(&L, TOM_TK_PLUS_ASSIGN, 2);
             else op(&L, TOM_TK_PLUS, 1);

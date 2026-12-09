@@ -17,7 +17,7 @@ ko() { fail=$((fail + 1)); echo "FAIL $*"; }
 TMP=$(mktemp -d)
 cd "$ROOT/tests/fmt" || exit 2
 strip_ast() { sed 's/ @[0-9]*:[0-9]*//g' "$1"; }
-for src in FMT00[1-4]*.tom; do
+for src in FMT00[1-4]*.tom FMT00[6-9]*.tom; do
     id=${src%.tom}
     cp "$src" "$TMP/work.tom"
     "$TOMPARSE" --format test "$src" > "$TMP/before.raw" 2>/dev/null

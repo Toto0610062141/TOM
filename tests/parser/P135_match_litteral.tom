@@ -1,0 +1,11 @@
+def f(x: Int) -> Int:
+    match x:
+        0:
+            return 0
+        "oui":
+            return 1
+        true:
+            return 2
+        _:
+            return 3
+    return 0

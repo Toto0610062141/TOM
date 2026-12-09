@@ -1,0 +1,11 @@
+def f(c:Coup)->Int:
+    match c:
+        Prendre(n):
+            return n
+        Point(x,y):
+            return x+y
+        0:
+            return 0
+        _:
+            return 1
+    return 0

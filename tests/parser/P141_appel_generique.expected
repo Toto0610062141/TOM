@@ -1,0 +1,10 @@
+(program
+  (def main @1:1
+    (params)
+    (returns Int)
+    (body
+      (let x = (call (ident identite @2:13) [Int] (int 42 @2:27) @2:13) @2:5)
+      (let y = (call (ident array_new @3:13) [Int] @3:13) @3:5)
+      (return (ident x @4:12) @4:5)
+    ))
+)

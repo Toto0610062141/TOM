@@ -6,11 +6,11 @@
     ))
 )
 --- diagnostics
-P108_reserved_words.tom:1:1: erreur[TOM-PARSE-004]: « fn » n'est pas supporté en 0.1
+P108_reserved_words.tom:1:1: erreur[TOM-PARSE-004]: « fn » n'est pas supporté en 0.3
   aide : les fonctions se déclarent avec « def » (OD-016)
 P108_reserved_words.tom:4:5: erreur[TOM-PARSE-007]: « break » hors boucle
   aide : « break » doit se trouver dans un « while »
-P108_reserved_words.tom:5:9: erreur[TOM-PARSE-004]: « case » n'est pas supporté en 0.1
+P108_reserved_words.tom:5:9: erreur[TOM-PARSE-004]: « case » n'est pas supporté en 0.3
   aide : mot réservé pour une version future (spec/keywords.txt)
-P108_reserved_words.tom:6:14: erreur[TOM-PARSE-004]: « self » n'est pas supporté en 0.1
+P108_reserved_words.tom:6:14: erreur[TOM-PARSE-004]: « self » n'est pas supporté en 0.3
   aide : mot réservé pour une version future (spec/keywords.txt)

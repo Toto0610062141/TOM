@@ -3,8 +3,7 @@
     (params)
     (returns Int)
     (body
+      (assign %= (ident x @2:5) (int 2 @2:10) @2:5)
       (return (ident x @3:12) @3:5)
     ))
 )
---- diagnostics
-P118_percent_assign.tom:2:8: erreur[TOM-PARSE-001]: attendu : une expression, trouvé : « = »

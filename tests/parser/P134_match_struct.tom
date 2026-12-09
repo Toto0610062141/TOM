@@ -1,0 +1,7 @@
+def f(p: Point) -> Int:
+    match p:
+        Point(x, y):
+            return x + y
+        _:
+            return 0
+    return 0

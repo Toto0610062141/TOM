@@ -1,0 +1,15 @@
+(program
+  (def f @1:1
+    (params (p : Point @1:7))
+    (returns Int)
+    (body
+      (match (ident p @2:11) @2:5
+        (arm (pat-variant Point (pat-bind x @3:15) (pat-bind y @3:18) @3:9) @3:9
+          (return (+ (ident x @4:20) (ident y @4:24) @4:20) @4:13)
+        )
+        (arm _ @5:9
+          (return (int 0 @6:20) @6:13)
+        ))
+      (return (int 0 @7:12) @7:5)
+    ))
+)

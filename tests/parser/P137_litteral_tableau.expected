@@ -1,0 +1,11 @@
+(program
+  (def main @1:1
+    (params)
+    (returns Int)
+    (body
+      (let a = (array (int 1 @2:14) (int 2 @2:17) (int 3 @2:20) @2:13) @2:5)
+      (let b = (array @3:13) @3:5)
+      (let c = (array (int 1 @5:9) (int 2 @6:9) @4:13) @4:5)
+      (return (index (ident a @8:12) (int 0 @8:14) @8:12) @8:5)
+    ))
+)
