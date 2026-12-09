@@ -2458,7 +2458,7 @@ static void stmt(Gen *g, const TomNode *n) {
     case TOM_N_ASSIGN:
         gen_assign(g, n);
         break;
-    case TOM_N_RETURN:
+    case TOM_N_RETURN: {
         bool has_ens = g->cur_fn && fn_has_ensures(g->cur_fn);
         if (n->a) {
             unsigned v = expr(g, n->a);
@@ -2487,6 +2487,7 @@ static void stmt(Gen *g, const TomNode *n) {
             fputs("return TOM_UNIT;\n", g->out);
         }
         break;
+    }
     case TOM_N_BREAK:
         line(g);
         fputs("break;\n", g->out);

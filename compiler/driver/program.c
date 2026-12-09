@@ -1,6 +1,7 @@
 /* TOM — pilote : chargement d'un programme multi-modules (0.5, DR-07).
  * Voir program.h pour le contrat. POSIX : realpath pour la déduplication. */
 #define _POSIX_C_SOURCE 200809L
+#define _XOPEN_SOURCE 700 /* realpath */
 #include "program.h"
 
 #include <limits.h>
