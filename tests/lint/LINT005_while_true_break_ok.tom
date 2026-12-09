@@ -1,0 +1,11 @@
+# Pas d'avertissement : le break rend le code après le while true accessible.
+def f() -> Int:
+    let mut n = 0
+    while true:
+        n += 1
+        if n >= 3:
+            break
+    return n
+
+def main() -> Int:
+    return f()

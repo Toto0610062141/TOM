@@ -1,0 +1,20 @@
+(program
+  (def f @1:1
+    (params)
+    (returns Int)
+    (body
+      (let mut i = (int 0 @2:17) @2:5)
+      (while (< (ident i @3:11) (int 3 @3:15) @3:11) @3:5
+        (assign += (ident i @4:9) (int 1 @4:14) @4:9)
+      )
+      (return (ident i @6:12) @6:5)
+    ))
+  (def main @8:1
+    (params)
+    (returns Int)
+    (body
+      (return (call (ident f @9:12) @9:12) @9:5)
+    ))
+)
+--- diagnostics
+P125_break_avec_valeur.tom:5:15: erreur[TOM-PARSE-001]: attendu : une fin de ligne après l'instruction, trouvé : le nombre « 1 »

@@ -301,3 +301,24 @@ file = "P123_match_errors.tom"
 mode = "REJECT"
 object = "match : branche sur la même ligne, sans branche, case réservé, deux liaisons, motif non identifiant"
 rule = "OD-064 / TOM-PARSE-005, TOM-PARSE-004, TOM-PARSE-001"
+
+[[case]]
+id = "P021"
+file = "P021_break_continue.tom"
+mode = "ACCEPT"
+object = "break et continue : dans un while, dans un if, dans un bras de match, boucles imbriquées"
+rule = "DR-04 / TOM-PARSE-007"
+
+[[case]]
+id = "P124"
+file = "P124_continue_hors_boucle.tom"
+mode = "REJECT"
+object = "continue dans un if sans boucle englobante"
+rule = "DR-04 / TOM-PARSE-007"
+
+[[case]]
+id = "P125"
+file = "P125_break_avec_valeur.tom"
+mode = "REJECT"
+object = "break suivi d'une valeur"
+rule = "DR-04 / TOM-PARSE-001"

@@ -1,0 +1,26 @@
+def somme() -> Int:
+    let mut total = 0
+    let mut i = 0
+    while i < 10:
+        i += 1
+        if i == 3:
+            continue
+        if i == 7:
+            break
+        total += i
+    return total
+
+def compte() -> Int:
+    let mut n = 0
+    while true:
+        n += 1
+        if n >= 5:
+            break
+    return n
+
+def main() -> Int:
+    stdout_write(to_string(somme()))
+    stdout_write("\n")
+    stdout_write(to_string(compte()))
+    stdout_write("\n")
+    return 0

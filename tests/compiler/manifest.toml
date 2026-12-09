@@ -343,3 +343,31 @@ file = "X026_deep_recursion_ok.tom"
 mode = "RUN"
 object = "Récursion de profondeur 10 000 : pas de faux positif"
 rule = "AUD-SEM-001 / TOM-RUN-007"
+
+[[case]]
+id = "X027"
+file = "X027_break_continue.tom"
+mode = "RUN"
+object = "break et continue : somme avec saut et arrêt, while true avec break"
+rule = "DR-04"
+
+[[case]]
+id = "X028"
+file = "X028_boucles_imbriquees.tom"
+mode = "RUN"
+object = "break dans une boucle interne et dans la boucle externe"
+rule = "DR-04"
+
+[[case]]
+id = "K024"
+file = "K024_while_true_break_sans_return.tom"
+mode = "REJECT"
+object = "while true avec break : la fonction peut se terminer sans return"
+rule = "DR-04 / TOM-TYPE-004"
+
+[[case]]
+id = "K025"
+file = "K025_float_exposant_hors_plage.tom"
+mode = "REJECT"
+object = "littéral flottant avec exposant hors plage de Float"
+rule = "DR-12 / TOM-TYPE-003"

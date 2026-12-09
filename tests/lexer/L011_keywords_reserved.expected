@@ -1,8 +1,8 @@
 1:1 RESERVED "fn"
 1:4 RESERVED "function"
 1:13 RESERVED "case"
-1:18 RESERVED "break"
-1:24 RESERVED "continue"
+1:18 KW_BREAK
+1:24 KW_CONTINUE
 1:33 RESERVED "public"
 1:40 RESERVED "self"
 1:45 RESERVED "Self"

@@ -13,6 +13,9 @@ règles ratifiées :
   OD-048 évaluation de gauche à droite, and/or en court-circuit ;
   OD-040 code de sortie = valeur de main (0..255, sinon TOM-RUN-004) ;
   OD-049 Float IEEE-754.
+  DR-04 (0.2) break/continue dans while : Break/Continue ; l'incrément du
+  compteur synthétique est la première instruction du corps, donc un
+  continue ne peut pas l'éviter.
 Comparaison : sortie standard, code de sortie, et code TOM-RUN en cas d'erreur.
 Un contre-exemple est écrit dans build/fuzz-compiler-<n>.tom.
 """
@@ -38,6 +41,14 @@ class Return(Exception):
     def __init__(self, value):
         super().__init__()
         self.value = value
+
+
+class Break(Exception):
+    pass
+
+
+class Continue(Exception):
+    pass
 
 # ------------------------------------------------------------- sémantique
 
@@ -153,7 +164,16 @@ class Interp:
             env[s[1]] = 0
             while env[s[1]] < s[2]:
                 env[s[1]] = env[s[1]] + 1
-                self.block(s[3], env)
+                try:
+                    self.block(s[3], env)
+                except Break:
+                    break
+                except Continue:
+                    continue
+        elif k == "break":
+            raise Break()
+        elif k == "continue":
+            raise Continue()
         elif k == "return":
             raise Return(self.expr(s[1], env))
         else:
@@ -236,7 +256,7 @@ class Gen:
                 a, b = self.expr(t, scope, depth - 1), self.expr(t, scope, depth - 1)
         return ("cmp", r.choice(ops), a, b)
 
-    def block(self, scope, depth, ret, budget):
+    def block(self, scope, depth, ret, budget, loop=False):
         r = self.rng
         out = []
         scope = dict(scope)
@@ -261,13 +281,19 @@ class Gen:
             elif k < 0.75:
                 out.append(("mark", r.choice(["a", "b", "c"])))
             elif k < 0.87 and depth < 3:
-                branches = [(self.expr("Bool", scope, 2), self.block(scope, depth + 1, ret, budget))
+                branches = [(self.expr("Bool", scope, 2), self.block(scope, depth + 1, ret, budget, loop))
                             for _ in range(r.randrange(1, 3))]
-                els = self.block(scope, depth + 1, ret, budget) if r.random() < 0.5 else None
+                els = self.block(scope, depth + 1, ret, budget, loop) if r.random() < 0.5 else None
                 out.append(("if", branches, els))
             elif k < 0.95 and depth < 2:
                 c = self.fresh("c")
-                out.append(("while", c, r.randrange(0, 4), self.block(scope, depth + 1, ret, budget)))
+                out.append(("while", c, r.randrange(0, 4),
+                            self.block(scope, depth + 1, ret, budget, True)))
+            elif loop and k < 0.98:
+                # break/continue uniquement dans un while (DR-04) ; l'incrément
+                # du compteur est la première instruction du corps, donc un
+                # continue ne peut pas l'éviter et la boucle termine toujours.
+                out.append((r.choice(["break", "continue"]),))
             elif ret and r.random() < 0.3:
                 out.append(("return", self.expr(ret, scope, 3)))
         return out
@@ -349,6 +375,10 @@ def show_block(stmts, ind, lines):
             lines.append(f"{pad}while {s[1]} < {s[2]}:")
             lines.append(f"{pad}    {s[1]} += 1")
             show_block(s[3], ind + 4, lines)
+        elif k == "break":
+            lines.append(f"{pad}break")
+        elif k == "continue":
+            lines.append(f"{pad}continue")
         elif k == "return":
             lines.append(f"{pad}return {show(s[1])}")
 

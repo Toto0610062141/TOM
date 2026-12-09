@@ -1,0 +1,6 @@
+def f() -> Int:
+    while true:
+        break
+
+def main() -> Int:
+    return f()

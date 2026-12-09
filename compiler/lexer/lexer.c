@@ -20,7 +20,8 @@ const TomKeyword tom_keywords[] = {
     {"in", TOM_TK_KW_IN},         {"and", TOM_TK_KW_AND},
     {"or", TOM_TK_KW_OR},         {"not", TOM_TK_KW_NOT},
     {"true", TOM_TK_KW_TRUE},     {"false", TOM_TK_KW_FALSE},
-    {"match", TOM_TK_KW_MATCH},
+    {"match", TOM_TK_KW_MATCH},   {"break", TOM_TK_KW_BREAK},
+    {"continue", TOM_TK_KW_CONTINUE},
     {"fn", TOM_TK_RESERVED},        {"function", TOM_TK_RESERVED},
     {"type", TOM_TK_RESERVED},      {"trait", TOM_TK_RESERVED},
     {"impl", TOM_TK_RESERVED},      {"enum", TOM_TK_RESERVED},
@@ -29,8 +30,7 @@ const TomKeyword tom_keywords[] = {
     {"import", TOM_TK_RESERVED},    {"export", TOM_TK_RESERVED},
     {"const", TOM_TK_RESERVED},     {"pure", TOM_TK_RESERVED},
     {"unsafe", TOM_TK_RESERVED},
-    {"case", TOM_TK_RESERVED},      {"break", TOM_TK_RESERVED},
-    {"continue", TOM_TK_RESERVED},  {"do", TOM_TK_RESERVED},
+    {"case", TOM_TK_RESERVED},      {"do", TOM_TK_RESERVED},
     {"try", TOM_TK_RESERVED},       {"catch", TOM_TK_RESERVED},
     {"finally", TOM_TK_RESERVED},   {"throw", TOM_TK_RESERVED},
     {"is", TOM_TK_RESERVED},        {"as", TOM_TK_RESERVED},
@@ -380,12 +380,26 @@ static void lex_number(Lexer *L) {
         while (p < L->len && (is_digit(src[p]) || src[p] == '_')) p++;
         frac_end = p;
     }
+    /* Exposant (DR-12, OD-021) : seulement après une partie fractionnaire,
+     * donc « 1.0e-9 » est accepté mais « 1e3 » reste rejeté. « _ » est admis
+     * entre deux chiffres de l'exposant, comme ailleurs dans le nombre. */
+    size_t exp_start = 0, exp_end = 0;
+    bool has_exp = false;
+    if (is_float && p < L->len && (src[p] == 'e' || src[p] == 'E')) {
+        has_exp = true;
+        p++;
+        if (p < L->len && (src[p] == '+' || src[p] == '-')) p++;
+        exp_start = p;
+        while (p < L->len && (is_digit(src[p]) || src[p] == '_')) p++;
+        exp_end = p;
+    }
     size_t junk_start = p;
     while (p < L->len && is_id_continue(src[p])) p++;
     bool has_junk = p > junk_start;
 
     bool ok = !has_junk && digits_ok(src + L->pos, src + int_end) &&
-              (!is_float || digits_ok(src + frac_start, src + frac_end));
+              (!is_float || digits_ok(src + frac_start, src + frac_end)) &&
+              (!has_exp || digits_ok(src + exp_start, src + exp_end));
 
     size_t n = p - L->pos;
     L->col += (uint32_t)n; /* ASCII uniquement */
@@ -398,8 +412,10 @@ static void lex_number(Lexer *L) {
         if (n >= 2 && t[0] == '0' && (t[1] == 'x' || t[1] == 'X' || t[1] == 'b' ||
                                       t[1] == 'B' || t[1] == 'o' || t[1] == 'O'))
             help = "les préfixes 0x, 0b et 0o ne sont pas supportés en 0.1 (OD-020)";
+        else if (has_exp && exp_start == exp_end)
+            help = "un exposant doit contenir au moins un chiffre";
         else if (has_junk && (src[junk_start] == 'e' || src[junk_start] == 'E'))
-            help = "les exposants ne sont pas supportés en 0.1 (OD-021)";
+            help = "un exposant exige une partie fractionnaire : écrire 1.0e3";
         else if (has_junk)
             help = "un nombre ne peut pas être immédiatement suivi d'une lettre ou de « _ »";
         else

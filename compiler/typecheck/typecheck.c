@@ -511,6 +511,33 @@ static void stmts(Checker *c, const TomNodeList *l) {
 
 static bool always_true(const TomNode *e) { return e->kind == TOM_N_BOOL && e->bool_value; }
 
+/* Un break qui cible cette boucle (DR-04) : on descend dans if et match,
+ * mais pas dans un while/for imbriqué (ses break ciblent la boucle interne). */
+static bool list_contains_break(const TomNodeList *l);
+
+static bool stmt_contains_break(const TomNode *n) {
+    switch (n->kind) {
+    case TOM_N_BREAK: return true;
+    case TOM_N_WHILE:
+    case TOM_N_FOR: return false;
+    case TOM_N_IF:
+        for (size_t i = 0; i < n->list.count; i++)
+            if (list_contains_break(&n->list.items[i]->list)) return true;
+        return list_contains_break(&n->list2);
+    case TOM_N_MATCH:
+        for (size_t i = 0; i < n->list.count; i++)
+            if (list_contains_break(&n->list.items[i]->list)) return true;
+        return false;
+    default: return false;
+    }
+}
+
+static bool list_contains_break(const TomNodeList *l) {
+    for (size_t i = 0; i < l->count; i++)
+        if (stmt_contains_break(l->items[i])) return true;
+    return false;
+}
+
 static bool list_returns(const TomNodeList *l);
 
 static bool stmt_returns(const TomNode *n) {
@@ -521,7 +548,9 @@ static bool stmt_returns(const TomNode *n) {
         for (size_t i = 0; i < n->list.count; i++)
             if (!list_returns(&n->list.items[i]->list)) return false;
         return list_returns(&n->list2);
-    case TOM_N_WHILE: return always_true(n->a); /* while true sans break : ne se termine pas */
+    case TOM_N_WHILE:
+        /* while true sans break qui le cible : ne se termine pas (DR-04). */
+        return always_true(n->a) && !list_contains_break(&n->list);
     case TOM_N_MATCH:
         if (n->list.count == 0) return false;
         for (size_t i = 0; i < n->list.count; i++)

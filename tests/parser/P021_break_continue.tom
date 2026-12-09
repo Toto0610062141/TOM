@@ -1,0 +1,43 @@
+def f(n: Int) -> Int:
+    let mut total = 0
+    let mut i = 0
+    while i < 10:
+        i += 1
+        if i == 3:
+            continue
+        if i == 7:
+            break
+        total += i
+    while true:
+        if total > 0:
+            break
+        total += 1
+    return total
+
+def g(o: Option[Int]) -> Int:
+    let mut r = 0
+    while true:
+        match o:
+            Some(v):
+                r = v
+                break
+            None:
+                r = 0
+                break
+    return r
+
+def h() -> Int:
+    let mut i = 0
+    while i < 3:
+        i += 1
+        let mut j = 0
+        while true:
+            j += 1
+            if j >= 2:
+                break
+        if i == 2:
+            break
+    return i
+
+def main() -> Int:
+    return f(0) + g(Some(1)) + h()

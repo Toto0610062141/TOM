@@ -1,0 +1,17 @@
+def cherche() -> Int:
+    let mut i = 0
+    while i < 10:
+        i += 1
+        let mut j = 0
+        while true:
+            j += 1
+            if j >= 3:
+                break
+        if i == 4:
+            break
+    return i
+
+def main() -> Int:
+    stdout_write(to_string(cherche()))
+    stdout_write("\n")
+    return 0

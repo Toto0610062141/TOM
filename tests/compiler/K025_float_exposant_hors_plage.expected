@@ -1,0 +1,4 @@
+--- stdout
+--- stderr
+K025_float_exposant_hors_plage.tom:2:20: erreur[TOM-TYPE-003]: littéral « 1.0e999 » hors de la plage de Float
+--- exit 1

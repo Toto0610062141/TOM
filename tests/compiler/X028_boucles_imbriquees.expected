@@ -1,0 +1,8 @@
+--- stdout
+4
+--- stderr
+X028_boucles_imbriquees.tom:15:5: avertissement[TOM-TYPE-007]: valeur Result ignorée
+  aide : examiner le Result avec match ou le propager avec ? (OD-065)
+X028_boucles_imbriquees.tom:16:5: avertissement[TOM-TYPE-007]: valeur Result ignorée
+  aide : examiner le Result avec match ou le propager avec ? (OD-065)
+--- exit 0

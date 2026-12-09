@@ -39,6 +39,7 @@ typedef struct {
     bool panic;          /* une erreur a déjà été signalée pour l'instruction courante */
     unsigned depth;
     bool depth_reported;
+    unsigned loop_depth; /* boucles while/for englobantes (DR-04 : break/continue) */
 } Parser;
 
 static const TomToken *peek(const Parser *p) { return &p->toks->items[p->pos]; }
@@ -544,7 +545,10 @@ static TomNode *parse_while(Parser *p) {
     TomNode *n = node_new(p, TOM_N_WHILE, kw);
     n->a = parse_expr(p);
     if (!n->a || !expect(p, TOM_TK_COLON, "« : »")) { sync_line(p); return NULL; }
-    if (!parse_block(p, &n->list)) return NULL;
+    p->loop_depth++;
+    bool ok = parse_block(p, &n->list);
+    p->loop_depth--;
+    if (!ok) return NULL;
     return finish(p, n);
 }
 
@@ -563,7 +567,13 @@ static TomNode *parse_for(Parser *p) {
     }
     n->a = parse_expr(p);
     if (!n->a || !expect(p, TOM_TK_COLON, "« : »")) { sync_line(p); return NULL; }
-    if (!parse_block(p, &n->list)) return NULL;
+    /* Un break/continue dans un for cible le for (l'erreur pertinente reste
+     * le rejet du for au typage, TOM-TYPE-006) : le compteur est incrémenté
+     * aussi ici, pour ne pas produire un faux TOM-PARSE-007. */
+    p->loop_depth++;
+    bool ok = parse_block(p, &n->list);
+    p->loop_depth--;
+    if (!ok) return NULL;
     return finish(p, n);
 }
 
@@ -649,6 +659,28 @@ static TomNode *parse_statement(Parser *p) {
         if (n) finish(p, n);
         break;
     }
+    case TOM_TK_KW_BREAK:
+        advance(p);
+        if (p->loop_depth == 0) {
+            error_at(p, t, "TOM-PARSE-007", "« break » doit se trouver dans un « while »",
+                     "« break » hors boucle");
+            sync_line(p);
+            return NULL;
+        }
+        n = node_new(p, TOM_N_BREAK, t);
+        finish(p, n);
+        break;
+    case TOM_TK_KW_CONTINUE:
+        advance(p);
+        if (p->loop_depth == 0) {
+            error_at(p, t, "TOM-PARSE-007", "« continue » doit se trouver dans un « while »",
+                     "« continue » hors boucle");
+            sync_line(p);
+            return NULL;
+        }
+        n = node_new(p, TOM_N_CONTINUE, t);
+        finish(p, n);
+        break;
     case TOM_TK_KW_DEF:
     case TOM_TK_KW_PUB:
         error_at(p, t, "TOM-PARSE-004", "déclarer la fonction au niveau fichier (OD-027)",
@@ -752,6 +784,16 @@ bool tom_parse(const TomTokenList *toks, TomAst *ast, TomDiagList *diags) {
             error_at(&p, t, "TOM-PARSE-001", "le niveau fichier n'est pas indenté",
                      "indentation inattendue au niveau fichier");
             skip_block(&p);
+            break;
+        case TOM_TK_KW_BREAK:
+            error_at(&p, t, "TOM-PARSE-007", "« break » doit se trouver dans un « while »",
+                     "« break » hors boucle");
+            sync_line(&p);
+            break;
+        case TOM_TK_KW_CONTINUE:
+            error_at(&p, t, "TOM-PARSE-007", "« continue » doit se trouver dans un « while »",
+                     "« continue » hors boucle");
+            sync_line(&p);
             break;
         case TOM_TK_RESERVED:
             error_reserved(&p, t);
@@ -895,6 +937,12 @@ static void dump_stmt(FILE *out, const TomNode *n, int level) {
     case TOM_N_RETURN:
         fputs("(return", out);
         if (n->a) { fputc(' ', out); dump_expr(out, n->a); }
+        break;
+    case TOM_N_BREAK:
+        fputs("(break", out);
+        break;
+    case TOM_N_CONTINUE:
+        fputs("(continue", out);
         break;
     case TOM_N_EXPR_STMT:
         fputs("(expr ", out);

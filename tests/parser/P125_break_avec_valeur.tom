@@ -1,0 +1,9 @@
+def f() -> Int:
+    let mut i = 0
+    while i < 3:
+        i += 1
+        break 1
+    return i
+
+def main() -> Int:
+    return f()

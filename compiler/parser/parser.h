@@ -1,6 +1,6 @@
 /* TOM — parser du sous-ensemble 0.1 et AST.
  * Référence : spec/grammar.ebnf (section Syntaxe), spec/operators.toml
- * (OD-003 ratifié), spec/diagnostics.toml (TOM-PARSE-001 à 006).
+ * (OD-003 ratifié), spec/diagnostics.toml (TOM-PARSE-001 à 007).
  * Passe 2 : tokens -> AST ; erreurs syntaxiques récupérables ; positions
  * source conservées ; identifiant unique par nœud (D04 §2-3). */
 #ifndef TOM_PARSER_H
@@ -25,6 +25,8 @@ typedef enum {
     TOM_N_IF_BRANCH, /* a : condition, list : corps */
     TOM_N_WHILE,     /* a : condition, list : corps */
     TOM_N_FOR,       /* name : variable, a : itérable, list : corps */
+    TOM_N_BREAK,     /* sans enfant (DR-04) */
+    TOM_N_CONTINUE,  /* sans enfant (DR-04) */
     TOM_N_EXPR_STMT, /* a : expression */
     TOM_N_IDENT,     /* name */
     TOM_N_INT,       /* token */

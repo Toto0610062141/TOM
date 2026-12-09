@@ -346,6 +346,14 @@ static void stmt(Gen *g, const TomNode *n) {
             fputs("return TOM_UNIT;\n", g->out);
         }
         break;
+    case TOM_N_BREAK:
+        line(g);
+        fputs("break;\n", g->out);
+        break;
+    case TOM_N_CONTINUE:
+        line(g);
+        fputs("continue;\n", g->out);
+        break;
     case TOM_N_EXPR_STMT: {
         unsigned v = expr(g, n->a);
         line(g);

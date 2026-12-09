@@ -1,6 +1,9 @@
 # TOM 0.1 — mots-clés (OD-017, ratifié le 2026-12-09 ; match actif : OD-064)
 # Tous sont réservés : ils ne peuvent pas servir d'identifiants.
 # Format : un mot par ligne, puis le statut.
+# Statuts (DR-12, OD-059) : active (mot-clé du langage), parsed-only
+# (analysé mais rejeté par une passe ultérieure), reserved (mot réservé
+# pour une version future, diagnostic TOM-PARSE-004).
 
 # --- Actifs dans le sous-ensemble 0.1
 def        active
@@ -12,7 +15,8 @@ if         active
 elif       active
 else       active
 while      active
-for        active
+break      active
+continue   active
 in         active
 and        active
 or         active
@@ -20,6 +24,11 @@ not        active
 true       active
 false      active
 match      active
+
+# --- Analysés mais rejetés par une passe ultérieure
+# for : analysé, refusé au typage en 0.1 (OD-046, TOM-TYPE-006) ;
+# accepté en 0.3 sur les tableaux (DR-06).
+for        parsed-only
 
 # --- Réservés pour une version future (diagnostic TOM-PARSE-004)
 fn         reserved
@@ -38,8 +47,6 @@ const      reserved
 pure       reserved
 unsafe     reserved
 case       reserved
-break      reserved
-continue   reserved
 do         reserved
 try        reserved
 catch      reserved

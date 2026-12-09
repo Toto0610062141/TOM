@@ -1,0 +1,75 @@
+(program
+  (def f @1:1
+    (params (n : Int @1:7))
+    (returns Int)
+    (body
+      (let mut total = (int 0 @2:21) @2:5)
+      (let mut i = (int 0 @3:17) @3:5)
+      (while (< (ident i @4:11) (int 10 @4:15) @4:11) @4:5
+        (assign += (ident i @5:9) (int 1 @5:14) @5:9)
+        (if @6:9
+          (branch (== (ident i @6:12) (int 3 @6:17) @6:12)
+            (continue @7:13)
+          ))
+        (if @8:9
+          (branch (== (ident i @8:12) (int 7 @8:17) @8:12)
+            (break @9:13)
+          ))
+        (assign += (ident total @10:9) (ident i @10:18) @10:9)
+      )
+      (while (bool true @11:11) @11:5
+        (if @12:9
+          (branch (> (ident total @12:12) (int 0 @12:20) @12:12)
+            (break @13:13)
+          ))
+        (assign += (ident total @14:9) (int 1 @14:18) @14:9)
+      )
+      (return (ident total @15:12) @15:5)
+    ))
+  (def g @17:1
+    (params (o : Option[Int] @17:7))
+    (returns Int)
+    (body
+      (let mut r = (int 0 @18:17) @18:5)
+      (while (bool true @19:11) @19:5
+        (match (ident o @20:15) @20:9
+          (arm Some(v) @21:13
+            (assign = (ident r @22:17) (ident v @22:21) @22:17)
+            (break @23:17)
+          )
+          (arm None @24:13
+            (assign = (ident r @25:17) (int 0 @25:21) @25:17)
+            (break @26:17)
+          ))
+      )
+      (return (ident r @27:12) @27:5)
+    ))
+  (def h @29:1
+    (params)
+    (returns Int)
+    (body
+      (let mut i = (int 0 @30:17) @30:5)
+      (while (< (ident i @31:11) (int 3 @31:15) @31:11) @31:5
+        (assign += (ident i @32:9) (int 1 @32:14) @32:9)
+        (let mut j = (int 0 @33:21) @33:9)
+        (while (bool true @34:15) @34:9
+          (assign += (ident j @35:13) (int 1 @35:18) @35:13)
+          (if @36:13
+            (branch (>= (ident j @36:16) (int 2 @36:21) @36:16)
+              (break @37:17)
+            ))
+        )
+        (if @38:9
+          (branch (== (ident i @38:12) (int 2 @38:17) @38:12)
+            (break @39:13)
+          ))
+      )
+      (return (ident i @40:12) @40:5)
+    ))
+  (def main @42:1
+    (params)
+    (returns Int)
+    (body
+      (return (+ (+ (call (ident f @43:12) (int 0 @43:14) @43:12) (call (ident g @43:19) (call (ident Some @43:21) (int 1 @43:26) @43:21) @43:19) @43:12) (call (ident h @43:32) @43:32) @43:12) @43:5)
+    ))
+)

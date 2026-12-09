@@ -21,7 +21,10 @@ block            = NEWLINE INDENT statement { statement } DEDENT ;
 
 statement        = simple_statement NEWLINE
                  | if_stmt | while_stmt | for_stmt | match_stmt ;
-simple_statement = let_stmt | assign_stmt | return_stmt | expression ;
+simple_statement = let_stmt | assign_stmt | return_stmt | break_stmt
+                 | continue_stmt | expression ;
+break_stmt       = "break" ;
+continue_stmt    = "continue" ;
 
 let_stmt         = "let" [ "mut" ] identifier [ ":" type_expr ] "=" expression ;
 assign_stmt      = identifier assign_operator expression ;
@@ -74,8 +77,12 @@ digit            = "0".."9" ;
 
 (* OD-020 : pas de préfixe 0x/0b ni de suffixe ; zéros en tête : ouvert. *)
 integer_literal  = digit { [ "_" ] digit } ;
-(* OD-021 : pas d'exposant en 0.1. *)
-float_literal    = digit { [ "_" ] digit } "." digit { [ "_" ] digit } ;
+(* OD-021 : exposant ratifié en 0.2 (DR-12) ; il exige une partie
+   fractionnaire, donc « 1.0e-9 » est accepté mais « 1e3 » est rejeté ;
+   « _ » est admis entre deux chiffres de l'exposant. *)
+float_literal    = digit { [ "_" ] digit } "." digit { [ "_" ] digit }
+                   [ exponent ] ;
+exponent         = ( "e" | "E" ) [ "+" | "-" ] digit { [ "_" ] digit } ;
 (* Une seule ligne, pas d'interpolation (OD-022). *)
 string_literal   = '"' { string_char | escape } '"' ;
 (* Tout autre échappement : TOM-LEX-005. *)

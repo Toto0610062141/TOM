@@ -85,6 +85,13 @@ severity = "error"
 summary = "Imbrication trop profonde (limite d'implémentation, TOM_PARSE_MAX_DEPTH = 1000)"
 status = "registered"
 
+[[diagnostic]]
+code = "TOM-PARSE-007"
+severity = "error"
+summary = "« break » ou « continue » hors boucle (DR-04, 0.2)"
+help = "« break » et « continue » doivent se trouver dans un « while »"
+status = "registered"
+
 # --- Resolver
 [[diagnostic]]
 code = "TOM-NAME-001"
