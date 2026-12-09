@@ -693,9 +693,14 @@ static TomType named_call(Checker *c, const TomNode *e, const TomSymbol *s,
             if (!generic_ok) return set(c, e, TOM_TY_ERROR);
         }
         np = b->nparams;
+        /* 0.6 (OD-076) : la substitution reçoit tous les arguments de
+         * type (jusqu'à 3 pour map_error_result) ; subst couvre les
+         * types fn(...) paramétrés par des paramètres de type. */
         for (int i = 0; i < np; i++)
-            params[i] = b->ntype_params > 0 ? subst(c, b->params[i], targs, 1) : b->params[i];
-        ret = b->ntype_params > 0 ? subst(c, b->ret, targs, 1) : b->ret;
+            params[i] = b->ntype_params > 0 ? subst(c, b->params[i], targs,
+                                                    (size_t)b->ntype_params)
+                                            : b->params[i];
+        ret = b->ntype_params > 0 ? subst(c, b->ret, targs, (size_t)b->ntype_params) : b->ret;
         fname = b->name;
         callee_pure = b->pure;
     } else if (s->kind == TOM_SYM_FUNC) {

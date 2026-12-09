@@ -120,6 +120,19 @@ typedef enum {
     TOM_B_STRING_FROM_BYTES, /* 0.5 : string_from_bytes(Array[UInt]) -> Result[String, ParseError], pure */
     TOM_B_BYTE_AT,         /* 0.5 : byte_at(String, Int) -> Int, pure (TOM-RUN-008 hors bornes) */
     TOM_B_MONOTONIC_NS,    /* 0.5 : monotonic_ns() -> Int, impure */
+    /* 0.6 (DR-13, OD-076) : opérations fonctionnelles génériques.
+     * Impures sauf les deux unwrap_or (aucune valeur fonction). */
+    TOM_B_MAP_OPTION,       /* map_option[T, U](Option[T], fn(T) -> U) -> Option[U] */
+    TOM_B_FLAT_MAP_OPTION,  /* flat_map_option[T, U](Option[T], fn(T) -> Option[U]) -> Option[U] */
+    TOM_B_FILTER_OPTION,    /* filter_option[T](Option[T], fn(T) -> Bool) -> Option[T] */
+    TOM_B_UNWRAP_OR_OPTION, /* unwrap_or_option[T](Option[T], T) -> T, pure */
+    TOM_B_MAP_RESULT,       /* map_result[T, U, E](Result[T, E], fn(T) -> U) -> Result[U, E] */
+    TOM_B_FLAT_MAP_RESULT,  /* flat_map_result[T, U, E](Result[T, E], fn(T) -> Result[U, E]) -> Result[U, E] */
+    TOM_B_MAP_ERROR_RESULT, /* map_error_result[T, E, F](Result[T, E], fn(E) -> F) -> Result[T, F] */
+    TOM_B_UNWRAP_OR_RESULT, /* unwrap_or_result[T, E](Result[T, E], T) -> T, pure */
+    TOM_B_MAP_ARRAY,        /* map_array[T, U](Array[T], fn(T) -> U) -> Array[U] */
+    TOM_B_FLAT_MAP_ARRAY,   /* flat_map_array[T, U](Array[T], fn(T) -> Array[U]) -> Array[U] */
+    TOM_B_FILTER_ARRAY,     /* filter_array[T](Array[T], fn(T) -> Bool) -> Array[T] */
     TOM_B__COUNT
 } TomBuiltinId;
 
@@ -132,7 +145,10 @@ typedef struct {
                   0.5 : read_file, write_file, read_file_text, write_file_text,
                   monotonic_ns */
     int ntype_params; /* 0.3 (OD-007) : 1 pour array_new, array_len, array_push ;
-                         leurs paramètres et retour utilisent tom_type_param(0) */
+                         leurs paramètres et retour utilisent tom_type_param(0).
+                         0.6 (OD-076) : 1 à 3 pour les opérations fonctionnelles
+                         (map_error_result en a trois) ; la substitution du
+                         typecheck couvre les types fn(...) paramétrés. */
 } TomBuiltin;
 
 /* Constructeurs de Option et Result (portée du prélude). */

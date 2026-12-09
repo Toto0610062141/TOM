@@ -411,6 +411,14 @@ static void defg(TomBuiltinId id, const char *name, TomType ret, int np, TomType
     builtins[id].ntype_params = 1;
 }
 
+/* Fonction générique du prélude à ntp paramètres de type (0.6, OD-076 :
+ * les opérations fonctionnelles en ont 1 à 3). */
+static void defgn(TomBuiltinId id, const char *name, TomType ret, int np, TomType p0, TomType p1,
+                  bool pure, int ntp) {
+    def(id, name, ret, np, p0, p1, pure);
+    builtins[id].ntype_params = ntp;
+}
+
 void tom_prelude_init(void) {
     if (builtins_ready) return;
     init_types();
@@ -476,6 +484,42 @@ void tom_prelude_init(void) {
         tom_type_result(TOM_TY_STRING, TOM_TY_PARSEERROR), 1, arr_uint, E, true);
     def(TOM_B_BYTE_AT, "byte_at", TOM_TY_INT, 2, TOM_TY_STRING, TOM_TY_INT, true);
     def(TOM_B_MONOTONIC_NS, "monotonic_ns", TOM_TY_INT, 0, E, E, false);
+    /* Prélude 0.6 (DR-13, OD-076 ; spec/stdlib-api.toml
+     * [functional_ops_0_6]) : opérations fonctionnelles. Les paramètres
+     * de type sont numérotés dans l'ordre de la signature ; les types
+     * fn(...) qui les mentionnent sont substitués par le typecheck
+     * (subst couvre TOM_TYK_FUNC). Impures : toutes celles qui prennent
+     * une valeur fonction ; pures : unwrap_or_option, unwrap_or_result. */
+    {
+        TomType tp1 = tom_type_param(1, "U", 1);
+        TomType tp2 = tom_type_param(2, "E", 1);
+        TomType opt_t = tom_type_option(tp0);
+        TomType opt_u = tom_type_option(tp1);
+        TomType fn_t_u = tom_type_func(&tp0, 1, tp1);
+        TomType fn_t_optu = tom_type_func(&tp0, 1, opt_u);
+        TomType fn_t_bool = tom_type_func(&tp0, 1, TOM_TY_BOOL);
+        defgn(TOM_B_MAP_OPTION, "map_option", opt_u, 2, opt_t, fn_t_u, false, 2);
+        defgn(TOM_B_FLAT_MAP_OPTION, "flat_map_option", opt_u, 2, opt_t, fn_t_optu, false, 2);
+        defgn(TOM_B_FILTER_OPTION, "filter_option", opt_t, 2, opt_t, fn_t_bool, false, 1);
+        defgn(TOM_B_UNWRAP_OR_OPTION, "unwrap_or_option", tp0, 2, opt_t, tp0, true, 1);
+        /* Result : map/flat_map sont [T, U, E] (E en indice 2) ;
+         * map_error est [T, E, F] (E en indice 1, F en indice 2). */
+        TomType res_te = tom_type_result(tp0, tp2);
+        TomType res_ue = tom_type_result(tp1, tp2);
+        TomType fn_t_resue = tom_type_func(&tp0, 1, res_ue);
+        defgn(TOM_B_MAP_RESULT, "map_result", res_ue, 2, res_te, fn_t_u, false, 3);
+        defgn(TOM_B_FLAT_MAP_RESULT, "flat_map_result", res_ue, 2, res_te, fn_t_resue, false, 3);
+        TomType res_te1 = tom_type_result(tp0, tp1);
+        TomType res_tf = tom_type_result(tp0, tp2);
+        TomType fn_e_f = tom_type_func(&tp1, 1, tp2);
+        defgn(TOM_B_MAP_ERROR_RESULT, "map_error_result", res_tf, 2, res_te1, fn_e_f, false, 3);
+        defgn(TOM_B_UNWRAP_OR_RESULT, "unwrap_or_result", tp0, 2, res_te1, tp0, true, 2);
+        TomType arr_u = tom_type_array(tp1);
+        TomType fn_t_arru = tom_type_func(&tp0, 1, arr_u);
+        defgn(TOM_B_MAP_ARRAY, "map_array", arr_u, 2, arr_t, fn_t_u, false, 2);
+        defgn(TOM_B_FLAT_MAP_ARRAY, "flat_map_array", arr_u, 2, arr_t, fn_t_arru, false, 2);
+        defgn(TOM_B_FILTER_ARRAY, "filter_array", arr_t, 2, arr_t, fn_t_bool, false, 1);
+    }
     builtins_ready = true;
 }
 
