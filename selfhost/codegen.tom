@@ -1923,6 +1923,19 @@ def gen_function(g0: Gen, sig: ast.FuncSig) -> Gen:
 # Programme entier
 # ---------------------------------------------------------------------------
 
+# Jointure dichotomique des morceaux : une boucle de concat
+# séquentielle épingle chaque préfixe (lecture du temporaire jamais
+# libérée) et alloue la somme des préfixes — quadratique, mesuré
+# ~5,8 Go pour le C de tomc-sh. Par moitiés récursives, le total
+# alloué est en O(n log n) (~40 Mo pour 2,5 Mo de C).
+def join_range(parts: Array[String], lo: Int, hi: Int) -> String:
+    if hi - lo <= 1:
+        if lo < hi:
+            return parts[lo]
+        return ""
+    let mid = (lo + hi) / 2
+    return concat(join_range(parts, lo, mid), join_range(parts, mid, hi))
+
 pub def gen_program(prog: resolver.Prog, chk: typecheck.CheckRes) -> GenRes:
     let mut mods = chk.mods
     if array_len[ast.Node](mods) == 0:
@@ -1973,9 +1986,5 @@ pub def gen_program(prog: resolver.Prog, chk: typecheck.CheckRes) -> GenRes:
     g = emit(g, "    int64_t r = tom_f_main();")
     g = emit(g, concat("    return tom_rt_exit_code(r, ", concat(to_string(g.main_line), concat(", ", concat(to_string(g.main_col), ");")))))
     g = emit(g, "}")
-    let mut text = ""
-    i = 0
-    while i < array_len[String](g.parts):
-        text = concat(text, g.parts[i])
-        i += 1
+    let text = join_range(g.parts, 0, array_len[String](g.parts))
     return GenRes(text, g.errs)
