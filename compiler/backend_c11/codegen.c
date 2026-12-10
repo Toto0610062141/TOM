@@ -4037,6 +4037,7 @@ static void gen_emit_all(Gen *g, const char *runtime_src, const TomModule *entry
     free(g->fnrefs);
     free(g->opspecs);
     free(g->type_emitted);
+    free(g->runsites);
 }
 
 void tom_codegen_program(FILE *out, const TomProgram *prog, const char *runtime_src,

@@ -398,3 +398,39 @@ de version ; totaux finaux dans le rapport). Rapport :
 docs/milestones/0.6.md. Archive :
 ~/workspace/your_files/TOM-Developer-Kit-0.6.zip.
 Prochain jalon : 1.0 (auto-hébergement), puis ZÊTA en touche finale.
+
+## 2026-12-10 — Jalon ZÊTA livré (tomc 1.1.0)
+
+Système de calculs composables et contextualisés, selon le cahier
+des charges en 18 parties et l'audit de phase 1. Les 12 décisions
+D-01 à D-12 sont tranchées selon les recommandations de l'audit
+(OD-082 à OD-093), par Muse, sur délégation de Thomas (autonomie
+complète accordée le 2026-12-09).
+
+Livré : spec/zeta.md ; déclarations `zeta` (un paramètre, clauses
+`context`/`effects` en tête de corps) ; compositions `>>` et `>>?`
+(précédence 25, règle flat_map DR-13 — correction en cours de
+jalon : pas d'imbrication quand l'étape de droite rend déjà la
+monade, X135) ; déclarations `chain` ; exécution `run(...)` à
+injections nommées ; contextes fusionnés (TOM-TYPE-026) ; effets
+vérifiés statiquement (TOM-TYPE-024) ; abaissement statique sur
+les deux backends (parité P18, snapshot IR I017) ; trace
+`--zeta-trace` (C11) ; graphe `--zeta-graph dot|json` ;
+facultativité prouvée (aucun symbole tom_zeta dans le C d'un
+programme classique) ; 10 exemples examples/zeta-* ; std.text
+gagne to_lower_ascii.
+
+Point de vigilance : le mot-clé `chain` (D-08) a obligé à renommer
+une variable locale de selfhost/codegen.tom en `chaine` ; la
+chaîne d'amorçage stage2.c ≡ stage3.c reste verte. tomc-sh rejette
+les programmes Zêta proprement (hors TOM-SH, D-12).
+
+Mesures : chaînes de 3/10/50 étapes, 2M itérations — surcoût de
+l'abaissement indiscernable du bruit face aux appels de fonctions
+directs (voir docs/milestones/zeta.md).
+
+Gates : make test gcc et clang verts (1 073 contrôles sous gcc),
+sanitize et fuzz verts, PDF régénérés. Rapport :
+docs/milestones/zeta.md. Archive :
+~/workspace/your_files/TOM-Developer-Kit-ZETA.zip. Statut :
+Testée (Linux).
