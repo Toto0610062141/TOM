@@ -1905,6 +1905,36 @@ static unsigned call_method_or_value(Gen *g, const TomNode *e) {
     return k;
 }
 
+/* 1.0 : libère la référence portée par un temporaire d'opérande dont
+ * l'opération consommatrice ne retient pas la valeur (arithmétique,
+ * concaténation, comparaisons, indexation, construction…). C'est le
+ * pendant « opérande » de la discipline des variables nommées : sans
+ * elle, chaque temporaire fuyait sa référence pour toujours, ce qui
+ * rendait les programmes à fort trafic (un compilateur !) quadratiques
+ * en mémoire. Sans effet pour les types scalaires. */
+static void release_tmp(Gen *g, TomType t, unsigned tmp) {
+    char tb[16];
+    snprintf(tb, sizeof tb, "t%u", tmp);
+    emit_release_lv(g, t, tb);
+}
+
+/* Les builtins d'opérations fonctionnelles (0.6) ont des helpers dont
+ * certains (unwrap_or) rendent une charge EMPRUNTÉE au conteneur :
+ * leurs arguments ne sont jamais libérés par l'appelant. */
+static bool builtin_is_op_helper(TomBuiltinId b) {
+    switch (b) {
+    case TOM_B_MAP_OPTION: case TOM_B_FLAT_MAP_OPTION:
+    case TOM_B_FILTER_OPTION: case TOM_B_UNWRAP_OR_OPTION:
+    case TOM_B_MAP_RESULT: case TOM_B_FLAT_MAP_RESULT:
+    case TOM_B_MAP_ERROR_RESULT: case TOM_B_UNWRAP_OR_RESULT:
+    case TOM_B_MAP_ARRAY: case TOM_B_FLAT_MAP_ARRAY:
+    case TOM_B_FILTER_ARRAY:
+        return true;
+    default:
+        return false;
+    }
+}
+
 static unsigned call(Gen *g, const TomNode *e) {
     const TomNode *callee = e->a;
     const TomModule *smod = NULL;
@@ -1955,6 +1985,9 @@ static unsigned call(Gen *g, const TomNode *e) {
         char tb[16];
         snprintf(tb, sizeof tb, "t%u", k);
         emit_retain_lv(g, rt, tb);
+        /* La construction a retenu la charge dans le résultat :
+         * la référence de l'argument temporaire est libérable. */
+        if (n > 0) release_tmp(g, type_of(g, e->list.items[0]), args[0]);
         return k;
     }
     if (s->kind == TOM_SYM_USER_CTOR) {
@@ -1980,6 +2013,9 @@ static unsigned call(Gen *g, const TomNode *e) {
         char tb[16];
         snprintf(tb, sizeof tb, "t%u", k);
         emit_retain_lv(g, rt, tb);
+        /* Idem : les champs ont été retenus dans le résultat. */
+        for (size_t i = 0; i < n; i++)
+            release_tmp(g, type_of(g, e->list.items[i]), args[i]);
         return k;
     }
     if (s->kind == TOM_SYM_BUILTIN) {
@@ -2103,6 +2139,17 @@ static unsigned call(Gen *g, const TomNode *e) {
             break;
         }
         case TOM_B__COUNT: break;
+        }
+        /* 1.0 : les builtins purs ne retiennent pas leurs arguments
+         * (ils rendent des valeurs fraîches) — leurs références de
+         * temporaires sont libérées ici. Exceptions : l'argument 0
+         * d'array_push, consommé par tom_arr_push_owned, et les
+         * helpers d'opérations (charges parfois empruntées). */
+        if (!builtin_is_op_helper(s->builtin)) {
+            for (size_t i = 0; i < n; i++) {
+                if (s->builtin == TOM_B_ARRAY_PUSH && i == 0) continue;
+                release_tmp(g, type_of(g, e->list.items[i]), args[i]);
+            }
         }
         return k;
     }
@@ -2247,6 +2294,9 @@ static unsigned expr(Gen *g, const TomNode *e) {
         char tb[16];
         snprintf(tb, sizeof tb, "t%u", k);
         emit_retain_lv(g, t, tb);
+        /* Le champ lu a été retenu dans le résultat : la référence
+         * du temporaire de base est libérable. */
+        release_tmp(g, type_of(g, e->a), a);
         return k;
     }
     case TOM_N_INDEX: {
@@ -2258,6 +2308,9 @@ static unsigned expr(Gen *g, const TomNode *e) {
         char tb[16];
         snprintf(tb, sizeof tb, "t%u", k);
         emit_retain_lv(g, elem, tb);
+        /* L'élément lu a été retenu dans le résultat : la référence
+         * du temporaire de base est libérable. */
+        release_tmp(g, type_of(g, e->a), a);
         return k;
     }
     case TOM_N_LAMBDA: {
@@ -2310,6 +2363,9 @@ static unsigned expr(Gen *g, const TomNode *e) {
             char lv[320];
             snprintf(lv, sizeof lv, "((%s *)t%u->data)[%zu]", ctype(elem), k, i);
             emit_retain_lv(g, elem, lv);
+            /* L'élément a été retenu dans le tableau : son
+             * temporaire est libérable. */
+            release_tmp(g, elem, ei);
         }
         return k;
     }
@@ -2418,6 +2474,10 @@ static unsigned expr(Gen *g, const TomNode *e) {
             fputs(";\n", g->out);
             break;
         }
+        /* Les opérations (arithmétique, concat, comparaisons) ne
+         * retiennent pas leurs opérandes : références libérées. */
+        release_tmp(g, ot, a);
+        release_tmp(g, type_of(g, e->b), b);
         return k;
     }
     case TOM_N_CALL: return call(g, e);
@@ -2907,6 +2967,10 @@ static void gen_match(Gen *g, const TomNode *n) {
         str_free(&cond);
         patbinds_free(&binds);
     }
+    /* Le scrutateur a été consommé par les bras (les liaisons ont
+     * retenu leurs charges) : sa référence est libérée. Les bras qui
+     * rendent avant terme laissent fuiter la leur — borné. */
+    release_tmp(g, scrut, sv);
     fputc('\n', g->out);
 }
 
@@ -2970,6 +3034,9 @@ static void stmt(Gen *g, const TomNode *n) {
         unsigned v = expr(g, n->a);
         line(g);
         fprintf(g->out, "(void)t%u;\n", v);
+        /* Le résultat est abandonné : sa référence est libérée
+         * (les appels rendant une valeur fraîche ne fuitent plus). */
+        release_tmp(g, type_of(g, n->a), v);
         break;
     }
     case TOM_N_UNSAFE: {
