@@ -98,13 +98,23 @@ n'ajoute ni dispatch ni allocation par rapport aux appels directs.
 
 - `make CC=gcc test` : **vert** — lexer 67, parser 120,
   compilateur 291, modules 7, tomc test 3 (projet : 19), contrats
-  39, IR 27, parité 36, zeta 10, FFI 6, lint 16, fmt 58, outillage
+  39, IR 37, parité 36, zeta 10, FFI 6, lint 16, fmt 58, outillage
   346, manifeste 15, corpus auto-hébergement 32, amorçage PASS
-  (stage2.c ≡ stage3.c octet pour octet). Total : 1 073 contrôles,
+  (stage2.c ≡ stage3.c octet pour octet). Total : 1 083 contrôles,
   0 FAIL.
-- `make CC=clang test` : voir addendum ci-dessous.
-- `make sanitize` / `make fuzz` : voir addendum ci-dessous.
-- PDF régénérés par `make pdf` ; archive
+- `make CC=clang test` : **vert** — toutes les sections relancées
+  une à une avec les binaires clang (BUILD=build-clang), mêmes
+  totaux, 0 FAIL, amorçage PASS. (Le premier lancement groupé a été
+  interrompu par un remplacement de VM ; clang 18.1.3 réinstallé
+  par le rejeu d'intention du système.)
+- `make sanitize` : **vert** (exit 0, toutes sections, 0 FAIL) —
+  après correction d'une vraie fuite mémoire du backend C11
+  détectée par LeakSanitizer : le tableau des sites `run`
+  (`g->runsites`) n'était jamais libéré ; les 21 cas RUN Zêta
+  échouaient avant le correctif.
+- `make fuzz` : **vert** — fuzzing lexer/parser et différentiel
+  compilateur (500 programmes, graine 20261209, 0 échec).
+- PDF régénérés par `make pdf` (7 fichiers) ; archive
   `~/workspace/your_files/TOM-Developer-Kit-ZETA.zip` vérifiée
   depuis une extraction fraîche.
 
