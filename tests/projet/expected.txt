@@ -17,4 +17,4 @@ PASS tests_stdlib::test_concat_arrays
 PASS tests_stdlib::test_egalite_structurelle
 PASS tests_util::test_double
 PASS tests_util::test_etiquette
-tests : 18 PASS, 0 FAIL
+tests : 19 PASS, 0 FAIL
