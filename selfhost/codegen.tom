@@ -1354,6 +1354,28 @@ def expr_call(g: Gen, n: ast.Node) -> ER:
         return decl_tmp(q, rt, e)
     return decl_tmp(q, rt, zero_expr(q, rt))
 
+# Lvalue C d'une chaîne « nom (.membre)* », ou "" si la base n'est
+# pas une variable en portée. Les lectures par ce chemin n'évaluent
+# pas la structure racine dans un temporaire : la copie retenue
+# épinglait tous les champs frères (chaque lecture « ctx.tys »
+# retenait les sept tableaux du contexte — quadratique en mémoire
+# sur les programmes à état enfilé, comme le bootstrap avant son
+# propre correctif member_lvalue).
+def place_of(g: Gen, n: ast.Node) -> String:
+    if n.kind == "name":
+        let lk = lookup(g, n.s)
+        if lk.found:
+            return lk.b.cname
+        return ""
+    if n.kind == "member":
+        if array_len[ast.Node](n.kids) < 1:
+            return ""
+        let b = place_of(g, n.kids[0])
+        if b == "":
+            return ""
+        return concat(b, concat(".", n.s))
+    return ""
+
 def expr_try(g: Gen, n: ast.Node) -> ER:
     let rt = node_ty(g, n)
     let r = expr(g, n.kids[0])
@@ -1456,11 +1478,26 @@ def expr(g: Gen, n: ast.Node) -> ER:
             if not lk.found:
                 # Nom qualifié « alias.Nom » hors portée : constructeur nu.
                 return decl_tmp(g, t, bare_ctor_expr(g, t, n.s))
+        let pl = place_of(g, n)
+        if pl != "":
+            let rp = decl_tmp(g, t, pl)
+            let qp = retain_stmt(rp.g, t, rp.t)
+            return ER(qp, rp.t)
         let r = expr(g, n.kids[0])
         let rm = decl_tmp(r.g, t, concat(r.t, concat(".", n.s)))
         let qm = retain_stmt(rm.g, t, rm.t)
         return ER(qm, rm.t)
     if n.kind == "index":
+        let plb = place_of(g, n.kids[0])
+        if plb != "":
+            let at = node_ty(g, n.kids[0])
+            let rab = decl_tmp(g, at, plb)
+            let qab = retain_stmt(rab.g, at, rab.t)
+            let rb2 = expr(qab, n.kids[1])
+            let e2 = concat("*(", concat(ctype(rb2.g, t), concat("*)tom_arr_at(", concat(rab.t, concat(", ", concat(rb2.t, concat(", ", concat(to_string(n.line), concat(", ", concat(to_string(n.col), ")"))))))))))
+            let ri2 = decl_tmp(rb2.g, t, e2)
+            let qi2 = retain_stmt(ri2.g, t, ri2.t)
+            return ER(qi2, ri2.t)
         let ra = expr(g, n.kids[0])
         let rb = expr(ra.g, n.kids[1])
         let e = concat("*(", concat(ctype(rb.g, t), concat("*)tom_arr_at(", concat(ra.t, concat(", ", concat(rb.t, concat(", ", concat(to_string(n.line), concat(", ", concat(to_string(n.col), ")"))))))))))
