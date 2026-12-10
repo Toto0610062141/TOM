@@ -621,3 +621,58 @@ Chaque fiche : constat (sources), options, proposition de travail (non normative
 ### OD-081 — Divergence OD-077 en 1.0 : le backend C11 continue de consommer l'AST · BACK
 - **Décision** : ✅ DÉCIDÉ 2026-12-10 par Muse, sur délégation de Thomas (autonomie complète accordée le 2026-12-09) : en 1.0, le backend C11 du bootstrap **continue de consommer l'AST typée** ; la divergence OD-077 point 3 **demeure**, et le backend C11 de tomc-sh consomme également l'AST typée. L'IR reste produite en fin de passe 5 et consommée par le seul backend LLVM.
 - **Justification** : la parité exigée entre backends est comportementale et elle est prouvée par le différentiel C11/LLVM (25 programmes de parité + 119 programmes RUN identiques en 0.6) ; réécrire l'émetteur C11 du bootstrap (3 400 lignes) pour consommer l'IR n'apporterait aucun gain observable et mettrait en risque la stabilité du compilateur de référence au jalon même où il sert d'amorçage — le coût est certain, le bénéfice nul, le risque maximal.
+
+## Jalon ZÊTA — décisions D-01 à D-12 de l'audit de phase 1
+
+Les douze décisions ci-dessous tranchent les décisions D-01 à D-12 du
+rapport d'audit ZÊTA phase 1 (`docs/proposals/ZETA-audit-phase1.md`),
+chacune en suivant la recommandation de l'audit. Spécification
+formelle résultante : `spec/zeta.md`.
+
+### OD-082 — ZÊTA D-01 : retour des corps de zêtas par `return` · LANG
+- **Décision** : ✅ DÉCIDÉ 2026-12-10 par Muse, sur délégation de Thomas (autonomie complète accordée le 2026-12-09) : les corps de zêtas se terminent par `return`, comme les fonctions ; le mot `yield` du cahier des charges est écarté et les exemples sont réécrits.
+- **Justification** : OD-038 ratifié impose déjà `return` explicite seul dans tout le langage, et `yield` évoquerait à tort des générateurs que TOM n'a pas.
+
+### OD-083 — ZÊTA D-02 : exécution par la fonction-forme `run`, pas de méthodes · LANG
+- **Décision** : ✅ DÉCIDÉ 2026-12-10 par Muse, sur délégation de Thomas (autonomie complète accordée le 2026-12-09) : TOM n'introduit pas de méthodes ; l'exécution d'une chaîne s'écrit `run(chaine, entrée, nom = valeur...)`, forme spéciale du langage, et les exemples du cahier des charges sont réécrits en fonctions (`byte_len`, `trim_ascii`…).
+- **Justification** : TOM n'a aucune méthode et `a.b` n'accède qu'aux champs de struct ; introduire les méthodes serait un chantier de langage distinct, étranger à ZÊTA.
+
+### OD-084 — ZÊTA D-03 : mot-clé `zeta` actif, symbole `ζ` refusé · LEX
+- **Décision** : ✅ DÉCIDÉ 2026-12-10 par Muse, sur délégation de Thomas (autonomie complète accordée le 2026-12-09) : `zeta` devient un mot-clé actif (avec `context`, `effects` et `chain`, formes du système) ; la notation `ζ` est refusée comme tout caractère non ASCII hors chaînes et commentaires (TOM-LEX-001).
+- **Justification** : OD-024 ratifié limite les identifiants à l'ASCII ; la forme portable `zeta nom` suffit et ne crée aucune exception dans le lexer ni dans tomfmt.
+
+### OD-085 — ZÊTA D-04 : `>>` et `>>?`, jetons uniques, précédence 25, associativité gauche · PARSE
+- **Décision** : ✅ DÉCIDÉ 2026-12-10 par Muse, sur délégation de Thomas (autonomie complète accordée le 2026-12-09) : `>>` et `>>?` sont des jetons uniques du lexer (plus long préfixe, avant `>` et `>=`), à un nouveau niveau de précédence 25 (entre `and` 20 et les comparaisons 30), associatifs à gauche.
+- **Justification** : la composition doit lier moins fort que les comparaisons et les appels tout en chaînant de gauche à droite ; le niveau 30 est non associatif et interdirait `a >> b >> c` par contamination (TOM-PARSE-003).
+
+### OD-086 — ZÊTA D-05 : clauses `context` en tête de corps, injection nommée à `run` · LANG
+- **Décision** : ✅ DÉCIDÉ 2026-12-10 par Muse, sur délégation de Thomas (autonomie complète accordée le 2026-12-09) : la clause `context nom: Type` est une instruction de tête de corps de zêta, alignée sur les clauses de contrats (TOM-PARSE-009 ; forme fautive : TOM-PARSE-012) ; la signature garde son `:` comme `def` ; l'injection se fait par arguments nommés de `run` (`run(c, x, db = v)`), sans littéral à accolades.
+- **Justification** : le cahier des charges se contredit sur la forme (§6 contre §11/§12) et TOM délimite ses blocs par l'indentation ; l'uniformité avec les contrats 0.4 donne une seule grammaire de clauses à apprendre, analyser et prouver.
+
+### OD-087 — ZÊTA D-06 : clause `effects` en tête de corps · LANG
+- **Décision** : ✅ DÉCIDÉ 2026-12-10 par Muse, sur délégation de Thomas (autonomie complète accordée le 2026-12-09) : les effets se déclarent par une clause de tête de corps `effects IO, State` ; sans clause, une zêta est `Pure` ; la vérification se fait par inclusion d'ensembles (spec/zeta.md §7).
+- **Justification** : même régime de clauses que les contrats et les contextes (D-05) ; un suffixe de signature créerait un second régime et contredirait l'uniformité retenue.
+
+### OD-088 — ZÊTA D-07 : type Zeta hybride — sorte dédiée au typage, abaissement statique · TYPE/BACK
+- **Décision** : ✅ DÉCIDÉ 2026-12-10 par Muse, sur délégation de Thomas (autonomie complète accordée le 2026-12-09) : le type d'une chaîne est une sorte de type dédiée (entrée, sortie, signature de contexte internée en forme normale triée, masque d'effets) ; les valeurs Zeta n'ont aucune représentation runtime — chaque `run` s'abaisse statiquement en une fonction auxiliaire d'appels directs, et les descripteurs n'existent que dans les rapports (graphe, trace à la compilation).
+- **Justification** : DR-13 interdit les HKT et deux des quatre paramètres du modèle conceptuel ne sont pas des types ; la sorte dédiée rend la composition vérifiable statiquement tout en restant fidèle au principe du cahier des charges « génération de code statique, descriptions éliminées après compilation » et à la facultativité (aucun runtime Zêta obligatoire).
+
+### OD-089 — ZÊTA D-08 : déclaration de chaîne de niveau fichier `chain` · PARSE
+- **Décision** : ✅ DÉCIDÉ 2026-12-10 par Muse, sur délégation de Thomas (autonomie complète accordée le 2026-12-09) : ZÊTA introduit un `top_decl` dédié, `chain nom = <composition>` (mot-clé actif `chain`, `pub` admis), seul moyen de nommer une composition au niveau fichier ; les `let` restent interdits au niveau fichier (OD-026 inchangé).
+- **Justification** : les exemples du cahier des charges nomment leurs chaînes au niveau fichier et Zeta Graph a besoin de chaînes nommées ; une déclaration dédiée donne de meilleurs diagnostics qu'un `let` de niveau fichier à usage restreint.
+
+### OD-090 — ZÊTA D-09 : effets en ensemble fermé déclaratif · TYPE
+- **Décision** : ✅ DÉCIDÉ 2026-12-10 par Muse, sur délégation de Thomas (autonomie complète accordée le 2026-12-09) : les catégories d'effets forment l'ensemble fermé `Pure, IO, State, Database, Network, Unsafe`, vérifié par inclusion d'ensembles et propagé par union lors des compositions ; `State`, `Database` et `Network`, sans référent dans le langage en v1, sont déclaratives (déclarées et propagées, jamais exigées par un corps).
+- **Justification** : le cahier des charges autorise explicitement un système déclaratif borné pour la première implémentation, et un ensemble fermé garde la propagation décidable sans lier ZÊTA à une stdlib de domaine inexistante.
+
+### OD-091 — ZÊTA D-10 : pas de zêtas génériques en v1 · TYPE
+- **Décision** : ✅ DÉCIDÉ 2026-12-10 par Muse, sur délégation de Thomas (autonomie complète accordée le 2026-12-09) : une déclaration `zeta f[T](...)` est rejetée proprement (TOM-TYPE-028) ; les zêtas génériques sont reportés après retour d'usage.
+- **Justification** : la monomorphisation du codegen ne spécialise que les fonctions ; étendre la spécialisation aux chaînes dès la v1 ajouterait un chantier entier pour un besoin non démontré.
+
+### OD-092 — ZÊTA D-11 : trace opt-in à la compilation, stderr, format TOM · OUTIL
+- **Décision** : ✅ DÉCIDÉ 2026-12-10 par Muse, sur délégation de Thomas (autonomie complète accordée le 2026-12-09) : la trace s'active par `tomc run --zeta-trace` / `tomc build --zeta-trace` ; l'instrumentation n'est émise que dans ce mode (coût nul sinon) ; les lignes vont sur stderr au format `zeta-trace: début|fin <étape> ...` ; aucune valeur du programme n'est tracée.
+- **Justification** : une instrumentation toujours compilée contredirait l'objectif « zéro surcharge pour une composition simple » du cahier des charges, et stderr au format des diagnostics existants évite un second format à versionner (le JSON versionné est réservé au graphe).
+
+### OD-093 — ZÊTA D-12 : placement après le 1.0, touche finale · ORG
+- **Décision** : ✅ DÉCIDÉ 2026-12-10 par Muse, sur délégation de Thomas (autonomie complète accordée le 2026-12-09) : ZÊTA est implémenté après le jalon 1.0, comme touche finale, dans le bootstrap C (compilateur de référence du langage complet) ; le sous-ensemble TOM-SH de tomc-sh ne couvre pas ZÊTA en v1, au même titre que les traits, les lambdas et la FFI.
+- **Justification** : instruction de Thomas (« ZÊTA sera la touche finale ») et économie d'implémentation — toute fonctionnalité ajoutée avant l'auto-hébergement aurait dû être écrite deux fois ; la chaîne d'amorçage reste verte sans modification, les sources de tomc-sh n'utilisant pas ZÊTA.

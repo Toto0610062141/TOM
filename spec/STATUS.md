@@ -423,6 +423,26 @@ compilateur : **1.0.0**. Critère central atteint et prouvé :
   de prouveur dans tomc-sh ; identité des binaires stage1/stage2 non
   retenue (OD-080) ; non testé sous Windows (« Testée (Linux) »).
 
+## Jalon ZÊTA — spécification livrée (phase 2), implémentation en cours
+
+- **Spécification formelle** : `spec/zeta.md` (déclaration, clauses
+  `context`/`effects`, référence `zeta nom`, compositions `>>` et
+  `>>?` au niveau 25, déclarations `chain`, forme d'exécution
+  `run` à injections nommées, fusion des contextes, vérification
+  des effets par ensembles, abaissement statique sans runtime,
+  Trace opt-in et Graph DOT/JSON). Grammaire, mots-clés
+  (`zeta`, `context`, `effects`, `chain` actifs), opérateurs et
+  diagnostics (TOM-PARSE-012, TOM-NAME-012, TOM-TYPE-024 à 029,
+  TOM-LINT-006/007) mis à jour.
+- **Décisions** : les 12 décisions D-01 à D-12 de l'audit de phase
+  1 sont tranchées selon les recommandations de l'audit et
+  enregistrées (OD-082 à OD-093), par Muse, sur délégation de
+  Thomas (autonomie complète accordée le 2026-12-09).
+- **Périmètre v1** : bootstrap C (les deux backends) ; tomc-sh
+  (TOM-SH) ne couvre pas ZÊTA (OD-093) ; pas de zêtas génériques
+  (OD-091) ; effets `State`/`Database`/`Network` déclaratifs
+  (OD-090).
+
 ## Baseline vérifiée le 2026-12-09 (étape 0 de la mission 0.1 → 1.0)
 
 - `make CC=gcc test` : lexer 47, parser 55, compilateur 59, lint 10, outillage 48 = **219 PASS**, exit 0.

@@ -1,4 +1,9 @@
-(* TOM — grammaire du sous-ensemble 0.6                                  *)
+(* TOM — grammaire du langage (révision ZÊTA)                            *)
+(* Révision 2026-12-10 (jalon ZÊTA ; OD-082 à OD-093, spec/zeta.md) :    *)
+(* déclarations « zeta » et « chain », clauses « context » et « effects » *)
+(* en tête de corps de zêta, référence « zeta nom », opérateurs de        *)
+(* composition « >> » et « >>? » (niveau 25), forme d'exécution « run »   *)
+(* à arguments nommés d'injection. Le reste est la révision 0.6.          *)
 (* Révision 2026-12-09 (jalon 0.6, spécification ; OD-076 à OD-079) :    *)
 (* en-tête « unsafe module », déclarations « extern def », blocs          *)
 (* « unsafe: » (FFI C, DR-08 partie B). Le reste est la révision 0.5.      *)
@@ -22,7 +27,26 @@
 program          = { NEWLINE } [ unsafe_module ] { import_decl }
                    { top_decl { NEWLINE } } EOF ;
 top_decl         = function_decl | type_decl | trait_decl | impl_decl
-                 | extern_decl ;
+                 | extern_decl | zeta_decl | chain_decl ;
+
+(* Zêtas (jalon ZÊTA, spec/zeta.md) : une déclaration « zeta » a la
+   forme d'une fonction (paramètres, retour, contrats) mais ne se
+   définit ni « pure » ni générique en v1 (paramètres de type :
+   TOM-TYPE-028). Son corps peut ouvrir par des clauses « context »
+   et « effects » en plus des clauses de contrat (zeta_clause) ;
+   toute clause « context »/« effects » ailleurs, ou après une
+   instruction, est TOM-PARSE-012. *)
+zeta_decl        = [ "pub" ] "zeta" identifier
+                   "(" [ parameters ] ")"
+                   [ "->" type_expr ] ":" block ;
+zeta_clause      = context_clause | effects_clause ;
+context_clause   = "context" context_resource { "," context_resource } ;
+context_resource = identifier ":" type_expr ;
+effects_clause   = "effects" identifier { "," identifier } ;
+(* Déclaration de chaîne (OD-089) : nomme une composition au niveau
+   fichier ; le membre droit doit être de type Zeta (TOM-TYPE-028
+   sinon). Elle n'exécute rien. *)
+chain_decl       = [ "pub" ] "chain" identifier "=" expression NEWLINE ;
 
 (* Module non sûr (OD-079, DR-08 partie B) : la ligne « unsafe module »
    n'est admise qu'en toute première ligne du fichier, avant les
@@ -120,7 +144,7 @@ statement        = simple_statement NEWLINE
    sinon). Après typage, le bloc est transparent. *)
 unsafe_stmt      = "unsafe" ":" block ;
 simple_statement = let_stmt | assign_stmt | return_stmt | break_stmt
-                 | continue_stmt | contract_clause | expression ;
+                 | continue_stmt | contract_clause | zeta_clause | expression ;
 break_stmt       = "break" ;
 continue_stmt    = "continue" ;
 
@@ -167,7 +191,11 @@ ctor_pattern     = identifier [ "(" [ pattern { "," pattern } ] ")" ] ;
 
 expression       = logical_or ;
 logical_or       = logical_and { "or" logical_and } ;
-logical_and      = comparison { "and" comparison } ;
+logical_and      = composition { "and" composition } ;
+(* Composition ZÊTA (OD-085) : niveau 25, associativité gauche ;
+   « >> » exige sortie == entrée, « >>? » exige une sortie
+   Option/Result (TOM-TYPE-025 sinon) — voir spec/zeta.md §4. *)
+composition      = comparison { ( ">>" | ">>?" ) comparison } ;
 (* comparaisons non associatives (OD-030). *)
 comparison       = additive [ compare_operator additive ] ;
 compare_operator = "==" | "!=" | "<" | "<=" | ">" | ">=" ;
@@ -201,11 +229,23 @@ postfix          = primary { call_suffix | member_suffix | index_suffix | "?" } 
    match (aucune syntaxe d'appel), type déduit du contexte. *)
 call_suffix      = [ "[" type_expr { "," type_expr } "]" ] "(" [ arguments ] ")" ;
 arguments        = expression { "," expression } ;
+(* Forme d'exécution ZÊTA (OD-083, spec/zeta.md §5) : quand l'appelé
+   est l'identifiant « run », les arguments qui suivent l'entrée
+   peuvent être des injections nommées « nom = expression », une par
+   ressource du contexte fusionné (TOM-TYPE-027 sinon). Cette forme
+   n'est admise que pour « run » ; partout ailleurs, « nom = » dans
+   un appel est TOM-PARSE-001. *)
+run_arguments    = expression "," expression
+                   { "," identifier "=" expression } ;
 member_suffix    = "." identifier ;
 index_suffix     = "[" expression "]" ;
 primary          = identifier | integer_literal | float_literal | string_literal
                  | "true" | "false" | "(" expression ")" | array_literal
-                 | lambda ;
+                 | lambda | zeta_ref ;
+(* Référence de zêta (spec/zeta.md §3) : désigne la déclaration sans
+   l'exécuter ; le nom peut être qualifié par un alias d'import.
+   Un nom qui ne désigne pas une zêta est TOM-NAME-012. *)
+zeta_ref         = "zeta" [ identifier "." ] identifier ;
 (* Lambdas (DR-13, OD-071) : le corps est une expression unique ; les
    paramètres peuvent être annotés ; sans annotation, leurs types sont
    inférés du type fonction attendu par le contexte, sinon

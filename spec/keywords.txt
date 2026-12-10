@@ -6,7 +6,9 @@
 # import/trait/impl/fn/Self actifs : DR-07, DR-02 partie 2, DR-13 — OD-070,
 # OD-071, OD-072, spécifiés au jalon 0.5 ;
 # unsafe/extern actifs : OD-079, spécifiés au jalon 0.6 — « module » reste
-# réservé seul, il n'est reconnu que dans la ligne « unsafe module »)
+# réservé seul, il n'est reconnu que dans la ligne « unsafe module » ;
+# zeta/context/effects/chain actifs : OD-084, spécifiés au jalon ZÊTA —
+# voir spec/zeta.md)
 # Tous sont réservés : ils ne peuvent pas servir d'identifiants.
 # Format : un mot par ligne, puis le statut.
 # Statuts (DR-12, OD-059) : active (mot-clé du langage), parsed-only
@@ -45,6 +47,10 @@ fn         active
 Self       active
 unsafe     active
 extern     active
+zeta       active
+context    active
+effects    active
+chain      active
 
 # --- Analysés mais rejetés par une passe ultérieure
 # (aucun en 0.3 : for est accepté sur les tableaux depuis DR-06.)

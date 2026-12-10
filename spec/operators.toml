@@ -16,6 +16,12 @@ operators = ["and"]
 short_circuit = true          # proposé, OD-048
 
 [[precedence]]
+level = 25
+associativity = "left"
+operators = [">>", ">>?"]
+notes = "Composition ZÊTA (OD-085, jalon ZÊTA) : jetons uniques du lexer, plus long préfixe avant > et >= ; jamais au niveau 30 (non associatif)"
+
+[[precedence]]
 level = 30
 associativity = "non_associative"
 operators = ["==", "!=", "<", "<=", ">", ">="]

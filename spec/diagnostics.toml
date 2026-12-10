@@ -506,3 +506,73 @@ severity = "error"
 summary = "Construction hors du sous-ensemble d'auto-hébergement TOM-SH 1.0 (OD-080, 1.0) : le compilateur auto-hébergé tomc-sh a rencontré une construction du langage complet qu'il ne couvre pas (génériques utilisateur, traits, lambdas, FFI, imports std.*, backend LLVM…)"
 help = "Compiler ce programme avec le bootstrap C11 (tomc), qui couvre tout le langage ; le périmètre exact de tomc-sh est défini dans spec/selfhost.md §2"
 status = "registered"
+
+[[diagnostic]]
+code = "TOM-PARSE-012"
+severity = "error"
+summary = "Clause « context » ou « effects » mal placée (jalon ZÊTA, OD-086/OD-087) : ces clauses ne sont admises qu'en tête du corps d'une déclaration « zeta », avant toute autre instruction ; jamais dans un corps de fonction, jamais après une instruction, jamais hors d'un corps"
+help = "Placer les clauses « context » / « effects » juste après la ligne « zeta …: », avant la première instruction du corps"
+status = "registered"
+
+[[diagnostic]]
+code = "TOM-NAME-012"
+severity = "error"
+summary = "La référence « zeta <nom> » ne désigne pas une déclaration de zêta (jalon ZÊTA, spec/zeta.md §3) : nom inconnu, ou nom d'une fonction, d'un type ou d'une autre déclaration"
+help = "Une référence « zeta nom » exige une déclaration « zeta nom(...) » dans le fichier ou dans un module importé (forme qualifiée « zeta alias.nom »)"
+status = "registered"
+
+[[diagnostic]]
+code = "TOM-TYPE-024"
+severity = "error"
+summary = "Effet utilisé mais non déclaré dans le corps d'une zêta (jalon ZÊTA, spec/zeta.md §7) : appel impur (IO), bloc « unsafe: » (Unsafe) ou exécution d'une chaîne dont les effets ne sont pas inclus dans les effets déclarés de la zêta englobante"
+help = "Déclarer l'effet manquant par une clause « effects … » en tête du corps de la zêta, ou retirer l'opération qui le produit"
+status = "registered"
+
+[[diagnostic]]
+code = "TOM-TYPE-025"
+severity = "error"
+summary = "Composition de zêtas incompatible (jalon ZÊTA, spec/zeta.md §4) : pour « >> », le type de sortie de l'étape de gauche diffère du type d'entrée de l'étape de droite ; pour « >>? », la sortie de gauche n'est ni Option ni Result, ou l'entrée de droite diffère du type porté ; ou déclaration « chain » cyclique"
+help = "La composition n'admet aucune conversion implicite : aligner exactement les types, ou insérer une zêta de conversion explicite"
+status = "registered"
+
+[[diagnostic]]
+code = "TOM-TYPE-026"
+severity = "error"
+summary = "Conflit de fusion de contextes (jalon ZÊTA, spec/zeta.md §6) : deux étapes d'une composition déclarent la même ressource de contexte avec des types différents"
+help = "Donner le même type à la ressource dans toutes les étapes, ou renommer l'une des deux ressources"
+status = "registered"
+
+[[diagnostic]]
+code = "TOM-TYPE-027"
+severity = "error"
+summary = "Exécution « run » invalide (jalon ZÊTA, spec/zeta.md §5) : premier argument qui n'est pas de type Zeta, entrée d'un type différent du type d'entrée de la chaîne, injection de contexte manquante, inconnue ou d'un type incompatible, ou argument positionnel surnuméraire"
+help = "Écrire run(chaine, entrée) puis un argument nommé « nom = valeur » par ressource du contexte fusionné, ni plus ni moins"
+status = "registered"
+
+[[diagnostic]]
+code = "TOM-TYPE-028"
+severity = "error"
+summary = "Valeur de type Zeta hors d'un contexte de composition ou d'exécution (jalon ZÊTA, spec/zeta.md §3) : paramètre ou retour de fonction, élément de tableau, champ, « let mut », comparaison, appel direct d'une zêta comme une fonction, membre droit d'une « chain » qui n'est pas de type Zeta ; couvre aussi les zêtas génériques, non supportées en v1 (OD-091)"
+help = "Une valeur Zeta ne sert qu'à composer (>>, >>?) et à exécuter (run) ; la composition est statique et n'a pas de représentation à l'exécution"
+status = "registered"
+
+[[diagnostic]]
+code = "TOM-TYPE-029"
+severity = "error"
+summary = "Clause « effects » invalide (jalon ZÊTA, spec/zeta.md §2.2) : catégorie d'effet inconnue (ensemble fermé : Pure, IO, State, Database, Network, Unsafe), ou « Pure » combiné à d'autres catégories"
+help = "« Pure » signifie « aucun effet » et s'écrit seul ; les autres catégories se combinent librement"
+status = "registered"
+
+[[diagnostic]]
+code = "TOM-LINT-006"
+severity = "warning"
+summary = "Zêta privée (non « pub ») déclarée et jamais référencée dans son fichier (jalon ZÊTA, spec/zeta.md §12)"
+help = "Référencer la zêta dans une composition ou un « run », la déclarer « pub », ou la supprimer"
+status = "registered"
+
+[[diagnostic]]
+code = "TOM-LINT-007"
+severity = "warning"
+summary = "Ressource de contexte déclarée par une clause « context » et jamais utilisée dans le corps de sa zêta (jalon ZÊTA, spec/zeta.md §12)"
+help = "Utiliser la ressource dans le corps, ou retirer la clause « context » qui la déclare"
+status = "registered"
