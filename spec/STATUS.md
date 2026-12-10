@@ -458,6 +458,36 @@ compilateur : **1.0.0**. Critère central atteint et prouvé :
   (OD-091) ; effets `State`/`Database`/`Network` déclaratifs
   (OD-090).
 
+## Correctif 1.1.1 livré le 2026-12-10 — chemin d'écriture IR et backend LLVM
+
+- **Défaut corrigé** (découvert par le portage SYBIL, reproduction
+  minimale `tests/parity/P19_repro-llvm-ctx.tom`) : le chemin
+  d'écriture de l'émetteur IR (passe 5) projetait mal les étapes
+  intermédiaires et gérait la copie à l'écriture dans le désordre —
+  IR mal typée pour `c.a[i] = v` (le contenant entier était rangé
+  dans l'emplacement de la sous-valeur), détachements manquants
+  avant les projections d'index, et libération de l'ancienne valeur
+  avant les détachements qui la retiennent. Le backend C11, qui
+  descend la lvalue directement, n'était pas affecté ; le backend
+  LLVM recevait une IR invalide ou une discipline de propriété
+  fausse (corruption de tas sur les écritures imbriquées d'un
+  struct copié, cas central de SYBIL : `ctx.tt[b][i]`).
+- **Correctifs** : projection `get.field` aux étapes MEMBER non
+  finales ; nouvelle instruction IR `detach %s : Array[T]`
+  (OD-094, spec/ir.md) émise avant chaque projection d'index
+  intermédiaire (cascade miroir du C11) ; libération de l'ancienne
+  valeur déplacée après l'écriture dans `ir_assign` ; parseur de
+  types textuels du backend LLVM : identifiants à tirets acceptés
+  (noms de modules issus de noms de fichiers) et garde contre les
+  types illisibles (échec propre au lieu d'un segfault).
+- **Preuves** : parité C11/LLVM 39 PASS (P19, P20, P21 nouveaux) ;
+  snapshot IR I018 nouveau, I007 mis à jour (deux `detach`) ;
+  SYBIL TOM complet validé sous backend LLVM (perft canoniques,
+  dialogue UCI identique à la référence R, auto-jeu complet) —
+  voir `docs/milestones/1.1.1.md`.
+- **Point fixe d'auto-hébergement** : stage2.c ≡ stage3.c maintenu
+  (l'émetteur IR n'existe que dans le bootstrap C ; tomc-sh inchangé).
+
 ## Baseline vérifiée le 2026-12-09 (étape 0 de la mission 0.1 → 1.0)
 
 - `make CC=gcc test` : lexer 47, parser 55, compilateur 59, lint 10, outillage 48 = **219 PASS**, exit 0.

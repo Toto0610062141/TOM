@@ -140,6 +140,7 @@ Construction et projection :
 | `%t = get.index %a, %i : T @l:c` | lecture `a[i]`, bornes vérifiées (TOM-RUN-008) |
 | `set.field %s, <i>, %v` | affectation d'un champ du `struct` contenu dans l'emplacement `%s` |
 | `set.index %s, %i, %v @l:c` | affectation `a[i] = v` sur le tableau de l'emplacement `%s` : détachement (copie à l'écriture) puis écriture, bornes vérifiées |
+| `detach %s : Array[T]` | détachement du tableau contenu dans l'emplacement `%s` : si son compteur dépasse 1, l'emplacement reçoit une copie privée (éléments retenus) ; sinon sans effet. Émis par le chemin d'écriture avant chaque projection intermédiaire d'index (cascade de copie à l'écriture, miroir du backend C11) |
 
 Contrats et contrôle :
 
@@ -158,6 +159,15 @@ Contrats et contrôle :
   emplacement temporaire créé par l'émetteur.
 - `while` : blocs condition / corps / sortie ; `break` et `continue`
   sont des `br` vers les blocs de la boucle englobante.
+- Affectations par chemin (`a.b[i] = v` et formes composées) :
+  descente par emplacements temporaires (un par étape non finale, du
+  type de la sous-valeur descendue) ; chaque étape projette la
+  sous-valeur (`get.field` / `get.index`) dans l'emplacement suivant —
+  jamais le contenant entier ; à chaque étape d'indexation
+  intermédiaire, `detach` du tableau contenant dans son emplacement
+  précède la projection (cascade de copie à l'écriture) ; l'écriture
+  finale est `set.field` / `set.index`, puis la remontée réécrit
+  chaque niveau dans son contenant.
 - `for x in tableau` : longueur et tableau figés à l'entrée (OD-044)
   dans des emplacements temporaires ; indice par emplacement.
 - `match` : `get.tag` puis chaîne de `cbr` sur les discriminants ;

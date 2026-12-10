@@ -1,0 +1,42 @@
+# Idiome d'écriture de la table de transposition de SYBIL (1.1.1) :
+# struct contenant un Array[Array[Int]] par blocs, passé et rendu par
+# valeur, écrit par l'idiome « ch = c.tt[i] ; ch[o] = v ; c.tt[i] = ch ».
+struct Ctx:
+    tt: Array[Array[Int]]
+    cap: Int
+
+def tt_write(c0: Ctx, base: Int, off: Int, val: Int) -> Ctx:
+    let mut c = c0
+    let chunk = (base + off) / 1024
+    let o = (base + off) % 1024
+    let mut ch = c.tt[chunk]
+    ch[o] = val
+    c.tt[chunk] = ch
+    return c
+
+def main() -> Int:
+    let mut tt = array_new[Array[Int]]()
+    let mut c = 0
+    while c < 8:
+        let mut ch = array_new[Int]()
+        let mut j = 0
+        while j < 1024:
+            ch = array_push[Int](ch, 0)
+            j = j + 1
+        tt = array_push[Array[Int]](tt, ch)
+        c = c + 1
+    let mut ctx = Ctx(tt, 2000)
+    let mut i = 0
+    while i < 100:
+        ctx = tt_write(ctx, (i * 37) % 2000, i % 4, i)
+        i = i + 1
+    let mut s = 0
+    let mut k = 0
+    while k < 100:
+        let base = (k * 37) % 2000
+        let chunk = (base + (k % 4)) / 1024
+        let o = (base + (k % 4)) % 1024
+        s = s + ctx.tt[chunk][o]
+        k = k + 1
+    let _r = stdout_write(concat(to_string(s), "\n"))
+    return 0

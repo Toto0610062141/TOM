@@ -2120,7 +2120,11 @@ static void ir_write_path(IrGen *g, int slot, IrStep *steps, size_t n, size_t i,
             return;
         }
         unsigned cur = ir_load(g, slot, st->cont_ty);
-        ir_store(g, ts, cur);
+        unsigned fld = ir_new_tmp(g);
+        char *ftn = ir_type_dup(st->step_ty);
+        ir_ins(g, "%%t%u = get.field %%t%u, %d : %s", fld, cur, st->field_idx, ftn);
+        free(ftn);
+        ir_store(g, ts, fld);
         ir_write_path(g, ts, steps, n, i + 1, value, assign_node);
         unsigned back = ir_load(g, ts, st->step_ty);
         ir_ins(g, "set.field %%s%d, %d, %%t%u", slot + 1, st->field_idx, back);
@@ -2130,6 +2134,19 @@ static void ir_write_path(IrGen *g, int slot, IrStep *steps, size_t n, size_t i,
         ir_ins(g, "set.index %%s%d, %%t%u, %%t%u @%d:%d", slot + 1, st->idx_tmp, value,
                (int)st->node->span.line, (int)st->node->span.column);
         return;
+    }
+    /* Cascade de copie à l'écriture (miroir du backend C11, qui
+     * détache la lvalue à chaque niveau) : le tableau contenant est
+     * détaché dans son emplacement avant la projection, afin que le
+     * compteur de l'élément descendu reflète le partage au niveau du
+     * contenant et que l'étape suivante détache à son tour. Sans ce
+     * détachement, une écriture imbriquée (a[i][j] = v, ctx.tt[b][i])
+     * modifie en place un tableau partagé dès que le compteur de
+     * l'élément ne porte pas la trace du partage du contenant. */
+    {
+        char *ctn = ir_type_dup(st->cont_ty);
+        ir_ins(g, "detach %%s%d : %s", slot + 1, ctn);
+        free(ctn);
     }
     unsigned arr = ir_load(g, slot, st->cont_ty);
     unsigned el = ir_new_tmp(g);
@@ -2148,8 +2165,9 @@ static void ir_write_path(IrGen *g, int slot, IrStep *steps, size_t n, size_t i,
  * évalués de la racine vers la feuille, puis la descente de préparation
  * vérifie les bornes (get.index) avant l'évaluation de la valeur —
  * TOM-RUN-008 prime donc sur les erreurs de la valeur, comme en C11.
- * L'ancienne valeur de la cible est libérée après l'évaluation de la
- * valeur (et du calcul composé), avant l'écriture. */
+ * L'ancienne valeur de la cible est libérée après l'écriture (les
+ * détachements du chemin d'écriture la retiennent d'abord, comme le
+ * detach de la lvalue précède emit_release_lv en C11). */
 static void ir_assign(IrGen *g, const TomNode *n) {
     /* Chaîne des étapes, de la racine vers la feuille. */
     const TomNode *chain[32];
@@ -2204,10 +2222,16 @@ static void ir_assign(IrGen *g, const TomNode *n) {
         unsigned v = ir_expr(g, n->b);
         final = ir_op_assign_arith(g, tt, n->op, old, v, n);
     }
-    /* 4. libération de l'ancienne valeur de la cible. */
-    ir_release_val(g, tt, old);
-    /* 5. écriture par le chemin (détachement inclus dans set.index). */
+    /* 4. écriture par le chemin (détachements en cascade inclus). */
     ir_write_path(g, root_slot, steps, nsteps, 0, final, n);
+    /* 5. libération de l'ancienne valeur de la cible, APRÈS l'écriture :
+     * les détachements du chemin retiennent les éléments du contenant
+     * copié (l'ancienne valeur comprise) avant que cette libération ne
+     * décompte — c'est l'ordre du backend C11 (détacher, évaluer,
+     * libérer, ranger). Libérer avant le chemin laisserait le detach
+     * recopier et retenir une valeur déjà libérée (corruption de tas
+     * sur les écritures imbriquées dans un struct copié). */
+    ir_release_val(g, tt, old);
 }
 
 static void ir_if(IrGen *g, const TomNode *n) {

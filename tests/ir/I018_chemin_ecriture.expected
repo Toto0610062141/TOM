@@ -1,0 +1,90 @@
+; TOM-IR 0.6
+; source : I018_chemin_ecriture.tom
+
+type @user__i018_chemin_ecriture__c = struct { a: Array[Array[Int]], n: Int }
+
+entry @tom_f_main
+
+def @tom_f_main() -> Int:
+entry:
+    %s1 = alloc : I018_chemin_ecriture.C
+    %t3 = const 1 : Int
+    %t4 = const 2 : Int
+    %t2 = make.array [%t3, %t4] : Array[Int]
+    %t1 = make.array [%t2] : Array[Array[Int]]
+    retain %t2 : Array[Int]
+    %t5 = const 0 : Int
+    %t6 = make.struct @user__i018_chemin_ecriture__c(%t1, %t5) : I018_chemin_ecriture.C
+    retain %t6 : I018_chemin_ecriture.C
+    %t7 = call @tom_u0_tom_f_bump(%t6) : I018_chemin_ecriture.C @14:13
+    store %s1, %t7
+    %t8 = load %s1 : I018_chemin_ecriture.C
+    retain %t8 : I018_chemin_ecriture.C
+    %t9 = get.field %t8, 0 : Array[Array[Int]]
+    retain %t9 : Array[Array[Int]]
+    %t10 = const 0 : Int
+    %t11 = get.index %t9, %t10 : Array[Int] @15:12
+    retain %t11 : Array[Int]
+    %t12 = const 1 : Int
+    %t13 = get.index %t11, %t12 : Int @15:12
+    %t14 = load %s1 : I018_chemin_ecriture.C
+    retain %t14 : I018_chemin_ecriture.C
+    %t15 = get.field %t14, 1 : Int
+    %t16 = iadd %t13, %t15 : Int @15:12
+    %t17 = load %s1 : I018_chemin_ecriture.C
+    release %t17 : I018_chemin_ecriture.C
+    ret %t16
+
+def @tom_u0_tom_f_bump(%a0: I018_chemin_ecriture.C) -> I018_chemin_ecriture.C:
+entry:
+    %s1 = alloc : I018_chemin_ecriture.C
+    %s2 = alloc : I018_chemin_ecriture.C
+    %s3 = alloc : Array[Int]
+    %s4 = alloc : Array[Array[Int]]
+    store %s1, %a0
+    %t1 = load %s1 : I018_chemin_ecriture.C
+    retain %t1 : I018_chemin_ecriture.C
+    store %s2, %t1
+    %t2 = load %s2 : I018_chemin_ecriture.C
+    retain %t2 : I018_chemin_ecriture.C
+    %t3 = get.field %t2, 0 : Array[Array[Int]]
+    retain %t3 : Array[Array[Int]]
+    %t4 = const 0 : Int
+    %t5 = get.index %t3, %t4 : Array[Int] @7:18
+    retain %t5 : Array[Int]
+    store %s3, %t5
+    %t6 = const 1 : Int
+    %t7 = load %s3 : Array[Int]
+    %t8 = get.index %t7, %t6 : Int @8:5
+    %t9 = const 42 : Int
+    set.index %s3, %t6, %t9 @8:5
+    %t10 = const 0 : Int
+    %t11 = load %s2 : I018_chemin_ecriture.C
+    %t12 = get.field %t11, 0 : Array[Array[Int]]
+    %t13 = get.index %t12, %t10 : Array[Int] @9:5
+    %t14 = load %s3 : Array[Int]
+    retain %t14 : Array[Int]
+    %t15 = load %s2 : I018_chemin_ecriture.C
+    %t16 = get.field %t15, 0 : Array[Array[Int]]
+    store %s4, %t16
+    set.index %s4, %t10, %t14 @9:5
+    %t17 = load %s4 : Array[Array[Int]]
+    set.field %s2, 0, %t17
+    release %t13 : Array[Int]
+    %t18 = load %s2 : I018_chemin_ecriture.C
+    %t19 = get.field %t18, 1 : Int
+    %t20 = load %s2 : I018_chemin_ecriture.C
+    retain %t20 : I018_chemin_ecriture.C
+    %t21 = get.field %t20, 1 : Int
+    %t22 = const 1 : Int
+    %t23 = iadd %t21, %t22 : Int @10:11
+    set.field %s2, 1, %t23
+    %t24 = load %s2 : I018_chemin_ecriture.C
+    retain %t24 : I018_chemin_ecriture.C
+    %t25 = load %s3 : Array[Int]
+    release %t25 : Array[Int]
+    %t26 = load %s2 : I018_chemin_ecriture.C
+    release %t26 : I018_chemin_ecriture.C
+    %t27 = load %s1 : I018_chemin_ecriture.C
+    release %t27 : I018_chemin_ecriture.C
+    ret %t24

@@ -1,0 +1,15 @@
+struct C:
+    a: Array[Array[Int]]
+    n: Int
+
+def bump(c0: C) -> C:
+    let mut c = c0
+    let mut ch = c.a[0]
+    ch[1] = 42
+    c.a[0] = ch
+    c.n = c.n + 1
+    return c
+
+def main() -> Int:
+    let c = bump(C([[1, 2]], 0))
+    return c.a[0][1] + c.n

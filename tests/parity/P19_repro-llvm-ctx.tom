@@ -1,0 +1,21 @@
+struct C:
+    a: Array[Array[Int]]
+    n: Int
+
+def bump(c0: C) -> C:
+    let mut c = c0
+    let mut ch = c.a[0]
+    ch[1] = 42
+    c.a[0] = ch
+    c.n = c.n + 1
+    return c
+
+def main() -> Int:
+    let mut inner = array_new[Int]()
+    inner = array_push[Int](inner, 1)
+    inner = array_push[Int](inner, 2)
+    let mut outer = array_new[Array[Int]]()
+    outer = array_push[Array[Int]](outer, inner)
+    let c = bump(C(outer, 0))
+    let _r = stdout_write(concat(to_string(c.a[0][1]), "\n"))
+    return 0

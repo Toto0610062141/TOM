@@ -68,6 +68,7 @@ entry:
     %t40 = get.index %t39, %t37 : Array[Int] @15:5
     %t41 = get.index %t40, %t38 : Int @15:5
     %t42 = const 9 : Int
+    detach %s3 : Array[Array[Int]]
     %t43 = load %s3 : Array[Array[Int]]
     %t44 = get.index %t43, %t37 : Array[Int] @15:5
     store %s4, %t44
@@ -93,6 +94,7 @@ entry:
     %t59 = get.index %t58, %t57 : I007_affectations.Boite @19:5
     %t60 = get.field %t59, 0 : Int
     %t61 = const 7 : Int
+    detach %s6 : Array[I007_affectations.Boite]
     %t62 = load %s6 : Array[I007_affectations.Boite]
     %t63 = get.index %t62, %t57 : I007_affectations.Boite @19:5
     store %s7, %t63

@@ -434,3 +434,30 @@ sanitize et fuzz verts, PDF régénérés. Rapport :
 docs/milestones/zeta.md. Archive :
 ~/workspace/your_files/TOM-Developer-Kit-ZETA.zip. Statut :
 Testée (Linux).
+
+## 2026-12-10 — Correctif 1.1.1 : chemin d'écriture IR / backend LLVM
+
+Défaut découvert par le portage SYBIL (repro minimal
+`tests/repro-llvm-ctx.tom` de SYBIL, devenu P19) : le backend
+LLVM rejetait tout programme écrivant à travers un champ tableau
+d'un struct copié. Diagnostic : trois défauts de l'émetteur IR
+(passe 5), dont le chemin d'écriture ne reproduisait pas la
+discipline du backend C11 — (1) étape MEMBER non finale sans
+projection `get.field` (IR mal typée, TOM-BUILD-004) ; (2) aucun
+détachement avant les projections d'index intermédiaires
+(écritures en place dans des tableaux partagés) ; (3) ancienne
+valeur libérée avant les détachements qui la retiennent
+(corruption de tas sur l'idiome TT de SYBIL). Plus un défaut du
+parseur de types de llvmgen (tirets des noms de modules refusés,
+segfault au lieu de TOM-BUILD-004).
+
+Correctifs à la racine dans compiler/ir/ir.c et
+compiler/backend_llvm/llvmgen.c ; nouvelle instruction IR
+`detach` (OD-094, spec/ir.md). Tests permanents : parité P19,
+P20, P21 ; snapshot IR I018 nouveau, I007 régénéré (deux
+`detach`). SYBIL TOM validé de bout en bout sous backend LLVM
+(perft canoniques, UCI identique à la référence R, auto-jeu) ;
+le binaire livré SYBIL-TOM reste le binaire C11. Rapport :
+docs/milestones/1.1.1.md. Archive :
+~/workspace/your_files/TOM-Developer-Kit-1.1.1.zip. Statut :
+Testée (Linux).

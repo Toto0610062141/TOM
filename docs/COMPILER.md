@@ -509,6 +509,43 @@ Spécification : `spec/zeta.md` ; guide : `docs/ZETA.md` ; rapport :
   programmes Zêta proprement (TOM-PARSE-001) : ZÊTA est hors
   TOM-SH en v1 (D-12).
 
+## Correctif 1.1.1 — chemin d'écriture IR (OD-094)
+
+Le portage SYBIL a révélé trois défauts du chemin d'écriture de
+l'émetteur IR (passe 5), tous absents du backend C11 (qui descend
+la lvalue directement) mais rédhibitoires pour le backend LLVM,
+seul consommateur de l'IR :
+
+- l'étape MEMBER non finale rangeait le **contenant entier** dans
+  l'emplacement temporaire typé comme la sous-valeur : IR mal
+  typée (`store` d'un struct dans un emplacement
+  `Array[Array[Int]]`), rejetée par clang (TOM-BUILD-004). Corrigé :
+  projection `get.field` avant le rangement, comme `get.index`
+  pour les étapes INDEX.
+- aucun détachement ne précédait les projections d'index
+  intermédiaires : le compteur de l'élément descendu ne reflétait
+  pas le partage du contenant, et l'écriture imbriquée modifiait
+  en place un tableau partagé. Corrigé : instruction IR `detach`
+  (spec/ir.md) émise à chaque étape INDEX non finale — la cascade
+  de détachements du C11 (`tom_arr_detach` à chaque niveau de la
+  lvalue).
+- l'ancienne valeur de la cible était libérée **avant** le chemin
+  d'écriture, donc avant les détachements qui la retiennent : un
+  `detach` recopait et retenait une valeur déjà libérée
+  (corruption de tas, cas `ctx.tt[b][i] = v` d'un struct copié).
+  Corrigé : libération déplacée après l'écriture dans `ir_assign`,
+  l'ordre même du C11 (détacher, évaluer, libérer, ranger).
+
+Le backend LLVM a en outre appris à lire les noms de modules à
+tirets dans les types textuels de l'IR (ils viennent des noms de
+fichiers, ex. `repro-llvm-ctx.C`) et échoue proprement
+(TOM-BUILD-004) sur un type illisible au lieu de segfault.
+
+Preuves : parité P19 (repro SYBIL), P20 (copie à l'écriture
+imbriquée), P21 (idiome d'écriture TT) ; snapshot IR I018 ;
+SYBIL TOM validé de bout en bout sous backend LLVM
+(`docs/milestones/1.1.1.md`).
+
 ## Limites annoncées (0.3 et 0.4)
 
 - **1.0 / tomc-sh** : périmètre TOM-SH seulement (voir ci-dessus) —

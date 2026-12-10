@@ -274,9 +274,11 @@ static TType *tp_type(TParse *t) {
         }
         return tt;
     }
-    /* Identifiant (peut contenir des points : module.Nom). */
+    /* Identifiant (peut contenir des points : module.Nom ; le nom de
+     * module vient du nom de fichier, qui peut contenir des tirets :
+     * « repro-llvm-ctx.C »). */
     const char *q = t->p;
-    while (isalnum((unsigned char)*q) || *q == '_' || *q == '.') q++;
+    while (isalnum((unsigned char)*q) || *q == '_' || *q == '.' || *q == '-') q++;
     if (q == t->p) { t->ok = false; return new_ttype(TK_INT, start, start); }
     char *ident = xstrndup(t->p, (size_t)(q - t->p));
     t->p = q;
@@ -2234,7 +2236,7 @@ static void translate_func(Gen *g, const TomIrFunc *src, FuncInfo *fi) {
                     char *sp = strchr(rhs + 5, ' ');
                     char *slot = xstrndup(rhs + 5, (size_t)(sp - (rhs + 5)));
                     TType *t = type_after(sp);
-                    if (!t) g->failed = true;
+                    if (!t) { g->failed = true; free(lhs); free(slot); free(line); continue; }
                     fn_reg(&f, lhs, t);
                     char lt[1024];
                     llvm_ty_str(g, t, lt, sizeof lt);
@@ -2805,6 +2807,17 @@ static void translate_func(Gen *g, const TomIrFunc *src, FuncInfo *fi) {
                     g->failed = true;
                 }
                 free(lhs);
+            } else if (!strncmp(line, "detach ", 7)) {
+                char *regs[4];
+                size_t nr = parse_reg_list(line + 7, regs, 4);
+                const char *sep = strstr(line, " : ");
+                bool ok = true;
+                TType *t = sep ? parse_type_str(sep + 3, &ok) : NULL;
+                if (nr == 1 && t && ok) {
+                    if (t->kind == TK_ARRAY)
+                        emitf(&f, "call void @tom_arr_detach(ptr %s)", regs[0]);
+                } else g->failed = true;
+                for (size_t q = 0; q < nr; q++) free(regs[q]);
             } else if (!strncmp(line, "store ", 6)) {
                 char *regs[4];
                 size_t nr = parse_reg_list(line + 6, regs, 4);

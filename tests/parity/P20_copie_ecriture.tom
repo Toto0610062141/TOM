@@ -1,0 +1,11 @@
+# Copie à l'écriture imbriquée (1.1.1) : une première écriture dans un
+# tableau de tableaux, puis copie, puis écriture dans la copie — la
+# copie ne doit pas fuiter dans l'original (cascade de détachements).
+def main() -> Int:
+    let mut m = [[1, 2], [3, 4]]
+    m[0][1] = 42
+    let mut m2 = m
+    m2[0][0] = 111
+    let _r1 = stdout_write(concat(to_string(m[0][0]), ","))
+    let _r2 = stdout_write(concat(to_string(m2[0][0]), "\n"))
+    return 0
