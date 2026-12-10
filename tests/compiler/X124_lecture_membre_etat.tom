@@ -1,0 +1,25 @@
+# 1.0 : non-régression mémoire — la lecture d'un champ scalaire d'un
+# état enfilé (« st.n » dans la condition de boucle) ne doit pas
+# épingler la version courante du champ tableau. Avant la correction
+# (accès membre direct dans le backend C11), chaque lecture copiait
+# la structure en retenant tous ses champs, les temporaires n'étant
+# jamais libérés : 12 000 versions du tableau restaient retenues
+# (~576 Mo) et le lexage de 8 000 jetons coûtait ~1 Go.
+struct Etat:
+    items: Array[Int]
+    n: Int
+
+def pousse(st: Etat, v: Int) -> Etat:
+    let mut r = st
+    r.items = array_push[Int](r.items, v)
+    return r
+
+def main() -> Int:
+    let mut st = Etat(array_new[Int](), 12000)
+    let mut i = 0
+    while i < st.n:
+        st = pousse(st, i)
+        i += 1
+    let _r = stdout_write(to_string(array_len[Int](st.items)))
+    let _r2 = stdout_write("\n")
+    return 0

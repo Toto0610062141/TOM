@@ -1904,3 +1904,11 @@ file = "X123_push_owned_cow.tom"
 mode = "RUN"
 object = "1.0 : non-régression sémantique — copie à l'écriture préservée par tom_arr_push_owned (alias, auto-référence, champ aliasé, pushes chaînés)"
 rule = "DR-06 / OD-080"
+
+[[case]]
+id = "X124"
+alias = "RUN-154"
+file = "X124_lecture_membre_etat.tom"
+mode = "RUN"
+object = "1.0 : non-régression mémoire — lecture de champ d'un état enfilé sans épinglage des versions du champ tableau (accès membre direct, backend C11)"
+rule = "DR-06 / OD-080"

@@ -2114,6 +2114,28 @@ static unsigned call(Gen *g, const TomNode *e) {
     return k;
 }
 
+/* 1.0 : chaîne de membres enracinée sur une variable locale — lvalue C
+ * d'accès direct (« v_x_1.champ.sous_champ »), sans copie temporaire de
+ * la structure racine. Voir le cas TOM_N_MEMBER d'expr(). */
+static bool member_lvalue(Gen *g, const TomNode *e, Str *out) {
+    if (e->parens != 0) return false;
+    if (e->kind == TOM_N_IDENT) {
+        const TomSymbol *s = tom_symbol_of(g->res, e);
+        if (!s || s->kind == TOM_SYM_RESULT || s->kind == TOM_SYM_FUNC ||
+            s->kind == TOM_SYM_BUILTIN || s->kind == TOM_SYM_CTOR ||
+            s->kind == TOM_SYM_USER_CTOR)
+            return false;
+        str_addf(out, "v_%.*s_%u", (int)s->name_len, s->name, (unsigned)s->id);
+        return true;
+    }
+    if (e->kind == TOM_N_MEMBER) {
+        if (!member_lvalue(g, e->a, out)) return false;
+        str_addf(out, ".%.*s", (int)e->name_len, e->name);
+        return true;
+    }
+    return false;
+}
+
 static unsigned expr(Gen *g, const TomNode *e) {
     TomType t = type_of(g, e);
     unsigned k;
@@ -2196,6 +2218,28 @@ static unsigned expr(Gen *g, const TomNode *e) {
             k = new_tmp(g, t);
             fprintf(g->out, "(%s){ .tag = %u };\n", ctype(t), (unsigned)xs->ctor_index);
             return k;
+        }
+        /* 1.0 : chaîne de membres enracinée sur une variable — accès
+         * direct à la lvalue C, sans copie temporaire de la structure
+         * racine. La copie retenait TOUS les champs frères, et les
+         * temporaires n'étant jamais libérés, chaque lecture « st.pos »
+         * épinglait à vie la version courante de « st.toks » : tout
+         * programme à état enfilé (lexer, parser…) devenait quadratique
+         * en mémoire (mesuré : ~1 Go pour 8 000 jetons). Seule la valeur
+         * du champ lu est retenue, comme avant. */
+        {
+            Str lv;
+            str_init(&lv);
+            if (member_lvalue(g, e, &lv)) {
+                k = new_tmp(g, t);
+                fprintf(g->out, "%s;\n", lv.buf);
+                char tb[16];
+                snprintf(tb, sizeof tb, "t%u", k);
+                emit_retain_lv(g, t, tb);
+                str_free(&lv);
+                return k;
+            }
+            str_free(&lv);
         }
         unsigned a = expr(g, e->a);
         k = new_tmp(g, t);
