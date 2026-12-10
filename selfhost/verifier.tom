@@ -1,0 +1,509 @@
+# verifier.tom — passe 5 de tomc-sh : exhaustivité des « match »,
+# analyse des retours, rapport de contrats (spec/selfhost.md §3.4).
+#
+# Le prouveur du bootstrap (compiler/verifier/verifier.c, règles
+# R1/R2/R3 de spec/contracts.toml §6) n'est PAS porté : toute clause
+# de contrat reçoit ici le statut RUNTIME_CHECKED, jamais PROVED ni
+# UNKNOWN. Les contrôles à l'exécution (TOM-RUN-011) sont émis par la
+# passe 6, comme dans le bootstrap.
+#
+# L'exhaustivité (TOM-TYPE-011) et l'analyse des retours
+# (TOM-TYPE-004) vivent dans le typecheck du bootstrap ; elles sont
+# ici dans la passe 5, selon l'architecture de spec/selfhost.md §3.
+# Les bras redondants ne sont pas signalés (lint, hors passe 5).
+#
+# État transmis : les erreurs et les lignes de rapport sont des
+# tableaux passés en paramètre et rendus, augmentés, par chaque
+# fonction (aucun état global, paramètres immuables).
+import ast
+import resolver
+import typecheck
+
+pub struct VerifRes:
+    errs: Array[String]
+    contracts: Array[String]
+
+# ---------------------------------------------------------------------------
+# Utilitaires
+# ---------------------------------------------------------------------------
+def path_of(prog: resolver.Prog, mi: Int) -> String:
+    if mi >= 0 and mi < array_len[String](prog.paths):
+        return prog.paths[mi]
+    return ""
+
+# Dernier segment d'un nom éventuellement qualifié (« a.b.C » -> « C »).
+def last_seg(s: String) -> String:
+    let octets = string_bytes(s)
+    let mut debut = 0
+    let mut i = 0
+    while i < array_len[UInt](octets):
+        if uint_to_int(octets[i]) == 46:
+            debut = i + 1
+        i += 1
+    return ast.sub_str(s, debut, array_len[UInt](octets))
+
+def join_strs(items: Array[String], sep: String) -> String:
+    let mut r = ""
+    let mut i = 0
+    while i < array_len[String](items):
+        if i > 0:
+            r = concat(r, sep)
+        r = concat(r, items[i])
+        i += 1
+    return r
+
+# Indice dans prog.decls de la déclaration du type nommé, ou -1.
+def find_decl(prog: resolver.Prog, t: ast.Ty) -> Int:
+    let mut i = 0
+    while i < array_len[ast.TypeDecl](prog.decls):
+        let d = prog.decls[i]
+        if d.name == t.name and d.modidx == t.modidx:
+            return i
+        i += 1
+    return -1
+
+# Nœud de déclaration (« enum » / « struct ») d'un type nommé dans les
+# modules annotés, pour les noms de variants. Rend un nœud « none »
+# factice si introuvable (kind testé par les appelants).
+def decl_node(chk: typecheck.CheckRes, t: ast.Ty) -> ast.Node:
+    if t.modidx >= 0 and t.modidx < array_len[ast.Node](chk.mods):
+        let m = chk.mods[t.modidx]
+        let mut i = 0
+        while i < array_len[ast.Node](m.kids):
+            let d = m.kids[i]
+            if (d.kind == "enum" or d.kind == "struct") and d.s == t.name:
+                return d
+            i += 1
+    return ast.nd("none", 0, 0)
+
+# ---------------------------------------------------------------------------
+# Couverture par un motif
+#
+# pat_covers(pat, t) : le motif couvre TOUTES les valeurs du type t.
+# pwild/pbind couvrent tout ; plit ne couvre jamais à lui seul ;
+# pctor ne couvre tout le type que pour un constructeur unique
+# (struct, ou enum à un seul variant) dont tous les sous-motifs
+# couvrent leur type de charge (récursif). Pour les types à plusieurs
+# constructeurs (enum, Option, Result), la couverture se juge par
+# constructeur (variant_covered / ctor_arm_covers ci-dessous), dont
+# les sous-motifs sont jugés par pat_covers sur le type de charge.
+# ---------------------------------------------------------------------------
+def subs_cover(pat: ast.Node, charges: Array[ast.Ty], prog: resolver.Prog, chk: typecheck.CheckRes) -> Bool:
+    if array_len[ast.Node](pat.kids) != array_len[ast.Ty](charges):
+        return false
+    let mut i = 0
+    while i < array_len[ast.Ty](charges):
+        if pat_covers(pat.kids[i], charges[i], prog, chk) == false:
+            return false
+        i += 1
+    return true
+
+# Code du constructeur prélude d'un motif pctor : 0 Some, 1 None,
+# 2 Ok, 3 Err, -1 autre. Convention du resolver : sym = -2 et
+# aux = code ; repli sur le nom (tests synthétiques, motifs non
+# encore annotés).
+def builtin_ctor(pat: ast.Node) -> Int:
+    if pat.sym == -2 and pat.aux >= 0 and pat.aux <= 3:
+        return pat.aux
+    let nom = last_seg(pat.s)
+    if nom == "Some":
+        return 0
+    if nom == "None":
+        return 1
+    if nom == "Ok":
+        return 2
+    if nom == "Err":
+        return 3
+    return -1
+
+# Indice du variant d'enum désigné par un motif pctor pour le type t
+# (déclaration di), ou -1. Convention : sym = indice dans decls,
+# aux = indice du variant ; repli sur le nom du variant.
+def variant_index(pat: ast.Node, di: Int, t: ast.Ty, chk: typecheck.CheckRes) -> Int:
+    if pat.sym == di and pat.aux >= 0:
+        return pat.aux
+    let dn = decl_node(chk, t)
+    if dn.kind == "enum":
+        let nom = last_seg(pat.s)
+        let mut i = 0
+        while i < array_len[ast.Node](dn.kids):
+            if dn.kids[i].s == nom:
+                return i
+            i += 1
+    return -1
+
+def pat_covers(pat: ast.Node, t: ast.Ty, prog: resolver.Prog, chk: typecheck.CheckRes) -> Bool:
+    if pat.kind == "pwild" or pat.kind == "pbind":
+        return true
+    if pat.kind != "pctor":
+        return false
+    if t.kind == "option" or t.kind == "result":
+        # Deux constructeurs : un seul bras pctor ne couvre jamais
+        # tout le type (voir ctor_arm_covers pour le jugement par
+        # constructeur).
+        return false
+    if t.kind == "named":
+        let di = find_decl(prog, t)
+        if di < 0:
+            return false
+        let decl = prog.decls[di]
+        if decl.is_enum:
+            if array_len[Array[ast.Ty]](decl.vtypes) != 1:
+                return false
+            let vi = variant_index(pat, di, t, chk)
+            if vi != 0:
+                return false
+            return subs_cover(pat, decl.vtypes[0], prog, chk)
+        # Struct : pctor du struct (sym = decl, aux = -1), repli nom.
+        if (pat.sym == di and pat.aux == -1) or last_seg(pat.s) == t.name:
+            return subs_cover(pat, decl.ftypes, prog, chk)
+        return false
+    return false
+
+# ---------------------------------------------------------------------------
+# Exhaustivité d'un nœud « match »
+# ---------------------------------------------------------------------------
+# Motif du bras i (les bras sont les kids[1..] du match).
+def arm_pat(m: ast.Node, i: Int) -> ast.Node:
+    let arm = m.kids[i]
+    if array_len[ast.Node](arm.kids) >= 1:
+        return arm.kids[0]
+    return ast.nd("none", arm.line, arm.col)
+
+def any_arm_covers(m: ast.Node, t: ast.Ty, prog: resolver.Prog, chk: typecheck.CheckRes) -> Bool:
+    let mut i = 1
+    while i < array_len[ast.Node](m.kids):
+        if pat_covers(arm_pat(m, i), t, prog, chk):
+            return true
+        i += 1
+    return false
+
+def has_bool_lit(m: ast.Node, val: Int) -> Bool:
+    let mut i = 1
+    while i < array_len[ast.Node](m.kids):
+        let pat = arm_pat(m, i)
+        if pat.kind == "plit" and array_len[ast.Node](pat.kids) >= 1:
+            let lit = pat.kids[0]
+            if lit.kind == "bool" and lit.n == val:
+                return true
+        i += 1
+    return false
+
+# Un bras pctor du constructeur prélude « code » dont le sous-motif
+# unique couvre le type de charge (Some/Ok/Err), ou sans sous-motif
+# (None, charge = type factice ignoré).
+def ctor_arm_covers(m: ast.Node, code: Int, charge: ast.Ty, prog: resolver.Prog, chk: typecheck.CheckRes) -> Bool:
+    let mut i = 1
+    while i < array_len[ast.Node](m.kids):
+        let pat = arm_pat(m, i)
+        if pat.kind == "pctor" and builtin_ctor(pat) == code:
+            if code == 1:
+                if array_len[ast.Node](pat.kids) == 0:
+                    return true
+            elif array_len[ast.Node](pat.kids) == 1:
+                if pat_covers(pat.kids[0], charge, prog, chk):
+                    return true
+        i += 1
+    return false
+
+def variant_covered(m: ast.Node, vi: Int, di: Int, t: ast.Ty, prog: resolver.Prog, chk: typecheck.CheckRes) -> Bool:
+    let decl = prog.decls[di]
+    if vi < 0 or vi >= array_len[Array[ast.Ty]](decl.vtypes):
+        return false
+    let mut i = 1
+    while i < array_len[ast.Node](m.kids):
+        let pat = arm_pat(m, i)
+        if pat.kind == "pctor" and variant_index(pat, di, t, chk) == vi:
+            if subs_cover(pat, decl.vtypes[vi], prog, chk):
+                return true
+        i += 1
+    return false
+
+def struct_covered(m: ast.Node, di: Int, t: ast.Ty, prog: resolver.Prog, chk: typecheck.CheckRes) -> Bool:
+    let decl = prog.decls[di]
+    let mut i = 1
+    while i < array_len[ast.Node](m.kids):
+        let pat = arm_pat(m, i)
+        if pat.kind == "pctor":
+            if (pat.sym == di and pat.aux == -1) or last_seg(pat.s) == t.name:
+                if subs_cover(pat, decl.ftypes, prog, chk):
+                    return true
+        i += 1
+    return false
+
+def match_exhaustive(m: ast.Node, t: ast.Ty, prog: resolver.Prog, chk: typecheck.CheckRes) -> Bool:
+    if any_arm_covers(m, t, prog, chk):
+        return true
+    if t.kind == "bool":
+        return has_bool_lit(m, 1) and has_bool_lit(m, 0)
+    if t.kind == "option":
+        if array_len[ast.Ty](t.args) < 1:
+            return false
+        return ctor_arm_covers(m, 0, t.args[0], prog, chk) and ctor_arm_covers(m, 1, t.args[0], prog, chk)
+    if t.kind == "result":
+        if array_len[ast.Ty](t.args) < 2:
+            return false
+        return ctor_arm_covers(m, 2, t.args[0], prog, chk) and ctor_arm_covers(m, 3, t.args[1], prog, chk)
+    if t.kind == "named":
+        let di = find_decl(prog, t)
+        if di < 0:
+            return false
+        let decl = prog.decls[di]
+        if decl.is_enum:
+            let mut vi = 0
+            while vi < array_len[Array[ast.Ty]](decl.vtypes):
+                if variant_covered(m, vi, di, t, prog, chk) == false:
+                    return false
+                vi += 1
+            return true
+        return struct_covered(m, di, t, prog, chk)
+    return false
+
+# Message TOM-TYPE-011, dans l'esprit du bootstrap : variantes ou
+# constructeurs manquants nommés quand ils sont connus.
+def missing_message(m: ast.Node, t: ast.Ty, prog: resolver.Prog, chk: typecheck.CheckRes) -> String:
+    let mut manque = ast.empty_strs()
+    if t.kind == "bool":
+        if has_bool_lit(m, 1) == false:
+            manque = array_push[String](manque, "true")
+        if has_bool_lit(m, 0) == false:
+            manque = array_push[String](manque, "false")
+        return concat("match non exhaustif : manque ", join_strs(manque, ", "))
+    if t.kind == "option" and array_len[ast.Ty](t.args) >= 1:
+        if ctor_arm_covers(m, 0, t.args[0], prog, chk) == false:
+            manque = array_push[String](manque, "Some(…)")
+        if ctor_arm_covers(m, 1, t.args[0], prog, chk) == false:
+            manque = array_push[String](manque, "None")
+        return concat("match non exhaustif : manque ", join_strs(manque, ", "))
+    if t.kind == "result" and array_len[ast.Ty](t.args) >= 2:
+        if ctor_arm_covers(m, 2, t.args[0], prog, chk) == false:
+            manque = array_push[String](manque, "Ok(…)")
+        if ctor_arm_covers(m, 3, t.args[1], prog, chk) == false:
+            manque = array_push[String](manque, "Err(…)")
+        return concat("match non exhaustif : manque ", join_strs(manque, ", "))
+    if t.kind == "named":
+        let di = find_decl(prog, t)
+        if di >= 0:
+            let decl = prog.decls[di]
+            if decl.is_enum:
+                let dn = decl_node(chk, t)
+                let mut vi = 0
+                while vi < array_len[Array[ast.Ty]](decl.vtypes):
+                    if variant_covered(m, vi, di, t, prog, chk) == false:
+                        let mut nom = concat("variant ", to_string(vi))
+                        if dn.kind == "enum" and vi < array_len[ast.Node](dn.kids):
+                            nom = dn.kids[vi].s
+                        if array_len[ast.Ty](decl.vtypes[vi]) > 0:
+                            nom = concat(nom, "(…)")
+                        manque = array_push[String](manque, nom)
+                    vi += 1
+                return concat("match non exhaustif : manque ", join_strs(manque, ", "))
+            return concat("match non exhaustif : manque ", concat(t.name, "(…)"))
+    return concat("match non exhaustif : les motifs littéraux ne couvrent jamais ", ast.ty_show(t))
+
+def check_match(m: ast.Node, mi: Int, prog: resolver.Prog, chk: typecheck.CheckRes, errs0: Array[String]) -> Array[String]:
+    if array_len[ast.Node](m.kids) < 1:
+        return errs0
+    let scrut = m.kids[0]
+    if scrut.ty < 0 or scrut.ty >= array_len[ast.Ty](chk.tys):
+        return errs0
+    let t = chk.tys[scrut.ty]
+    if t.kind == "error":
+        return errs0
+    if match_exhaustive(m, t, prog, chk):
+        return errs0
+    let msg = missing_message(m, t, prog, chk)
+    return array_push[String](errs0, ast.diag(path_of(prog, mi), m.line, m.col, "TOM-TYPE-011", msg))
+
+# Parcours pré-ordre de tout l'AST annoté : modules, déclarations,
+# instructions et expressions imbriquées, dans l'ordre du source.
+def walk_matches(n: ast.Node, mi: Int, prog: resolver.Prog, chk: typecheck.CheckRes, errs0: Array[String]) -> Array[String]:
+    let mut errs = errs0
+    if n.kind == "match":
+        errs = check_match(n, mi, prog, chk, errs)
+    let mut i = 0
+    while i < array_len[ast.Node](n.kids):
+        errs = walk_matches(n.kids[i], mi, prog, chk, errs)
+        i += 1
+    return errs
+
+# ---------------------------------------------------------------------------
+# Analyse des retours (TOM-TYPE-004)
+#
+# Prédicat « retourne toujours » de la tâche : un bloc retourne si
+# l'une de ses instructions retourne toujours ; « return » retourne ;
+# « if » retourne si sa suite n'est pas « none » et si le bloc alors
+# ET la suite (bloc else ou if imbriqué) retournent ; « match »
+# retourne si tous les blocs de bras retournent ; tout le reste
+# (while compris) ne retourne pas.
+# ---------------------------------------------------------------------------
+def block_returns(b: ast.Node) -> Bool:
+    let mut i = 0
+    while i < array_len[ast.Node](b.kids):
+        if stmt_returns(b.kids[i]):
+            return true
+        i += 1
+    return false
+
+def stmt_returns(n: ast.Node) -> Bool:
+    if n.kind == "return":
+        return true
+    if n.kind == "if":
+        if array_len[ast.Node](n.kids) < 3:
+            return false
+        let suite = n.kids[2]
+        if suite.kind == "none":
+            return false
+        if block_returns(n.kids[1]) == false:
+            return false
+        if suite.kind == "block":
+            return block_returns(suite)
+        if suite.kind == "if":
+            return stmt_returns(suite)
+        return false
+    if n.kind == "match":
+        if array_len[ast.Node](n.kids) < 2:
+            return false
+        let mut i = 1
+        while i < array_len[ast.Node](n.kids):
+            let arm = n.kids[i]
+            if array_len[ast.Node](arm.kids) < 2:
+                return false
+            if block_returns(arm.kids[1]) == false:
+                return false
+            i += 1
+        return true
+    return false
+
+# Retrouve le FuncSig d'une fonction : par (modidx, decl) d'abord
+# (decl = position de la déclaration dans le module), avec repli sur
+# l'ordinal de déclaration, l'ordinal de fonction puis le nom — les
+# conventions exactes du champ decl relèvent de la passe 3, écrite en
+# parallèle ; le nom, unique par module, départage les égalités.
+def sig_index(prog: resolver.Prog, mi: Int, decl_pos: Int, decl_ord: Int, func_ord: Int, nom: String) -> Int:
+    let mut i = 0
+    while i < array_len[ast.FuncSig](prog.funcs):
+        let fs = prog.funcs[i]
+        if fs.modidx == mi and fs.decl == decl_pos and fs.name == nom:
+            return i
+        i += 1
+    i = 0
+    while i < array_len[ast.FuncSig](prog.funcs):
+        let fs = prog.funcs[i]
+        if fs.modidx == mi and fs.decl == decl_ord and fs.name == nom:
+            return i
+        i += 1
+    i = 0
+    while i < array_len[ast.FuncSig](prog.funcs):
+        let fs = prog.funcs[i]
+        if fs.modidx == mi and fs.decl == func_ord and fs.name == nom:
+            return i
+        i += 1
+    i = 0
+    while i < array_len[ast.FuncSig](prog.funcs):
+        let fs = prog.funcs[i]
+        if fs.modidx == mi and fs.decl == decl_pos:
+            return i
+        i += 1
+    i = 0
+    while i < array_len[ast.FuncSig](prog.funcs):
+        let fs = prog.funcs[i]
+        if fs.modidx == mi and fs.name == nom:
+            return i
+        i += 1
+    return -1
+
+# Type de retour déclaré : FuncSig si trouvé, sinon le nœud « type »
+# kids[0] de la fonction (annotation ty de la passe 4, puis nom).
+def return_type(prog: resolver.Prog, chk: typecheck.CheckRes, mi: Int, fnode: ast.Node, decl_pos: Int, decl_ord: Int, func_ord: Int) -> ast.Ty:
+    let si = sig_index(prog, mi, decl_pos, decl_ord, func_ord, fnode.s)
+    if si >= 0:
+        return prog.funcs[si].ret
+    if array_len[ast.Node](fnode.kids) >= 1:
+        let tn = fnode.kids[0]
+        if tn.ty >= 0 and tn.ty < array_len[ast.Ty](chk.tys):
+            return chk.tys[tn.ty]
+        let nom = last_seg(tn.s)
+        if nom == "Unit":
+            return ast.t_unit()
+        if nom == "Int":
+            return ast.t_int()
+        if nom == "UInt":
+            return ast.t_uint()
+        if nom == "Float":
+            return ast.t_float()
+        if nom == "Bool":
+            return ast.t_bool()
+        if nom == "String":
+            return ast.t_string()
+        if nom == "IoError":
+            return ast.t_ioerror()
+        if nom == "ParseError":
+            return ast.t_parseerror()
+        if nom != "":
+            return ast.ty_named(nom, mi)
+    return ast.t_unit()
+
+def check_return(prog: resolver.Prog, chk: typecheck.CheckRes, mi: Int, fnode: ast.Node, decl_pos: Int, decl_ord: Int, func_ord: Int, errs0: Array[String]) -> Array[String]:
+    let ret = return_type(prog, chk, mi, fnode, decl_pos, decl_ord, func_ord)
+    if ret.kind == "unit" or ret.kind == "error":
+        return errs0
+    if array_len[ast.Node](fnode.kids) < 3:
+        return errs0
+    if block_returns(fnode.kids[2]):
+        return errs0
+    let msg = concat("la fonction « ", concat(fnode.s, concat(" » peut se terminer sans rendre de valeur ", ast.ty_show(ret))))
+    return array_push[String](errs0, ast.diag(path_of(prog, mi), fnode.line, fnode.col, "TOM-TYPE-004", msg))
+
+# ---------------------------------------------------------------------------
+# Rapport de contrats : une ligne par clause en tête du corps, dans
+# l'ordre du source, toujours RUNTIME_CHECKED (prouveur non porté).
+# ---------------------------------------------------------------------------
+def collect_contracts(mod: ast.Node, fnode: ast.Node, contracts0: Array[String]) -> Array[String]:
+    let mut contracts = contracts0
+    if array_len[ast.Node](fnode.kids) < 3:
+        return contracts
+    let body = fnode.kids[2]
+    let mut i = 0
+    let mut head = true
+    while i < array_len[ast.Node](body.kids) and head:
+        let st = body.kids[i]
+        if st.kind == "requires" or st.kind == "ensures":
+            let ligne = concat(mod.s, concat(".", concat(fnode.s, concat(" ", concat(st.kind, " RUNTIME_CHECKED\n")))))
+            contracts = array_push[String](contracts, ligne)
+            i += 1
+        else:
+            head = false
+    return contracts
+
+# ---------------------------------------------------------------------------
+# Passe 5
+# ---------------------------------------------------------------------------
+pub def verify_program(prog: resolver.Prog, chk: typecheck.CheckRes) -> VerifRes:
+    let mut errs = ast.empty_strs()
+    let mut contracts = ast.empty_strs()
+    # 1. Exhaustivité des match, dans l'ordre des modules.
+    let mut mi = 0
+    while mi < array_len[ast.Node](chk.mods):
+        errs = walk_matches(chk.mods[mi], mi, prog, chk, errs)
+        mi += 1
+    # 2. Retours et 3. contrats, dans l'ordre des modules puis des
+    # déclarations.
+    mi = 0
+    while mi < array_len[ast.Node](chk.mods):
+        let mod = chk.mods[mi]
+        let mut decl_ord = 0
+        let mut func_ord = 0
+        let mut di = 0
+        while di < array_len[ast.Node](mod.kids):
+            let d = mod.kids[di]
+            if d.kind == "func":
+                contracts = collect_contracts(mod, d, contracts)
+                errs = check_return(prog, chk, mi, d, di, decl_ord, func_ord, errs)
+                func_ord += 1
+                decl_ord += 1
+            elif d.kind == "struct" or d.kind == "enum":
+                decl_ord += 1
+            di += 1
+        mi += 1
+    return VerifRes(errs, contracts)
