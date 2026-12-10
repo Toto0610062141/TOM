@@ -95,7 +95,7 @@ def err_at(ctx0: Ctx, node: ast.Node, code: String, msg: String) -> Ctx:
 
 def warn_at(ctx0: Ctx, node: ast.Node, code: String, msg: String) -> Ctx:
     let mut ctx = ctx0
-    ctx.warns = array_push[String](ctx.warns, ast.diag(path_of(ctx), node.line, node.col, code, msg))
+    ctx.warns = array_push[String](ctx.warns, ast.diag_warn(path_of(ctx), node.line, node.col, code, msg))
     return ctx
 
 def ty_at(ctx: Ctx, idx: Int) -> ast.Ty:
@@ -1116,8 +1116,9 @@ def call_tapp(ctx0: Ctx, node: ast.Node, callee: ast.Node, sym: Int, expected: I
     n.kids = array_push[ast.Node](n.kids, r1.node)
     return ResE(ctx, set_ty(n, arr_idx), arr_idx, false, ast.t_error())
 
-# Postfixe « ? » : Option[T] exige un retour Option[T] ; Result[T, E]
-# exige un retour Result[T', E] de même erreur.
+# Postfixe « ? » : Option[T] exige un retour Option quelconque (le
+# None propagé ne porte pas de charge ; seul le type d'erreur d'un
+# Result doit coïncider, OD-065 — fidélité à l'oracle, passe 4 C).
 def expr_try(ctx0: Ctx, node: ast.Node, expected: Int) -> ResE:
     let mut ctx = ctx0
     if nkids(node) < 1:
@@ -1133,7 +1134,7 @@ def expr_try(ctx0: Ctx, node: ast.Node, expected: Int) -> ResE:
     let t = ty_at(ctx, r.ty)
     let rt = ty_at(ctx, ctx.ret)
     if t.kind == "option" and array_len[ast.Ty](t.args) == 1:
-        if rt.kind == "option" and array_len[ast.Ty](rt.args) == 1 and ast.ty_eq(rt.args[0], t.args[0]):
+        if rt.kind == "option":
             let ri = intern(ctx, t.args[0])
             return ResE(ri.ctx, set_ty(n, ri.idx), ri.idx, false, ast.t_error())
         ctx = err_at(ctx, n, "TOM-TYPE-010", concat("« ? » sur ", concat(ast.ty_show(t), concat(" impossible dans une fonction qui rend ", ast.ty_show(rt)))))

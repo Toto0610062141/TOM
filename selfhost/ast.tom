@@ -357,3 +357,10 @@ pub def diag(path: String, line: Int, col: Int, code: String, message: String) -
     let mut r = concat(path, concat(":", concat(to_string(line), concat(":", concat(to_string(col), ": erreur[")))))
     r = concat(r, concat(code, concat("]: ", message)))
     return concat(r, "\n")
+
+# Même format avec le libellé « avertissement » (sévérité warning de
+# l'oracle : TOM-NAME-003, TOM-TYPE-007).
+pub def diag_warn(path: String, line: Int, col: Int, code: String, message: String) -> String:
+    let mut r = concat(path, concat(":", concat(to_string(line), concat(":", concat(to_string(col), ": avertissement[")))))
+    r = concat(r, concat(code, concat("]: ", message)))
+    return concat(r, "\n")
