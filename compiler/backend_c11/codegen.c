@@ -1009,6 +1009,9 @@ static void walk_stmt(Gen *g, const TomNode *n) {
         walk_expr(g, n->a);
         walk_stmts(g, &n->list);
         break;
+    case TOM_N_UNSAFE:
+        walk_stmts(g, &n->list);
+        break;
     case TOM_N_FOR:
         (void)type_of(g, n);
         walk_expr(g, n->a);
@@ -1919,6 +1922,27 @@ static unsigned call(Gen *g, const TomNode *e) {
     size_t n = e->list.count < 64 ? e->list.count : 64;
     for (size_t i = 0; i < n; i++) args[i] = expr(g, e->list.items[i]);
     TomType rt = type_of(g, e);
+    if (s->kind == TOM_SYM_FUNC && s->decl->kind == TOM_N_EXTERN) {
+        /* 0.6 (OD-079) : appel FFI — le symbole C est le nom TOM
+         * exact, sans mangling ni préfixe d'unité ; la déclaration
+         * « extern » est émise avec les prototypes (emit_extern_decl).
+         * Un retour Unit est un appel-instruction (fonction C void),
+         * la valeur du temporaire est TOM_UNIT. */
+        if (rt == TOM_TY_UNIT) {
+            line(g);
+            fprintf(g->out, "%.*s(", (int)s->name_len, s->name);
+            for (size_t i = 0; i < n; i++) fprintf(g->out, "%st%u", i ? ", " : "", args[i]);
+            fputs(");\n", g->out);
+            unsigned ku = new_tmp(g, TOM_TY_UNIT);
+            fputs("TOM_UNIT;\n", g->out);
+            return ku;
+        }
+        unsigned ke = new_tmp(g, rt);
+        fprintf(g->out, "%.*s(", (int)s->name_len, s->name);
+        for (size_t i = 0; i < n; i++) fprintf(g->out, "%st%u", i ? ", " : "", args[i]);
+        fputs(");\n", g->out);
+        return ke;
+    }
     unsigned k = new_tmp(g, rt);
     if (s->kind == TOM_SYM_CTOR) {
         const char *ct = ctype(rt);
@@ -2847,6 +2871,18 @@ static void stmt(Gen *g, const TomNode *n) {
         fprintf(g->out, "(void)t%u;\n", v);
         break;
     }
+    case TOM_N_UNSAFE: {
+        /* 0.6 (OD-079) : bloc transparent — portée C propre, les
+         * variables déclarées dedans sont libérées en sortie. */
+        line(g);
+        open_block(g);
+        scope_push(g);
+        stmts(g, &n->list);
+        scope_pop(g);
+        close_block(g);
+        fputc('\n', g->out);
+        break;
+    }
     case TOM_N_IF: gen_if(g, n, 0); break;
     case TOM_N_MATCH: gen_match(g, n); break;
     case TOM_N_WHILE: {
@@ -2917,6 +2953,28 @@ static void stmts(Gen *g, const TomNodeList *l) {
 
 /* ------------------------------------------------------------------ */
 /* Fonctions                                                           */
+
+/* 0.6 (OD-079) : type C d'une signature extern — Unit devient void
+ * en retour ; un paramètre Unit (admis par la grammaire des types
+ * FFI, sans usage pratique) est émis comme tom_unit, le type unité
+ * du runtime embarqué. Les autres types FFI coïncident avec ctype. */
+static const char *ffi_ctype(TomType t, bool is_ret) {
+    if (t == TOM_TY_UNIT) return is_ret ? "void" : "tom_unit";
+    return ctype(t);
+}
+
+/* Déclaration C d'une fonction externe : « extern <ret> <nom TOM
+ * exact>(<params>); » — aucun corps n'est émis. */
+static void emit_extern_decl(Gen *g, const TomNode *f) {
+    fprintf(g->out, "extern %s %.*s(", ffi_ctype(g->ty->fn_ret[f->id], true),
+            (int)f->name_len, f->name);
+    if (f->list.count == 0) fputs("void", g->out);
+    for (size_t i = 0; i < f->list.count; i++) {
+        const TomNode *prm = f->list.items[i];
+        fprintf(g->out, "%s%s", i ? ", " : "", ffi_ctype(type_of(g, prm), false));
+    }
+    fputs(");\n", g->out);
+}
 
 static void signature(Gen *g, const TomNode *f, const char *name) {
     fprintf(g->out, "static %s %s(", ctype(g->ret), name);
@@ -3226,6 +3284,14 @@ static void gen_emit_all(Gen *g, const char *runtime_src, const TomModule *entry
         const TomNodeList *fns = &g->ast->root->list;
         for (size_t i = 0; i < fns->count; i++) {
             const TomNode *f = fns->items[i];
+            if (f->kind == TOM_N_EXTERN) {
+                /* 0.6 (OD-079) : déclaration C de l'extern, symbole
+                 * verbatim, dans la section des prototypes. */
+                g->cur_fn = f;
+                g->cur_tparams = NULL;
+                g->ret = g->ty->fn_ret[f->id];
+                emit_extern_decl(g, f);
+            }
             if (f->kind == TOM_N_FUNC && f->list3.count == 0) {
                 g->cur_fn = f;
                 g->cur_tparams = fn_tparams(g, f);

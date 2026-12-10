@@ -172,6 +172,10 @@ static void gen_key_add(Gen *g, const char *key) {
     g->gen_keys[g->nkeys++] = xstrdup(key);
 }
 
+/* 0.6 (OD-079) : registre des externs d'en-tête IR (définitions plus
+ * bas, avant tom_llvmgen) — consulté par la traduction des appels. */
+static bool ext_unitret(const char *name);
+
 /* Analyse d'un type : curseur sur la chaîne. */
 typedef struct {
     const char *p;
@@ -2449,7 +2453,25 @@ static void translate_func(Gen *g, const TomIrFunc *src, FuncInfo *fi) {
                             }
                         }
                         str_add(&call, ")");
-                        emitf(&f, "%s = %s", lhs, call.buf);
+                        if (!callee && ext_unitret(target)) {
+                            /* 0.6 (OD-079) : extern à retour Unit —
+                             * l'appel C est « void » ; le registre IR
+                             * reçoit la constante unité (i8 0). */
+                            Str vc;
+                            str_init(&vc);
+                            str_addf(&vc, "call void @%s(", target);
+                            for (size_t q = 0; q < nr; q++) {
+                                char at[1024];
+                                llvm_ty_str(g, atypes[q], at, sizeof at);
+                                str_addf(&vc, "%s%s %s", q ? ", " : "", at, regs[q]);
+                            }
+                            str_add(&vc, ")");
+                            emitf(&f, "%s", vc.buf);
+                            str_free(&vc);
+                            emitf(&f, "%s = add i8 0, 0", lhs);
+                        } else {
+                            emitf(&f, "%s = %s", lhs, call.buf);
+                        }
                         str_free(&call);
                     }
                     free(atypes);
@@ -3093,6 +3115,80 @@ static const char RT_DECLS[] =
     "declare i64 @tom_b_monotonic_ns()\n"
     "attributes #0 = { noreturn }\n";
 
+/* 0.6 (OD-079) : fonctions externes déclarées dans l'en-tête IR
+ * (« extern def @nom(...) -> R »). Elles sont déclarées dans le .ll
+ * dès le départ, avec la signature de l'en-tête — en particulier un
+ * retour Unit y devient « void », ce que le mécanisme de déclaration
+ * à la demande du site d'appel ne peut pas deviner (il typerait le
+ * résultat i8). Ce registre sert aussi à traduire les appels Unit :
+ * « call void » suivi de la constante unité pour le registre IR. */
+static char **g_ext_names;
+static bool *g_ext_unitret;
+static size_t g_next;
+
+static bool ext_unitret(const char *name) {
+    for (size_t i = 0; i < g_next; i++)
+        if (!strcmp(g_ext_names[i], name)) return g_ext_unitret[i];
+    return false;
+}
+
+static void declare_header_externs(Gen *g) {
+    const TomIrModule *m = g->m;
+    for (size_t i = 0; i < m->nexterns; i++) {
+        const char *line = m->externs[i];
+        const char *at = strchr(line, '@');
+        const char *lp = at ? strchr(at, '(') : NULL;
+        const char *rp = lp ? strchr(lp, ')') : NULL;
+        const char *ar = rp ? strstr(rp, "->") : NULL;
+        if (!at || !lp || !rp || !ar) { g->failed = true; continue; }
+        char *name = xstrndup(at + 1, (size_t)(lp - at - 1));
+        char *retstr = xstrdup(ar + 2);
+        /* Retire les espaces de tête du type de retour. */
+        while (*retstr == ' ') memmove(retstr, retstr + 1, strlen(retstr));
+        bool ok = true;
+        TType *rt = parse_type_str(retstr, &ok);
+        if (!ok || !rt) { g->failed = true; free(name); free(retstr); continue; }
+        bool unitret = rt->kind == TK_UNIT;
+        char clt[1024];
+        if (unitret) snprintf(clt, sizeof clt, "void");
+        else llvm_ty_str(g, rt, clt, sizeof clt);
+        Str dc;
+        str_init(&dc);
+        str_addf(&dc, "declare %s @%s(", clt, name);
+        if (rp > lp + 1) {
+            char *params = xstrndup(lp + 1, (size_t)(rp - lp - 1));
+            char *save = NULL;
+            char *tok = strtok_r(params, ",", &save);
+            bool first = true;
+            while (tok) {
+                while (*tok == ' ') tok++;
+                bool pok = true;
+                TType *pt = parse_type_str(tok, &pok);
+                if (!pok || !pt) { g->failed = true; break; }
+                char at2[1024];
+                llvm_ty_str(g, pt, at2, sizeof at2);
+                str_addf(&dc, "%s%s", first ? "" : ", ", at2);
+                first = false;
+                tok = strtok_r(NULL, ",", &save);
+            }
+            free(params);
+        }
+        str_add(&dc, ")\n");
+        str_add(&g->decls_rt, dc.buf);
+        str_free(&dc);
+        char key[1200];
+        snprintf(key, sizeof key, "extern:%s", name);
+        if (!gen_key_seen(g, key)) gen_key_add(g, key);
+        g_ext_names = realloc(g_ext_names, (g_next + 1) * sizeof *g_ext_names);
+        g_ext_unitret = realloc(g_ext_unitret, (g_next + 1) * sizeof *g_ext_unitret);
+        if (!g_ext_names || !g_ext_unitret) exit(70);
+        g_ext_names[g_next] = name;
+        g_ext_unitret[g_next] = unitret;
+        g_next++;
+        free(retstr);
+    }
+}
+
 bool tom_llvmgen(FILE *out, const TomIrModule *m, const char *rt_file, int main_line,
                  int main_col) {
     Gen g;
@@ -3157,6 +3253,9 @@ bool tom_llvmgen(FILE *out, const TomIrModule *m, const char *rt_file, int main_
             "@.str.code011 = private unnamed_addr constant [12 x i8] c\"TOM-RUN-011\\00\"\n"
             "@.str.pcts = private unnamed_addr constant [3 x i8] c\"%s\\00\"\n");
 
+    /* 0.6 (OD-079) : déclarations des externs de l'en-tête IR. */
+    declare_header_externs(&g);
+
     /* Fonctions : analyse des en-têtes puis traduction. */
     g_funcs = calloc(m->nfuncs ? m->nfuncs : 1, sizeof *g_funcs);
     if (!g_funcs) exit(70);
@@ -3220,6 +3319,12 @@ bool tom_llvmgen(FILE *out, const TomIrModule *m, const char *rt_file, int main_
     free(g_funcs);
     g_funcs = NULL;
     g_nfuncs = 0;
+    for (size_t i = 0; i < g_next; i++) free(g_ext_names[i]);
+    free(g_ext_names);
+    free(g_ext_unitret);
+    g_ext_names = NULL;
+    g_ext_unitret = NULL;
+    g_next = 0;
     for (size_t i = 0; i < g.nkeys; i++) free(g.gen_keys[i]);
     free(g.gen_keys);
     for (size_t i = 0; i < g.nclo; i++) {

@@ -64,6 +64,9 @@ typedef struct {
 typedef struct {
     char *source_name; /* nom de base du fichier d'entrée */
     char *entry;       /* nom manglé de la fonction main, ou NULL */
+    char **externs; /* 0.6 (OD-079) : lignes « extern def @nom(...) »
+                       * dans l'ordre des modules puis des déclarations */
+    size_t nexterns;
     TomIrTypeDecl *types; /* triées par nom manglé */
     size_t ntypes;
     TomIrFunc *funcs; /* fonction d'entrée d'abord, puis ordre

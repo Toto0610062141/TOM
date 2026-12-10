@@ -476,6 +476,12 @@ static void emit_stmt(Fmt *f, const TomNode *n, int level) {
         flush_line(f, level, line, line);
         emit_stmts(f, &n->list, level + 1);
         break;
+    case TOM_N_UNSAFE:
+        /* 0.6 (OD-079) : bloc « unsafe: », corps indenté. */
+        sb_puts(&f->line, "unsafe:");
+        flush_line(f, level, line, line);
+        emit_stmts(f, &n->list, level + 1);
+        break;
     case TOM_N_MATCH:
         sb_puts(&f->line, "match ");
         print_expr(f, n->a, 0);
@@ -590,6 +596,30 @@ static void emit_function(Fmt *f, const TomNode *fn, bool first) {
 /* ------------------------------------------------------------------ */
 /* Modules, traits, implémentations (0.5)                              */
 
+/* Déclaration externe (0.6, OD-079) : forme signature, sans « : »
+ * ni corps — « [pub] extern def nom(p: T, ...) [-> R] ». */
+static void emit_extern(Fmt *f, const TomNode *d, bool first) {
+    if (!first) sb_putc(&f->out, '\n');
+    flush_standalone_before(f, d->span.line, 0);
+    if (d->is_pub) sb_puts(&f->line, "pub ");
+    sb_puts(&f->line, "extern def ");
+    print_name(f, d);
+    sb_putc(&f->line, '(');
+    for (size_t i = 0; i < d->list.count; i++) {
+        const TomNode *prm = d->list.items[i];
+        if (i > 0) sb_puts(&f->line, ", ");
+        print_name(f, prm);
+        sb_puts(&f->line, ": ");
+        print_type(f, prm->a);
+    }
+    sb_putc(&f->line, ')');
+    if (d->a) {
+        sb_puts(&f->line, " -> ");
+        print_type(f, d->a);
+    }
+    flush_line(f, 0, d->span.line, d->span.line);
+}
+
 static void emit_import(Fmt *f, const TomNode *d, bool first) {
     if (!first) sb_putc(&f->out, '\n');
     flush_standalone_before(f, d->span.line, 0);
@@ -677,16 +707,24 @@ bool tom_fmt(const unsigned char *src, size_t len, char **out, TomDiagList *diag
             f.trailing[i] = comment_is_trailing(&f, &comments.items[i]);
     }
     const TomNode *root = ast.root;
+    /* 0.6 (OD-079) : la ligne « unsafe module » ouvre le fichier,
+     * suivie d'une ligne vide avant la première déclaration. */
+    bool has_header = root->is_unsafe_module;
+    if (has_header) {
+        sb_puts(&f.line, "unsafe module");
+        flush_line(&f, 0, 1, 1);
+    }
     for (size_t i = 0; i < root->list.count; i++) {
         const TomNode *d = root->list.items[i];
         /* Séparateur (ligne vide) entre déclarations, sauf entre deux
          * imports consécutifs : le bloc d'en-tête reste groupé. */
-        bool first = i == 0 || (d->kind == TOM_N_IMPORT &&
-                                 root->list.items[i - 1]->kind == TOM_N_IMPORT);
+        bool first = (i == 0 && !has_header) || (d->kind == TOM_N_IMPORT &&
+                                 i > 0 && root->list.items[i - 1]->kind == TOM_N_IMPORT);
         if (d->kind == TOM_N_TYPE_DECL) emit_type_decl(&f, d, first);
         else if (d->kind == TOM_N_IMPORT) emit_import(&f, d, first);
         else if (d->kind == TOM_N_TRAIT) emit_trait(&f, d, first);
         else if (d->kind == TOM_N_IMPL) emit_impl(&f, d, first);
+        else if (d->kind == TOM_N_EXTERN) emit_extern(&f, d, first);
         else emit_function(&f, d, first);
     }
     /* Commentaires après la dernière fonction (ou fichier sans fonction). */

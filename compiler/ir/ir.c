@@ -834,6 +834,9 @@ static void walk_stmt(IrGen *g, const TomNode *n) {
         walk_expr(g, n->a);
         walk_stmts(g, &n->list);
         break;
+    case TOM_N_UNSAFE:
+        walk_stmts(g, &n->list);
+        break;
     case TOM_N_FOR:
         (void)type_of(g, n);
         walk_expr(g, n->a);
@@ -1233,6 +1236,9 @@ static void prewalk_stmt(IrGen *g, const TomNode *n) {
         prewalk_expr(g, n->a);
         prewalk_stmts(g, &n->list);
         break;
+    case TOM_N_UNSAFE:
+        prewalk_stmts(g, &n->list);
+        break;
     case TOM_N_FOR: {
         int base = new_slot(g, type_of(g, n->a)); /* tableau figé */
         (void)new_slot(g, TOM_TY_INT);            /* longueur figée */
@@ -1539,6 +1545,10 @@ static unsigned ir_call(IrGen *g, const TomNode *e) {
     str_init(&str);
     if (s->kind == TOM_SYM_BUILTIN) {
         str_addf(&str, "%%t%u = call @builtin.%s(", k, tom_builtin(s->builtin)->name);
+    } else if (s->kind == TOM_SYM_FUNC && s->decl->kind == TOM_N_EXTERN) {
+        /* 0.6 (OD-079) : appel externe — nom TOM brut, sans préfixe
+         * tom_f_ ni préfixe d'unité (déclaré dans l'en-tête extern). */
+        str_addf(&str, "%%t%u = call @%.*s(", k, (int)s->name_len, s->name);
     } else {
         char fname[640];
         call_c_name(g, smod, s->decl, e, fname, sizeof fname);
@@ -2332,6 +2342,13 @@ static void ir_stmt(IrGen *g, const TomNode *n) {
     case TOM_N_EXPR_STMT:
         (void)ir_expr(g, n->a);
         break;
+    case TOM_N_UNSAFE:
+        /* 0.6 (OD-079) : bloc transparent après typage — portée propre
+         * pour la libération des variables déclarées dedans. */
+        scope_push(g);
+        ir_stmts(g, &n->list);
+        scope_pop(g);
+        break;
     case TOM_N_IF: ir_if(g, n); break;
     case TOM_N_WHILE: ir_while(g, n); break;
     case TOM_N_FOR: ir_for(g, n); break;
@@ -2686,6 +2703,31 @@ TomIrModule *tom_ir_build(const TomProgram *prog, const char *source_name) {
     m->source_name = xstrdup(source_name);
     g.out = m;
     collect(&g);
+    /* 0.6 (OD-079) : en-tête extern — une ligne par déclaration
+     * « extern def », dans l'ordre des modules puis des déclarations :
+     * « extern def @<nom TOM>(<types>) -> <R> » (nom brut). */
+    for (size_t u = 0; u < prog->nmodules; u++) {
+        const TomModule *mod = prog->modules[u];
+        gen_use_unit(&g, (TomModule *)mod);
+        const TomNodeList *decls = &mod->ast.root->list;
+        for (size_t i = 0; i < decls->count; i++) {
+            const TomNode *d = decls->items[i];
+            if (d->kind != TOM_N_EXTERN) continue;
+            Str str;
+            str_init(&str);
+            str_addf(&str, "extern def @%.*s(", (int)d->name_len, d->name);
+            for (size_t j = 0; j < d->list.count; j++) {
+                if (j) str_add(&str, ", ");
+                type_str(mod->types->node_type[d->list.items[j]->id], &str);
+            }
+            str_add(&str, ") -> ");
+            type_str(mod->types->fn_ret[d->id], &str);
+            char **ne = realloc(m->externs, (m->nexterns + 1) * sizeof *ne);
+            if (!ne) exit(70);
+            m->externs = ne;
+            m->externs[m->nexterns++] = str.buf;
+        }
+    }
     gen_use_unit(&g, (TomModule *)prog->entry);
     collect_type_decls(&g);
     const TomNode *main_fn = prog->entry->res.main_fn;
@@ -2740,6 +2782,8 @@ TomIrModule *tom_ir_build(const TomProgram *prog, const char *source_name) {
 
 void tom_ir_write(FILE *out, const TomIrModule *m) {
     fprintf(out, "; TOM-IR 0.6\n; source : %s\n\n", m->source_name);
+    for (size_t i = 0; i < m->nexterns; i++) fprintf(out, "%s\n", m->externs[i]);
+    if (m->nexterns) fputc('\n', out);
     for (size_t i = 0; i < m->ntypes; i++) fprintf(out, "%s\n", m->types[i].text);
     if (m->ntypes) fputc('\n', out);
     if (m->entry) fprintf(out, "entry @%s\n\n", m->entry);
@@ -2759,6 +2803,8 @@ void tom_ir_free(TomIrModule *m) {
     if (!m) return;
     free(m->source_name);
     free(m->entry);
+    for (size_t i = 0; i < m->nexterns; i++) free(m->externs[i]);
+    free(m->externs);
     for (size_t i = 0; i < m->ntypes; i++) {
         free(m->types[i].name);
         free(m->types[i].text);
