@@ -1,0 +1,11 @@
+pub struct Config:
+    facteur: Int
+
+pub zeta double(x: Int) -> Int:
+    return x * 2
+
+pub zeta scale(x: Int) -> Int:
+    context cfg: Config
+    return x * cfg.facteur
+
+pub chain pipeline = zeta double >> zeta scale
