@@ -186,6 +186,10 @@ struct IrGen {
         int cont_blk;
     } loops[64];
     int nloops;
+    /* ZÊTA : contexte de l'exécution « run » en cours d'abaissement —
+     * signature fusionnée et valeurs %tN des injections, par indice. */
+    TomCtxId zeta_ctx;
+    unsigned zeta_vals[64];
 };
 
 /* ------------------------------------------------------------------ */
@@ -800,6 +804,10 @@ static void walk_expr(IrGen *g, const TomNode *e) {
     case TOM_N_ARRAY_LIT:
         for (size_t i = 0; i < e->list.count; i++) walk_expr(g, e->list.items[i]);
         break;
+    case TOM_N_INJECT:
+        /* ZÊTA : la valeur injectée peut contenir des appels. */
+        walk_expr(g, e->a);
+        break;
     default:
         break;
     }
@@ -889,6 +897,9 @@ static void collect_unit(IrGen *g, const TomModule *m) {
     for (size_t i = 0; i < fns->count; i++) {
         const TomNode *f = fns->items[i];
         if (f->kind == TOM_N_FUNC && f->list3.count == 0) walk_body(g, f, NULL, 0);
+        /* ZÊTA : les corps de zêtas sont parcourus comme les corps de
+         * fonctions (spécialisations, lambdas). */
+        if (f->kind == TOM_N_ZETA_DECL) walk_body(g, f, NULL, 0);
         if (f->kind == TOM_N_IMPL) {
             for (size_t j = 0; j < f->list.count; j++)
                 if (f->list3.count == 0) walk_body(g, f->list.items[j], NULL, 0);
@@ -1148,8 +1159,15 @@ static void prewalk_expr(IrGen *g, const TomNode *e) {
     case TOM_N_BINARY:
         if (e->op == TOM_TK_KW_AND || e->op == TOM_TK_KW_OR)
             g->node_slot[e->id] = new_slot(g, TOM_TY_BOOL) + 1;
+        if (e->op == TOM_TK_CHAINQ)
+            /* ZÊTA : emplacement du résultat fusionné de « >>? »
+             * (du type de sortie de la composition). */
+            g->node_slot[e->id] = new_slot(g, tom_type_arg(type_of(g, e), 1)) + 1;
         prewalk_expr(g, e->a);
         prewalk_expr(g, e->b);
+        return;
+    case TOM_N_INJECT:
+        prewalk_expr(g, e->a);
         return;
     case TOM_N_UNARY:
     case TOM_N_TRY:
@@ -1188,7 +1206,9 @@ static void prewalk_stmt(IrGen *g, const TomNode *n) {
     switch (n->kind) {
     case TOM_N_LET: {
         const TomSymbol *s = tom_symbol_of(g->res, n);
-        if (s) g->sym_slot[s->id] = new_slot(g, type_of(g, n)) + 1;
+        /* ZÊTA : une liaison de chaîne n'a ni emplacement ni valeur. */
+        if (s && tom_type_kind(type_of(g, n)) != TOM_TYK_ZETA)
+            g->sym_slot[s->id] = new_slot(g, type_of(g, n)) + 1;
         prewalk_expr(g, n->b);
         break;
     }
@@ -1503,6 +1523,140 @@ static unsigned ir_call_method_or_value(IrGen *g, const TomNode *e) {
     return k;
 }
 
+static unsigned ir_get_tag(IrGen *g, unsigned v);
+static unsigned ir_get_field(IrGen *g, unsigned v, int idx, TomType t);
+
+/* ------------------------------------------------------------------ */
+/* ZÊTA : abaissement des chaînes et de « run » (spec/zeta.md §9).    */
+/* Comme le backend C11 : aucune valeur Zeta à l'exécution ; les      */
+/* étapes deviennent des appels directs, « >>? » un branchement sur   */
+/* le discriminant avec fusion par emplacement (patron de « and »).   */
+
+static unsigned ir_zeta_steps(IrGen *g, const TomNode *e, unsigned inval) {
+    switch (e->kind) {
+    case TOM_N_ZETA_REF: {
+        const TomModule *fm = NULL;
+        const TomSymbol *s = tom_symbol_of_x(g->res, e, &fm);
+        if (!s) return ir_const_int(g, 0, TOM_TY_INT);
+        const TomNode *decl = s->decl;
+        const TomTypes *dt = fm ? fm->types : g->ty;
+        TomType zt = dt->zeta_type[decl->id];
+        TomCtxId dctx = tom_type_zeta_ctx(zt);
+        TomType out = tom_type_arg(zt, 1);
+        unsigned args[65];
+        args[0] = inval;
+        size_t na = 1;
+        for (size_t i = 0; i < tom_ctx_count(dctx) && na < 65; i++) {
+            uint32_t nl = 0;
+            const char *nm = tom_ctx_name(dctx, i, &nl);
+            int idx = tom_ctx_find(g->zeta_ctx, nm, nl);
+            args[na++] = idx >= 0 ? g->zeta_vals[idx] : 0;
+        }
+        char fname[640];
+        unit_func_name(g, fm, decl, NULL, 0, fname, sizeof fname);
+        unsigned k = ir_new_tmp(g);
+        Str str;
+        str_init(&str);
+        str_addf(&str, "%%t%u = call @%s(", k, fname);
+        ir_args_str(&str, args, na);
+        str_add(&str, ") : ");
+        type_str(out, &str);
+        str_addf(&str, " @%d:%d", POS(e));
+        ir_ins_str(g, &str);
+        return k;
+    }
+    case TOM_N_IDENT: {
+        const TomSymbol *s = tom_symbol_of(g->res, e);
+        if (s && s->kind == TOM_SYM_CHAIN) return ir_zeta_steps(g, s->decl->a, inval);
+        if (s && s->kind == TOM_SYM_LOCAL) return ir_zeta_steps(g, s->decl->b, inval);
+        return ir_const_int(g, 0, TOM_TY_INT);
+    }
+    case TOM_N_MEMBER: {
+        const TomModule *fm = NULL;
+        const TomSymbol *s = tom_symbol_of_x(g->res, e, &fm);
+        if (s && s->kind == TOM_SYM_CHAIN) {
+            const TomModule *save = g->module;
+            gen_use_unit(g, (TomModule *)fm);
+            unsigned r = ir_zeta_steps(g, s->decl->a, inval);
+            gen_use_unit(g, (TomModule *)save);
+            return r;
+        }
+        return ir_const_int(g, 0, TOM_TY_INT);
+    }
+    case TOM_N_BINARY: {
+        TomType lt = type_of(g, e->a);
+        if (e->op == TOM_TK_CHAIN) {
+            unsigned l = ir_zeta_steps(g, e->a, inval);
+            return ir_zeta_steps(g, e->b, l);
+        }
+        /* « >>? » : court-circuit sur None / Err. */
+        unsigned l = ir_zeta_steps(g, e->a, inval);
+        TomType lout = tom_type_arg(lt, 1);
+        TomType out = tom_type_arg(type_of(g, e), 1);
+        bool is_opt = tom_type_kind(lout) == TOM_TYK_OPTION;
+        int slot = (int)g->node_slot[e->id] - 1;
+        unsigned tag = ir_get_tag(g, l);
+        unsigned one = ir_const_int(g, 1, TOM_TY_INT);
+        unsigned alive = ir_new_tmp(g);
+        ir_ins(g, "%%t%u = eq %%t%u, %%t%u : Int -> Bool", alive, tag, one);
+        int ok_b = ir_new_block(g);
+        int sc_b = ir_new_block(g);
+        int join_b = ir_new_block(g);
+        ir_term(g, "cbr %%t%u -> %s, %s", alive, ir_label(g, ok_b), ir_label(g, sc_b));
+        ir_go_block(g, sc_b);
+        unsigned r0;
+        if (is_opt) {
+            r0 = ir_make_variant(g, out, "None", 4, NULL, 0, false);
+        } else {
+            TomType et = tom_type_arg(lout, 1);
+            unsigned ev = ir_get_field(g, l, 0, et);
+            ir_retain_val(g, et, ev);
+            r0 = ir_make_variant(g, out, "Err", 3, &ev, 1, false);
+        }
+        ir_store(g, slot, r0);
+        ir_term(g, "br -> %s", ir_label(g, join_b));
+        ir_go_block(g, ok_b);
+        TomType carried = tom_type_arg(lout, 0);
+        unsigned cv = ir_get_field(g, l, 0, carried);
+        ir_retain_val(g, carried, cv);
+        unsigned w = ir_zeta_steps(g, e->b, cv);
+        unsigned r1 = ir_make_variant(g, out, is_opt ? "Some" : "Ok", is_opt ? 4 : 2, &w,
+                                      1, true);
+        ir_store(g, slot, r1);
+        ir_term(g, "br -> %s", ir_label(g, join_b));
+        ir_go_block(g, join_b);
+        return ir_load(g, slot, out);
+    }
+    default:
+        return ir_const_int(g, 0, TOM_TY_INT);
+    }
+}
+
+/* Appel « run(chaine, entrée, injections…) » : les arguments sont
+ * évalués dans l'ordre du source, puis les étapes sont abaissées. */
+static unsigned ir_run_call(IrGen *g, const TomNode *e) {
+    TomType ct = type_of(g, e->list.items[0]);
+    TomCtxId ctx = tom_type_zeta_ctx(ct);
+    unsigned in = ir_expr(g, e->list.items[1]);
+    unsigned vals[64];
+    for (size_t i = 0; i < 64; i++) vals[i] = 0;
+    for (size_t i = 2; i < e->list.count; i++) {
+        const TomNode *a = e->list.items[i];
+        if (a->kind != TOM_N_INJECT) continue;
+        int idx = tom_ctx_find(ctx, a->name, a->name_len);
+        if (idx >= 0 && idx < 64) vals[idx] = ir_expr(g, a->a);
+    }
+    TomCtxId save_ctx = g->zeta_ctx;
+    unsigned save_vals[64];
+    memcpy(save_vals, g->zeta_vals, sizeof save_vals);
+    g->zeta_ctx = ctx;
+    memcpy(g->zeta_vals, vals, sizeof vals);
+    unsigned r = ir_zeta_steps(g, e->list.items[0], in);
+    g->zeta_ctx = save_ctx;
+    memcpy(g->zeta_vals, save_vals, sizeof save_vals);
+    return r;
+}
+
 static unsigned ir_call(IrGen *g, const TomNode *e) {
     const TomNode *callee = e->a;
     const TomModule *smod = NULL;
@@ -1513,6 +1667,8 @@ static unsigned ir_call(IrGen *g, const TomNode *e) {
         s = tom_symbol_of(g->res, callee);
         smod = g->module;
     }
+    /* ZÊTA : la forme « run » abaisse la chaîne au site d'appel. */
+    if (s && s->kind == TOM_SYM_ZETA_RUN) return ir_run_call(g, e);
     if (!s || (s->kind != TOM_SYM_CTOR && s->kind != TOM_SYM_USER_CTOR &&
                s->kind != TOM_SYM_BUILTIN && s->kind != TOM_SYM_FUNC))
         return ir_call_method_or_value(g, e);
@@ -1591,6 +1747,11 @@ static unsigned ir_expr(IrGen *g, const TomNode *e) {
         return k;
     case TOM_N_IDENT: {
         const TomSymbol *s = tom_symbol_of(g->res, e);
+        if (s && (s->kind == TOM_SYM_ZETA || s->kind == TOM_SYM_CHAIN ||
+                  s->kind == TOM_SYM_ZETA_RUN)) {
+            /* ZÊTA : aucune valeur d'exécution (voir ir_zeta_steps). */
+            return ir_const_int(g, 0, TOM_TY_INT);
+        }
         if (s && s->kind == TOM_SYM_RESULT) {
             k = ir_load(g, g->result_slot, t);
             ir_retain_val(g, t, k);
@@ -1636,6 +1797,11 @@ static unsigned ir_expr(IrGen *g, const TomNode *e) {
     case TOM_N_MEMBER: {
         const TomModule *fm = NULL;
         const TomSymbol *xs = tom_symbol_of_x(g->res, e, &fm);
+        if (xs && xs->kind == TOM_SYM_CHAIN) {
+            /* ZÊTA : une chaîne étrangère n'a pas de valeur (voir
+             * ir_zeta_steps). */
+            return ir_const_int(g, 0, TOM_TY_INT);
+        }
         if (xs && xs->kind == TOM_SYM_FUNC) {
             char wn[640];
             wrap_func_name(g, fm, xs->decl, wn, sizeof wn);
@@ -1768,6 +1934,11 @@ static unsigned ir_expr(IrGen *g, const TomNode *e) {
     }
     case TOM_N_BINARY: {
         TomTokenKind op = e->op;
+        if (op == TOM_TK_CHAIN || op == TOM_TK_CHAINQ) {
+            /* ZÊTA : composition hors « run » — aucune valeur (les
+             * positions utiles passent par ir_zeta_steps). */
+            return ir_const_int(g, 0, TOM_TY_INT);
+        }
         if (op == TOM_TK_KW_AND || op == TOM_TK_KW_OR) {
             int slot = (int)g->node_slot[e->id] - 1;
             unsigned a = ir_expr(g, e->a);
@@ -2295,6 +2466,9 @@ static void ir_stmt(IrGen *g, const TomNode *n) {
     ir_ensure_block(g);
     switch (n->kind) {
     case TOM_N_LET: {
+        /* ZÊTA : une liaison de chaîne est résolue statiquement par
+         * l'abaissement des « run » — aucune instruction. */
+        if (tom_type_kind(type_of(g, n)) == TOM_TYK_ZETA) break;
         unsigned v = ir_expr(g, n->b);
         TomType t = type_of(g, n);
         const TomSymbol *s = tom_symbol_of(g->res, n);
@@ -2465,6 +2639,107 @@ static void ir_emit_function(IrGen *g, const TomModule *mod, const TomNode *f,
     g->cur_tparams = NULL;
     g->spec_args = NULL;
     g->nspec_args = 0;
+}
+
+/* ZÊTA : ressource de contexte déclarée par la zêta « f » sous ce
+ * nom (même recherche que le backend C11). */
+static const TomNode *ir_zeta_ctx_node(const TomNode *f, const char *name, uint32_t len) {
+    for (size_t j = 0; j < f->list2.count; j++) {
+        const TomNode *cl = f->list2.items[j];
+        if (cl->kind != TOM_N_ZETA_CLAUSE || cl->op != TOM_TK_KW_CONTEXT) continue;
+        for (size_t k = 0; k < cl->list.count; k++)
+            if (cl->list.items[k]->name_len == len &&
+                memcmp(cl->list.items[k]->name, name, len) == 0)
+                return cl->list.items[k];
+    }
+    return NULL;
+}
+
+/* ZÊTA : émission d'une zêta comme une fonction dont les paramètres
+ * sont l'entrée puis les ressources du contexte (ordre trié). */
+static void ir_emit_zeta_function(IrGen *g, const TomModule *mod, const TomNode *f,
+                                  const char *name) {
+    gen_use_unit(g, (TomModule *)mod);
+    g->cur_fn = f;
+    g->cur_tparams = &f->list3;
+    g->spec_args = NULL;
+    g->nspec_args = 0;
+    g->ret = g->ty->fn_ret[f->id];
+    snprintf(g->fn_name, sizeof g->fn_name, "%s", name);
+    ir_fn_reset(g);
+    TomCtxId ctx = tom_type_zeta_ctx(g->ty->zeta_type[f->id]);
+    size_t nctx = tom_ctx_count(ctx);
+    const TomNode *params[65];
+    TomType ptypes[65];
+    size_t np = 0;
+    if (f->list.count) {
+        params[np] = f->list.items[0];
+        ptypes[np] = type_of(g, f->list.items[0]);
+        np++;
+    }
+    for (size_t i = 0; i < nctx && np < 65; i++) {
+        uint32_t nl = 0;
+        const char *nm = tom_ctx_name(ctx, i, &nl);
+        params[np] = ir_zeta_ctx_node(f, nm, nl);
+        ptypes[np] = tom_ctx_type(ctx, i);
+        np++;
+    }
+    for (size_t i = 0; i < np; i++) {
+        if (!params[i]) continue;
+        const TomSymbol *s = tom_symbol_of(g->res, params[i]);
+        if (s) g->sym_slot[s->id] = new_slot(g, ptypes[i]) + 1;
+    }
+    bool has_ens = fn_has_ensures(f);
+    if (has_ens) g->result_slot = new_slot(g, g->ret);
+    prewalk_stmts(g, &f->list2);
+    Str h;
+    str_init(&h);
+    str_addf(&h, "def @%s(", name);
+    for (size_t i = 0; i < np; i++) {
+        if (i) str_add(&h, ", ");
+        str_addf(&h, "%%a%zu: ", i);
+        type_str(ptypes[i], &h);
+    }
+    str_add(&h, ") -> ");
+    type_str(g->ret, &h);
+    str_add(&h, ":");
+    g->fn = ir_new_func(g, name, h.buf);
+    str_free(&h);
+    int b0 = ir_new_block(g);
+    ir_go_block(g, b0);
+    ir_emit_allocs(g);
+    for (size_t i = 0; i < np; i++) {
+        if (!params[i]) continue;
+        const TomSymbol *s = tom_symbol_of(g->res, params[i]);
+        if (s) ir_ins(g, "store %%s%d, %%a%zu", slot_of_sym(g, s) + 1, i);
+    }
+    scope_push(g);
+    for (size_t i = 0; i < np; i++) {
+        if (!params[i]) continue;
+        const TomSymbol *s = tom_symbol_of(g->res, params[i]);
+        if (s) scope_register(g, slot_of_sym(g, s), ptypes[i]);
+    }
+    if (fn_has_requires(f)) ir_requires(g, f);
+    ir_stmts(g, &f->list2);
+    if (!g->cur_term) {
+        if (g->ret == TOM_TY_UNIT) {
+            if (has_ens) {
+                if (fn_ensures_use_result(g, f)) {
+                    unsigned u = ir_const_unit(g);
+                    ir_store(g, g->result_slot, u);
+                }
+                ir_ensures(g, f);
+            }
+            scope_pop(g);
+            ir_term(g, "ret unit");
+        } else {
+            scope_pop(g);
+            ir_term(g, "unreachable @%d:%d", POS(f));
+        }
+    }
+    ir_fn_finish(g);
+    g->cur_fn = NULL;
+    g->cur_tparams = NULL;
 }
 
 static void ir_emit_lambda(IrGen *g, size_t li) {
@@ -2749,6 +3024,12 @@ TomIrModule *tom_ir_build(const TomProgram *prog, const char *source_name) {
                 char nm[768];
                 unit_func_name(&g, mod, f, NULL, 0, nm, sizeof nm);
                 ir_emit_function(&g, mod, f, NULL, 0, nm);
+            }
+            if (f->kind == TOM_N_ZETA_DECL) {
+                /* ZÊTA : la zêta devient une fonction de l'IR. */
+                char nm[768];
+                unit_func_name(&g, mod, f, NULL, 0, nm, sizeof nm);
+                ir_emit_zeta_function(&g, mod, f, nm);
             }
             if (f->kind == TOM_N_IMPL && f->list3.count == 0) {
                 for (size_t j = 0; j < f->list.count; j++) {
