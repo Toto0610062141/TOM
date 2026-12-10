@@ -752,3 +752,19 @@ file = "P172_unsafe_module_en_double.tom"
 mode = "REJECT"
 object = "0.6 : « unsafe module » en double → TOM-PARSE-011"
 rule = "OD-079 / TOM-PARSE-011"
+
+[[case]]
+id = "P173"
+alias = "PARSE-173"
+file = "P173_zeta_decl.tom"
+mode = "ACCEPT"
+object = "ZÊTA : déclaration zeta avec clauses context/effects et contrats, déclaration chain, composition >> et >>?, référence zeta, run à injections nommées"
+rule = "spec/zeta.md §1-§5 / OD-082 à OD-089"
+
+[[case]]
+id = "P174"
+alias = "PARSE-174"
+file = "P174_zeta_clause_malplacee.tom"
+mode = "REJECT"
+object = "ZÊTA : clause « context » dans un corps de fonction ordinaire → TOM-PARSE-012"
+rule = "spec/zeta.md §2 / TOM-PARSE-012"

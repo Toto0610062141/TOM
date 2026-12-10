@@ -85,7 +85,23 @@ typedef enum {
     TOM_N_BIND,      /* name : nom lié par le motif (peut être _) */
     TOM_N_PAT_VARIANT, /* name, has_args, list : sous-motifs */
     TOM_N_PAT_BIND,  /* name : nom lié (ou _ = joker) */
-    TOM_N_PAT_LIT    /* token (entier, flottant, chaîne) ou bool_value */
+    TOM_N_PAT_LIT,   /* token (entier, flottant, chaîne) ou bool_value */
+    TOM_N_ZETA_DECL, /* ZÊTA (spec/zeta.md) : mêmes champs qu'une FUNC
+                       * (name, is_pub, list : PARAM, a : TYPE ou NULL,
+                       * list2 : corps, list3 : TYPE_PARAM — non vide
+                       * rejeté au typage, OD-091) */
+    TOM_N_CHAIN_DECL, /* ZÊTA : « chain nom = expression » au niveau
+                       * fichier ; name, is_pub, a : expression (doit
+                       * être de type Zeta) */
+    TOM_N_ZETA_REF,  /* ZÊTA : « zeta nom » ou « zeta alias.nom » ;
+                       * name, mod/mod_len : qualifiant de module */
+    TOM_N_ZETA_CLAUSE, /* ZÊTA : clause de tête de corps de zêta ;
+                       * op = KW_CONTEXT (list : CTX_RES) ou KW_EFFECTS
+                       * (list : IDENT des catégories) ; token : mot-clé */
+    TOM_N_CTX_RES,   /* ZÊTA : une ressource de clause « context » ;
+                       * name, a : TYPE */
+    TOM_N_INJECT     /* ZÊTA : argument nommé d'injection de « run » ;
+                       * name, a : expression valeur */
 } TomNodeKind;
 
 typedef struct TomNode TomNode;

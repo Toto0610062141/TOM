@@ -1,0 +1,11 @@
+(program
+  (def f @1:1
+    (params (x : Int @1:7))
+    (returns Int)
+    (body
+      (return (ident x @3:12) @3:5)
+    ))
+)
+--- diagnostics
+P174_zeta_clause_malplacee.tom:2:5: erreur[TOM-PARSE-012]: clause « context » mal placée : elle n'est admise qu'en tête d'un corps de zêta
+  aide : placer les clauses « context » / « effects » juste après la ligne « zeta …: », avant la première instruction du corps

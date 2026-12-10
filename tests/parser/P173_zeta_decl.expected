@@ -1,0 +1,21 @@
+(program
+  (zeta pub normalize @1:1
+    (params (email : String @1:20))
+    (returns String)
+    (body
+      (context (db : Database) (config : Config) @2:5)
+      (effects IO Database @3:5)
+      (requires (> (call (ident byte_len @4:14) (ident email @4:23) @4:14) (int 0 @4:32) @4:14) @4:5)
+      (return (ident email @5:12) @5:5)
+    ))
+  (chain registration @7:1
+    = (>> (zeta-ref normalize @7:22) (zeta-ref check @7:40) @7:22))
+  (def main @9:1
+    (params)
+    (returns Int)
+    (body
+      (let c = (>>? (zeta-ref normalize @10:13) (zeta-ref check @10:32) @10:13) @10:5)
+      (let r = (call (ident run @11:13) (ident c @11:17) (string "x" @11:20) (inject db (ident d @11:30) @11:25) (inject config (ident e @11:42) @11:33) @11:13) @11:5)
+      (return (int 0 @12:12) @12:5)
+    ))
+)

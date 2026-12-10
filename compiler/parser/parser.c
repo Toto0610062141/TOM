@@ -42,6 +42,9 @@ typedef struct {
     unsigned loop_depth; /* boucles while/for englobantes (DR-04 : break/continue) */
     bool contract_head;  /* vrai tant qu'on est en tête d'un corps de fonction,
                             * avant la première instruction non-clause (0.4) */
+    bool zeta_head;      /* vrai tant qu'on est en tête d'un corps de zêta
+                            * (clauses context/effects admises, ZÊTA) */
+    bool next_block_zeta; /* le prochain parse_block est un corps de zêta */
 } Parser;
 
 static const TomToken *peek(const Parser *p) { return &p->toks->items[p->pos]; }
@@ -468,6 +471,25 @@ static TomNode *parse_primary(Parser *p) {
         if (!expect(p, TOM_TK_RBRACKET, "« , » ou « ] »")) return NULL;
         return finish(p, n);
     }
+    case TOM_TK_KW_ZETA: {
+        /* Référence de zêta (spec/zeta.md §3) : « zeta nom » ou
+         * « zeta alias.nom », sans exécution. */
+        advance(p);
+        const TomToken *first = peek(p);
+        if (!expect(p, TOM_TK_IDENT, "un nom de zêta après « zeta »")) return NULL;
+        n = node_new(p, TOM_N_ZETA_REF, t);
+        if (at(p, TOM_TK_DOT)) {
+            advance(p);
+            const TomToken *second = peek(p);
+            if (!expect(p, TOM_TK_IDENT, "un nom de zêta après « . »")) return NULL;
+            n->mod = first->text;
+            n->mod_len = first->text_len;
+            set_name(n, second);
+        } else {
+            set_name(n, first);
+        }
+        return finish(p, n);
+    }
     case TOM_TK_RESERVED:
         error_reserved(p, t);
         return NULL;
@@ -478,10 +500,27 @@ static TomNode *parse_primary(Parser *p) {
 }
 
 /* Arguments d'un appel : "(" [ expression { "," expression } ] ")" —
- * la parenthèse ouvrante a déjà été consommée. */
+ * la parenthèse ouvrante a déjà été consommée.
+ * Forme d'exécution ZÊTA (spec/zeta.md §5) : quand l'appelé est
+ * l'identifiant « run », un argument peut être une injection nommée
+ * « nom = expression » (nœud INJECT) ; la validation (position,
+ * noms, types) est au typage (TOM-TYPE-027). */
 static bool parse_call_args(Parser *p, TomNode *call) {
+    bool is_run = call->a && call->a->kind == TOM_N_IDENT &&
+                  call->a->name_len == 3 && memcmp(call->a->name, "run", 3) == 0;
     if (!at(p, TOM_TK_RPAREN)) {
         do {
+            if (is_run && at(p, TOM_TK_IDENT) && p->pos + 1 < p->toks->count &&
+                p->toks->items[p->pos + 1].kind == TOM_TK_ASSIGN) {
+                const TomToken *nm = advance(p); /* nom */
+                advance(p);                      /* = */
+                TomNode *inj = node_new(p, TOM_N_INJECT, nm);
+                set_name(inj, nm);
+                inj->a = parse_expr(p);
+                if (!inj->a) return false;
+                list_push(&call->list, finish(p, inj));
+                continue;
+            }
             TomNode *arg = parse_expr(p);
             if (!arg) return false;
             list_push(&call->list, arg);
@@ -707,11 +746,24 @@ static TomNode *parse_compare(Parser *p) {
     return l;
 }
 
-static TomNode *parse_and(Parser *p) {
+/* Composition ZÊTA (OD-085) : niveau 25, associativité gauche,
+ * entre « and » (20) et les comparaisons (30). */
+static TomNode *parse_chain_ops(Parser *p) {
     TomNode *l = parse_compare(p);
-    while (l && at(p, TOM_TK_KW_AND)) {
+    while (l && (at(p, TOM_TK_CHAIN) || at(p, TOM_TK_CHAINQ))) {
         const TomToken *op = advance(p);
         TomNode *r = parse_compare(p);
+        if (!r) return NULL;
+        l = binary(p, op, l, r);
+    }
+    return l;
+}
+
+static TomNode *parse_and(Parser *p) {
+    TomNode *l = parse_chain_ops(p);
+    while (l && at(p, TOM_TK_KW_AND)) {
+        const TomToken *op = advance(p);
+        TomNode *r = parse_chain_ops(p);
         if (!r) return NULL;
         l = binary(p, op, l, r);
     }
@@ -747,13 +799,17 @@ static TomNode *parse_statement(Parser *p);
  * En cas d'erreur avant INDENT, renvoie false après une reprise locale. */
 static bool parse_block(Parser *p, TomNodeList *out, bool func_head) {
     bool saved_head = p->contract_head;
+    bool saved_zeta = p->zeta_head;
     p->contract_head = func_head;
+    p->zeta_head = p->next_block_zeta;
+    p->next_block_zeta = false;
     if (!at(p, TOM_TK_NEWLINE)) {
         error_at(p, peek(p), "TOM-PARSE-005",
                  "placer le bloc à la ligne suivante, indenté de quatre espaces",
                  "bloc indenté attendu après « : »");
         sync_line(p);
         p->contract_head = saved_head;
+        p->zeta_head = saved_zeta;
         return false;
     }
     advance(p);
@@ -762,11 +818,13 @@ static bool parse_block(Parser *p, TomNodeList *out, bool func_head) {
                  "indenter le bloc de quatre espaces ; un bloc ne peut pas être vide (OD-028)",
                  "bloc indenté attendu après « : »");
         p->contract_head = saved_head;
+        p->zeta_head = saved_zeta;
         return false;
     }
     if (!enter(p)) {
         skip_block(p);
         p->contract_head = saved_head;
+        p->zeta_head = saved_zeta;
         return false;
     }
     advance(p);
@@ -777,6 +835,7 @@ static bool parse_block(Parser *p, TomNodeList *out, bool func_head) {
     if (at(p, TOM_TK_DEDENT)) advance(p);
     leave(p);
     p->contract_head = saved_head;
+    p->zeta_head = saved_zeta;
     return true;
 }
 
@@ -1073,6 +1132,37 @@ static TomNode *parse_contract(Parser *p) {
     return finish(p, n);
 }
 
+/* Clause ZÊTA de tête de corps (spec/zeta.md §2) :
+ * « context nom: Type {, nom: Type} » ou « effects Nom {, Nom} ».
+ * La validation des catégories d'effets est au typage (TOM-TYPE-029). */
+static TomNode *parse_zeta_clause(Parser *p) {
+    const TomToken *kw = advance(p); /* context / effects */
+    TomNode *n = node_new(p, TOM_N_ZETA_CLAUSE, kw);
+    n->op = kw->kind;
+    n->token = kw;
+    if (kw->kind == TOM_TK_KW_CONTEXT) {
+        do {
+            const TomToken *rn = peek(p);
+            if (!expect(p, TOM_TK_IDENT, "un nom de ressource")) return NULL;
+            TomNode *res = node_new(p, TOM_N_CTX_RES, rn);
+            set_name(res, rn);
+            if (!expect(p, TOM_TK_COLON, "« : » et le type de la ressource")) return NULL;
+            res->a = parse_type(p);
+            if (!res->a) return NULL;
+            list_push(&n->list, finish(p, res));
+        } while (at(p, TOM_TK_COMMA) && advance(p));
+    } else {
+        do {
+            const TomToken *en = peek(p);
+            if (!expect(p, TOM_TK_IDENT, "un nom de catégorie d'effet")) return NULL;
+            TomNode *e = node_new(p, TOM_N_IDENT, en);
+            set_name(e, en);
+            list_push(&n->list, finish(p, e));
+        } while (at(p, TOM_TK_COMMA) && advance(p));
+    }
+    return finish(p, n);
+}
+
 /* Bloc non sûr (0.6, OD-079) : « unsafe: » suivi d'un bloc indenté.
  * Le contrôle du module déclarant et des appels est au typage
  * (TOM-TYPE-021/022) ; ici, seule la forme est analysée. */
@@ -1106,7 +1196,26 @@ static TomNode *parse_statement(Parser *p) {
         }
         return end_statement(p) ? n : NULL;
     }
+    if (t->kind == TOM_TK_KW_CONTEXT || t->kind == TOM_TK_KW_EFFECTS) {
+        if (!p->zeta_head) {
+            error_at(p, t, "TOM-PARSE-012",
+                     "placer les clauses « context » / « effects » juste après la "
+                     "ligne « zeta …: », avant la première instruction du corps",
+                     "clause « %s » mal placée : elle n'est admise qu'en tête d'un "
+                     "corps de zêta",
+                     tom_token_kind_text(t->kind));
+            sync_line(p);
+            return NULL;
+        }
+        TomNode *n = parse_zeta_clause(p);
+        if (!n) {
+            sync_line(p);
+            return NULL;
+        }
+        return end_statement(p) ? n : NULL;
+    }
     p->contract_head = false;
+    p->zeta_head = false;
     TomNode *n = NULL;
     switch (t->kind) {
     case TOM_TK_KW_IF: return parse_if(p);
@@ -1224,6 +1333,76 @@ static TomNode *parse_function(Parser *p) {
     if (!expect(p, TOM_TK_COLON, "« : »")) goto fail;
     if (!parse_block(p, &f->list2, true)) return NULL;
     return finish(p, f);
+fail:
+    sync_line(p);
+    return NULL;
+}
+
+/* Déclaration de zêta (ZÊTA, spec/zeta.md §1) : [ "pub" ] "zeta"
+ * identifier [ type_params ] "(" [ parameters ] ")" [ "->" type ]
+ * ":" block. Même forme qu'une fonction, sans « pure » ; les
+ * paramètres de type sont analysés puis rejetés au typage
+ * (TOM-TYPE-028, OD-091). Le corps est analysé avec zeta_head. */
+static TomNode *parse_zeta_decl(Parser *p) {
+    const TomToken *first = peek(p);
+    TomNode *f = node_new(p, TOM_N_ZETA_DECL, first);
+    if (at(p, TOM_TK_KW_PUB)) {
+        advance(p);
+        f->is_pub = true;
+    }
+    if (!expect(p, TOM_TK_KW_ZETA, "« zeta »")) goto fail;
+    const TomToken *name = peek(p);
+    if (!expect(p, TOM_TK_IDENT, "un nom de zêta")) goto fail;
+    set_name(f, name);
+    if (at(p, TOM_TK_LBRACKET)) {
+        if (!parse_type_params(p, &f->list3, "TOM-PARSE-001")) goto fail;
+    }
+    if (!expect(p, TOM_TK_LPAREN, "« ( »")) goto fail;
+    if (!at(p, TOM_TK_RPAREN)) {
+        do {
+            const TomToken *pn = peek(p);
+            if (!expect(p, TOM_TK_IDENT, "un nom de paramètre")) goto fail;
+            TomNode *param = node_new(p, TOM_N_PARAM, pn);
+            set_name(param, pn);
+            if (!expect(p, TOM_TK_COLON, "« : » et le type du paramètre")) goto fail;
+            param->a = parse_type(p);
+            if (!param->a) goto fail;
+            list_push(&f->list, finish(p, param));
+        } while (at(p, TOM_TK_COMMA) && advance(p));
+    }
+    if (!expect(p, TOM_TK_RPAREN, "« , » ou « ) »")) goto fail;
+    if (at(p, TOM_TK_ARROW)) {
+        advance(p);
+        f->a = parse_type(p);
+        if (!f->a) goto fail;
+    }
+    if (!expect(p, TOM_TK_COLON, "« : »")) goto fail;
+    p->next_block_zeta = true;
+    if (!parse_block(p, &f->list2, true)) return NULL;
+    return finish(p, f);
+fail:
+    sync_line(p);
+    return NULL;
+}
+
+/* Déclaration de chaîne (ZÊTA, OD-089) : [ "pub" ] "chain"
+ * identifier "=" expression NEWLINE. */
+static TomNode *parse_chain_decl(Parser *p) {
+    const TomToken *first = peek(p);
+    TomNode *n = node_new(p, TOM_N_CHAIN_DECL, first);
+    if (at(p, TOM_TK_KW_PUB)) {
+        advance(p);
+        n->is_pub = true;
+    }
+    if (!expect(p, TOM_TK_KW_CHAIN, "« chain »")) goto fail;
+    const TomToken *name = peek(p);
+    if (!expect(p, TOM_TK_IDENT, "un nom de chaîne")) goto fail;
+    set_name(n, name);
+    if (!expect(p, TOM_TK_ASSIGN, "« = »")) goto fail;
+    n->a = parse_expr(p);
+    if (!n->a) goto fail;
+    if (!end_statement(p)) return NULL;
+    return finish(p, n);
 fail:
     sync_line(p);
     return NULL;
@@ -1748,6 +1927,18 @@ bool tom_parse(const TomTokenList *toks, TomAst *ast, TomDiagList *diags) {
             if (f) list_push(&ast->root->list, f);
             break;
         }
+        case TOM_TK_KW_ZETA: {
+            TomNode *d = parse_zeta_decl(&p);
+            seen_decl = true;
+            if (d) list_push(&ast->root->list, d);
+            break;
+        }
+        case TOM_TK_KW_CHAIN: {
+            TomNode *d = parse_chain_decl(&p);
+            seen_decl = true;
+            if (d) list_push(&ast->root->list, d);
+            break;
+        }
         case TOM_TK_KW_PUB: {
             /* pub enum / pub struct / pub trait / pub impl, sinon
              * pub [pure] def. */
@@ -1764,6 +1955,12 @@ bool tom_parse(const TomTokenList *toks, TomAst *ast, TomDiagList *diags) {
                 if (d) list_push(&ast->root->list, d);
             } else if (nx && nx->kind == TOM_TK_KW_EXTERN) {
                 TomNode *d = parse_extern_decl(&p);
+                if (d) list_push(&ast->root->list, d);
+            } else if (nx && nx->kind == TOM_TK_KW_ZETA) {
+                TomNode *d = parse_zeta_decl(&p);
+                if (d) list_push(&ast->root->list, d);
+            } else if (nx && nx->kind == TOM_TK_KW_CHAIN) {
+                TomNode *d = parse_chain_decl(&p);
                 if (d) list_push(&ast->root->list, d);
             } else {
                 TomNode *f = parse_function(&p);
@@ -1961,6 +2158,15 @@ static void dump_expr(FILE *out, const TomNode *n) {
         fputs("try ", out);
         dump_expr(out, n->a);
         break;
+    case TOM_N_ZETA_REF:
+        fputs("zeta-ref ", out);
+        if (n->mod) fprintf(out, "%.*s.", (int)n->mod_len, n->mod);
+        fprintf(out, "%.*s", (int)n->name_len, n->name);
+        break;
+    case TOM_N_INJECT:
+        fprintf(out, "inject %.*s ", (int)n->name_len, n->name);
+        dump_expr(out, n->a);
+        break;
     default: fputs("?", out); break;
     }
     if (n->parens) fprintf(out, " parens=%u", (unsigned)n->parens);
@@ -2028,6 +2234,23 @@ static void dump_stmt(FILE *out, const TomNode *n, int level) {
     case TOM_N_CONTRACT:
         fputs(n->is_requires ? "(requires " : "(ensures ", out);
         if (n->a) dump_expr(out, n->a);
+        break;
+    case TOM_N_ZETA_CLAUSE:
+        if (n->op == TOM_TK_KW_CONTEXT) {
+            fputs("(context", out);
+            for (size_t i = 0; i < n->list.count; i++) {
+                const TomNode *r = n->list.items[i];
+                fprintf(out, " (%.*s : ", (int)r->name_len, r->name);
+                dump_type(out, r->a);
+                fputc(')', out);
+            }
+        } else {
+            fputs("(effects", out);
+            for (size_t i = 0; i < n->list.count; i++) {
+                const TomNode *e = n->list.items[i];
+                fprintf(out, " %.*s", (int)e->name_len, e->name);
+            }
+        }
         break;
     case TOM_N_LET:
         fprintf(out, "(let%s %.*s", n->is_mut ? " mut" : "", (int)n->name_len, n->name);
@@ -2271,6 +2494,43 @@ static void dump_extern_decl(FILE *out, const TomNode *d) {
     fputs("))\n", out);
 }
 
+static void dump_zeta_decl(FILE *out, const TomNode *f) {
+    fprintf(out, "  (zeta%s %.*s", f->is_pub ? " pub" : "", (int)f->name_len, f->name);
+    if (f->list3.count) dump_type_params(out, f);
+    fputc(' ', out);
+    dump_pos(out, f);
+    fputc('\n', out);
+    indent(out, 2);
+    fputs("(params", out);
+    for (size_t j = 0; j < f->list.count; j++) {
+        const TomNode *prm = f->list.items[j];
+        fprintf(out, " (%.*s : ", (int)prm->name_len, prm->name);
+        dump_type(out, prm->a);
+        fputc(' ', out);
+        dump_pos(out, prm);
+        fputc(')', out);
+    }
+    fputs(")\n", out);
+    indent(out, 2);
+    fputs("(returns ", out);
+    if (f->a) dump_type(out, f->a);
+    else fputs("-", out);
+    fputc(')', out);
+    fputc('\n', out);
+    indent(out, 2);
+    fputs("(body", out);
+    dump_stmts(out, &f->list2, 3);
+    fputs("))\n", out);
+}
+
+static void dump_chain_decl(FILE *out, const TomNode *d) {
+    fprintf(out, "  (chain%s %.*s ", d->is_pub ? " pub" : "", (int)d->name_len, d->name);
+    dump_pos(out, d);
+    fputs("\n    = ", out);
+    dump_expr(out, d->a);
+    fputs(")\n", out);
+}
+
 void tom_ast_dump(FILE *out, const TomNode *root) {
     fputs("(program\n", out);
     if (root->is_unsafe_module) fputs("  (unsafe-module)\n", out);
@@ -2296,6 +2556,14 @@ void tom_ast_dump(FILE *out, const TomNode *root) {
         }
         if (f->kind == TOM_N_IMPL) {
             dump_impl_decl(out, f);
+            continue;
+        }
+        if (f->kind == TOM_N_ZETA_DECL) {
+            dump_zeta_decl(out, f);
+            continue;
+        }
+        if (f->kind == TOM_N_CHAIN_DECL) {
+            dump_chain_decl(out, f);
             continue;
         }
         dump_func_decl(out, f, 1);

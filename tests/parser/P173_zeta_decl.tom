@@ -1,0 +1,12 @@
+pub zeta normalize(email: String) -> String:
+    context db: Database, config: Config
+    effects IO, Database
+    requires byte_len(email) > 0
+    return email
+
+chain registration = zeta normalize >> zeta check
+
+def main() -> Int:
+    let c = zeta normalize >>? zeta check
+    let r = run(c, "x", db = d, config = e)
+    return 0
