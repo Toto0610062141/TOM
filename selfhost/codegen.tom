@@ -1314,15 +1314,12 @@ def expr_call(g: Gen, n: ast.Node) -> ER:
         elif n.aux == 3:
             e = concat("(", concat(ct, concat("){ .ok = false, .error = ", concat(arg_at(ats, 0), " }"))))
         let r = decl_tmp(q, rt, e)
-        let q2 = retain_stmt(r.g, rt, r.t)
-        return ER(q2, r.t)
+        return r
     # Constructeurs utilisateur (struct/enum) : callee « ctor »,
     # sym = indice dans decls, aux = -1 (struct) ou indice du variant.
     if callee.kind == "ctor":
         let e = ctor_expr(q, rt, n.sym, n.aux, ats)
-        let r = decl_tmp(q, rt, e)
-        let q2 = retain_stmt(r.g, rt, r.t)
-        return ER(q2, r.t)
+        return decl_tmp(q, rt, e)
     # Fonctions (utilisateur ou builtin) : sym = indice dans funcs.
     # Repli : si le nom de l'appelé ne correspond pas à la signature
     # désignée, chercher un constructeur de ce nom.
@@ -1338,22 +1335,16 @@ def expr_call(g: Gen, n: ast.Node) -> ER:
             let di = ast.parse_int_or(fc.b.name, -1)
             let variant = ast.parse_int_or(fc.b.cname, -1)
             let e = ctor_expr(q, rt, di, variant, ats)
-            let r = decl_tmp(q, rt, e)
-            let q2 = retain_stmt(r.g, rt, r.t)
-            return ER(q2, r.t)
+            return decl_tmp(q, rt, e)
     if n.sym >= 0 and n.sym < array_len[ast.FuncSig](q.funcs):
         let sig = q.funcs[n.sym]
         if sig.builtin >= 0:
             let e = builtin_expr(q, sig.builtin, ats, n, rt)
             return decl_tmp(q, rt, e)
-        # Retenir les arguments « contenant un tableau » avant l'appel.
-        let mut j = 0
-        while j < array_len[String](ats):
-            if j < array_len[ast.Ty](sig.ptypes):
-                q = retain_stmt(q, sig.ptypes[j], ats[j])
-            j += 1
+        # Les arguments transfèrent leur référence aux paramètres
+        # (l'appelé les libère à son retour) — aucun retain ici (1.0).
         let mut e = concat(func_c_name(q, sig), "(")
-        j = 0
+        let mut j = 0
         while j < array_len[String](ats):
             if j > 0:
                 e = concat(e, ", ")
@@ -1378,7 +1369,9 @@ def expr_try(g: Gen, n: ast.Node) -> ER:
             q = emit(q, "}")
         else:
             q = emit(q, concat("if (!", concat(r.t, concat(".some) return (", concat(retc, "){ .some = false };")))))
-        return decl_tmp(q, rt, concat(r.t, ".value"))
+        let rp = decl_tmp(q, rt, concat(r.t, ".value"))
+        let qp = retain_stmt(rp.g, rt, rp.t)
+        return ER(qp, rp.t)
     if ot.kind == "result":
         let rr = next_tmp(q)
         q = rr.g
@@ -1394,15 +1387,23 @@ def expr_try(g: Gen, n: ast.Node) -> ER:
         else:
             q = emit(q, concat("    return ", concat(rr.t, ";")))
         q = emit(q, "}")
-        return decl_tmp(q, rt, concat(r.t, ".value"))
+        let rp2 = decl_tmp(q, rt, concat(r.t, ".value"))
+        let qp2 = retain_stmt(rp2.g, rt, rp2.t)
+        return ER(qp2, rp2.t)
     return decl_tmp(q, rt, r.t)
 
 def expr_name(g: Gen, n: ast.Node) -> ER:
     let t = node_ty(g, n)
     let lk = lookup(g, n.s)
     if lk.found:
-        return decl_tmp(g, t, lk.b.cname)
-    return decl_tmp(g, t, bare_ctor_expr(g, t, last_segment(n.s)))
+        let r = decl_tmp(g, t, lk.b.cname)
+        # Lecture propriétaire (1.0) : le temporaire détient sa propre
+        # référence, transférée au magasin consommateur.
+        let q2 = retain_stmt(r.g, t, r.t)
+        return ER(q2, r.t)
+    let r2 = decl_tmp(g, t, bare_ctor_expr(g, t, last_segment(n.s)))
+    let q3 = retain_stmt(r2.g, t, r2.t)
+    return ER(q3, r2.t)
 
 def expr(g: Gen, n: ast.Node) -> ER:
     let t = node_ty(g, n)
@@ -1456,12 +1457,16 @@ def expr(g: Gen, n: ast.Node) -> ER:
                 # Nom qualifié « alias.Nom » hors portée : constructeur nu.
                 return decl_tmp(g, t, bare_ctor_expr(g, t, n.s))
         let r = expr(g, n.kids[0])
-        return decl_tmp(r.g, t, concat(r.t, concat(".", n.s)))
+        let rm = decl_tmp(r.g, t, concat(r.t, concat(".", n.s)))
+        let qm = retain_stmt(rm.g, t, rm.t)
+        return ER(qm, rm.t)
     if n.kind == "index":
         let ra = expr(g, n.kids[0])
         let rb = expr(ra.g, n.kids[1])
         let e = concat("*(", concat(ctype(rb.g, t), concat("*)tom_arr_at(", concat(ra.t, concat(", ", concat(rb.t, concat(", ", concat(to_string(n.line), concat(", ", concat(to_string(n.col), ")"))))))))))
-        return decl_tmp(rb.g, t, e)
+        let ri = decl_tmp(rb.g, t, e)
+        let qi = retain_stmt(ri.g, t, ri.t)
+        return ER(qi, ri.t)
     if n.kind == "call":
         return expr_call(g, n)
     if n.kind == "try":
@@ -1846,8 +1851,7 @@ def gen_assign(g: Gen, n: ast.Node) -> Gen:
                 let mut qp = re.g
                 return emit(qp, concat(lk.b.cname, concat(" = tom_arr_push_owned(", concat(lk.b.cname, concat(", &", concat(re.t, ");"))))))
             let r = expr(g, value)
-            let mut q = retain_stmt(r.g, tty, r.t)
-            q = release_stmt(q, tty, lk.b.cname)
+            let mut q = release_stmt(r.g, tty, lk.b.cname)
             q = emit(q, concat(lk.b.cname, concat(" = ", concat(r.t, ";"))))
             return q
         let rc = decl_tmp(g, tty, lk.b.cname)
@@ -1891,8 +1895,7 @@ def gen_assign(g: Gen, n: ast.Node) -> Gen:
             q = re.g
             return emit(q, concat(place, concat(" = tom_arr_push_owned(", concat(place, concat(", &", concat(re.t, ");"))))))
         let r = expr(q, value)
-        q = retain_stmt(r.g, tty, r.t)
-        q = release_stmt(q, tty, place)
+        q = release_stmt(r.g, tty, place)
         return emit(q, concat(place, concat(" = ", concat(r.t, ";"))))
     let rc = decl_tmp(q, tty, place)
     let rv = expr(rc.g, value)
@@ -1910,7 +1913,7 @@ def gen_return(g: Gen, n: ast.Node) -> Gen:
         q = release_all_bindings(q)
         return emit(q, "return TOM_UNIT;")
     let r = expr(g, n.kids[0])
-    let mut q = retain_stmt(r.g, r.g.cur_ret, r.t)
+    let mut q = r.g
     if q.has_ensures:
         q = emit(q, concat("tom_result = ", concat(r.t, ";")))
         q = emit_ensures(q)
@@ -1928,7 +1931,6 @@ def stmt(g: Gen, n: ast.Node) -> Gen:
             let fv = fresh_var(q, n.s)
             q = fv.g
             q = emit(q, concat(ctype(q, ty), concat(" ", concat(fv.t, concat(" = ", concat(r.t, ";"))))))
-            q = retain_stmt(q, ty, fv.t)
             return add_binding(q, n.s, fv.t, ty)
         return g
     if n.kind == "assign":
