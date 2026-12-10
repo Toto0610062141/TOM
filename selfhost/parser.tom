@@ -1,0 +1,1321 @@
+# parser.tom — passe 2 de tomc-sh : jetons -> AST (voir ast.tom).
+#
+# Sous-ensemble TOM-SH 1.0 (spec/selfhost.md §2) ; comportements et
+# codes alignés sur le bootstrap (compiler/parser/parser.c,
+# docs/PARSER.md). Toute construction hors sous-ensemble rencontrée
+# est refusée par TOM-BUILD-005, jamais silencieusement.
+#
+# État transmis : le struct P (position, erreurs, chemin, profondeur
+# de boucle) est passé à chaque fonction d'analyse, qui rend le P
+# avancé avec le nœud produit (struct PR). Aucun état global.
+# Convention de reprise : après une erreur, on saute jusqu'au NEWLINE
+# (ou DEDENT) suivant, en sautant aussi le bloc indenté éventuel de la
+# ligne fautive ; chaque boucle garantit que pos avance.
+
+import ast
+
+pub struct ParseRes:
+    node: ast.Node
+    errs: Array[String]
+
+struct P:
+    toks: Array[ast.Token]
+    pos: Int
+    errs: Array[String]
+    path: String
+    loop_depth: Int
+
+struct PR:
+    p: P
+    node: ast.Node
+
+# ---------------------------------------------------------------------------
+# Accès aux jetons et état
+# ---------------------------------------------------------------------------
+
+def ntoks(p: P) -> Int:
+    return array_len[ast.Token](p.toks)
+
+def tok_at(p: P, i: Int) -> ast.Token:
+    if i >= 0 and i < ntoks(p):
+        return p.toks[i]
+    if ntoks(p) > 0:
+        return p.toks[ntoks(p) - 1]
+    return ast.tok("eof", "", 1, 1)
+
+def cur(p: P) -> ast.Token:
+    return tok_at(p, p.pos)
+
+def kind(p: P) -> String:
+    return cur(p).kind
+
+def kind_at(p: P, off: Int) -> String:
+    return tok_at(p, p.pos + off).kind
+
+def adv(p: P) -> P:
+    let mut q = p
+    if q.pos < ntoks(q):
+        q.pos = q.pos + 1
+    return q
+
+def err_at(p: P, line: Int, col: Int, code: String, msg: String) -> P:
+    let mut q = p
+    q.errs = array_push[String](q.errs, ast.diag(q.path, line, col, code, msg))
+    return q
+
+def err_cur(p: P, code: String, msg: String) -> P:
+    let t = cur(p)
+    return err_at(p, t.line, t.col, code, msg)
+
+def err_tok(p: P, t: ast.Token, code: String, msg: String) -> P:
+    return err_at(p, t.line, t.col, code, msg)
+
+def none_node(t: ast.Token) -> ast.Node:
+    return ast.nd("none", t.line, t.col)
+
+# ---------------------------------------------------------------------------
+# Reprise après erreur
+# ---------------------------------------------------------------------------
+
+# Avance jusqu'au NEWLINE suivant (consommé) ; s'arrête sans consommer
+# sur DEDENT ou EOF.
+def skip_to_eol(p: P) -> P:
+    let mut q = p
+    let mut done = false
+    while done == false:
+        let k = kind(q)
+        if k == "newline":
+            q = adv(q)
+            done = true
+        elif k == "eof" or k == "dedent" or k == "indent":
+            done = true
+        else:
+            q = adv(q)
+    return q
+
+# Le jeton courant est INDENT : saute le bloc entier (profondeur).
+def skip_block_tokens(p: P) -> P:
+    let mut q = p
+    let mut depth = 0
+    let mut done = false
+    while done == false:
+        let k = kind(q)
+        if k == "eof":
+            done = true
+        else:
+            if k == "indent":
+                depth = depth + 1
+            if k == "dedent":
+                depth = depth - 1
+            q = adv(q)
+            if depth == 0:
+                done = true
+    return q
+
+# Reprise « ligne suivante » : fin de ligne, puis bloc indenté
+# éventuel ouvert par la ligne fautive.
+def skip_line_block(p: P) -> P:
+    let mut q = skip_to_eol(p)
+    if kind(q) == "indent":
+        q = skip_block_tokens(q)
+    return q
+
+# Le jeton courant est « [ » : saute jusqu'au « ] » assorti (inclus).
+def skip_brackets(p: P) -> P:
+    let mut q = p
+    let mut depth = 0
+    let mut done = false
+    while done == false:
+        let k = kind(q)
+        if k == "eof":
+            done = true
+        else:
+            if k == "[":
+                depth = depth + 1
+            if k == "]":
+                depth = depth - 1
+            q = adv(q)
+            if depth == 0:
+                done = true
+    return q
+
+# Fin d'instruction simple : consomme le NEWLINE ; EOF/DEDENT sont
+# acceptés tels quels ; tout autre jeton est TOM-PARSE-001 + reprise.
+def end_line(p: P) -> P:
+    let k = kind(p)
+    if k == "newline":
+        return adv(p)
+    if k == "eof" or k == "dedent":
+        return p
+    let q = err_cur(p, "TOM-PARSE-001", "fin de ligne attendue")
+    return skip_to_eol(q)
+
+# ---------------------------------------------------------------------------
+# Texte de clause (requires/ensures) : les textes des jetons de
+# l'expression joints par une seule espace ; un jeton chaîne est
+# réémis entre guillemets, avec échappements.
+# ---------------------------------------------------------------------------
+
+def requote(s: String) -> String:
+    let octets = string_bytes(s)
+    let mut out = ast.empty_uints()
+    out = array_push[UInt](out, int_to_uint(34))
+    let mut i = 0
+    while i < array_len[UInt](octets):
+        let b = octets[i]
+        let v = uint_to_int(b)
+        if v == 92:
+            out = array_push[UInt](out, int_to_uint(92))
+            out = array_push[UInt](out, int_to_uint(92))
+        elif v == 34:
+            out = array_push[UInt](out, int_to_uint(92))
+            out = array_push[UInt](out, int_to_uint(34))
+        elif v == 10:
+            out = array_push[UInt](out, int_to_uint(92))
+            out = array_push[UInt](out, int_to_uint(110))
+        elif v == 13:
+            out = array_push[UInt](out, int_to_uint(92))
+            out = array_push[UInt](out, int_to_uint(114))
+        elif v == 9:
+            out = array_push[UInt](out, int_to_uint(92))
+            out = array_push[UInt](out, int_to_uint(116))
+        else:
+            out = array_push[UInt](out, b)
+        i = i + 1
+    out = array_push[UInt](out, int_to_uint(34))
+    return ast.bytes_to_str(out)
+
+def clause_text(p: P, debut: Int, fin: Int) -> String:
+    let mut r = ""
+    let mut i = debut
+    let mut first = true
+    while i < fin and i < ntoks(p):
+        let t = p.toks[i]
+        let mut txt = t.text
+        if t.kind == "string":
+            txt = requote(t.text)
+        if first:
+            r = txt
+            first = false
+        else:
+            r = concat(r, concat(" ", txt))
+        i = i + 1
+    return r
+
+def is_upper_name(s: String) -> Bool:
+    let octets = string_bytes(s)
+    if array_len[UInt](octets) == 0:
+        return false
+    let v = uint_to_int(octets[0])
+    return v >= 65 and v <= 90
+
+# ---------------------------------------------------------------------------
+# Types
+# ---------------------------------------------------------------------------
+
+def parse_type(p0: P) -> PR:
+    let t = cur(p0)
+    let mut p = p0
+    if t.kind == "fn":
+        p = err_tok(p, t, "TOM-BUILD-005", "type fonction « fn(...) -> ... » hors sous-ensemble TOM-SH 1.0")
+        p = adv(p)
+        let mut n = ast.nds("type", "fn", t.line, t.col)
+        if kind(p) == "(":
+            p = adv(p)
+            let mut done = false
+            while done == false:
+                if kind(p) == ")" or kind(p) == "eof" or kind(p) == "newline":
+                    done = true
+                else:
+                    let r = parse_type(p)
+                    p = r.p
+                    n = ast.push_kid(n, r.node)
+                    if kind(p) == ",":
+                        p = adv(p)
+                    else:
+                        done = true
+            if kind(p) == ")":
+                p = adv(p)
+        if kind(p) == "->":
+            p = adv(p)
+            let r = parse_type(p)
+            p = r.p
+            n = ast.push_kid(n, r.node)
+        return PR(p, n)
+    if t.kind != "ident":
+        p = err_tok(p, t, "TOM-PARSE-001", "nom de type attendu")
+        let k = t.kind
+        if k != "newline" and k != "dedent" and k != "eof" and k != "," and k != ")" and k != "]" and k != ":":
+            p = adv(p)
+        return PR(p, ast.nds("type", "", t.line, t.col))
+    let mut nom = t.text
+    p = adv(p)
+    if kind(p) == "." and kind_at(p, 1) == "ident":
+        p = adv(p)
+        nom = concat(nom, concat(".", cur(p).text))
+        p = adv(p)
+    let mut n = ast.nds("type", nom, t.line, t.col)
+    if kind(p) == "[":
+        p = adv(p)
+        let mut done = false
+        while done == false:
+            let r = parse_type(p)
+            p = r.p
+            n = ast.push_kid(n, r.node)
+            if kind(p) == ",":
+                p = adv(p)
+            else:
+                done = true
+            if kind(p) == "eof" or kind(p) == "newline":
+                done = true
+        if kind(p) == "]":
+            p = adv(p)
+        else:
+            p = err_cur(p, "TOM-PARSE-001", "« ] » attendu après les arguments de type")
+    return PR(p, n)
+
+# ---------------------------------------------------------------------------
+# Déclarations
+# ---------------------------------------------------------------------------
+
+def parse_params(p0: P) -> PR:
+    let t = cur(p0)
+    let mut p = p0
+    let mut n = ast.nd("params", t.line, t.col)
+    if kind(p) != "(":
+        p = err_cur(p, "TOM-PARSE-001", "« ( » attendu après le nom de la fonction")
+        return PR(p, n)
+    p = adv(p)
+    let mut done = false
+    while done == false:
+        let k = kind(p)
+        if k == ")" or k == "eof" or k == "newline":
+            done = true
+        else:
+            let avant = p.pos
+            if k == "ident":
+                let ntok = cur(p)
+                let nom = ntok.text
+                p = adv(p)
+                if kind(p) == ":":
+                    p = adv(p)
+                else:
+                    p = err_cur(p, "TOM-PARSE-001", "« : » attendu après le nom du paramètre")
+                let r = parse_type(p)
+                p = r.p
+                let mut par = ast.nds("param", nom, ntok.line, ntok.col)
+                par = ast.push_kid(par, r.node)
+                n = ast.push_kid(n, par)
+            else:
+                p = err_cur(p, "TOM-PARSE-001", "paramètre attendu")
+            if kind(p) == ",":
+                p = adv(p)
+            if p.pos == avant:
+                p = adv(p)
+    if kind(p) == ")":
+        p = adv(p)
+    else:
+        p = err_cur(p, "TOM-PARSE-001", "« ) » attendu après les paramètres")
+    return PR(p, n)
+
+def parse_def(p0: P) -> PR:
+    let start = cur(p0)
+    let mut p = p0
+    let mut flags = 0
+    let mut scanning = true
+    while scanning:
+        if kind(p) == "pub":
+            flags = flags + 1
+            p = adv(p)
+        elif kind(p) == "pure":
+            flags = flags + 2
+            p = adv(p)
+        else:
+            scanning = false
+    if kind(p) != "def":
+        p = err_cur(p, "TOM-PARSE-001", "« def » attendu")
+        p = skip_line_block(p)
+        return PR(p, none_node(start))
+    p = adv(p)
+    if kind(p) != "ident":
+        p = err_cur(p, "TOM-PARSE-001", "nom de fonction attendu après « def »")
+        p = skip_line_block(p)
+        return PR(p, none_node(start))
+    let ntok = cur(p)
+    let nom = ntok.text
+    p = adv(p)
+    if kind(p) == "[":
+        p = err_cur(p, "TOM-BUILD-005", "paramètres de type hors sous-ensemble TOM-SH 1.0")
+        p = skip_brackets(p)
+    let rp = parse_params(p)
+    p = rp.p
+    let mut ret = ast.nds("type", "Unit", start.line, start.col)
+    if kind(p) == "->":
+        p = adv(p)
+        let rt = parse_type(p)
+        p = rt.p
+        ret = rt.node
+    if kind(p) != ":":
+        p = err_cur(p, "TOM-PARSE-001", "« : » attendu après la signature")
+        p = skip_line_block(p)
+        return PR(p, none_node(start))
+    p = adv(p)
+    let rb = parse_block(p, true)
+    p = rb.p
+    let mut n = ast.nds("func", nom, start.line, start.col)
+    n.n = flags
+    n = ast.push_kid(n, ret)
+    n = ast.push_kid(n, rp.node)
+    n = ast.push_kid(n, rb.node)
+    return PR(p, n)
+
+def parse_variant(p0: P) -> PR:
+    let t = cur(p0)
+    let mut p = p0
+    if t.kind != "ident":
+        p = err_tok(p, t, "TOM-PARSE-008", "variant d'enum mal formé : nom attendu")
+        p = skip_to_eol(p)
+        return PR(p, none_node(t))
+    let mut n = ast.nds("variant", t.text, t.line, t.col)
+    p = adv(p)
+    if kind(p) == "(":
+        p = adv(p)
+        if kind(p) != ")":
+            let mut done = false
+            while done == false:
+                let r = parse_type(p)
+                p = r.p
+                n = ast.push_kid(n, r.node)
+                if kind(p) == ",":
+                    p = adv(p)
+                else:
+                    done = true
+                if kind(p) == "eof" or kind(p) == "newline":
+                    done = true
+        if kind(p) == ")":
+            p = adv(p)
+        else:
+            p = err_cur(p, "TOM-PARSE-008", "variant d'enum mal formé : « ) » attendu")
+            p = skip_to_eol(p)
+            return PR(p, n)
+    let k = kind(p)
+    if k == "newline":
+        p = adv(p)
+    elif k == "dedent" or k == "eof":
+        p = p
+    else:
+        p = err_cur(p, "TOM-PARSE-008", "variant d'enum mal formé : fin de ligne attendue")
+        p = skip_to_eol(p)
+    return PR(p, n)
+
+def parse_field(p0: P) -> PR:
+    let t = cur(p0)
+    let mut p = p0
+    if t.kind != "ident":
+        p = err_tok(p, t, "TOM-PARSE-008", "champ de struct mal formé : nom attendu")
+        p = skip_to_eol(p)
+        return PR(p, none_node(t))
+    let nom = t.text
+    p = adv(p)
+    if kind(p) != ":":
+        p = err_cur(p, "TOM-PARSE-008", "champ de struct mal formé : « : » attendu")
+        p = skip_to_eol(p)
+        return PR(p, none_node(t))
+    p = adv(p)
+    let r = parse_type(p)
+    p = r.p
+    let mut n = ast.nds("field", nom, t.line, t.col)
+    n = ast.push_kid(n, r.node)
+    let k = kind(p)
+    if k == "newline":
+        p = adv(p)
+    elif k == "dedent" or k == "eof":
+        p = p
+    else:
+        p = err_cur(p, "TOM-PARSE-008", "champ de struct mal formé : fin de ligne attendue")
+        p = skip_to_eol(p)
+    return PR(p, n)
+
+# is_enum : true pour « enum », false pour « struct ».
+def parse_type_decl(p0: P, is_enum: Bool) -> PR:
+    let start = cur(p0)
+    let mut p = p0
+    let mut flags = 0
+    if kind(p) == "pub":
+        flags = 1
+        p = adv(p)
+    p = adv(p)
+    if kind(p) != "ident":
+        p = err_cur(p, "TOM-PARSE-008", "nom de type attendu")
+        p = skip_line_block(p)
+        return PR(p, none_node(start))
+    let nom = cur(p).text
+    p = adv(p)
+    if kind(p) == "[":
+        p = err_cur(p, "TOM-BUILD-005", "paramètres de type hors sous-ensemble TOM-SH 1.0")
+        p = skip_brackets(p)
+    if kind(p) != ":":
+        p = err_cur(p, "TOM-PARSE-008", "« : » attendu après le nom du type")
+        p = skip_line_block(p)
+        return PR(p, none_node(start))
+    p = adv(p)
+    let mut n = ast.nds("struct", nom, start.line, start.col)
+    if is_enum:
+        n = ast.nds("enum", nom, start.line, start.col)
+    n.n = flags
+    if kind(p) != "newline":
+        p = err_cur(p, "TOM-PARSE-008", "déclaration de type mal formée : bloc indenté attendu")
+        return PR(p, n)
+    p = adv(p)
+    if kind(p) != "indent":
+        p = err_cur(p, "TOM-PARSE-008", "déclaration de type sans membre")
+        return PR(p, n)
+    p = adv(p)
+    let mut count = 0
+    while kind(p) != "dedent" and kind(p) != "eof":
+        let avant = p.pos
+        if is_enum:
+            let r = parse_variant(p)
+            p = r.p
+            if r.node.kind == "variant":
+                n = ast.push_kid(n, r.node)
+                count = count + 1
+        else:
+            let r = parse_field(p)
+            p = r.p
+            if r.node.kind == "field":
+                n = ast.push_kid(n, r.node)
+                count = count + 1
+        if p.pos == avant:
+            p = adv(p)
+    if count == 0:
+        p = err_cur(p, "TOM-PARSE-008", "déclaration de type sans membre")
+    if kind(p) == "dedent":
+        p = adv(p)
+    return PR(p, n)
+
+def parse_import(p0: P) -> PR:
+    let start = cur(p0)
+    let mut p = adv(p0)
+    if kind(p) != "ident":
+        p = err_cur(p, "TOM-PARSE-001", "chemin de module attendu après « import »")
+        p = skip_to_eol(p)
+        return PR(p, none_node(start))
+    let mut nom = cur(p).text
+    p = adv(p)
+    let mut more = true
+    while more:
+        if kind(p) == "." and kind_at(p, 1) == "ident":
+            p = adv(p)
+            nom = concat(nom, concat(".", cur(p).text))
+            p = adv(p)
+        else:
+            more = false
+    let n = ast.nds("import", nom, start.line, start.col)
+    let k = kind(p)
+    if k == "newline":
+        p = adv(p)
+    elif k == "eof":
+        p = p
+    else:
+        p = err_cur(p, "TOM-PARSE-001", "fin de ligne attendue après l'import")
+        p = skip_to_eol(p)
+    return PR(p, n)
+
+# ---------------------------------------------------------------------------
+# Blocs et instructions
+# ---------------------------------------------------------------------------
+
+def parse_clause(p0: P) -> PR:
+    let kw = cur(p0)
+    let mut p = adv(p0)
+    let debut = p.pos
+    let r = parse_expr(p)
+    p = r.p
+    let texte = clause_text(p, debut, p.pos)
+    let mut n = ast.nds(kw.kind, texte, kw.line, kw.col)
+    n = ast.push_kid(n, r.node)
+    p = end_line(p)
+    return PR(p, n)
+
+# corps : true uniquement pour le bloc du corps d'une fonction
+# (clauses requires/ensures admises en tête, avant toute instruction).
+def parse_block(p0: P, corps: Bool) -> PR:
+    let start = cur(p0)
+    let mut p = p0
+    let mut n = ast.nd("block", start.line, start.col)
+    if kind(p) != "newline":
+        p = err_cur(p, "TOM-PARSE-005", "bloc indenté attendu après « : »")
+        p = skip_line_block(p)
+        return PR(p, n)
+    p = adv(p)
+    if kind(p) != "indent":
+        p = err_cur(p, "TOM-PARSE-005", "bloc vide ou indentation absente après « : »")
+        return PR(p, n)
+    p = adv(p)
+    let mut head = corps
+    while kind(p) != "dedent" and kind(p) != "eof":
+        let avant = p.pos
+        let k = kind(p)
+        if k == "requires" or k == "ensures":
+            if head:
+                let r = parse_clause(p)
+                p = r.p
+                if r.node.kind != "none":
+                    n = ast.push_kid(n, r.node)
+            else:
+                p = err_cur(p, "TOM-PARSE-009", "clause de contrat hors de la tête du corps de la fonction")
+                p = skip_to_eol(p)
+        else:
+            head = false
+            let r = parse_stmt(p)
+            p = r.p
+            if r.node.kind != "none":
+                n = ast.push_kid(n, r.node)
+        if p.pos == avant:
+            p = adv(p)
+    if kind(p) == "dedent":
+        p = adv(p)
+    return PR(p, n)
+
+def parse_stmt(p0: P) -> PR:
+    let k = kind(p0)
+    if k == "let":
+        return parse_let(p0)
+    if k == "return":
+        return parse_return(p0)
+    if k == "break" or k == "continue":
+        let t = cur(p0)
+        let mut p = p0
+        if p.loop_depth == 0:
+            p = err_tok(p, t, "TOM-PARSE-007", "« break » / « continue » hors d'une boucle")
+        p = adv(p)
+        let n = ast.nd(k, t.line, t.col)
+        p = end_line(p)
+        return PR(p, n)
+    if k == "if":
+        return parse_if(p0)
+    if k == "while":
+        return parse_while(p0)
+    if k == "for":
+        return parse_for(p0)
+    if k == "match":
+        return parse_match(p0)
+    if k == "unsafe":
+        let t = cur(p0)
+        let mut p = err_tok(p0, t, "TOM-BUILD-005", "bloc « unsafe: » hors sous-ensemble TOM-SH 1.0")
+        p = adv(p)
+        if kind(p) == ":":
+            p = adv(p)
+            let rb = parse_block(p, false)
+            p = rb.p
+        else:
+            p = skip_to_eol(p)
+        return PR(p, none_node(t))
+    return parse_expr_stmt(p0)
+
+def parse_let(p0: P) -> PR:
+    let kw = cur(p0)
+    let mut p = adv(p0)
+    let mut mutflag = 0
+    if kind(p) == "mut":
+        mutflag = 1
+        p = adv(p)
+    if kind(p) != "ident":
+        p = err_cur(p, "TOM-PARSE-001", "nom de variable attendu après « let »")
+        p = skip_to_eol(p)
+        return PR(p, none_node(kw))
+    let ntok = cur(p)
+    let nom = ntok.text
+    p = adv(p)
+    let mut tnode = ast.nd("none", kw.line, kw.col)
+    if kind(p) == ":":
+        p = adv(p)
+        let rt = parse_type(p)
+        p = rt.p
+        tnode = rt.node
+    if kind(p) != "=":
+        p = err_cur(p, "TOM-PARSE-001", "« = » attendu dans la déclaration « let »")
+        p = skip_to_eol(p)
+        return PR(p, none_node(kw))
+    p = adv(p)
+    let re = parse_expr(p)
+    p = re.p
+    let mut n = ast.nds("let", nom, kw.line, kw.col)
+    n.n = mutflag
+    n = ast.push_kid(n, tnode)
+    n = ast.push_kid(n, re.node)
+    p = end_line(p)
+    return PR(p, n)
+
+def parse_return(p0: P) -> PR:
+    let kw = cur(p0)
+    let mut p = adv(p0)
+    let mut n = ast.nd("return", kw.line, kw.col)
+    let k = kind(p)
+    if k != "newline" and k != "eof" and k != "dedent":
+        let re = parse_expr(p)
+        p = re.p
+        n = ast.push_kid(n, re.node)
+    p = end_line(p)
+    return PR(p, n)
+
+def parse_if(p0: P) -> PR:
+    let kw = cur(p0)
+    let mut p = adv(p0)
+    let rc = parse_expr(p)
+    p = rc.p
+    let mut n = ast.nd("if", kw.line, kw.col)
+    n = ast.push_kid(n, rc.node)
+    if kind(p) != ":":
+        p = err_cur(p, "TOM-PARSE-001", "« : » attendu après la condition")
+        p = skip_line_block(p)
+        n = ast.push_kid(n, ast.nd("block", kw.line, kw.col))
+        n = ast.push_kid(n, ast.nd("none", kw.line, kw.col))
+        return PR(p, n)
+    p = adv(p)
+    let rb = parse_block(p, false)
+    p = rb.p
+    n = ast.push_kid(n, rb.node)
+    if kind(p) == "elif":
+        let rs = parse_if(p)
+        p = rs.p
+        n = ast.push_kid(n, rs.node)
+    elif kind(p) == "else":
+        p = adv(p)
+        if kind(p) == ":":
+            p = adv(p)
+            let re = parse_block(p, false)
+            p = re.p
+            n = ast.push_kid(n, re.node)
+        else:
+            p = err_cur(p, "TOM-PARSE-001", "« : » attendu après « else »")
+            p = skip_line_block(p)
+            n = ast.push_kid(n, ast.nd("none", kw.line, kw.col))
+    else:
+        n = ast.push_kid(n, ast.nd("none", kw.line, kw.col))
+    return PR(p, n)
+
+def parse_while(p0: P) -> PR:
+    let kw = cur(p0)
+    let mut p = adv(p0)
+    let rc = parse_expr(p)
+    p = rc.p
+    let mut n = ast.nd("while", kw.line, kw.col)
+    n = ast.push_kid(n, rc.node)
+    if kind(p) != ":":
+        p = err_cur(p, "TOM-PARSE-001", "« : » attendu après la condition")
+        p = skip_line_block(p)
+        n = ast.push_kid(n, ast.nd("block", kw.line, kw.col))
+        return PR(p, n)
+    p = adv(p)
+    let saved = p.loop_depth
+    let mut q = p
+    q.loop_depth = saved + 1
+    let rb = parse_block(q, false)
+    p = rb.p
+    let mut p2 = p
+    p2.loop_depth = saved
+    n = ast.push_kid(n, rb.node)
+    return PR(p2, n)
+
+def parse_for(p0: P) -> PR:
+    let kw = cur(p0)
+    let mut p = adv(p0)
+    if kind(p) != "ident":
+        p = err_cur(p, "TOM-PARSE-001", "nom de variable attendu après « for »")
+        p = skip_line_block(p)
+        return PR(p, none_node(kw))
+    let nom = cur(p).text
+    p = adv(p)
+    if kind(p) != "in":
+        p = err_cur(p, "TOM-PARSE-001", "« in » attendu après la variable de boucle")
+        p = skip_line_block(p)
+        return PR(p, none_node(kw))
+    p = adv(p)
+    let re = parse_expr(p)
+    p = re.p
+    let mut n = ast.nds("for", nom, kw.line, kw.col)
+    n = ast.push_kid(n, re.node)
+    if kind(p) != ":":
+        p = err_cur(p, "TOM-PARSE-001", "« : » attendu après l'expression du « for »")
+        p = skip_line_block(p)
+        n = ast.push_kid(n, ast.nd("block", kw.line, kw.col))
+        return PR(p, n)
+    p = adv(p)
+    let saved = p.loop_depth
+    let mut q = p
+    q.loop_depth = saved + 1
+    let rb = parse_block(q, false)
+    p = rb.p
+    let mut p2 = p
+    p2.loop_depth = saved
+    n = ast.push_kid(n, rb.node)
+    return PR(p2, n)
+
+def parse_match(p0: P) -> PR:
+    let kw = cur(p0)
+    let mut p = adv(p0)
+    let rs = parse_expr(p)
+    p = rs.p
+    let mut n = ast.nd("match", kw.line, kw.col)
+    n = ast.push_kid(n, rs.node)
+    if kind(p) != ":":
+        p = err_cur(p, "TOM-PARSE-001", "« : » attendu après l'expression du « match »")
+        p = skip_line_block(p)
+        return PR(p, n)
+    p = adv(p)
+    if kind(p) != "newline":
+        p = err_cur(p, "TOM-PARSE-005", "branches de match attendues à la ligne suivante, indentées")
+        p = skip_line_block(p)
+        return PR(p, n)
+    p = adv(p)
+    if kind(p) != "indent":
+        p = err_cur(p, "TOM-PARSE-005", "un match contient au moins une branche")
+        return PR(p, n)
+    p = adv(p)
+    let mut arms = 0
+    while kind(p) != "dedent" and kind(p) != "eof":
+        let avant = p.pos
+        let rp = parse_pattern(p)
+        p = rp.p
+        if kind(p) == ":":
+            p = adv(p)
+            let rb = parse_block(p, false)
+            p = rb.p
+            let mut arm = ast.nd("arm", rp.node.line, rp.node.col)
+            arm = ast.push_kid(arm, rp.node)
+            arm = ast.push_kid(arm, rb.node)
+            n = ast.push_kid(n, arm)
+            arms = arms + 1
+        else:
+            p = err_cur(p, "TOM-PARSE-001", "« : » attendu après le motif")
+            p = skip_line_block(p)
+        if p.pos == avant:
+            p = adv(p)
+    if arms == 0:
+        p = err_cur(p, "TOM-PARSE-005", "un match contient au moins une branche")
+    if kind(p) == "dedent":
+        p = adv(p)
+    return PR(p, n)
+
+def parse_pattern(p0: P) -> PR:
+    let t = cur(p0)
+    let mut p = p0
+    if t.kind == "ident" and t.text == "_":
+        p = adv(p)
+        return PR(p, ast.nd("pwild", t.line, t.col))
+    if t.kind == "int" or t.kind == "float":
+        p = adv(p)
+        let lit = ast.nds(t.kind, t.text, t.line, t.col)
+        let mut n = ast.nd("plit", t.line, t.col)
+        n = ast.push_kid(n, lit)
+        return PR(p, n)
+    if t.kind == "string":
+        p = adv(p)
+        let lit = ast.nds("str", t.text, t.line, t.col)
+        let mut n = ast.nd("plit", t.line, t.col)
+        n = ast.push_kid(n, lit)
+        return PR(p, n)
+    if t.kind == "true" or t.kind == "false":
+        p = adv(p)
+        let mut lit = ast.nd("bool", t.line, t.col)
+        if t.kind == "true":
+            lit.n = 1
+        let mut n = ast.nd("plit", t.line, t.col)
+        n = ast.push_kid(n, lit)
+        return PR(p, n)
+    if t.kind == "ident":
+        let mut nom = t.text
+        p = adv(p)
+        if kind(p) == "." and kind_at(p, 1) == "ident":
+            p = adv(p)
+            nom = concat(nom, concat(".", cur(p).text))
+            p = adv(p)
+        if kind(p) == "(":
+            p = adv(p)
+            let mut n = ast.nds("pctor", nom, t.line, t.col)
+            if kind(p) != ")":
+                let mut done = false
+                while done == false:
+                    let rs = parse_pattern(p)
+                    p = rs.p
+                    n = ast.push_kid(n, rs.node)
+                    if kind(p) == ",":
+                        p = adv(p)
+                    else:
+                        done = true
+                    if kind(p) == "eof" or kind(p) == "newline":
+                        done = true
+            if kind(p) == ")":
+                p = adv(p)
+            else:
+                p = err_cur(p, "TOM-PARSE-001", "« ) » attendu après les sous-motifs")
+            return PR(p, n)
+        if is_upper_name(nom):
+            return PR(p, ast.nds("pctor", nom, t.line, t.col))
+        return PR(p, ast.nds("pbind", nom, t.line, t.col))
+    p = err_tok(p, t, "TOM-PARSE-001", "motif attendu")
+    let k = t.kind
+    if k != "newline" and k != "dedent" and k != "eof" and k != ":":
+        p = adv(p)
+    return PR(p, ast.nd("pwild", t.line, t.col))
+
+# Cible d'affectation valide : chaîne name/member/index, sans appel
+# ni « ? » (TOM-PARSE-002 sinon).
+def is_target(n: ast.Node) -> Bool:
+    if n.kind == "name":
+        return true
+    if n.kind == "member" or n.kind == "index":
+        if array_len[ast.Node](n.kids) >= 1:
+            return is_target(n.kids[0])
+        return false
+    return false
+
+def is_assign_op(k: String) -> Bool:
+    return k == "=" or k == "+=" or k == "-=" or k == "*=" or k == "/=" or k == "%="
+
+def parse_expr_stmt(p0: P) -> PR:
+    let re = parse_expr(p0)
+    let mut p = re.p
+    if is_assign_op(kind(p)):
+        let op = cur(p)
+        if is_target(re.node) == false:
+            p = err_tok(p, op, "TOM-PARSE-002", "cible d'affectation invalide")
+        p = adv(p)
+        let rv = parse_expr(p)
+        p = rv.p
+        let mut n = ast.nds("assign", op.text, re.node.line, re.node.col)
+        n = ast.push_kid(n, re.node)
+        n = ast.push_kid(n, rv.node)
+        p = end_line(p)
+        return PR(p, n)
+    let mut n = ast.nd("expr", re.node.line, re.node.col)
+    n = ast.push_kid(n, re.node)
+    p = end_line(p)
+    return PR(p, n)
+
+# ---------------------------------------------------------------------------
+# Expressions (précédences : or < and < comparaison (non associative)
+# < + - < * / % < unaire < postfixe < primaire)
+# ---------------------------------------------------------------------------
+
+def parse_expr(p: P) -> PR:
+    return parse_or(p)
+
+def mk_binop(op: ast.Token, gauche: ast.Node, droite: ast.Node) -> ast.Node:
+    let mut n = ast.nds("binop", op.text, gauche.line, gauche.col)
+    n = ast.push_kid(n, gauche)
+    n = ast.push_kid(n, droite)
+    return n
+
+def parse_or(p0: P) -> PR:
+    let r = parse_and(p0)
+    let mut p = r.p
+    let mut gauche = r.node
+    while kind(p) == "or":
+        let op = cur(p)
+        p = adv(p)
+        let rd = parse_and(p)
+        p = rd.p
+        gauche = mk_binop(op, gauche, rd.node)
+    return PR(p, gauche)
+
+def parse_and(p0: P) -> PR:
+    let r = parse_cmp(p0)
+    let mut p = r.p
+    let mut gauche = r.node
+    while kind(p) == "and":
+        let op = cur(p)
+        p = adv(p)
+        let rd = parse_cmp(p)
+        p = rd.p
+        gauche = mk_binop(op, gauche, rd.node)
+    return PR(p, gauche)
+
+def is_cmp_op(k: String) -> Bool:
+    return k == "==" or k == "!=" or k == "<" or k == "<=" or k == ">" or k == ">="
+
+def parse_cmp(p0: P) -> PR:
+    let r = parse_add(p0)
+    let mut p = r.p
+    let mut gauche = r.node
+    let mut had = false
+    while is_cmp_op(kind(p)):
+        let op = cur(p)
+        if had:
+            p = err_tok(p, op, "TOM-PARSE-003", "comparaison chaînée : écrire « a < b and b < c »")
+        had = true
+        p = adv(p)
+        let rd = parse_add(p)
+        p = rd.p
+        gauche = mk_binop(op, gauche, rd.node)
+    return PR(p, gauche)
+
+def parse_add(p0: P) -> PR:
+    let r = parse_mul(p0)
+    let mut p = r.p
+    let mut gauche = r.node
+    let mut go = true
+    while go:
+        let k = kind(p)
+        if k == "+" or k == "-":
+            let op = cur(p)
+            p = adv(p)
+            let rd = parse_mul(p)
+            p = rd.p
+            gauche = mk_binop(op, gauche, rd.node)
+        else:
+            go = false
+    return PR(p, gauche)
+
+def parse_mul(p0: P) -> PR:
+    let r = parse_unary(p0)
+    let mut p = r.p
+    let mut gauche = r.node
+    let mut go = true
+    while go:
+        let k = kind(p)
+        if k == "*" or k == "/" or k == "%":
+            let op = cur(p)
+            p = adv(p)
+            let rd = parse_unary(p)
+            p = rd.p
+            gauche = mk_binop(op, gauche, rd.node)
+        else:
+            go = false
+    return PR(p, gauche)
+
+def parse_unary(p0: P) -> PR:
+    let t = cur(p0)
+    if t.kind == "-" or t.kind == "+" or t.kind == "not":
+        let r = parse_unary(adv(p0))
+        let mut n = ast.nds("unary", t.text, t.line, t.col)
+        n = ast.push_kid(n, r.node)
+        return PR(r.p, n)
+    return parse_postfix(p0)
+
+# --- Anticipation de l'appel générique f[T](...) ---------------------------
+# scan_type_at rend l'indice après le type lu, ou -1 si le segment ne
+# s'analyse pas comme un type. Aucune consommation, aucun diagnostic.
+
+def scan_type_at(p: P, i0: Int) -> Int:
+    let mut i = i0
+    if tok_at(p, i).kind != "ident":
+        return -1
+    i = i + 1
+    if tok_at(p, i).kind == "." and tok_at(p, i + 1).kind == "ident":
+        i = i + 2
+    if tok_at(p, i).kind == "[":
+        i = i + 1
+        if tok_at(p, i).kind == "]":
+            return -1
+        let mut go = true
+        while go:
+            i = scan_type_at(p, i)
+            if i < 0:
+                return -1
+            if tok_at(p, i).kind == ",":
+                i = i + 1
+            else:
+                go = false
+        if tok_at(p, i).kind != "]":
+            return -1
+        i = i + 1
+    return i
+
+# p.pos est sur « [ » : vrai si le segment est une liste de types
+# suivie immédiatement de « ( ».
+def scan_tapp(p: P) -> Bool:
+    let mut i = p.pos + 1
+    if tok_at(p, i).kind == "]":
+        return false
+    let mut go = true
+    while go:
+        i = scan_type_at(p, i)
+        if i < 0:
+            return false
+        if tok_at(p, i).kind == ",":
+            i = i + 1
+        else:
+            go = false
+    if tok_at(p, i).kind != "]":
+        return false
+    return tok_at(p, i + 1).kind == "("
+
+def tapp_eligible(n: ast.Node) -> Bool:
+    if n.kind == "name":
+        return true
+    if n.kind == "member" and array_len[ast.Node](n.kids) >= 1:
+        return n.kids[0].kind == "name"
+    return false
+
+def qualified_name(n: ast.Node) -> String:
+    if n.kind == "member":
+        return concat(n.kids[0].s, concat(".", n.s))
+    return n.s
+
+# Analyse « ( args ) » ; le jeton courant doit être « ( ».
+# Rend le nœud « call » dont le premier enfant est le callee donné.
+def parse_call_args(p0: P, callee: ast.Node) -> PR:
+    let mut p = adv(p0)
+    let mut n = ast.nd("call", callee.line, callee.col)
+    n = ast.push_kid(n, callee)
+    if kind(p) != ")":
+        let mut done = false
+        while done == false:
+            let r = parse_expr(p)
+            p = r.p
+            n = ast.push_kid(n, r.node)
+            if kind(p) == ",":
+                p = adv(p)
+            else:
+                done = true
+            if kind(p) == "eof" or kind(p) == "newline":
+                done = true
+    if kind(p) == ")":
+        p = adv(p)
+    else:
+        p = err_cur(p, "TOM-PARSE-001", "« ) » attendu après les arguments")
+    return PR(p, n)
+
+def parse_postfix(p0: P) -> PR:
+    let r = parse_primary(p0)
+    let mut p = r.p
+    let mut n = r.node
+    let mut go = true
+    while go:
+        let k = kind(p)
+        if k == "(":
+            let rc = parse_call_args(p, n)
+            p = rc.p
+            n = rc.node
+        elif k == ".":
+            p = adv(p)
+            if kind(p) == "ident":
+                let at = cur(p)
+                p = adv(p)
+                let mut m = ast.nds("member", at.text, n.line, n.col)
+                m = ast.push_kid(m, n)
+                n = m
+            else:
+                p = err_cur(p, "TOM-PARSE-001", "nom de membre attendu après « . »")
+                let mut m = ast.nds("member", "", n.line, n.col)
+                m = ast.push_kid(m, n)
+                n = m
+        elif k == "[":
+            if tapp_eligible(n) and scan_tapp(p):
+                let mut tapp = ast.nds("tapp", qualified_name(n), n.line, n.col)
+                p = adv(p)
+                let mut done = false
+                while done == false:
+                    let rt = parse_type(p)
+                    p = rt.p
+                    tapp = ast.push_kid(tapp, rt.node)
+                    if kind(p) == ",":
+                        p = adv(p)
+                    else:
+                        done = true
+                    if kind(p) == "eof" or kind(p) == "newline":
+                        done = true
+                if kind(p) == "]":
+                    p = adv(p)
+                else:
+                    p = err_cur(p, "TOM-PARSE-001", "« ] » attendu après les arguments de type")
+                let rc = parse_call_args(p, tapp)
+                p = rc.p
+                n = rc.node
+            else:
+                p = adv(p)
+                let ri = parse_expr(p)
+                p = ri.p
+                let mut ix = ast.nd("index", n.line, n.col)
+                ix = ast.push_kid(ix, n)
+                ix = ast.push_kid(ix, ri.node)
+                n = ix
+                if kind(p) == "]":
+                    p = adv(p)
+                else:
+                    p = err_cur(p, "TOM-PARSE-001", "« ] » attendu après l'indice")
+        elif k == "?":
+            p = adv(p)
+            let mut tr = ast.nd("try", n.line, n.col)
+            tr = ast.push_kid(tr, n)
+            n = tr
+        else:
+            go = false
+    return PR(p, n)
+
+# La parenthèse ouvrante en p.pos est-elle une lambda « ( ... ) => » ?
+def scan_lambda(p: P) -> Bool:
+    let mut j = p.pos
+    let mut depth = 0
+    let mut done = false
+    let mut res = false
+    while done == false:
+        if j >= ntoks(p):
+            done = true
+        else:
+            let k = tok_at(p, j).kind
+            if k == "eof":
+                done = true
+            elif k == "(":
+                depth = depth + 1
+                j = j + 1
+            elif k == ")":
+                depth = depth - 1
+                j = j + 1
+                if depth == 0:
+                    res = tok_at(p, j).kind == "=>"
+                    done = true
+            else:
+                j = j + 1
+    return res
+
+# Le jeton courant est « ( » : saute jusqu'à la « ) » assortie incluse.
+def skip_parens(p0: P) -> P:
+    let mut p = p0
+    let mut depth = 0
+    let mut done = false
+    while done == false:
+        let k = kind(p)
+        if k == "eof":
+            done = true
+        else:
+            if k == "(":
+                depth = depth + 1
+            if k == ")":
+                depth = depth - 1
+            p = adv(p)
+            if depth == 0:
+                done = true
+    return p
+
+def parse_primary(p0: P) -> PR:
+    let t = cur(p0)
+    let mut p = p0
+    if t.kind == "ident":
+        if kind_at(p, 1) == "=>":
+            p = err_tok(p, t, "TOM-BUILD-005", "lambda hors sous-ensemble TOM-SH 1.0")
+            p = adv(p)
+            p = adv(p)
+            let rb = parse_expr(p)
+            p = rb.p
+            return PR(p, ast.nds("name", t.text, t.line, t.col))
+        p = adv(p)
+        return PR(p, ast.nds("name", t.text, t.line, t.col))
+    if t.kind == "int":
+        p = adv(p)
+        return PR(p, ast.nds("int", t.text, t.line, t.col))
+    if t.kind == "float":
+        p = adv(p)
+        return PR(p, ast.nds("float", t.text, t.line, t.col))
+    if t.kind == "string":
+        p = adv(p)
+        return PR(p, ast.nds("str", t.text, t.line, t.col))
+    if t.kind == "true" or t.kind == "false":
+        p = adv(p)
+        let mut n = ast.nd("bool", t.line, t.col)
+        if t.kind == "true":
+            n.n = 1
+        return PR(p, n)
+    if t.kind == "(":
+        if scan_lambda(p):
+            p = err_tok(p, t, "TOM-BUILD-005", "lambda hors sous-ensemble TOM-SH 1.0")
+            p = skip_parens(p)
+            if kind(p) == "=>":
+                p = adv(p)
+                let rb = parse_expr(p)
+                p = rb.p
+            return PR(p, none_node(t))
+        p = adv(p)
+        let r = parse_expr(p)
+        p = r.p
+        if kind(p) == ")":
+            p = adv(p)
+        else:
+            p = err_cur(p, "TOM-PARSE-001", "« ) » attendu")
+        return PR(p, r.node)
+    if t.kind == "[":
+        p = adv(p)
+        let mut n = ast.nd("array", t.line, t.col)
+        if kind(p) != "]":
+            let mut done = false
+            while done == false:
+                let r = parse_expr(p)
+                p = r.p
+                n = ast.push_kid(n, r.node)
+                if kind(p) == ",":
+                    p = adv(p)
+                else:
+                    done = true
+                if kind(p) == "eof" or kind(p) == "newline":
+                    done = true
+        if kind(p) == "]":
+            p = adv(p)
+        else:
+            p = err_cur(p, "TOM-PARSE-001", "« ] » attendu après les éléments du tableau")
+        return PR(p, n)
+    p = err_tok(p, t, "TOM-PARSE-001", "expression attendue")
+    return PR(p, none_node(t))
+
+# ---------------------------------------------------------------------------
+# Programme
+# ---------------------------------------------------------------------------
+
+pub def parse_module(path: String, toks: Array[ast.Token]) -> ParseRes:
+    let start = tok_at(P(toks, 0, ast.empty_strs(), path, 0), 0)
+    let mut p = P(toks, 0, ast.empty_strs(), path, 0)
+    let mut modnode = ast.nd("module", start.line, start.col)
+    let mut seen_decl = false
+    let mut fini = false
+    while fini == false:
+        let k = kind(p)
+        if k == "eof":
+            fini = true
+        elif k == "newline":
+            p = adv(p)
+        else:
+            let avant = p.pos
+            if k == "import":
+                if seen_decl:
+                    p = err_cur(p, "TOM-PARSE-010", "import après une déclaration : les imports se placent en tête de fichier")
+                    p = skip_to_eol(p)
+                else:
+                    let r = parse_import(p)
+                    p = r.p
+                    if r.node.kind == "import":
+                        modnode = ast.push_kid(modnode, r.node)
+            elif k == "unsafe" or k == "extern" or k == "trait" or k == "impl":
+                p = err_cur(p, "TOM-BUILD-005", "construction hors sous-ensemble TOM-SH 1.0 (extern / trait / impl / module non sûr)")
+                seen_decl = true
+                p = skip_line_block(p)
+            elif k == "pub" or k == "pure" or k == "def" or k == "struct" or k == "enum":
+                seen_decl = true
+                let mut eff = k
+                if k == "pub" or k == "pure":
+                    eff = kind_at(p, 1)
+                if eff == "struct":
+                    let r = parse_type_decl(p, false)
+                    p = r.p
+                    if r.node.kind != "none":
+                        modnode = ast.push_kid(modnode, r.node)
+                elif eff == "enum":
+                    let r = parse_type_decl(p, true)
+                    p = r.p
+                    if r.node.kind != "none":
+                        modnode = ast.push_kid(modnode, r.node)
+                elif eff == "trait" or eff == "impl" or eff == "extern":
+                    p = err_cur(p, "TOM-BUILD-005", "construction hors sous-ensemble TOM-SH 1.0 (extern / trait / impl)")
+                    p = skip_line_block(p)
+                else:
+                    let r = parse_def(p)
+                    p = r.p
+                    if r.node.kind != "none":
+                        modnode = ast.push_kid(modnode, r.node)
+            else:
+                p = err_cur(p, "TOM-PARSE-001", "déclaration attendue au niveau fichier")
+                p = skip_line_block(p)
+            if p.pos == avant and kind(p) != "eof":
+                p = adv(p)
+    return ParseRes(modnode, p.errs)
