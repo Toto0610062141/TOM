@@ -499,3 +499,10 @@ severity = "error"
 summary = "Fichier projet « tom.toml » mal formé ou projet invalide pour « tomc test » (OD-070, 0.5) : champ inconnu, valeur qui n'est pas une chaîne, ou aucun fichier de test trouvé"
 help = "Le fichier tom.toml ne connaît que les champs « name », « version » et « entry », à valeurs chaînes ; les tests vivent dans « tests/*.tom » à la racine du projet"
 status = "registered"
+
+[[diagnostic]]
+code = "TOM-BUILD-005"
+severity = "error"
+summary = "Construction hors du sous-ensemble d'auto-hébergement TOM-SH 1.0 (OD-080, 1.0) : le compilateur auto-hébergé tomc-sh a rencontré une construction du langage complet qu'il ne couvre pas (génériques utilisateur, traits, lambdas, FFI, imports std.*, backend LLVM…)"
+help = "Compiler ce programme avec le bootstrap C11 (tomc), qui couvre tout le langage ; le périmètre exact de tomc-sh est défini dans spec/selfhost.md §2"
+status = "registered"
