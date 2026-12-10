@@ -27,7 +27,8 @@
     X(KW_CONTINUE, "continue") X(KW_PURE, "pure") X(KW_ENUM, "enum")            \
     X(KW_STRUCT, "struct") X(KW_REQUIRES, "requires") X(KW_ENSURES, "ensures") \
     X(KW_IMPORT, "import") X(KW_TRAIT, "trait") X(KW_IMPL, "impl")            \
-    X(KW_FN, "fn") X(KW_SELF, "Self")                                         \
+    X(KW_FN, "fn") X(KW_SELF, "Self") X(KW_UNSAFE, "unsafe") \
+    X(KW_EXTERN, "extern")                                         \
     /* ponctuation et opérateurs */                                           \
     X(LPAREN, "(") X(RPAREN, ")") X(LBRACKET, "[") X(RBRACKET, "]")           \
     X(COMMA, ",") X(COLON, ":") X(DOT, ".") X(QUESTION, "?") X(ARROW, "->")   \

@@ -1073,6 +1073,20 @@ static TomNode *parse_contract(Parser *p) {
     return finish(p, n);
 }
 
+/* Bloc non sûr (0.6, OD-079) : « unsafe: » suivi d'un bloc indenté.
+ * Le contrôle du module déclarant et des appels est au typage
+ * (TOM-TYPE-021/022) ; ici, seule la forme est analysée. */
+static TomNode *parse_unsafe(Parser *p) {
+    const TomToken *kw = advance(p); /* unsafe */
+    TomNode *n = node_new(p, TOM_N_UNSAFE, kw);
+    if (!expect(p, TOM_TK_COLON, "« : »")) {
+        sync_line(p);
+        return NULL;
+    }
+    if (!parse_block(p, &n->list, false)) return NULL;
+    return finish(p, n);
+}
+
 static TomNode *parse_statement(Parser *p) {
     p->panic = false;
     const TomToken *t = peek(p);
@@ -1099,6 +1113,7 @@ static TomNode *parse_statement(Parser *p) {
     case TOM_TK_KW_WHILE: return parse_while(p);
     case TOM_TK_KW_FOR: return parse_for(p);
     case TOM_TK_KW_MATCH: return parse_match(p);
+    case TOM_TK_KW_UNSAFE: return parse_unsafe(p);
     case TOM_TK_KW_LET:
         n = parse_let(p);
         break;
@@ -1208,6 +1223,53 @@ static TomNode *parse_function(Parser *p) {
     }
     if (!expect(p, TOM_TK_COLON, "« : »")) goto fail;
     if (!parse_block(p, &f->list2, true)) return NULL;
+    return finish(p, f);
+fail:
+    sync_line(p);
+    return NULL;
+}
+
+/* Déclaration externe (0.6, OD-079) : [ "pub" ] "extern" "def"
+ * identifier "(" [ parameters ] ")" [ "->" type_expr ] NEWLINE —
+ * forme signature, sans corps ni « : » final, comme les signatures
+ * de trait. Nœud TOM_N_EXTERN (is_abstract), résolu comme une
+ * fonction par le resolver ; les contrôles FFI sont au typage. */
+static TomNode *parse_extern_decl(Parser *p) {
+    const TomToken *first = peek(p);
+    TomNode *f = node_new(p, TOM_N_EXTERN, first);
+    f->is_abstract = true;
+    if (at(p, TOM_TK_KW_PUB)) {
+        advance(p);
+        f->is_pub = true;
+    }
+    if (!expect(p, TOM_TK_KW_EXTERN, "« extern »")) goto fail;
+    if (!expect(p, TOM_TK_KW_DEF, "« def »")) goto fail;
+    {
+        const TomToken *name = peek(p);
+        if (!expect(p, TOM_TK_IDENT, "un nom de fonction")) goto fail;
+        set_name(f, name);
+    }
+    if (!expect(p, TOM_TK_LPAREN, "« ( »")) goto fail;
+    if (!at(p, TOM_TK_RPAREN)) {
+        do {
+            const TomToken *pn = peek(p);
+            if (!expect(p, TOM_TK_IDENT, "un nom de paramètre")) goto fail;
+            TomNode *param = node_new(p, TOM_N_PARAM, pn);
+            set_name(param, pn);
+            if (!expect(p, TOM_TK_COLON, "« : » et le type du paramètre")) goto fail;
+            param->a = parse_type(p);
+            if (!param->a) goto fail;
+            list_push(&f->list, finish(p, param));
+        } while (at(p, TOM_TK_COMMA) && advance(p));
+    }
+    if (!expect(p, TOM_TK_RPAREN, "« , » ou « ) »")) goto fail;
+    if (at(p, TOM_TK_ARROW)) {
+        advance(p);
+        f->a = parse_type(p);
+        if (!f->a) goto fail;
+    }
+    if (!expect(p, TOM_TK_NEWLINE, "une fin de ligne après la signature (pas de corps)"))
+        goto fail;
     return finish(p, f);
 fail:
     sync_line(p);
@@ -1595,14 +1657,57 @@ bool tom_parse(const TomTokenList *toks, TomAst *ast, TomDiagList *diags) {
 
     ast->root = node_new(&p, TOM_N_PROGRAM, peek(&p));
     bool seen_decl = false; /* 0.5 : toute déclaration non-import (OD-070) */
+    bool at_start = true;  /* 0.6 (OD-079) : aucun jeton significatif lu
+                              * (les NEWLINE initiaux ne comptent pas) */
     while (!at(&p, TOM_TK_EOF)) {
         p.panic = false;
         const TomToken *t = peek(&p);
+        bool is_first = at_start;
+        if (t->kind != TOM_TK_NEWLINE && t->kind != TOM_TK_DEDENT) at_start = false;
         switch (t->kind) {
         case TOM_TK_NEWLINE:
         case TOM_TK_DEDENT: /* défensif : le lexer équilibre les DEDENT */
             advance(&p);
             break;
+        case TOM_TK_KW_UNSAFE: {
+            /* « unsafe module » (0.6, OD-079) : « module » reste un mot
+             * RÉSERVÉ du lexer (TOM_TK_RESERVED, TOM-PARSE-004 partout
+             * ailleurs) ; le parser ne le reconnaît que dans cette
+             * séquence initiale exacte, en toute première ligne. */
+            const TomToken *nx =
+                p.pos + 1 < p.toks->count ? &p.toks->items[p.pos + 1] : NULL;
+            bool is_module = nx && nx->kind == TOM_TK_RESERVED && nx->text_len == 6 &&
+                             memcmp(nx->text, "module", 6) == 0;
+            if (is_module && is_first) {
+                advance(&p); /* unsafe */
+                advance(&p); /* module (réservé) */
+                ast->root->is_unsafe_module = true;
+                if (!expect(&p, TOM_TK_NEWLINE,
+                            "une fin de ligne après « unsafe module »"))
+                    sync_line(&p);
+            } else if (is_module) {
+                error_at(&p, t, "TOM-PARSE-011",
+                         "déplacer la ligne « unsafe module » en première ligne du "
+                         "fichier, ou la retirer",
+                         "déclaration « unsafe module » mal placée : elle n'est admise "
+                         "qu'en toute première ligne du fichier, avant les imports, "
+                         "et au plus une fois");
+                sync_line(&p);
+            } else {
+                error_at(&p, t, "TOM-PARSE-001",
+                         "« unsafe » ne s'emploie qu'en première ligne (« unsafe "
+                         "module ») ou comme bloc « unsafe: » dans un corps",
+                         "« unsafe » ne commence pas une déclaration");
+                sync_line(&p);
+            }
+            break;
+        }
+        case TOM_TK_KW_EXTERN: {
+            TomNode *d = parse_extern_decl(&p);
+            seen_decl = true;
+            if (d) list_push(&ast->root->list, d);
+            break;
+        }
         case TOM_TK_KW_IMPORT: {
             if (seen_decl) {
                 error_at(&p, t, "TOM-PARSE-010",
@@ -1656,6 +1761,9 @@ bool tom_parse(const TomTokenList *toks, TomAst *ast, TomDiagList *diags) {
                 if (d) list_push(&ast->root->list, d);
             } else if (nx && nx->kind == TOM_TK_KW_IMPL) {
                 TomNode *d = parse_impl_decl(&p);
+                if (d) list_push(&ast->root->list, d);
+            } else if (nx && nx->kind == TOM_TK_KW_EXTERN) {
+                TomNode *d = parse_extern_decl(&p);
                 if (d) list_push(&ast->root->list, d);
             } else {
                 TomNode *f = parse_function(&p);
@@ -1994,6 +2102,12 @@ static void dump_stmt(FILE *out, const TomNode *n, int level) {
         }
         fputs(")\n", out);
         return;
+    case TOM_N_UNSAFE:
+        fputs("(unsafe ", out);
+        dump_pos(out, n);
+        dump_stmts(out, &n->list, level + 1);
+        fputs(")\n", out);
+        return;
     case TOM_N_WHILE:
     case TOM_N_FOR:
         if (n->kind == TOM_N_WHILE) fputs("(while ", out);
@@ -2134,8 +2248,32 @@ static void dump_impl_decl(FILE *out, const TomNode *d) {
     fputs(")\n", out);
 }
 
+static void dump_extern_decl(FILE *out, const TomNode *d) {
+    fprintf(out, "  (extern%s %.*s", d->is_pub ? " pub" : "", (int)d->name_len, d->name);
+    fputc(' ', out);
+    dump_pos(out, d);
+    fputc('\n', out);
+    indent(out, 2);
+    fputs("(params", out);
+    for (size_t j = 0; j < d->list.count; j++) {
+        const TomNode *prm = d->list.items[j];
+        fprintf(out, " (%.*s : ", (int)prm->name_len, prm->name);
+        dump_type(out, prm->a);
+        fputc(' ', out);
+        dump_pos(out, prm);
+        fputc(')', out);
+    }
+    fputs(")\n", out);
+    indent(out, 2);
+    fputs("(returns ", out);
+    if (d->a) dump_type(out, d->a);
+    else fputs("-", out);
+    fputs("))\n", out);
+}
+
 void tom_ast_dump(FILE *out, const TomNode *root) {
     fputs("(program\n", out);
+    if (root->is_unsafe_module) fputs("  (unsafe-module)\n", out);
     for (size_t i = 0; i < root->list.count; i++) {
         const TomNode *f = root->list.items[i];
         if (f->kind == TOM_N_TYPE_DECL) {
@@ -2146,6 +2284,10 @@ void tom_ast_dump(FILE *out, const TomNode *root) {
             fprintf(out, "  (import %.*s ", (int)f->name_len, f->name);
             dump_pos(out, f);
             fputs(")\n", out);
+            continue;
+        }
+        if (f->kind == TOM_N_EXTERN) {
+            dump_extern_decl(out, f);
             continue;
         }
         if (f->kind == TOM_N_TRAIT) {

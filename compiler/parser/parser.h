@@ -15,7 +15,14 @@
 
 typedef enum {
     TOM_N_PROGRAM,   /* list : déclarations (imports, fonctions, types,
-                       * traits, impls) */
+                       * traits, impls) ; is_unsafe_module (0.6, OD-079) :
+                       * le fichier commence par « unsafe module » */
+    TOM_N_EXTERN,    /* 0.6 (OD-079) : déclaration « extern def » — mêmes
+                       * champs qu'une signature de trait (FUNC abstrait) :
+                       * name, is_pub, list : PARAM, a : TYPE ou NULL,
+                       * list2 vide ; le symbole C est le nom TOM exact */
+    TOM_N_UNSAFE,    /* 0.6 (OD-079) : bloc « unsafe: » — list : corps ;
+                       * transparent après typage */
     TOM_N_IMPORT,    /* 0.5 (DR-07, OD-070) : name = chemin pointé complet
                        * (« std.text » : tranche du source du premier au
                        * dernier segment) */
@@ -104,6 +111,7 @@ struct TomNode {
     uint32_t name2_len;
     const TomToken *token;  /* littéraux (non possédé : la liste de tokens doit survivre à l'AST) */
     bool is_pub, is_mut, is_pure, has_else, bool_value, has_args, is_enum, is_requires;
+    bool is_unsafe_module;  /* 0.6 (OD-079) : PROGRAM seulement */
     bool is_abstract;       /* 0.5 : vrai pour une signature de trait (FUNC
                                * sans corps) */
     uint32_t parens;        /* nombre de paires de parenthèses autour de l'expression */
