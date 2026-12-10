@@ -491,7 +491,7 @@ code = "TOM-BUILD-004"
 severity = "error"
 summary = "Échec de l'outillage LLVM (OD-078, 0.6) : clang-18 ou llvm-link-18 introuvable, ou échec d'assemblage / d'édition de liens du module LLVM produit"
 help = "Vérifier que LLVM 18.1.3 est installé (clang-18 et llvm-link-18 dans le PATH) ; le détail de la commande en échec accompagne le diagnostic"
-status = "proposed"
+status = "registered"
 
 [[diagnostic]]
 code = "TOM-BUILD-003"

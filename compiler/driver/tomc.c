@@ -17,6 +17,7 @@
 #include <unistd.h>
 
 #include "../backend_c11/codegen.h"
+#include "../backend_llvm/llvmgen.h"
 #include "../diag/diag.h"
 #include "../fmt/fmt.h"
 #include "../ir/ir.h"
@@ -173,7 +174,8 @@ static void build_diag(TomDiagList *diags, const char *code, const char *msg,
 }
 
 /* Écrit le C du programme puis appelle le compilateur C. */
-static int emit_and_cc(TomProgramLoad *pl, const char *c_path, const char *exe_path, bool json) {
+static int emit_and_cc(TomProgramLoad *pl, const char *c_path, const char *exe_path, bool json,
+                       const char **links, int nlinks) {
     TomDiagList *diags = &pl->prog.entry->diags;
     FILE *f = fopen(c_path, "wb");
     if (!f) {
@@ -197,8 +199,10 @@ static int emit_and_cc(TomProgramLoad *pl, const char *c_path, const char *exe_p
     int na = 0;
     for (char *t = strtok(ccbuf, " \t"); t && na < 64; t = strtok(NULL, " \t")) argv[na++] = t;
     if (na == 0) argv[na++] = "cc";
-    char *fixed[] = {"-std=c11", "-O2", "-w", "-o", (char *)exe_path, (char *)c_path, "-lm"};
+    char *fixed[] = {"-std=c11", "-O2", "-w", "-o", (char *)exe_path, (char *)c_path};
     for (size_t i = 0; i < sizeof fixed / sizeof *fixed; i++) argv[na++] = fixed[i];
+    for (int i = 0; i < nlinks && na < 76; i++) argv[na++] = (char *)links[i];
+    argv[na++] = "-lm";
     argv[na] = NULL;
     int st = spawn_wait(argv);
     if (st == -1 || !WIFEXITED(st) || WEXITSTATUS(st) != 0) {
@@ -215,6 +219,132 @@ static int emit_and_cc(TomProgramLoad *pl, const char *c_path, const char *exe_p
         return EXIT_CC;
     }
     return EXIT_OK;
+}
+
+
+static bool cmd_append(char *cmd, size_t cap, size_t *k, const char *s);
+
+/* ---- Backend LLVM (0.6, OD-078) ----
+ * Chaîne : IR TOM -> .ll (backend_llvm/llvmgen.c) ; runtime C compilé
+ * en bitcode par clang-18 (parade vérifiée : -Dstatic= -Dinline= pour
+ * que les fonctions du runtime, statiques dans l'en-tête, deviennent
+ * des symboles externes liables par llvm-link-18) ; assemblage du .ll
+ * en bitcode ; llvm-link-18 ; clang-18 -O2 + -lm (+ fichiers --link).
+ * Tout échec ou absence d'outil est TOM-BUILD-004, code de sortie 3. */
+static int llvm_step(TomProgramLoad *pl, char *const *argv, bool json) {
+    int st = spawn_wait(argv);
+    if (st == -1 || !WIFEXITED(st) || WEXITSTATUS(st) != 0) {
+        char cmd[4096];
+        size_t k = 0;
+        cmd[0] = '\0';
+        for (int i = 0; argv[i] && k + 2 < sizeof cmd; i++) {
+            int w = snprintf(cmd + k, sizeof cmd - k, i ? " %s" : "%s", argv[i]);
+            if (w < 0) break;
+            k += (size_t)w;
+        }
+        build_diag(&pl->prog.entry->diags, "TOM-BUILD-004", "l'outillage LLVM a échoué", cmd);
+        print_diags(pl, json);
+        return EXIT_CC;
+    }
+    return EXIT_OK;
+}
+
+static int emit_and_llvm(TomProgramLoad *pl, const char *tmpdir, const char *exe_path,
+                         const char **links, int nlinks, bool json) {
+    TomDiagList *diags = &pl->prog.entry->diags;
+    char llpath[8192], rtbc[8192], prbc[8192], lkbc[8192], rtc[8192], rth[8192];
+    snprintf(llpath, sizeof llpath, "%s/programme.ll", tmpdir);
+    snprintf(rtbc, sizeof rtbc, "%s/runtime.bc", tmpdir);
+    snprintf(prbc, sizeof prbc, "%s/programme.bc", tmpdir);
+    snprintf(lkbc, sizeof lkbc, "%s/programme-lie.bc", tmpdir);
+    snprintf(rtc, sizeof rtc, "%s/runtime.c", tmpdir);
+    snprintf(rth, sizeof rth, "%s/tom_runtime.h", tmpdir);
+    /* 1. LLVM IR depuis la TOM-IR (consommation du format, spec/ir.md). */
+    TomIrModule *irm = tom_ir_build(&pl->prog, base_name(pl->prog.entry->path));
+    FILE *f = fopen(llpath, "wb");
+    if (!f || !irm) {
+        if (f) fclose(f);
+        if (irm) tom_ir_free(irm);
+        build_diag(diags, "TOM-BUILD-004", "écriture du fichier LLVM IR impossible", llpath);
+        print_diags(pl, json);
+        return EXIT_CC;
+    }
+    const TomNode *main_fn = pl->prog.entry->res.main_fn;
+    int mline = main_fn ? (int)main_fn->span.line : 1;
+    int mcol = main_fn ? (int)main_fn->span.column : 1;
+    bool gen_ok = tom_llvmgen(f, irm, pl->prog.entry->path, mline, mcol);
+    tom_ir_free(irm);
+    if (fclose(f) != 0) gen_ok = false;
+    if (!gen_ok) {
+        build_diag(diags, "TOM-BUILD-004",
+                   "génération du LLVM IR impossible (forme hors du périmètre OD-078)", llpath);
+        print_diags(pl, json);
+        return EXIT_CC;
+    }
+    /* 2. Runtime : en-tête embarqué + fichier d'inclusion. */
+    FILE *h = fopen(rth, "wb");
+    if (!h) {
+        build_diag(diags, "TOM-BUILD-004", "écriture du runtime impossible", rth);
+        print_diags(pl, json);
+        return EXIT_CC;
+    }
+    bool hok = fwrite(tom_embedded_runtime, 1, strlen(tom_embedded_runtime), h) ==
+               strlen(tom_embedded_runtime);
+    if (fclose(h) != 0) hok = false;
+    FILE *c = fopen(rtc, "wb");
+    if (!c || !hok) {
+        if (c) fclose(c);
+        build_diag(diags, "TOM-BUILD-004", "écriture du runtime impossible", rtc);
+        print_diags(pl, json);
+        return EXIT_CC;
+    }
+    fputs("#include \"tom_runtime.h\"\n", c);
+    if (fclose(c) != 0) {
+        build_diag(diags, "TOM-BUILD-004", "écriture du runtime impossible", rtc);
+        print_diags(pl, json);
+        return EXIT_CC;
+    }
+    /* 3. Chaîne d'outils. */
+    {
+        char *a1[] = {"clang-18", "-O0", "-emit-llvm", "-c", "-Dstatic=", "-Dinline=", "-w",
+                      rtc, "-o", rtbc, NULL};
+        if (llvm_step(pl, a1, json) != EXIT_OK) return EXIT_CC;
+        char *a2[] = {"clang-18", "-emit-llvm", "-c", llpath, "-o", prbc, NULL};
+        if (llvm_step(pl, a2, json) != EXIT_OK) return EXIT_CC;
+        char *a3[] = {"llvm-link-18", rtbc, prbc, "-o", lkbc, NULL};
+        if (llvm_step(pl, a3, json) != EXIT_OK) return EXIT_CC;
+        char *a4[48];
+        int na = 0;
+        a4[na++] = "clang-18";
+        a4[na++] = "-O2";
+        a4[na++] = "-o";
+        a4[na++] = (char *)exe_path;
+        a4[na++] = lkbc;
+        a4[na++] = "-lm";
+        for (int i = 0; i < nlinks && na < 46; i++) a4[na++] = (char *)links[i];
+        a4[na] = NULL;
+        if (llvm_step(pl, a4, json) != EXIT_OK) return EXIT_CC;
+    }
+    return EXIT_OK;
+}
+
+/* Commande LLVM normalisée pour le manifeste (aucun chemin
+ * temporaire ; fichiers fixes « programme.ll », « runtime.c »…). */
+static void build_llvm_command(char *cmd, size_t cap, const char *exe, const char **links,
+                               int nlinks) {
+    size_t k = 0;
+    cmd[0] = '\0';
+    cmd_append(cmd, cap, &k,
+               "clang-18 -O0 -emit-llvm -c -Dstatic= -Dinline= -w runtime.c -o runtime.bc ; "
+               "clang-18 -emit-llvm -c programme.ll -o programme.bc ; "
+               "llvm-link-18 runtime.bc programme.bc -o programme-lie.bc ; "
+               "clang-18 -O2 -o ");
+    cmd_append(cmd, cap, &k, exe);
+    cmd_append(cmd, cap, &k, " programme-lie.bc -lm");
+    for (int i = 0; i < nlinks; i++) {
+        cmd_append(cmd, cap, &k, " ");
+        cmd_append(cmd, cap, &k, links[i]);
+    }
 }
 
 static const char *proof_status_name(TomProofStatus s) {
@@ -408,8 +538,11 @@ static void build_cc_command(char *cmd, size_t cap, const char *exe) {
     cmd_append(cmd, cap, &k, " programme.c -lm");
 }
 
-static int cmd_build(const char *path, const char *out, const char *emit_c, const char *manifest,
-                     bool json) {
+enum { BACKEND_C11 = 0, BACKEND_LLVM = 1 };
+
+static int cmd_build(const char *path, const char *out, const char *emit_c, const char *emit_llvm,
+                     const char *manifest, bool json, int backend, const char **links,
+                     int nlinks) {
     TomProgramLoad pl;
     bool ok = false;
     int rc = load_prog(&pl, path, &ok);
@@ -448,7 +581,58 @@ static int cmd_build(const char *path, const char *out, const char *emit_c, cons
         tom_program_free(&pl);
         return EXIT_CC;
     }
-    rc = emit_and_cc(&pl, cpath, exe, json);
+    if (backend == BACKEND_LLVM) {
+        char llpath[8192];
+        snprintf(llpath, sizeof llpath, "%s/programme.ll", tmpdir);
+        rc = emit_and_llvm(&pl, tmpdir, exe, links, nlinks, json);
+        if (emit_llvm && (rc == EXIT_OK || rc == EXIT_CC) &&
+            !copy_file(llpath, emit_llvm)) {
+            build_diag(ediags, "TOM-BUILD-004", "écriture du fichier LLVM IR impossible",
+                       emit_llvm);
+            print_diags(&pl, json);
+            rc = EXIT_CC;
+        }
+        /* Manifeste : c_sha256 devient l'empreinte du .ll produit. */
+        if (manifest && rc == EXIT_OK) {
+            size_t clen = 0, elen = 0;
+            unsigned char *ll_src = read_file(llpath, &clen);
+            unsigned char *exe_bin = read_file(exe, &elen);
+            if (!ll_src || !exe_bin) {
+                build_diag(ediags, "TOM-BUILD-004",
+                           "lecture du LLVM IR produit ou du binaire impossible", manifest);
+                print_diags(&pl, json);
+                rc = EXIT_CC;
+            } else {
+                char cmd[8192];
+                build_llvm_command(cmd, sizeof cmd, exe, links, nlinks);
+                const TomModule *entry = pl.prog.entry;
+                if (tom_write_manifest(manifest, TOMC_VERSION, "native", cmd, base_name(path),
+                                       entry->src, entry->len, ll_src, clen, exe_bin, elen) != 0) {
+                    build_diag(ediags, "TOM-BUILD-004", "écriture du manifeste impossible",
+                               manifest);
+                    print_diags(&pl, json);
+                    rc = EXIT_CC;
+                }
+            }
+            free(ll_src);
+            free(exe_bin);
+        }
+        remove(llpath);
+        {
+            char p2[8192];
+            const char *names[] = {"runtime.c", "tom_runtime.h", "runtime.bc", "programme.bc",
+                                   "programme-lie.bc", NULL};
+            for (int i = 0; names[i]; i++) {
+                snprintf(p2, sizeof p2, "%s/%s", tmpdir, names[i]);
+                remove(p2);
+            }
+        }
+        rmdir(tmpdir);
+        if (rc == EXIT_OK) print_diags(&pl, json);
+        tom_program_free(&pl);
+        return rc;
+    }
+    rc = emit_and_cc(&pl, cpath, exe, json, links, nlinks);
     if (emit_c && (rc == EXIT_OK || rc == EXIT_CC) && !copy_file(cpath, emit_c)) {
         build_diag(ediags, "TOM-BUILD-001", "écriture du fichier C impossible", emit_c);
         print_diags(&pl, json);
@@ -485,7 +669,8 @@ static int cmd_build(const char *path, const char *out, const char *emit_c, cons
     return rc;
 }
 
-static int cmd_run(const char *path, int nargs, char **args) {
+static int cmd_run(const char *path, int nargs, char **args, int backend,
+                   const char **links, int nlinks) {
     const char *tmp = getenv("TMPDIR");
     char exe[4096];
     snprintf(exe, sizeof exe, "%s/tomc-run-XXXXXX", tmp && *tmp ? tmp : "/tmp");
@@ -495,7 +680,7 @@ static int cmd_run(const char *path, int nargs, char **args) {
         return EXIT_USAGE;
     }
     close(fd);
-    int rc = cmd_build(path, exe, NULL, NULL, false);
+    int rc = cmd_build(path, exe, NULL, NULL, NULL, false, backend, links, nlinks);
     if (rc != EXIT_OK) {
         remove(exe);
         return rc;
@@ -694,7 +879,7 @@ static int cmd_test(const char *root_arg) {
                                 close(fd);
                                 char cpath[PATH_MAX];
                                 snprintf(cpath, sizeof cpath, "%.*s.c", (int)sizeof cpath - 3, exe);
-                                if (emit_and_cc(&hp, cpath, exe, false) == EXIT_OK) {
+                                if (emit_and_cc(&hp, cpath, exe, false, NULL, 0) == EXIT_OK) {
                                     char *pargv[] = {exe, NULL};
                                     int st = spawn_wait(pargv);
                                     passed = st != -1 && WIFEXITED(st) &&
@@ -876,6 +1061,10 @@ int main(int argc, char **argv) {
         return EXIT_USAGE;
     }
     const char *path = NULL, *out = NULL, *emit_c = NULL, *manifest = NULL;
+    const char *emit_llvm = NULL;
+    const char *links[32];
+    int nlinks = 0;
+    int backend = BACKEND_C11;
     bool json = false, contracts = false;
     int prog_argc = 0;
     char **prog_argv = NULL;
@@ -890,6 +1079,11 @@ int main(int argc, char **argv) {
         const char *v = i + 1 < argc ? argv[i + 1] : NULL;
         if (!strcmp(a, "-o") && v) { out = v; i++; }
         else if (!strcmp(a, "--emit-c") && v) { emit_c = v; i++; }
+        else if (!strcmp(a, "--emit-llvm") && v && !strcmp(cmd, "build")) { emit_llvm = v; i++; }
+        else if (!strcmp(a, "--link") && v) {
+            if (nlinks < 32) links[nlinks++] = v;
+            i++;
+        }
         else if (!strcmp(a, "--manifest") && v && !strcmp(cmd, "build")) { manifest = v; i++; }
         else if (!strcmp(a, "--contracts")) {
             /* --contracts n'est admis que pour check (spec/cli.toml) ;
@@ -904,11 +1098,8 @@ int main(int argc, char **argv) {
             else if (strcmp(v, "human")) { usage(); return EXIT_USAGE; }
             i++;
         } else if (!strcmp(a, "--backend") && v) {
-            if (!strcmp(v, "llvm")) {
-                fputs("tomc: erreur[TOM-BUILD-002]: backend LLVM non disponible en 0.1\n", stderr);
-                return EXIT_USAGE;
-            }
-            if (strcmp(v, "c11")) { usage(); return EXIT_USAGE; }
+            if (!strcmp(v, "llvm")) backend = BACKEND_LLVM;
+            else if (strcmp(v, "c11")) { usage(); return EXIT_USAGE; }
             i++;
         } else if (!strcmp(a, "--target") && v) {
             if (strcmp(v, "native")) { usage(); return EXIT_USAGE; }
@@ -926,6 +1117,9 @@ int main(int argc, char **argv) {
     if (!path) { usage(); return EXIT_USAGE; }
     if (!strcmp(cmd, "check")) return cmd_check(path, json, contracts);
     if (!strcmp(cmd, "lint")) return cmd_lint(path, json);
-    if (!strcmp(cmd, "build")) return cmd_build(path, out, emit_c, manifest, json);
-    return cmd_run(path, prog_argc, prog_argv);
+    if (emit_c && backend == BACKEND_LLVM) { usage(); return EXIT_USAGE; }
+    if (emit_llvm && backend != BACKEND_LLVM) { usage(); return EXIT_USAGE; }
+    if (!strcmp(cmd, "build"))
+        return cmd_build(path, out, emit_c, emit_llvm, manifest, json, backend, links, nlinks);
+    return cmd_run(path, prog_argc, prog_argv, backend, links, nlinks);
 }
