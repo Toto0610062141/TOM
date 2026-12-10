@@ -1,0 +1,1981 @@
+# codegen.tom — passe 6 de tomc-sh : AST typée -> C11.
+#
+# Sous-ensemble TOM-SH 1.0 (spec/selfhost.md §2, §3.2). Le C produit
+# commence par le texte exact du runtime (runtime_text.runtime_header),
+# puis les typedefs des types composés du programme, les aides de
+# retenue (tom_retain_<mangle>) et d'égalité structurelle
+# (tom_eq__<mangle>), les prototypes, les fonctions et le main C.
+#
+# Discipline mémoire (§3.2) : aucune libération, jamais. Retenue
+# uniquement pour préserver la copie à l'écriture des tableaux : un
+# type « contient un tableau » (transitivement) est retenu à chaque
+# stockage (let, affectation, argument, retour, champ, charge,
+# élément, liaison de motif, variable de for). String et scalaires :
+# aucune retenue (chaînes immuables, jamais libérées).
+#
+# État transmis : le struct Gen (morceaux émis, compteurs, portées,
+# tables du programme) est passé à chaque fonction d'émission, qui le
+# rend augmenté. Aucun global. Déterminisme : parcours en ordre de
+# tables partout ; même entrée => même C, octet pour octet.
+#
+# Émission par morceaux : Gen.parts accumule des lignes complètes
+# (chacune terminée par « \n ») ; le texte final est joint en une
+# seule boucle dans gen_program.
+
+import ast
+import resolver
+import typecheck
+import runtime_text
+
+pub struct GenRes:
+    c_text: String
+    errs: Array[String]
+
+# Une liaison de portée : nom TOM -> nom C + type.
+struct Binding:
+    name: String
+    cname: String
+    ty: ast.Ty
+
+struct Gen:
+    parts: Array[String]
+    errs: Array[String]
+    tys: Array[ast.Ty]
+    funcs: Array[ast.FuncSig]
+    decls: Array[ast.TypeDecl]
+    mods: Array[ast.Node]
+    paths: Array[String]
+    used: Array[ast.Ty]
+    emitted: Array[String]
+    tmp: Int
+    varcnt: Int
+    labelcnt: Int
+    scopes: Array[Array[Binding]]
+    cur_ret: ast.Ty
+    cur_fname: String
+    has_ensures: Bool
+    clauses_requires: Array[ast.Node]
+    clauses_ensures: Array[ast.Node]
+    root_mod: Int
+    main_line: Int
+    main_col: Int
+
+# Résultat d'émission d'une expression : l'état + le nom du temporaire C.
+struct ER:
+    g: Gen
+    t: String
+
+struct LRes:
+    found: Bool
+    b: Binding
+
+# ---------------------------------------------------------------------------
+# Fabriques de tableaux vides locaux
+# ---------------------------------------------------------------------------
+
+def empty_bindings() -> Array[Binding]:
+    return []
+
+def empty_scopes() -> Array[Array[Binding]]:
+    return []
+
+def empty_gens() -> Array[Gen]:
+    return []
+
+# ---------------------------------------------------------------------------
+# Émission de lignes et temporaires
+# ---------------------------------------------------------------------------
+
+def emit(g: Gen, line: String) -> Gen:
+    let mut q = g
+    q.parts = array_push[String](q.parts, concat(line, "\n"))
+    return q
+
+def emit_raw(g: Gen, text: String) -> Gen:
+    let mut q = g
+    q.parts = array_push[String](q.parts, text)
+    return q
+
+# Réserve le prochain nom de temporaire (sans émettre).
+def next_tmp(g: Gen) -> ER:
+    let mut q = g
+    let nom = concat("t", to_string(q.tmp))
+    q.tmp = q.tmp + 1
+    return ER(q, nom)
+
+# Déclare « <type C> tN = <expr C> ; » et rend le nom du temporaire.
+def decl_tmp(g: Gen, ty: ast.Ty, e: String) -> ER:
+    let r = next_tmp(g)
+    let q = emit(r.g, concat(ctype(r.g, ty), concat(" ", concat(r.t, concat(" = ", concat(e, ";"))))))
+    return ER(q, r.t)
+
+# ---------------------------------------------------------------------------
+# Noms : assainissement, mangle, types C
+# ---------------------------------------------------------------------------
+
+# Assaini : minuscules, tout caractère hors [a-z0-9] -> « _ ».
+def sanitize(s: String) -> String:
+    let octets = string_bytes(s)
+    let mut out = ast.empty_uints()
+    let mut i = 0
+    while i < array_len[UInt](octets):
+        let b = uint_to_int(octets[i])
+        if b >= 65 and b <= 90:
+            out = array_push[UInt](out, int_to_uint(b + 32))
+        elif (b >= 97 and b <= 122) or (b >= 48 and b <= 57):
+            out = array_push[UInt](out, octets[i])
+        else:
+            out = array_push[UInt](out, int_to_uint(95))
+        i += 1
+    return ast.bytes_to_str(out)
+
+def mod_alias(g: Gen, modidx: Int) -> String:
+    if modidx >= 0 and modidx < array_len[ast.Node](g.mods):
+        return g.mods[modidx].s
+    return ""
+
+def mangle(g: Gen, t: ast.Ty) -> String:
+    if t.kind == "int":
+        return "int"
+    if t.kind == "uint":
+        return "uint"
+    if t.kind == "float":
+        return "float"
+    if t.kind == "bool":
+        return "bool"
+    if t.kind == "string":
+        return "str"
+    if t.kind == "unit":
+        return "unit"
+    if t.kind == "ioerror":
+        return "ioerror"
+    if t.kind == "parseerror":
+        return "parseerror"
+    if t.kind == "array":
+        if array_len[ast.Ty](t.args) >= 1:
+            return concat("arr__", mangle(g, t.args[0]))
+        return "arr__error"
+    if t.kind == "option":
+        if array_len[ast.Ty](t.args) >= 1:
+            return concat("opt__", mangle(g, t.args[0]))
+        return "opt__error"
+    if t.kind == "result":
+        if array_len[ast.Ty](t.args) >= 2:
+            return concat("res__", concat(mangle(g, t.args[0]), concat("__", mangle(g, t.args[1]))))
+        return "res__error"
+    if t.kind == "named":
+        return concat("user__", concat(sanitize(mod_alias(g, t.modidx)), concat("__", sanitize(t.name))))
+    return "error"
+
+def ctype(g: Gen, t: ast.Ty) -> String:
+    if t.kind == "int":
+        return "int64_t"
+    if t.kind == "uint":
+        return "uint64_t"
+    if t.kind == "float":
+        return "double"
+    if t.kind == "bool":
+        return "bool"
+    if t.kind == "string":
+        return "tom_str"
+    if t.kind == "unit":
+        return "tom_unit"
+    if t.kind == "ioerror":
+        return "tom_ioerror"
+    if t.kind == "parseerror":
+        return "tom_parseerror"
+    if t.kind == "array":
+        return "tom_arr"
+    if t.kind == "error":
+        return "int64_t"
+    return concat("tom_", mangle(g, t))
+
+def is_composite(t: ast.Ty) -> Bool:
+    return t.kind == "option" or t.kind == "result" or t.kind == "named"
+
+# ---------------------------------------------------------------------------
+# Accès aux tables
+# ---------------------------------------------------------------------------
+
+def node_ty(g: Gen, n: ast.Node) -> ast.Ty:
+    if n.ty >= 1 and n.ty < array_len[ast.Ty](g.tys):
+        return g.tys[n.ty]
+    return ast.t_error()
+
+def find_decl(g: Gen, t: ast.Ty) -> Int:
+    let mut i = 0
+    while i < array_len[ast.TypeDecl](g.decls):
+        let d = g.decls[i]
+        if d.name == t.name and d.modidx == t.modidx:
+            return i
+        i += 1
+    return -1
+
+def str_in(liste: Array[String], s: String) -> Bool:
+    let mut i = 0
+    while i < array_len[String](liste):
+        if liste[i] == s:
+            return true
+        i += 1
+    return false
+
+# ---------------------------------------------------------------------------
+# « Contient un tableau » (transitif) — discipline de retenue §3.2
+# ---------------------------------------------------------------------------
+
+def contains_arr_rec(g: Gen, t: ast.Ty, visiting: Array[String]) -> Bool:
+    if t.kind == "array":
+        return true
+    if t.kind == "option":
+        if array_len[ast.Ty](t.args) >= 1:
+            return contains_arr_rec(g, t.args[0], visiting)
+        return false
+    if t.kind == "result":
+        if array_len[ast.Ty](t.args) >= 2:
+            if contains_arr_rec(g, t.args[0], visiting):
+                return true
+            return contains_arr_rec(g, t.args[1], visiting)
+        return false
+    if t.kind == "named":
+        let m = mangle(g, t)
+        if str_in(visiting, m):
+            return false
+        let di = find_decl(g, t)
+        if di < 0:
+            return false
+        let d = g.decls[di]
+        let mut vis = array_push[String](visiting, m)
+        if d.is_enum:
+            let mut v = 0
+            while v < array_len[Array[ast.Ty]](d.vtypes):
+                let charges = d.vtypes[v]
+                let mut j = 0
+                while j < array_len[ast.Ty](charges):
+                    if contains_arr_rec(g, charges[j], vis):
+                        return true
+                    j += 1
+                v += 1
+            return false
+        let mut j = 0
+        while j < array_len[ast.Ty](d.ftypes):
+            if contains_arr_rec(g, d.ftypes[j], vis):
+                return true
+            j += 1
+        return false
+    return false
+
+def contains_arr(g: Gen, t: ast.Ty) -> Bool:
+    return contains_arr_rec(g, t, ast.empty_strs())
+
+# ---------------------------------------------------------------------------
+# Retenue : nom de l'aide élément, ligne de retenue, instruction de retenue
+# ---------------------------------------------------------------------------
+
+def retain_elem_name(g: Gen, elem: ast.Ty) -> String:
+    if contains_arr(g, elem):
+        return concat("tom_retain_elem_", mangle(g, elem))
+    return "NULL"
+
+# Ligne C (sans indentation) retenant la valeur désignée par lv, de
+# type ty ; chaîne vide si le type ne contient pas de tableau.
+def retain_line(g: Gen, ty: ast.Ty, lv: String) -> String:
+    if not contains_arr(g, ty):
+        return ""
+    if ty.kind == "array":
+        return concat("tom_arr_retain(", concat(lv, ");"))
+    if is_composite(ty):
+        return concat("tom_retain_", concat(mangle(g, ty), concat("(&(", concat(lv, "));"))))
+    return ""
+
+def retain_stmt(g: Gen, ty: ast.Ty, lv: String) -> Gen:
+    let l = retain_line(g, ty, lv)
+    if l == "":
+        return g
+    return emit(g, l)
+
+# ---------------------------------------------------------------------------
+# Littéraux : décodage, échappement, valeur zéro
+# ---------------------------------------------------------------------------
+
+def strip_us(s: String) -> String:
+    let octets = string_bytes(s)
+    let mut out = ast.empty_uints()
+    let mut i = 0
+    while i < array_len[UInt](octets):
+        if uint_to_int(octets[i]) != 95:
+            out = array_push[UInt](out, octets[i])
+        i += 1
+    return ast.bytes_to_str(out)
+
+def digit_val(b: Int) -> Int:
+    if b >= 48 and b <= 57:
+        return b - 48
+    if b >= 97 and b <= 102:
+        return b - 87
+    if b >= 65 and b <= 70:
+        return b - 55
+    return 0
+
+# Valeur d'un lexème entier (décimal, 0x, 0b, séparateurs « _ »),
+# accumulée en UInt (le signe est porté par l'opérateur unaire).
+def lit_uint(lexeme: String) -> UInt:
+    let octets = string_bytes(lexeme)
+    let n = array_len[UInt](octets)
+    let mut base = 10
+    let mut i = 0
+    if n >= 2 and uint_to_int(octets[0]) == 48:
+        let b1 = uint_to_int(octets[1])
+        if b1 == 120 or b1 == 88:
+            base = 16
+            i = 2
+        elif b1 == 98 or b1 == 66:
+            base = 2
+            i = 2
+    let mut v = int_to_uint(0)
+    while i < n:
+        let b = uint_to_int(octets[i])
+        if b != 95:
+            v = v * int_to_uint(base) + int_to_uint(digit_val(b))
+        i += 1
+    return v
+
+def lit_decimal(lexeme: String) -> String:
+    return uint_to_string(lit_uint(lexeme))
+
+def octal3(b: Int) -> String:
+    let mut out = ast.empty_uints()
+    out = array_push[UInt](out, int_to_uint(48 + b / 64))
+    out = array_push[UInt](out, int_to_uint(48 + (b / 8) % 8))
+    out = array_push[UInt](out, int_to_uint(48 + b % 8))
+    return ast.bytes_to_str(out)
+
+# Échappement d'un littéral de chaîne C (forme du bootstrap) :
+# « " », « \ », « ? » précédés d'un antislash ; octets 0x20-0x7E
+# bruts ; tout autre octet en octal \ooo.
+def escape_str(s: String) -> String:
+    let octets = string_bytes(s)
+    let mut out = ast.empty_uints()
+    let mut i = 0
+    while i < array_len[UInt](octets):
+        let b = uint_to_int(octets[i])
+        if b == 34 or b == 92 or b == 63:
+            out = array_push[UInt](out, int_to_uint(92))
+            out = array_push[UInt](out, octets[i])
+        elif b >= 32 and b <= 126:
+            out = array_push[UInt](out, octets[i])
+        else:
+            out = array_push[UInt](out, int_to_uint(92))
+            let oc = string_bytes(octal3(b))
+            let mut j = 0
+            while j < array_len[UInt](oc):
+                out = array_push[UInt](out, oc[j])
+                j += 1
+        i += 1
+    return ast.bytes_to_str(out)
+
+def str_lit_expr(s: String) -> String:
+    return concat("TOM_STR(\"", concat(escape_str(s), concat("\", ", concat(to_string(byte_len(s)), ")"))))
+
+def zero_expr(g: Gen, t: ast.Ty) -> String:
+    if t.kind == "int":
+        return "INT64_C(0)"
+    if t.kind == "uint":
+        return "UINT64_C(0)"
+    if t.kind == "float":
+        return "0.0"
+    if t.kind == "bool":
+        return "false"
+    if t.kind == "string":
+        return "TOM_STR(\"\", 0)"
+    if t.kind == "unit":
+        return "TOM_UNIT"
+    if t.kind == "array":
+        if array_len[ast.Ty](t.args) >= 1:
+            let e = t.args[0]
+            return concat("tom_arr_new(0, sizeof(", concat(ctype(g, e), concat("), ", concat(retain_elem_name(g, e), ", NULL)"))))
+        return "tom_arr_new(0, sizeof(int64_t), NULL, NULL)"
+    return concat("(", concat(ctype(g, t), "){ 0 }"))
+
+# ---------------------------------------------------------------------------
+# Portées : pile de tableaux de liaisons, recherche interne -> externe
+# ---------------------------------------------------------------------------
+
+def push_scope(g: Gen) -> Gen:
+    let mut q = g
+    q.scopes = array_push[Array[Binding]](q.scopes, empty_bindings())
+    return q
+
+def pop_scope(g: Gen) -> Gen:
+    let mut q = g
+    let mut ns = empty_scopes()
+    let mut i = 0
+    while i + 1 < array_len[Array[Binding]](q.scopes):
+        ns = array_push[Array[Binding]](ns, q.scopes[i])
+        i += 1
+    q.scopes = ns
+    return q
+
+def add_binding(g: Gen, name: String, cname: String, ty: ast.Ty) -> Gen:
+    let mut q = g
+    let n = array_len[Array[Binding]](q.scopes)
+    if n == 0:
+        q = push_scope(q)
+        return add_binding(q, name, cname, ty)
+    let mut ns = empty_scopes()
+    let mut i = 0
+    while i < n:
+        if i == n - 1:
+            let mut last = q.scopes[i]
+            last = array_push[Binding](last, Binding(name, cname, ty))
+            ns = array_push[Array[Binding]](ns, last)
+        else:
+            ns = array_push[Array[Binding]](ns, q.scopes[i])
+        i += 1
+    q.scopes = ns
+    return q
+
+def lookup(g: Gen, name: String) -> LRes:
+    let mut si = array_len[Array[Binding]](g.scopes) - 1
+    while si >= 0:
+        let sc = g.scopes[si]
+        let mut i = array_len[Binding](sc) - 1
+        while i >= 0:
+            if sc[i].name == name:
+                return LRes(true, sc[i])
+            i -= 1
+        si -= 1
+    return LRes(false, Binding("", "", ast.t_error()))
+
+# Nouveau nom C de variable locale : v_<nom assaini>_<compteur>.
+def fresh_var(g: Gen, name: String) -> ER:
+    let mut q = g
+    let cn = concat("v_", concat(sanitize(name), concat("_", to_string(q.varcnt))))
+    q.varcnt = q.varcnt + 1
+    return ER(q, cn)
+
+# ---------------------------------------------------------------------------
+# Collecte des types utilisés : graines = signatures (funcs),
+# déclarations (decls), puis registre des types (chk.tys), dans
+# l'ordre ; chaque type est ajouté avec ses sous-types récursivement.
+# ---------------------------------------------------------------------------
+
+def used_has(g: Gen, m: String) -> Bool:
+    let mut i = 0
+    while i < array_len[ast.Ty](g.used):
+        if mangle(g, g.used[i]) == m:
+            return true
+        i += 1
+    return false
+
+def add_used(g: Gen, t: ast.Ty) -> Gen:
+    if t.kind == "error":
+        return g
+    let m = mangle(g, t)
+    if used_has(g, m):
+        return g
+    let mut q = g
+    q.used = array_push[ast.Ty](q.used, t)
+    let mut i = 0
+    while i < array_len[ast.Ty](t.args):
+        q = add_used(q, t.args[i])
+        i += 1
+    if t.kind == "named":
+        let di = find_decl(q, t)
+        if di >= 0:
+            let d = q.decls[di]
+            let mut j = 0
+            while j < array_len[ast.Ty](d.ftypes):
+                q = add_used(q, d.ftypes[j])
+                j += 1
+            let mut v = 0
+            while v < array_len[Array[ast.Ty]](d.vtypes):
+                let charges = d.vtypes[v]
+                let mut k = 0
+                while k < array_len[ast.Ty](charges):
+                    q = add_used(q, charges[k])
+                    k += 1
+                v += 1
+    return q
+
+def collect_used(g: Gen) -> Gen:
+    let mut q = g
+    let mut i = 0
+    while i < array_len[ast.FuncSig](q.funcs):
+        let s = q.funcs[i]
+        let mut j = 0
+        while j < array_len[ast.Ty](s.ptypes):
+            q = add_used(q, s.ptypes[j])
+            j += 1
+        q = add_used(q, s.ret)
+        i += 1
+    i = 0
+    while i < array_len[ast.TypeDecl](q.decls):
+        let d = q.decls[i]
+        let mut j = 0
+        while j < array_len[ast.Ty](d.ftypes):
+            q = add_used(q, d.ftypes[j])
+            j += 1
+        let mut v = 0
+        while v < array_len[Array[ast.Ty]](d.vtypes):
+            let charges = d.vtypes[v]
+            let mut k = 0
+            while k < array_len[ast.Ty](charges):
+                q = add_used(q, charges[k])
+                k += 1
+            v += 1
+        i += 1
+    i = 0
+    while i < array_len[ast.Ty](q.tys):
+        q = add_used(q, q.tys[i])
+        i += 1
+    return q
+
+# ---------------------------------------------------------------------------
+# Typedefs : émission récursive des dépendances d'abord, ensemble
+# « déjà émis » par mangle. Les typedefs du runtime ne sont pas
+# réémis.
+# ---------------------------------------------------------------------------
+
+def is_predefined(m: String) -> Bool:
+    if m == "opt__str":
+        return true
+    if m == "res__unit__ioerror":
+        return true
+    if m == "res__str__ioerror":
+        return true
+    if m == "res__int__parseerror":
+        return true
+    if m == "res__float__parseerror":
+        return true
+    if m == "res__arr__uint__ioerror":
+        return true
+    if m == "res__str__parseerror":
+        return true
+    return false
+
+def emit_typedef(g: Gen, t: ast.Ty) -> Gen:
+    if t.kind == "int" or t.kind == "uint" or t.kind == "float" or t.kind == "bool":
+        return g
+    if t.kind == "string" or t.kind == "unit" or t.kind == "ioerror" or t.kind == "parseerror":
+        return g
+    if t.kind == "array" or t.kind == "error":
+        return g
+    let m = mangle(g, t)
+    if str_in(g.emitted, m):
+        return g
+    let mut q = g
+    q.emitted = array_push[String](q.emitted, m)
+    if is_predefined(m):
+        return q
+    let ct = ctype(q, t)
+    if t.kind == "option":
+        if array_len[ast.Ty](t.args) < 1:
+            return q
+        q = emit_typedef(q, t.args[0])
+        return emit(q, concat("typedef struct { bool some; ", concat(ctype(q, t.args[0]), concat(" value; } ", concat(ct, ";")))))
+    if t.kind == "result":
+        if array_len[ast.Ty](t.args) < 2:
+            return q
+        q = emit_typedef(q, t.args[0])
+        q = emit_typedef(q, t.args[1])
+        return emit(q, concat("typedef struct { bool ok; ", concat(ctype(q, t.args[0]), concat(" value; ", concat(ctype(q, t.args[1]), concat(" error; } ", concat(ct, ";")))))))
+    if t.kind == "named":
+        let di = find_decl(q, t)
+        if di < 0:
+            return emit(q, concat("typedef struct { char _tom_dummy; } ", concat(ct, ";")))
+        let d = q.decls[di]
+        if d.is_enum:
+            let mut v = 0
+            while v < array_len[Array[ast.Ty]](d.vtypes):
+                let charges = d.vtypes[v]
+                let mut j = 0
+                while j < array_len[ast.Ty](charges):
+                    q = emit_typedef(q, charges[j])
+                    j += 1
+                v += 1
+            let mut any = false
+            v = 0
+            while v < array_len[Array[ast.Ty]](d.vtypes):
+                if array_len[ast.Ty](d.vtypes[v]) > 0:
+                    any = true
+                v += 1
+            let mut line = "typedef struct { int tag;"
+            if any:
+                line = concat(line, " union {")
+                v = 0
+                while v < array_len[Array[ast.Ty]](d.vtypes):
+                    let charges = d.vtypes[v]
+                    if array_len[ast.Ty](charges) > 0:
+                        line = concat(line, " struct {")
+                        let mut j = 0
+                        while j < array_len[ast.Ty](charges):
+                            line = concat(line, concat(" ", concat(ctype(q, charges[j]), concat(" _", concat(to_string(j), ";")))))
+                            j += 1
+                        line = concat(line, concat(" } v", concat(to_string(v), ";")))
+                    v += 1
+                line = concat(line, " };")
+            return emit(q, concat(line, concat(" } ", concat(ct, ";"))))
+        let mut j = 0
+        while j < array_len[ast.Ty](d.ftypes):
+            q = emit_typedef(q, d.ftypes[j])
+            j += 1
+        let mut line = "typedef struct {"
+        if array_len[ast.Ty](d.ftypes) == 0:
+            line = concat(line, " char _tom_dummy;")
+        j = 0
+        while j < array_len[ast.Ty](d.ftypes):
+            line = concat(line, concat(" ", concat(ctype(q, d.ftypes[j]), concat(" ", concat(d.fnames[j], ";")))))
+            j += 1
+        return emit(q, concat(line, concat(" } ", concat(ct, ";"))))
+    return q
+
+def emit_all_typedefs(g: Gen) -> Gen:
+    let mut q = g
+    let mut i = 0
+    while i < array_len[ast.Ty](q.used):
+        q = emit_typedef(q, q.used[i])
+        i += 1
+    return q
+
+# ---------------------------------------------------------------------------
+# Aides de retenue tom_retain_<mangle> et tom_retain_elem_<mangle>
+# (types composites / éléments contenant un tableau uniquement)
+# ---------------------------------------------------------------------------
+
+def retain_types(g: Gen) -> Array[ast.Ty]:
+    let mut out = ast.empty_tys()
+    let mut i = 0
+    while i < array_len[ast.Ty](g.used):
+        let t = g.used[i]
+        if is_composite(t) and contains_arr(g, t):
+            out = array_push[ast.Ty](out, t)
+        i += 1
+    return out
+
+def elem_cb_types(g: Gen) -> Array[ast.Ty]:
+    let mut out = ast.empty_tys()
+    let mut seen = ast.empty_strs()
+    let mut i = 0
+    while i < array_len[ast.Ty](g.used):
+        let t = g.used[i]
+        if t.kind == "array" and array_len[ast.Ty](t.args) >= 1:
+            let e = t.args[0]
+            if contains_arr(g, e) and not str_in(seen, mangle(g, e)):
+                seen = array_push[String](seen, mangle(g, e))
+                out = array_push[ast.Ty](out, e)
+        i += 1
+    return out
+
+def emit_retain_fwd(g: Gen) -> Gen:
+    let mut q = g
+    let rts = retain_types(q)
+    let mut i = 0
+    while i < array_len[ast.Ty](rts):
+        let t = rts[i]
+        q = emit(q, concat("static void tom_retain_", concat(mangle(q, t), concat("(", concat(ctype(q, t), " *v);")))))
+        i += 1
+    let cbs = elem_cb_types(q)
+    i = 0
+    while i < array_len[ast.Ty](cbs):
+        q = emit(q, concat("static void tom_retain_elem_", concat(mangle(q, cbs[i]), "(void *p);")))
+        i += 1
+    return q
+
+def emit_retain_def(g: Gen, t: ast.Ty) -> Gen:
+    let mut q = g
+    let ct = ctype(q, t)
+    q = emit(q, concat("static void tom_retain_", concat(mangle(q, t), concat("(", concat(ct, " *v) {")))))
+    if t.kind == "option":
+        if array_len[ast.Ty](t.args) >= 1:
+            let l = retain_line(q, t.args[0], "v->value")
+            if l != "":
+                q = emit(q, concat("    if (v->some) ", l))
+    elif t.kind == "result":
+        if array_len[ast.Ty](t.args) >= 2:
+            let lv = retain_line(q, t.args[0], "v->value")
+            if lv != "":
+                q = emit(q, concat("    if (v->ok) ", lv))
+            let le = retain_line(q, t.args[1], "v->error")
+            if le != "":
+                q = emit(q, concat("    if (!v->ok) ", le))
+    elif t.kind == "named":
+        let di = find_decl(q, t)
+        if di >= 0:
+            let d = q.decls[di]
+            if d.is_enum:
+                q = emit(q, "    switch (v->tag) {")
+                let mut v = 0
+                while v < array_len[Array[ast.Ty]](d.vtypes):
+                    let charges = d.vtypes[v]
+                    let mut any = false
+                    let mut j = 0
+                    while j < array_len[ast.Ty](charges):
+                        if contains_arr(q, charges[j]):
+                            any = true
+                        j += 1
+                    if any:
+                        q = emit(q, concat("    case ", concat(to_string(v), ":")))
+                        j = 0
+                        while j < array_len[ast.Ty](charges):
+                            let l = retain_line(q, charges[j], concat("v->v", concat(to_string(v), concat("._", to_string(j)))))
+                            if l != "":
+                                q = emit(q, concat("        ", l))
+                            j += 1
+                        q = emit(q, "        break;")
+                    v += 1
+                q = emit(q, "    default: break;")
+                q = emit(q, "    }")
+            else:
+                let mut j = 0
+                while j < array_len[ast.Ty](d.ftypes):
+                    let l = retain_line(q, d.ftypes[j], concat("v->", d.fnames[j]))
+                    if l != "":
+                        q = emit(q, concat("    ", l))
+                    j += 1
+    q = emit(q, "}")
+    return q
+
+def emit_retain_defs(g: Gen) -> Gen:
+    let mut q = g
+    let rts = retain_types(q)
+    let mut i = 0
+    while i < array_len[ast.Ty](rts):
+        q = emit_retain_def(q, rts[i])
+        i += 1
+    let cbs = elem_cb_types(q)
+    i = 0
+    while i < array_len[ast.Ty](cbs):
+        let e = cbs[i]
+        q = emit(q, concat("static void tom_retain_elem_", concat(mangle(q, e), "(void *p) {")))
+        if e.kind == "array":
+            q = emit(q, "    tom_arr_retain(*(tom_arr *)p);")
+        else:
+            q = emit(q, concat("    tom_retain_", concat(mangle(q, e), concat("((", concat(ctype(q, e), " *)p);")))))
+        q = emit(q, "}")
+        i += 1
+    return q
+
+# ---------------------------------------------------------------------------
+# Égalité structurelle tom_eq__<mangle> (types composites et tableaux)
+# ---------------------------------------------------------------------------
+
+# « == » est-il défini pour t ? (miroir du comparable du bootstrap :
+# les aides tom_eq__ ne sont émises que pour les types comparables —
+# Unit, IoError et ParseError ne le sont pas.)
+def comparable_rec(g: Gen, t: ast.Ty, visiting: Array[String]) -> Bool:
+    if t.kind == "int" or t.kind == "uint" or t.kind == "float" or t.kind == "bool" or t.kind == "string":
+        return true
+    if t.kind == "array" or t.kind == "option":
+        if array_len[ast.Ty](t.args) >= 1:
+            return comparable_rec(g, t.args[0], visiting)
+        return false
+    if t.kind == "result":
+        if array_len[ast.Ty](t.args) >= 2:
+            if not comparable_rec(g, t.args[0], visiting):
+                return false
+            return comparable_rec(g, t.args[1], visiting)
+        return false
+    if t.kind == "named":
+        let m = mangle(g, t)
+        if str_in(visiting, m):
+            return true
+        let di = find_decl(g, t)
+        if di < 0:
+            return false
+        let d = g.decls[di]
+        let mut vis = array_push[String](visiting, m)
+        if d.is_enum:
+            let mut v = 0
+            while v < array_len[Array[ast.Ty]](d.vtypes):
+                let charges = d.vtypes[v]
+                let mut j = 0
+                while j < array_len[ast.Ty](charges):
+                    if not comparable_rec(g, charges[j], vis):
+                        return false
+                    j += 1
+                v += 1
+            return true
+        let mut j = 0
+        while j < array_len[ast.Ty](d.ftypes):
+            if not comparable_rec(g, d.ftypes[j], vis):
+                return false
+            j += 1
+        return true
+    return false
+
+def comparable(g: Gen, t: ast.Ty) -> Bool:
+    return comparable_rec(g, t, ast.empty_strs())
+
+def eq_types(g: Gen) -> Array[ast.Ty]:
+    let mut out = ast.empty_tys()
+    let mut i = 0
+    while i < array_len[ast.Ty](g.used):
+        let t = g.used[i]
+        if (is_composite(t) or t.kind == "array") and comparable(g, t):
+            out = array_push[ast.Ty](out, t)
+        i += 1
+    return out
+
+def eq_expr(g: Gen, t: ast.Ty, a: String, b: String) -> String:
+    if t.kind == "string":
+        return concat("tom_str_eq(", concat(a, concat(", ", concat(b, ")"))))
+    if is_composite(t) or t.kind == "array":
+        return concat("tom_eq__", concat(mangle(g, t), concat("(", concat(a, concat(", ", concat(b, ")"))))))
+    return concat("(", concat(a, concat(" == ", concat(b, ")"))))
+
+def emit_eq_fwd(g: Gen) -> Gen:
+    let mut q = g
+    let ets = eq_types(q)
+    let mut i = 0
+    while i < array_len[ast.Ty](ets):
+        let t = ets[i]
+        q = emit(q, concat("static bool tom_eq__", concat(mangle(q, t), concat("(", concat(ctype(q, t), concat(" a, ", concat(ctype(q, t), " b);")))))))
+        i += 1
+    return q
+
+def emit_eq_def(g: Gen, t: ast.Ty) -> Gen:
+    let mut q = g
+    let ct = ctype(q, t)
+    q = emit(q, concat("static bool tom_eq__", concat(mangle(q, t), concat("(", concat(ct, concat(" a, ", concat(ct, " b) {")))))))
+    if t.kind == "array":
+        if array_len[ast.Ty](t.args) >= 1:
+            let e = t.args[0]
+            let ect = ctype(q, e)
+            q = emit(q, "    if (a->len != b->len) return false;")
+            q = emit(q, "    for (int64_t i = 0; i < a->len; i++) {")
+            let ea = concat("((", concat(ect, " *)a->data)[i]"))
+            let eb = concat("((", concat(ect, " *)b->data)[i]"))
+            q = emit(q, concat("        if (!(", concat(eq_expr(q, e, ea, eb), ")) return false;")))
+            q = emit(q, "    }")
+        q = emit(q, "    return true;")
+    elif t.kind == "option":
+        if array_len[ast.Ty](t.args) >= 1:
+            q = emit(q, concat("    return a.some == b.some && (!a.some || (", concat(eq_expr(q, t.args[0], "a.value", "b.value"), "));")))
+        else:
+            q = emit(q, "    return a.some == b.some;")
+    elif t.kind == "result":
+        if array_len[ast.Ty](t.args) >= 2:
+            let ev = eq_expr(q, t.args[0], "a.value", "b.value")
+            let ee = eq_expr(q, t.args[1], "a.error", "b.error")
+            q = emit(q, concat("    return a.ok == b.ok && (a.ok ? (", concat(ev, concat(") : (", concat(ee, "));")))))
+        else:
+            q = emit(q, "    return a.ok == b.ok;")
+    elif t.kind == "named":
+        let di = find_decl(q, t)
+        if di < 0:
+            q = emit(q, "    return true;")
+        else:
+            let d = q.decls[di]
+            if d.is_enum:
+                q = emit(q, "    if (a.tag != b.tag) return false;")
+                q = emit(q, "    switch (a.tag) {")
+                let mut v = 0
+                while v < array_len[Array[ast.Ty]](d.vtypes):
+                    let charges = d.vtypes[v]
+                    if array_len[ast.Ty](charges) > 0:
+                        let mut line = concat("    case ", concat(to_string(v), ": return "))
+                        let mut j = 0
+                        while j < array_len[ast.Ty](charges):
+                            if j > 0:
+                                line = concat(line, " && ")
+                            let fa = concat("a.v", concat(to_string(v), concat("._", to_string(j))))
+                            let fb = concat("b.v", concat(to_string(v), concat("._", to_string(j))))
+                            line = concat(line, eq_expr(q, charges[j], fa, fb))
+                            j += 1
+                        q = emit(q, concat(line, ";"))
+                    v += 1
+                q = emit(q, "    default: return true;")
+                q = emit(q, "    }")
+            else:
+                if array_len[ast.Ty](d.ftypes) == 0:
+                    q = emit(q, "    return true;")
+                else:
+                    let mut line = "    return "
+                    let mut j = 0
+                    while j < array_len[ast.Ty](d.ftypes):
+                        if j > 0:
+                            line = concat(line, " && ")
+                        line = concat(line, eq_expr(q, d.ftypes[j], concat("a.", d.fnames[j]), concat("b.", d.fnames[j])))
+                        j += 1
+                    q = emit(q, concat(line, ";"))
+    q = emit(q, "}")
+    return q
+
+def emit_eq_defs(g: Gen) -> Gen:
+    let mut q = g
+    let ets = eq_types(q)
+    let mut i = 0
+    while i < array_len[ast.Ty](ets):
+        q = emit_eq_def(q, ets[i])
+        i += 1
+    return q
+
+# ---------------------------------------------------------------------------
+# Expressions : chaque expression rend le nom d'un temporaire C
+# déclaré par une ligne « <type C> tN = <calcul> ; », dans l'ordre
+# d'évaluation gauche -> droite des instructions émises.
+# ---------------------------------------------------------------------------
+
+def arg_at(ats: Array[String], i: Int) -> String:
+    if i >= 0 and i < array_len[String](ats):
+        return ats[i]
+    return "0"
+
+def last_segment(s: String) -> String:
+    let octets = string_bytes(s)
+    let mut start = 0
+    let mut i = 0
+    while i < array_len[UInt](octets):
+        if uint_to_int(octets[i]) == 46:
+            start = i + 1
+        i += 1
+    return ast.sub_str(s, start, byte_len(s))
+
+def arith_fn_name(op: String) -> String:
+    if op == "+" or op == "+=":
+        return "add"
+    if op == "-" or op == "-=":
+        return "sub"
+    if op == "*" or op == "*=":
+        return "mul"
+    if op == "/" or op == "/=":
+        return "div"
+    return "mod"
+
+def base_op(op: String) -> String:
+    if op == "+=":
+        return "+"
+    if op == "-=":
+        return "-"
+    if op == "*=":
+        return "*"
+    if op == "/=":
+        return "/"
+    if op == "%=":
+        return "%"
+    return op
+
+def arith_expr(g: Gen, t: ast.Ty, op: String, a: String, b: String, line: Int, col: Int) -> String:
+    if t.kind == "float":
+        return concat(a, concat(" ", concat(op, concat(" ", b))))
+    let suffix = "i64"
+    let mut suf = suffix
+    if t.kind == "uint":
+        suf = "u64"
+    return concat("tom_", concat(arith_fn_name(op), concat("_", concat(suf, concat("(", concat(a, concat(", ", concat(b, concat(", ", concat(to_string(line), concat(", ", concat(to_string(col), ")"))))))))))))
+
+# Expression C d'un constructeur nu (variant sans charge, None) pour
+# un type et un nom de variant ; repli : valeur zéro du type.
+def bare_ctor_expr(g: Gen, t: ast.Ty, nom: String) -> String:
+    if t.kind == "option":
+        if nom == "None":
+            return concat("(", concat(ctype(g, t), "){ .some = false }"))
+        return zero_expr(g, t)
+    if t.kind == "named":
+        let di = find_decl(g, t)
+        if di >= 0:
+            let d = g.decls[di]
+            if d.is_enum:
+                let mut v = 0
+                while v < array_len[String](d.fnames):
+                    if d.fnames[v] == nom:
+                        if v < array_len[Array[ast.Ty]](d.vtypes) and array_len[ast.Ty](d.vtypes[v]) == 0:
+                            return concat("(", concat(ctype(g, t), concat("){ .tag = ", concat(to_string(v), " }"))))
+                    v += 1
+        return zero_expr(g, t)
+    return zero_expr(g, t)
+
+# Cherche un constructeur (struct ou variant) par nom simple dans les
+# déclarations ; rend l'indice de déclaration ou -1, et le variant
+# (-1 = struct) via le champ aux du LRes réutilisé : on encode le
+# résultat dans un Binding (cname = nom du variant ou « »).
+def find_ctor(g: Gen, nom: String) -> LRes:
+    let mut i = 0
+    while i < array_len[ast.TypeDecl](g.decls):
+        let d = g.decls[i]
+        if d.is_enum:
+            let mut v = 0
+            while v < array_len[String](d.fnames):
+                if d.fnames[v] == nom:
+                    return LRes(true, Binding(to_string(i), to_string(v), ast.t_error()))
+                v += 1
+        elif d.name == nom:
+            return LRes(true, Binding(to_string(i), "-1", ast.t_error()))
+        i += 1
+    return LRes(false, Binding("", "", ast.t_error()))
+
+# Expression C d'un appel de constructeur : littéral composé.
+def ctor_expr(g: Gen, rt: ast.Ty, di: Int, variant: Int, ats: Array[String]) -> String:
+    let ct = ctype(g, rt)
+    if di < 0 or di >= array_len[ast.TypeDecl](g.decls):
+        return zero_expr(g, rt)
+    let d = g.decls[di]
+    if d.is_enum:
+        if variant < 0:
+            return zero_expr(g, rt)
+        let mut e = concat("(", concat(ct, concat("){ .tag = ", to_string(variant))))
+        if variant < array_len[Array[ast.Ty]](d.vtypes) and array_len[ast.Ty](d.vtypes[variant]) > 0:
+            e = concat(e, concat(", .v", concat(to_string(variant), " = { ")))
+            let mut j = 0
+            while j < array_len[String](ats):
+                if j > 0:
+                    e = concat(e, ", ")
+                e = concat(e, ats[j])
+                j += 1
+            e = concat(e, " }")
+        return concat(e, " }")
+    if array_len[String](ats) == 0:
+        return concat("(", concat(ct, "){ 0 }"))
+    let mut e = concat("(", concat(ct, "){ "))
+    let mut j = 0
+    while j < array_len[String](ats):
+        if j > 0:
+            e = concat(e, ", ")
+        if j < array_len[String](d.fnames):
+            e = concat(e, concat(".", concat(d.fnames[j], concat(" = ", ats[j]))))
+        else:
+            e = concat(e, ats[j])
+        j += 1
+    return concat(e, " }")
+
+def callee_name(callee: ast.Node) -> String:
+    if callee.kind == "name" or callee.kind == "member" or callee.kind == "tapp":
+        return callee.s
+    if callee.kind == "ctor" or callee.kind == "bctor":
+        return callee.s
+    return ""
+
+def builtin_expr(g: Gen, id: Int, ats: Array[String], n: ast.Node, rt: ast.Ty) -> String:
+    let a0 = arg_at(ats, 0)
+    let a1 = arg_at(ats, 1)
+    let l = to_string(n.line)
+    let c = to_string(n.col)
+    if id == 0:
+        return concat("tom_b_to_string(", concat(a0, ")"))
+    if id == 1:
+        return concat("tom_b_assert(", concat(a0, concat(", ", concat(a1, concat(", ", concat(l, concat(", ", concat(c, ")"))))))))
+    if id == 2:
+        return concat("tom_b_stdout_write(", concat(a0, ")"))
+    if id == 3:
+        return concat("tom_b_abs(", concat(a0, concat(", ", concat(l, concat(", ", concat(c, ")"))))))
+    if id == 4:
+        return concat("sqrt(", concat(a0, ")"))
+    if id == 5:
+        return concat("sin(", concat(a0, ")"))
+    if id == 6:
+        return concat("cos(", concat(a0, ")"))
+    if id == 7:
+        return concat("log(", concat(a0, ")"))
+    if id == 8:
+        return concat("pow(", concat(a0, concat(", ", concat(a1, ")"))))
+    if id == 9:
+        return "tom_b_stdin_read_line()"
+    if id == 10:
+        return concat("tom_b_parse_int(", concat(a0, ")"))
+    if id == 11:
+        return "tom_b_arg_count()"
+    if id == 12:
+        return concat("tom_b_arg(", concat(a0, ")"))
+    if id == 13:
+        return concat("tom_b_random_int(", concat(a0, concat(", ", concat(a1, concat(", ", concat(l, concat(", ", concat(c, ")"))))))))
+    if id == 14:
+        return concat("tom_b_min(", concat(a0, concat(", ", concat(a1, ")"))))
+    if id == 15:
+        return concat("tom_b_max(", concat(a0, concat(", ", concat(a1, ")"))))
+    if id == 16:
+        return concat("tom_b_int_to_float(", concat(a0, ")"))
+    if id == 17:
+        return concat("tom_b_float_to_int(", concat(a0, concat(", ", concat(l, concat(", ", concat(c, ")"))))))
+    if id == 18:
+        return concat("tom_b_int_to_uint(", concat(a0, concat(", ", concat(l, concat(", ", concat(c, ")"))))))
+    if id == 19:
+        return concat("tom_b_uint_to_int(", concat(a0, concat(", ", concat(l, concat(", ", concat(c, ")"))))))
+    if id == 20:
+        return concat("tom_b_float_to_string(", concat(a0, ")"))
+    if id == 21:
+        return concat("tom_b_uint_to_string(", concat(a0, ")"))
+    if id == 22:
+        return concat("tom_b_bool_to_string(", concat(a0, ")"))
+    if id == 23:
+        return concat("tom_b_concat(", concat(a0, concat(", ", concat(a1, ")"))))
+    if id == 24:
+        return concat("tom_b_byte_len(", concat(a0, ")"))
+    if id == 25:
+        return concat("tom_b_parse_float(", concat(a0, ")"))
+    if id == 26:
+        return concat("tom_b_bit_and(", concat(a0, concat(", ", concat(a1, ")"))))
+    if id == 27:
+        return concat("tom_b_bit_or(", concat(a0, concat(", ", concat(a1, ")"))))
+    if id == 28:
+        return concat("tom_b_bit_xor(", concat(a0, concat(", ", concat(a1, ")"))))
+    if id == 29:
+        return concat("tom_b_bit_not(", concat(a0, ")"))
+    if id == 30:
+        return concat("tom_b_shl(", concat(a0, concat(", ", concat(a1, concat(", ", concat(l, concat(", ", concat(c, ")"))))))))
+    if id == 31:
+        return concat("tom_b_shr(", concat(a0, concat(", ", concat(a1, concat(", ", concat(l, concat(", ", concat(c, ")"))))))))
+    if id == 32:
+        if array_len[ast.Ty](rt.args) >= 1:
+            let e = rt.args[0]
+            return concat("tom_arr_new(0, sizeof(", concat(ctype(g, e), concat("), ", concat(retain_elem_name(g, e), ", NULL)"))))
+        return "tom_arr_new(0, sizeof(int64_t), NULL, NULL)"
+    if id == 33:
+        return concat("tom_arr_len(", concat(a0, ")"))
+    if id == 34:
+        return concat("tom_arr_push(", concat(a0, concat(", &", concat(a1, ")"))))
+    if id == 35:
+        return concat("tom_b_read_file(", concat(a0, ")"))
+    if id == 36:
+        return concat("tom_b_write_file(", concat(a0, concat(", ", concat(a1, ")"))))
+    if id == 37:
+        return concat("tom_b_read_file_text(", concat(a0, ")"))
+    if id == 38:
+        return concat("tom_b_write_file_text(", concat(a0, concat(", ", concat(a1, ")"))))
+    if id == 39:
+        return concat("tom_b_string_bytes(", concat(a0, ")"))
+    if id == 40:
+        return concat("tom_b_string_from_bytes(", concat(a0, ")"))
+    if id == 41:
+        return concat("tom_b_byte_at(", concat(a0, concat(", ", concat(a1, concat(", ", concat(l, concat(", ", concat(c, ")"))))))))
+    if id == 42:
+        return "tom_b_monotonic_ns()"
+    return "0"
+
+def func_c_name(g: Gen, sig: ast.FuncSig) -> String:
+    if sig.name == "main" and sig.modidx == g.root_mod:
+        return "tom_f_main"
+    return concat("tom_u", concat(to_string(sig.modidx), concat("_f_", sig.name)))
+
+def expr_call(g: Gen, n: ast.Node) -> ER:
+    let rt = node_ty(g, n)
+    let callee = n.kids[0]
+    let mut q = g
+    let mut ats = ast.empty_strs()
+    let mut i = 1
+    while i < array_len[ast.Node](n.kids):
+        let r = expr(q, n.kids[i])
+        q = r.g
+        ats = array_push[String](ats, r.t)
+        i += 1
+    # Constructeurs du prélude (Some/None/Ok/Err) : callee « bctor ».
+    if callee.kind == "bctor":
+        let ct = ctype(q, rt)
+        let mut e = zero_expr(q, rt)
+        if n.aux == 0:
+            e = concat("(", concat(ct, concat("){ .some = true, .value = ", concat(arg_at(ats, 0), " }"))))
+        elif n.aux == 1:
+            e = concat("(", concat(ct, "){ .some = false }"))
+        elif n.aux == 2:
+            e = concat("(", concat(ct, concat("){ .ok = true, .value = ", concat(arg_at(ats, 0), " }"))))
+        elif n.aux == 3:
+            e = concat("(", concat(ct, concat("){ .ok = false, .error = ", concat(arg_at(ats, 0), " }"))))
+        let r = decl_tmp(q, rt, e)
+        let q2 = retain_stmt(r.g, rt, r.t)
+        return ER(q2, r.t)
+    # Constructeurs utilisateur (struct/enum) : callee « ctor »,
+    # sym = indice dans decls, aux = -1 (struct) ou indice du variant.
+    if callee.kind == "ctor":
+        let e = ctor_expr(q, rt, n.sym, n.aux, ats)
+        let r = decl_tmp(q, rt, e)
+        let q2 = retain_stmt(r.g, rt, r.t)
+        return ER(q2, r.t)
+    # Fonctions (utilisateur ou builtin) : sym = indice dans funcs.
+    # Repli : si le nom de l'appelé ne correspond pas à la signature
+    # désignée, chercher un constructeur de ce nom.
+    let seg = last_segment(callee_name(callee))
+    let mut use_funcs = false
+    if n.sym >= 0 and n.sym < array_len[ast.FuncSig](q.funcs):
+        let sig0 = q.funcs[n.sym]
+        if sig0.builtin >= 0 or sig0.name == seg:
+            use_funcs = true
+    if not use_funcs:
+        let fc = find_ctor(q, seg)
+        if fc.found:
+            let di = ast.parse_int_or(fc.b.name, -1)
+            let variant = ast.parse_int_or(fc.b.cname, -1)
+            let e = ctor_expr(q, rt, di, variant, ats)
+            let r = decl_tmp(q, rt, e)
+            let q2 = retain_stmt(r.g, rt, r.t)
+            return ER(q2, r.t)
+    if n.sym >= 0 and n.sym < array_len[ast.FuncSig](q.funcs):
+        let sig = q.funcs[n.sym]
+        if sig.builtin >= 0:
+            let e = builtin_expr(q, sig.builtin, ats, n, rt)
+            return decl_tmp(q, rt, e)
+        # Retenir les arguments « contenant un tableau » avant l'appel.
+        let mut j = 0
+        while j < array_len[String](ats):
+            if j < array_len[ast.Ty](sig.ptypes):
+                q = retain_stmt(q, sig.ptypes[j], ats[j])
+            j += 1
+        let mut e = concat(func_c_name(q, sig), "(")
+        j = 0
+        while j < array_len[String](ats):
+            if j > 0:
+                e = concat(e, ", ")
+            e = concat(e, ats[j])
+            j += 1
+        e = concat(e, ")")
+        return decl_tmp(q, rt, e)
+    return decl_tmp(q, rt, zero_expr(q, rt))
+
+def expr_try(g: Gen, n: ast.Node) -> ER:
+    let rt = node_ty(g, n)
+    let r = expr(g, n.kids[0])
+    let mut q = r.g
+    let ot = node_ty(q, n.kids[0])
+    let retc = ctype(q, q.cur_ret)
+    if ot.kind == "option":
+        if q.has_ensures:
+            q = emit(q, concat("if (!", concat(r.t, ".some) {")))
+            q = emit(q, concat("    tom_result = (", concat(retc, "){ .some = false };")))
+            q = emit_ensures(q)
+            q = emit(q, "    return tom_result;")
+            q = emit(q, "}")
+        else:
+            q = emit(q, concat("if (!", concat(r.t, concat(".some) return (", concat(retc, "){ .some = false };")))))
+        return decl_tmp(q, rt, concat(r.t, ".value"))
+    if ot.kind == "result":
+        let rr = next_tmp(q)
+        q = rr.g
+        q = emit(q, concat("if (!", concat(r.t, ".ok) {")))
+        q = emit(q, concat("    ", concat(retc, concat(" ", concat(rr.t, ";")))))
+        q = emit(q, concat("    ", concat(rr.t, ".ok = false;")))
+        q = emit(q, concat("    ", concat(rr.t, concat(".error = ", concat(r.t, ".error;")))))
+        q = retain_stmt(q, q.cur_ret, rr.t)
+        if q.has_ensures:
+            q = emit(q, concat("    tom_result = ", concat(rr.t, ";")))
+            q = emit_ensures(q)
+            q = emit(q, "    return tom_result;")
+        else:
+            q = emit(q, concat("    return ", concat(rr.t, ";")))
+        q = emit(q, "}")
+        return decl_tmp(q, rt, concat(r.t, ".value"))
+    return decl_tmp(q, rt, r.t)
+
+def expr_name(g: Gen, n: ast.Node) -> ER:
+    let t = node_ty(g, n)
+    let lk = lookup(g, n.s)
+    if lk.found:
+        return decl_tmp(g, t, lk.b.cname)
+    return decl_tmp(g, t, bare_ctor_expr(g, t, last_segment(n.s)))
+
+def expr(g: Gen, n: ast.Node) -> ER:
+    let t = node_ty(g, n)
+    if n.kind == "int":
+        if t.kind == "uint":
+            return decl_tmp(g, t, concat("UINT64_C(", concat(lit_decimal(n.s), ")")))
+        return decl_tmp(g, t, concat("INT64_C(", concat(lit_decimal(n.s), ")")))
+    if n.kind == "float":
+        return decl_tmp(g, t, strip_us(n.s))
+    if n.kind == "str":
+        return decl_tmp(g, t, str_lit_expr(n.s))
+    if n.kind == "bool":
+        if n.n == 1:
+            return decl_tmp(g, t, "true")
+        return decl_tmp(g, t, "false")
+    if n.kind == "array":
+        let mut elem = ast.t_int()
+        if array_len[ast.Ty](t.args) >= 1:
+            elem = t.args[0]
+        let r0 = next_tmp(g)
+        let mut ligne = concat(ctype(r0.g, t), concat(" ", r0.t))
+        ligne = concat(ligne, " = tom_arr_new(0, sizeof(")
+        ligne = concat(ligne, concat(ctype(r0.g, elem), "), "))
+        ligne = concat(ligne, concat(retain_elem_name(r0.g, elem), ", NULL);"))
+        let mut q = emit(r0.g, ligne)
+        let mut i = 0
+        while i < array_len[ast.Node](n.kids):
+            let r = expr(q, n.kids[i])
+            q = r.g
+            q = emit(q, concat(r0.t, concat(" = tom_arr_push(", concat(r0.t, concat(", &", concat(r.t, ");"))))))
+            i += 1
+        return ER(q, r0.t)
+    if n.kind == "name":
+        return expr_name(g, n)
+    if n.kind == "pctor":
+        # Variant nu en position d'expression (Point, Vert, None…) :
+        # annotations comme « call » (sym = decls, aux = variant ;
+        # sym = -2 et aux = 1 pour None).
+        if n.sym == -2:
+            return decl_tmp(g, t, bare_ctor_expr(g, t, "None"))
+        if n.sym >= 0:
+            let e = ctor_expr(g, t, n.sym, n.aux, ast.empty_strs())
+            let r = decl_tmp(g, t, e)
+            let q2 = retain_stmt(r.g, t, r.t)
+            return ER(q2, r.t)
+        return decl_tmp(g, t, bare_ctor_expr(g, t, last_segment(n.s)))
+    if n.kind == "member":
+        if array_len[ast.Node](n.kids) >= 1 and n.kids[0].kind == "name":
+            let lk = lookup(g, n.kids[0].s)
+            if not lk.found:
+                # Nom qualifié « alias.Nom » hors portée : constructeur nu.
+                return decl_tmp(g, t, bare_ctor_expr(g, t, n.s))
+        let r = expr(g, n.kids[0])
+        return decl_tmp(r.g, t, concat(r.t, concat(".", n.s)))
+    if n.kind == "index":
+        let ra = expr(g, n.kids[0])
+        let rb = expr(ra.g, n.kids[1])
+        let e = concat("*(", concat(ctype(rb.g, t), concat("*)tom_arr_at(", concat(ra.t, concat(", ", concat(rb.t, concat(", ", concat(to_string(n.line), concat(", ", concat(to_string(n.col), ")"))))))))))
+        return decl_tmp(rb.g, t, e)
+    if n.kind == "call":
+        return expr_call(g, n)
+    if n.kind == "try":
+        return expr_try(g, n)
+    if n.kind == "unary":
+        if n.s == "not":
+            let r = expr(g, n.kids[0])
+            return decl_tmp(r.g, t, concat("!", r.t))
+        if array_len[ast.Node](n.kids) >= 1 and n.kids[0].kind == "int":
+            # Littéral négatif : -9223372036854775808 est un cas limite.
+            if uint_to_string(lit_uint(n.kids[0].s)) == "9223372036854775808":
+                return decl_tmp(g, t, "INT64_MIN")
+            return decl_tmp(g, t, concat("-INT64_C(", concat(lit_decimal(n.kids[0].s), ")")))
+        let r = expr(g, n.kids[0])
+        if t.kind == "float":
+            return decl_tmp(r.g, t, concat("-", r.t))
+        return decl_tmp(r.g, t, concat("tom_neg_i64(", concat(r.t, concat(", ", concat(to_string(n.line), concat(", ", concat(to_string(n.col), ")")))))))
+    if n.kind == "binop":
+        if n.s == "and" or n.s == "or":
+            let ra = expr(g, n.kids[0])
+            let r0 = decl_tmp(ra.g, ast.t_bool(), ra.t)
+            let mut q = r0.g
+            if n.s == "and":
+                q = emit(q, concat("if (", concat(r0.t, ") {")))
+            else:
+                q = emit(q, concat("if (!", concat(r0.t, ") {")))
+            let rb = expr(q, n.kids[1])
+            q = rb.g
+            q = emit(q, concat("    ", concat(r0.t, concat(" = ", concat(rb.t, ";")))))
+            q = emit(q, "}")
+            return ER(q, r0.t)
+        let ra = expr(g, n.kids[0])
+        let rb = expr(ra.g, n.kids[1])
+        let mut q = rb.g
+        let ot = node_ty(q, n.kids[0])
+        if n.s == "==" or n.s == "!=":
+            let mut e = eq_expr(q, ot, ra.t, rb.t)
+            if n.s == "!=":
+                e = concat("!", e)
+            return decl_tmp(q, t, e)
+        if n.s == "<" or n.s == "<=" or n.s == ">" or n.s == ">=":
+            return decl_tmp(q, t, concat(ra.t, concat(" ", concat(n.s, concat(" ", rb.t)))))
+        return decl_tmp(q, t, arith_expr(q, t, n.s, ra.t, rb.t, n.line, n.col))
+    return decl_tmp(g, t, zero_expr(g, t))
+
+# ---------------------------------------------------------------------------
+# Motifs de match
+#
+# Forme résolue d'un « pctor » : kind = "some" | "none" | "ok" | "err"
+# | "enum" | "struct" | "" ; decl_idx = indice dans decls (-1 sinon) ;
+# variant = indice du variant pour "enum".
+# ---------------------------------------------------------------------------
+
+struct PF:
+    kind: String
+    decl_idx: Int
+    variant: Int
+
+struct PSub:
+    form: PF
+    tys: Array[ast.Ty]
+
+struct PC:
+    names: Array[String]
+    cnames: Array[String]
+    tys: Array[ast.Ty]
+
+def pat_form(g: Gen, pat: ast.Node, t: ast.Ty) -> PF:
+    if pat.sym == -2:
+        if pat.aux == 0:
+            return PF("some", -1, -1)
+        if pat.aux == 1:
+            return PF("none", -1, -1)
+        if pat.aux == 2:
+            return PF("ok", -1, -1)
+        if pat.aux == 3:
+            return PF("err", -1, -1)
+        return PF("", -1, -1)
+    if pat.sym >= 0 and pat.sym < array_len[ast.TypeDecl](g.decls):
+        let d = g.decls[pat.sym]
+        if d.is_enum:
+            return PF("enum", pat.sym, pat.aux)
+        return PF("struct", pat.sym, -1)
+    # Repli : résolution par le nom et le type de la valeur scrutée.
+    let seg = last_segment(pat.s)
+    if t.kind == "option":
+        if seg == "Some":
+            return PF("some", -1, -1)
+        if seg == "None":
+            return PF("none", -1, -1)
+    if t.kind == "result":
+        if seg == "Ok":
+            return PF("ok", -1, -1)
+        if seg == "Err":
+            return PF("err", -1, -1)
+    if t.kind == "named":
+        let di = find_decl(g, t)
+        if di >= 0:
+            let d = g.decls[di]
+            if d.is_enum:
+                let mut v = 0
+                while v < array_len[String](d.fnames):
+                    if d.fnames[v] == seg:
+                        return PF("enum", di, v)
+                    v += 1
+            elif d.name == seg:
+                return PF("struct", di, -1)
+    return PF("", -1, -1)
+
+def pat_subs(g: Gen, pat: ast.Node, t: ast.Ty) -> PSub:
+    let f = pat_form(g, pat, t)
+    let mut subs = ast.empty_tys()
+    if f.kind == "some" or f.kind == "ok":
+        if array_len[ast.Ty](t.args) >= 1:
+            subs = array_push[ast.Ty](subs, t.args[0])
+    elif f.kind == "err":
+        if array_len[ast.Ty](t.args) >= 2:
+            subs = array_push[ast.Ty](subs, t.args[1])
+    elif f.kind == "enum":
+        if f.decl_idx >= 0 and f.variant >= 0 and f.variant < array_len[Array[ast.Ty]](g.decls[f.decl_idx].vtypes):
+            subs = g.decls[f.decl_idx].vtypes[f.variant]
+    elif f.kind == "struct":
+        if f.decl_idx >= 0:
+            subs = g.decls[f.decl_idx].ftypes
+    return PSub(f, subs)
+
+def pat_collect(g: Gen, pat: ast.Node, t: ast.Ty, pc: PC) -> PC:
+    let mut out = pc
+    if pat.kind == "pbind":
+        out.names = array_push[String](out.names, pat.s)
+        out.tys = array_push[ast.Ty](out.tys, t)
+        return out
+    if pat.kind == "pctor":
+        let ps = pat_subs(g, pat, t)
+        let mut j = 0
+        while j < array_len[ast.Node](pat.kids) and j < array_len[ast.Ty](ps.tys):
+            out = pat_collect(g, pat.kids[j], ps.tys[j], out)
+            j += 1
+        return out
+    return out
+
+def pat_cname(pc: PC, name: String) -> String:
+    let mut i = 0
+    while i < array_len[String](pc.names):
+        if pc.names[i] == name:
+            if i < array_len[String](pc.cnames):
+                return pc.cnames[i]
+            return ""
+        i += 1
+    return ""
+
+def pat_emit(g: Gen, pat: ast.Node, value: String, t: ast.Ty, pc: PC) -> Gen:
+    let mut q = g
+    if pat.kind == "pwild":
+        return q
+    if pat.kind == "pbind":
+        let cn = pat_cname(pc, pat.s)
+        if cn != "":
+            q = emit(q, concat("    if (mok) ", concat(cn, concat(" = ", concat(value, ";")))))
+            let l = retain_line(q, t, cn)
+            if l != "":
+                q = emit(q, concat("    if (mok) ", l))
+        return q
+    if pat.kind == "plit":
+        if array_len[ast.Node](pat.kids) >= 1:
+            let lit = pat.kids[0]
+            let mut cmp = ""
+            if lit.kind == "int":
+                if t.kind == "uint":
+                    cmp = concat(value, concat(" == UINT64_C(", concat(lit_decimal(lit.s), ")")))
+                else:
+                    cmp = concat(value, concat(" == INT64_C(", concat(lit_decimal(lit.s), ")")))
+            elif lit.kind == "float":
+                cmp = concat(value, concat(" == ", strip_us(lit.s)))
+            elif lit.kind == "str":
+                cmp = concat("tom_str_eq(", concat(value, concat(", ", concat(str_lit_expr(lit.s), ")"))))
+            elif lit.kind == "bool":
+                if lit.n == 1:
+                    cmp = concat(value, " == true")
+                else:
+                    cmp = concat(value, " == false")
+            if cmp != "":
+                q = emit(q, concat("    if (mok && !(", concat(cmp, ")) mok = false;")))
+        return q
+    if pat.kind == "pctor":
+        let ps = pat_subs(q, pat, t)
+        let f = ps.form
+        if f.kind == "some":
+            q = emit(q, concat("    if (mok && !", concat(value, ".some) mok = false;")))
+        elif f.kind == "none":
+            q = emit(q, concat("    if (mok && ", concat(value, ".some) mok = false;")))
+        elif f.kind == "ok":
+            q = emit(q, concat("    if (mok && !", concat(value, ".ok) mok = false;")))
+        elif f.kind == "err":
+            q = emit(q, concat("    if (mok && ", concat(value, ".ok) mok = false;")))
+        elif f.kind == "enum":
+            q = emit(q, concat("    if (mok && ", concat(value, concat(".tag != ", concat(to_string(f.variant), ") mok = false;")))))
+        let mut j = 0
+        while j < array_len[ast.Node](pat.kids) and j < array_len[ast.Ty](ps.tys):
+            let sub = pat.kids[j]
+            let mut sv = value
+            if f.kind == "some" or f.kind == "ok":
+                sv = concat(value, ".value")
+            elif f.kind == "err":
+                sv = concat(value, ".error")
+            elif f.kind == "enum":
+                sv = concat(value, concat(".v", concat(to_string(f.variant), concat("._", to_string(j)))))
+            elif f.kind == "struct":
+                if f.decl_idx >= 0 and j < array_len[String](q.decls[f.decl_idx].fnames):
+                    sv = concat(value, concat(".", q.decls[f.decl_idx].fnames[j]))
+            q = pat_emit(q, sub, sv, ps.tys[j], pc)
+            j += 1
+        return q
+    return q
+
+# ---------------------------------------------------------------------------
+# Instructions
+# ---------------------------------------------------------------------------
+
+def stmts(g: Gen, block: ast.Node) -> Gen:
+    let mut q = g
+    let mut i = 0
+    while i < array_len[ast.Node](block.kids):
+        let k = block.kids[i].kind
+        if k != "requires" and k != "ensures":
+            q = stmt(q, block.kids[i])
+        i += 1
+    return q
+
+def block_stmts(g: Gen, block: ast.Node) -> Gen:
+    let q = push_scope(g)
+    let q2 = stmts(q, block)
+    return pop_scope(q2)
+
+def gen_if(g: Gen, n: ast.Node) -> Gen:
+    let r = expr(g, n.kids[0])
+    let mut q = emit(r.g, concat("if (", concat(r.t, ") {")))
+    q = block_stmts(q, n.kids[1])
+    q = emit(q, "}")
+    if array_len[ast.Node](n.kids) >= 3:
+        let suite = n.kids[2]
+        if suite.kind == "block":
+            q = emit(q, "else {")
+            q = block_stmts(q, suite)
+            q = emit(q, "}")
+        elif suite.kind == "if":
+            q = emit(q, "else {")
+            q = gen_if(q, suite)
+            q = emit(q, "}")
+    return q
+
+def gen_for(g: Gen, n: ast.Node) -> Gen:
+    let r = expr(g, n.kids[0])
+    let mut q = r.g
+    let at = node_ty(q, n.kids[0])
+    let mut elem = ast.t_int()
+    if array_len[ast.Ty](at.args) >= 1:
+        elem = at.args[0]
+    let ri = next_tmp(q)
+    q = ri.g
+    q = emit(q, concat("int64_t ", concat(ri.t, " = INT64_C(0);")))
+    q = emit(q, concat("while (", concat(ri.t, concat(" < tom_arr_len(", concat(r.t, ")) {")))))
+    let e = concat("*(", concat(ctype(q, elem), concat("*)tom_arr_at(", concat(r.t, concat(", ", concat(ri.t, concat(", ", concat(to_string(n.line), concat(", ", concat(to_string(n.col), ")"))))))))))
+    let re = decl_tmp(q, elem, e)
+    q = re.g
+    let fv = fresh_var(q, n.s)
+    q = fv.g
+    q = emit(q, concat(ctype(q, elem), concat(" ", concat(fv.t, concat(" = ", concat(re.t, ";"))))))
+    q = retain_stmt(q, elem, fv.t)
+    q = push_scope(q)
+    q = add_binding(q, n.s, fv.t, elem)
+    q = stmts(q, n.kids[1])
+    q = pop_scope(q)
+    q = emit(q, concat("    ", concat(ri.t, "++;")))
+    q = emit(q, "}")
+    return q
+
+def gen_match(g: Gen, n: ast.Node) -> Gen:
+    let r = expr(g, n.kids[0])
+    let mut q = r.g
+    let sty = node_ty(q, n.kids[0])
+    let label = concat("fin_match_", to_string(q.labelcnt))
+    q.labelcnt = q.labelcnt + 1
+    let mut ai = 1
+    while ai < array_len[ast.Node](n.kids):
+        let arm = n.kids[ai]
+        if array_len[ast.Node](arm.kids) >= 2:
+            let pat = arm.kids[0]
+            let body = arm.kids[1]
+            q = emit(q, "{")
+            q = emit(q, "    bool mok = true;")
+            let pc0 = PC(ast.empty_strs(), ast.empty_strs(), ast.empty_tys())
+            let pc = pat_collect(q, pat, sty, pc0)
+            let mut cnames = ast.empty_strs()
+            let mut j = 0
+            while j < array_len[String](pc.names):
+                let fv = fresh_var(q, pc.names[j])
+                q = fv.g
+                cnames = array_push[String](cnames, fv.t)
+                q = emit(q, concat("    ", concat(ctype(q, pc.tys[j]), concat(" ", concat(fv.t, concat(" = ", concat(zero_expr(q, pc.tys[j]), ";")))))))
+                j += 1
+            let pc2 = PC(pc.names, cnames, pc.tys)
+            q = pat_emit(q, pat, r.t, sty, pc2)
+            q = emit(q, "    if (mok) {")
+            q = push_scope(q)
+            j = 0
+            while j < array_len[String](pc.names):
+                q = add_binding(q, pc.names[j], cnames[j], pc.tys[j])
+                j += 1
+            q = stmts(q, body)
+            q = pop_scope(q)
+            q = emit(q, concat("        goto ", concat(label, ";")))
+            q = emit(q, "    }")
+            q = emit(q, "}")
+        ai += 1
+    q = emit(q, concat("tom_rt_unreachable(", concat(to_string(n.line), concat(", ", concat(to_string(n.col), ");")))))
+    q = emit(q, concat(label, ": ;"))
+    return q
+
+# Décomposition d'une cible complexe : chaîne des nœuds de la racine
+# (exclue) vers la cible (incluse), dans l'ordre d'accès.
+def target_chain(n: ast.Node) -> Array[ast.Node]:
+    let mut chain = ast.empty_nodes()
+    let mut cur = n
+    while cur.kind == "member" or cur.kind == "index":
+        chain = array_push[ast.Node](chain, cur)
+        cur = cur.kids[0]
+    # Inverser : de la racine vers la cible.
+    let mut out = ast.empty_nodes()
+    let mut i = array_len[ast.Node](chain) - 1
+    while i >= 0:
+        out = array_push[ast.Node](out, chain[i])
+        i -= 1
+    return out
+
+def target_root(n: ast.Node) -> ast.Node:
+    let mut cur = n
+    while cur.kind == "member" or cur.kind == "index":
+        cur = cur.kids[0]
+    return cur
+
+def gen_assign(g: Gen, n: ast.Node) -> Gen:
+    let target = n.kids[0]
+    let value = n.kids[1]
+    let tty = node_ty(g, target)
+    if target.kind == "name":
+        let lk = lookup(g, target.s)
+        if not lk.found:
+            let r = expr(g, value)
+            return r.g
+        if n.s == "=":
+            let r = expr(g, value)
+            let mut q = retain_stmt(r.g, tty, r.t)
+            q = emit(q, concat(lk.b.cname, concat(" = ", concat(r.t, ";"))))
+            return q
+        let rc = decl_tmp(g, tty, lk.b.cname)
+        let rv = expr(rc.g, value)
+        let rr = decl_tmp(rv.g, tty, arith_expr(rv.g, tty, base_op(n.s), rc.t, rv.t, n.line, n.col))
+        return emit(rr.g, concat(lk.b.cname, concat(" = ", concat(rr.t, ";"))))
+    # Cible complexe : détacher chaque logement contenant un tableau
+    # avant d'écrire à travers, de l'extérieur vers l'intérieur.
+    let root = target_root(target)
+    let lk = lookup(g, root.s)
+    if not lk.found:
+        let r = expr(g, value)
+        return r.g
+    let mut q = g
+    let mut place = lk.b.cname
+    let chain = target_chain(target)
+    let mut i = 0
+    while i < array_len[ast.Node](chain):
+        let step = chain[i]
+        if step.kind == "member":
+            place = concat(place, concat(".", step.s))
+        elif step.kind == "index":
+            let ri = expr(q, step.kids[1])
+            q = ri.g
+            let ety = node_ty(q, step)
+            q = emit(q, concat("tom_arr_detach(&(", concat(place, "));")))
+            let rp = next_tmp(q)
+            q = rp.g
+            let mut ligne2 = concat(ctype(q, ety), concat(" *", concat(rp.t, " = (")))
+            ligne2 = concat(ligne2, concat(ctype(q, ety), "*)tom_arr_at("))
+            ligne2 = concat(ligne2, concat(place, concat(", ", concat(ri.t, ", "))))
+            ligne2 = concat(ligne2, concat(to_string(step.line), concat(", ", concat(to_string(step.col), ");"))))
+            q = emit(q, ligne2)
+            place = concat("(*", concat(rp.t, ")"))
+        i += 1
+    if n.s == "=":
+        let r = expr(q, value)
+        q = retain_stmt(r.g, tty, r.t)
+        return emit(q, concat(place, concat(" = ", concat(r.t, ";"))))
+    let rc = decl_tmp(q, tty, place)
+    let rv = expr(rc.g, value)
+    let rr = decl_tmp(rv.g, tty, arith_expr(rv.g, tty, base_op(n.s), rc.t, rv.t, n.line, n.col))
+    return emit(rr.g, concat(place, concat(" = ", concat(rr.t, ";"))))
+
+def gen_return(g: Gen, n: ast.Node) -> Gen:
+    if array_len[ast.Node](n.kids) == 0:
+        let mut q = g
+        if q.has_ensures:
+            q = emit(q, "tom_result = TOM_UNIT;")
+            q = emit_ensures(q)
+            return emit(q, "return tom_result;")
+        return emit(q, "return TOM_UNIT;")
+    let r = expr(g, n.kids[0])
+    let mut q = retain_stmt(r.g, r.g.cur_ret, r.t)
+    if q.has_ensures:
+        q = emit(q, concat("tom_result = ", concat(r.t, ";")))
+        q = emit_ensures(q)
+        return emit(q, "return tom_result;")
+    return emit(q, concat("return ", concat(r.t, ";")))
+
+def stmt(g: Gen, n: ast.Node) -> Gen:
+    if n.kind == "let":
+        if array_len[ast.Node](n.kids) >= 2:
+            let r = expr(g, n.kids[1])
+            let mut q = r.g
+            let ty = node_ty(q, n.kids[1])
+            let fv = fresh_var(q, n.s)
+            q = fv.g
+            q = emit(q, concat(ctype(q, ty), concat(" ", concat(fv.t, concat(" = ", concat(r.t, ";"))))))
+            q = retain_stmt(q, ty, fv.t)
+            return add_binding(q, n.s, fv.t, ty)
+        return g
+    if n.kind == "assign":
+        return gen_assign(g, n)
+    if n.kind == "return":
+        return gen_return(g, n)
+    if n.kind == "expr":
+        if array_len[ast.Node](n.kids) >= 1:
+            let r = expr(g, n.kids[0])
+            return emit(r.g, concat("(void)", concat(r.t, ";")))
+        return g
+    if n.kind == "if":
+        return gen_if(g, n)
+    if n.kind == "while":
+        let mut q = emit(g, "while (1) {")
+        let r = expr(q, n.kids[0])
+        q = emit(r.g, concat("    if (!", concat(r.t, ") break;")))
+        q = block_stmts(q, n.kids[1])
+        return emit(q, "}")
+    if n.kind == "for":
+        return gen_for(g, n)
+    if n.kind == "break":
+        return emit(g, "break;")
+    if n.kind == "continue":
+        return emit(g, "continue;")
+    if n.kind == "match":
+        return gen_match(g, n)
+    return g
+
+# ---------------------------------------------------------------------------
+# Contrats : contrôles à l'exécution (TOM-RUN-011), comme le bootstrap.
+# Les clauses sont les premiers enfants du bloc corps ; le texte de la
+# clause est le champ s du nœud, la position celle du mot-clé.
+# ---------------------------------------------------------------------------
+
+def emit_clause(g: Gen, clause: ast.Node, kind: String) -> Gen:
+    if array_len[ast.Node](clause.kids) < 1:
+        return g
+    let r = expr(g, clause.kids[0])
+    let mut line = concat("if (!", concat(r.t, ") tom_rt_fail(\"TOM-RUN-011\", "))
+    line = concat(line, concat(to_string(clause.line), concat(", ", concat(to_string(clause.col), ", "))))
+    line = concat(line, concat("\"contrat « ", concat(kind, concat(" » violé dans « ", concat(r.g.cur_fname, " » : %s\", ")))))
+    line = concat(line, concat("\"", concat(escape_str(clause.s), "\");")))
+    return emit(r.g, line)
+
+def emit_ensures(g: Gen) -> Gen:
+    let mut q = g
+    let mut i = 0
+    while i < array_len[ast.Node](q.clauses_ensures):
+        q = emit_clause(q, q.clauses_ensures[i], "ensures")
+        i += 1
+    return q
+
+def emit_requires(g: Gen) -> Gen:
+    let mut q = g
+    let mut i = 0
+    while i < array_len[ast.Node](q.clauses_requires):
+        q = emit_clause(q, q.clauses_requires[i], "requires")
+        i += 1
+    return q
+
+def expr_uses_result(n: ast.Node) -> Bool:
+    if n.kind == "name" and n.s == "result":
+        return true
+    let mut i = 0
+    while i < array_len[ast.Node](n.kids):
+        if expr_uses_result(n.kids[i]):
+            return true
+        i += 1
+    return false
+
+# ---------------------------------------------------------------------------
+# Fonctions : prototypes puis définitions, dans l'ordre de prog.funcs
+# (les builtins 0..42 n'ont pas d'émission : ce sont les tom_b_* du
+# runtime ou des formes spéciales d'appel).
+# ---------------------------------------------------------------------------
+
+def func_node(g: Gen, sig: ast.FuncSig) -> ast.Node:
+    if sig.modidx >= 0 and sig.modidx < array_len[ast.Node](g.mods):
+        let m = g.mods[sig.modidx]
+        if sig.decl >= 0 and sig.decl < array_len[ast.Node](m.kids):
+            return m.kids[sig.decl]
+    return ast.nd("func", 1, 1)
+
+def func_params(fnd: ast.Node) -> Array[ast.Node]:
+    if array_len[ast.Node](fnd.kids) >= 2 and fnd.kids[1].kind == "params":
+        return fnd.kids[1].kids
+    return ast.empty_nodes()
+
+def func_body(fnd: ast.Node) -> ast.Node:
+    if array_len[ast.Node](fnd.kids) >= 3:
+        return fnd.kids[2]
+    return ast.nd("block", fnd.line, fnd.col)
+
+def gen_prototype(g: Gen, sig: ast.FuncSig) -> Gen:
+    let fnd = func_node(g, sig)
+    let params = func_params(fnd)
+    let mut line = concat("static ", concat(ctype(g, sig.ret), concat(" ", concat(func_c_name(g, sig), "("))))
+    if array_len[ast.Node](params) == 0:
+        line = concat(line, "void")
+    let mut i = 0
+    while i < array_len[ast.Node](params):
+        if i > 0:
+            line = concat(line, ", ")
+        if i < array_len[ast.Ty](sig.ptypes):
+            line = concat(line, ctype(g, sig.ptypes[i]))
+        else:
+            line = concat(line, "int64_t")
+        line = concat(line, concat(" v_", concat(sanitize(params[i].s), concat("_", to_string(i)))))
+        i += 1
+    return emit(g, concat(line, ");"))
+
+def gen_function(g0: Gen, sig: ast.FuncSig) -> Gen:
+    let fnd = func_node(g0, sig)
+    let params = func_params(fnd)
+    let body = func_body(fnd)
+    let mut q = g0
+    q.tmp = 0
+    q.varcnt = 0
+    q.labelcnt = 0
+    q.scopes = empty_scopes()
+    q.cur_ret = sig.ret
+    q.cur_fname = sig.name
+    q.clauses_requires = ast.empty_nodes()
+    q.clauses_ensures = ast.empty_nodes()
+    let mut ci = 0
+    while ci < array_len[ast.Node](body.kids):
+        let k = body.kids[ci].kind
+        if k == "requires":
+            q.clauses_requires = array_push[ast.Node](q.clauses_requires, body.kids[ci])
+        elif k == "ensures":
+            q.clauses_ensures = array_push[ast.Node](q.clauses_ensures, body.kids[ci])
+        else:
+            ci = array_len[ast.Node](body.kids)
+        ci += 1
+    q.has_ensures = array_len[ast.Node](q.clauses_ensures) > 0
+    # Signature (les paramètres sont les premières liaisons : les noms
+    # C coïncident avec ceux du prototype, compteur remis à zéro).
+    let mut line = concat("static ", concat(ctype(q, sig.ret), concat(" ", concat(func_c_name(q, sig), "("))))
+    if array_len[ast.Node](params) == 0:
+        line = concat(line, "void")
+    let mut cnames = ast.empty_strs()
+    let mut i = 0
+    while i < array_len[ast.Node](params):
+        if i > 0:
+            line = concat(line, ", ")
+        let fv = fresh_var(q, params[i].s)
+        q = fv.g
+        cnames = array_push[String](cnames, fv.t)
+        if i < array_len[ast.Ty](sig.ptypes):
+            line = concat(line, concat(ctype(q, sig.ptypes[i]), concat(" ", fv.t)))
+        else:
+            line = concat(line, concat("int64_t ", fv.t))
+        i += 1
+    q = emit(q, concat(line, ") {"))
+    q = push_scope(q)
+    i = 0
+    while i < array_len[ast.Node](params):
+        if i < array_len[ast.Ty](sig.ptypes):
+            q = add_binding(q, params[i].s, cnames[i], sig.ptypes[i])
+        i += 1
+    if q.has_ensures:
+        q = emit(q, concat("    ", concat(ctype(q, sig.ret), " tom_result;")))
+        q = add_binding(q, "result", "tom_result", sig.ret)
+    q = emit_requires(q)
+    q = stmts(q, body)
+    if sig.ret.kind == "unit":
+        if q.has_ensures:
+            q = emit(q, "    tom_result = TOM_UNIT;")
+            q = emit_ensures(q)
+            q = emit(q, "    return tom_result;")
+        else:
+            q = emit(q, "    return TOM_UNIT;")
+    else:
+        q = emit(q, concat("    tom_rt_unreachable(", concat(to_string(fnd.line), concat(", ", concat(to_string(fnd.col), ");")))))
+    q = emit(q, "}")
+    return q
+
+# ---------------------------------------------------------------------------
+# Programme entier
+# ---------------------------------------------------------------------------
+
+pub def gen_program(prog: resolver.Prog, chk: typecheck.CheckRes) -> GenRes:
+    let mut mods = chk.mods
+    if array_len[ast.Node](mods) == 0:
+        mods = prog.mods
+    let mut g = Gen(ast.empty_strs(), ast.empty_strs(), chk.tys, prog.funcs, prog.decls, mods, prog.paths, ast.empty_tys(), ast.empty_strs(), 0, 0, 0, empty_scopes(), ast.t_unit(), "", false, ast.empty_nodes(), ast.empty_nodes(), 0, 1, 1)
+    # Module racine : celui de la fonction main utilisateur.
+    let mut i = 0
+    while i < array_len[ast.FuncSig](g.funcs):
+        let s = g.funcs[i]
+        if s.builtin == -1 and s.name == "main":
+            g.root_mod = s.modidx
+            let fnd = func_node(g, s)
+            g.main_line = fnd.line
+            g.main_col = fnd.col
+            i = array_len[ast.FuncSig](g.funcs)
+        i += 1
+    g = collect_used(g)
+    g = emit_raw(g, runtime_text.runtime_header())
+    g = emit(g, "/* ---- types du programme ---- */")
+    g = emit_all_typedefs(g)
+    g = emit(g, "")
+    g = emit(g, "/* ---- retenue (copie à l'écriture des tableaux) ---- */")
+    g = emit_retain_fwd(g)
+    g = emit_retain_defs(g)
+    g = emit(g, "")
+    g = emit(g, "/* ---- égalité structurelle ---- */")
+    g = emit_eq_fwd(g)
+    g = emit_eq_defs(g)
+    g = emit(g, "")
+    g = emit(g, "/* ---- programme ---- */")
+    i = 0
+    while i < array_len[ast.FuncSig](g.funcs):
+        if g.funcs[i].builtin == -1:
+            g = gen_prototype(g, g.funcs[i])
+        i += 1
+    i = 0
+    while i < array_len[ast.FuncSig](g.funcs):
+        if g.funcs[i].builtin == -1:
+            g = gen_function(g, g.funcs[i])
+        i += 1
+    # Vrai main C : position = celle du nœud func main.
+    let mut root_path = ""
+    if g.root_mod >= 0 and g.root_mod < array_len[String](g.paths):
+        root_path = g.paths[g.root_mod]
+    g = emit(g, "")
+    g = emit(g, "int main(int argc, char **argv) {")
+    g = emit(g, concat("    tom_rt_init(argc, argv, \"", concat(escape_str(root_path), "\");")))
+    g = emit(g, "    int64_t r = tom_f_main();")
+    g = emit(g, concat("    return tom_rt_exit_code(r, ", concat(to_string(g.main_line), concat(", ", concat(to_string(g.main_col), ");")))))
+    g = emit(g, "}")
+    let mut text = ""
+    i = 0
+    while i < array_len[String](g.parts):
+        text = concat(text, g.parts[i])
+        i += 1
+    return GenRes(text, g.errs)
