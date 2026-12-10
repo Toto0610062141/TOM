@@ -1,0 +1,6 @@
+unsafe module
+
+extern def c_len(s: String) -> Int
+
+def main() -> Int:
+    return 0

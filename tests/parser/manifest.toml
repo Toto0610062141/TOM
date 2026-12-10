@@ -728,3 +728,27 @@ file = "P169_lambda_argument.tom"
 mode = "ACCEPT"
 object = "lambda en argument : applique(x => x + 1, 41), corps arrêté par la virgule"
 rule = "OD-071"
+
+[[case]]
+id = "P170"
+alias = "PARSE-170"
+file = "P170_unsafe_extern.tom"
+mode = "ACCEPT"
+object = "0.6 : ligne « unsafe module », déclarations extern def (pub et retour Unit implicite), blocs unsafe: imbriqués"
+rule = "OD-079 / grammar.ebnf (unsafe_module, extern_decl, unsafe_stmt)"
+
+[[case]]
+id = "P171"
+alias = "PARSE-171"
+file = "P171_unsafe_module_apres_import.tom"
+mode = "REJECT"
+object = "0.6 : « unsafe module » après un import → TOM-PARSE-011"
+rule = "OD-079 / TOM-PARSE-011"
+
+[[case]]
+id = "P172"
+alias = "PARSE-172"
+file = "P172_unsafe_module_en_double.tom"
+mode = "REJECT"
+object = "0.6 : « unsafe module » en double → TOM-PARSE-011"
+rule = "OD-079 / TOM-PARSE-011"

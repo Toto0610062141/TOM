@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+K113_bloc_unsafe_module_sur.tom:3:5: erreur[TOM-TYPE-022]: bloc « unsafe: » dans un module non déclaré non sûr
+  aide : ajouter la ligne « unsafe module » en première ligne du fichier, ou retirer le bloc unsafe
+--- exit 1

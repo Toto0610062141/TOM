@@ -1,0 +1,4 @@
+extern def c_double(x: Int) -> Int
+
+def main() -> Int:
+    return 0

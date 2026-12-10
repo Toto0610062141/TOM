@@ -1,0 +1,10 @@
+unsafe module
+
+extern def c_double(x: Int) -> Int
+
+pure def double_pur(x: Int) -> Int:
+    unsafe:
+        return c_double(x)
+
+def main() -> Int:
+    return double_pur(21)

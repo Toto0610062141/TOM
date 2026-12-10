@@ -1,0 +1,11 @@
+unsafe module
+
+extern def c_double(x: Int) -> Int
+
+def main() -> Int:
+    let mut r = 0
+    unsafe:
+        r = c_double(21)
+    stdout_write(to_string(r))
+    stdout_write("\n")
+    return 0

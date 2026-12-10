@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+K110_unsafe_module_en_double.tom:3:1: erreur[TOM-PARSE-011]: déclaration « unsafe module » mal placée : elle n'est admise qu'en toute première ligne du fichier, avant les imports, et au plus une fois
+  aide : déplacer la ligne « unsafe module » en première ligne du fichier, ou la retirer
+--- exit 1

@@ -1,0 +1,18 @@
+unsafe module
+
+extern def c_next() -> Int
+extern def c_bump()
+
+def main() -> Int:
+    unsafe:
+        let a = c_next()
+        let b = c_next()
+        c_bump()
+        let c = c_next()
+        stdout_write(to_string(a))
+        stdout_write(",")
+        stdout_write(to_string(b))
+        stdout_write(",")
+        stdout_write(to_string(c))
+        stdout_write("\n")
+    return 0

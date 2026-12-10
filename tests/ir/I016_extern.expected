@@ -1,0 +1,20 @@
+; TOM-IR 0.6
+; source : I016_extern.tom
+
+extern def @c_double(Int) -> Int
+extern def @c_bump() -> Unit
+
+entry @tom_f_main
+
+def @tom_f_main() -> Int:
+entry:
+    %s1 = alloc : Int
+    %t1 = const 0 : Int
+    store %s1, %t1
+    %t2 = call @c_bump() : Unit @9:9
+    %t3 = load %s1 : Int
+    %t4 = const 21 : Int
+    %t5 = call @c_double(%t4) : Int @10:13
+    store %s1, %t5
+    %t6 = load %s1 : Int
+    ret %t6

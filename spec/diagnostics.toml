@@ -118,7 +118,7 @@ code = "TOM-PARSE-011"
 severity = "error"
 summary = "Déclaration « unsafe module » mal placée (OD-079, 0.6) : elle n'est admise qu'en toute première ligne du fichier, avant les imports, et au plus une fois"
 help = "Déplacer la ligne « unsafe module » en première ligne du fichier, ou la retirer"
-status = "proposed"
+status = "registered"
 
 # --- Resolver
 [[diagnostic]]
@@ -332,21 +332,21 @@ code = "TOM-TYPE-021"
 severity = "error"
 summary = "Appel d'une fonction « extern » hors d'un bloc « unsafe: » (OD-079, 0.6) : les appels externes ne sont admis qu'à l'intérieur d'un bloc unsafe"
 help = "Placer l'appel dans un bloc « unsafe: » du même module, lui-même déclaré « unsafe module »"
-status = "proposed"
+status = "registered"
 
 [[diagnostic]]
 code = "TOM-TYPE-022"
 severity = "error"
 summary = "Déclaration « extern » ou bloc « unsafe: » dans un module non déclaré non sûr (OD-079, 0.6) : seul un module dont la première ligne est « unsafe module » peut en contenir"
 help = "Ajouter la ligne « unsafe module » en première ligne du fichier, ou retirer la déclaration externe / le bloc unsafe"
-status = "proposed"
+status = "registered"
 
 [[diagnostic]]
 code = "TOM-TYPE-023"
 severity = "error"
 summary = "Type non admis dans une signature « extern » (OD-079, 0.6) : seuls Int, UInt, Float, Bool et Unit ont une représentation C directe en 0.6"
 help = "Faire passer les valeurs par des scalaires (Int, UInt, Float, Bool), ou traiter la conversion dans le module non sûr"
-status = "proposed"
+status = "registered"
 
 [[diagnostic]]
 code = "TOM-MUT-001"

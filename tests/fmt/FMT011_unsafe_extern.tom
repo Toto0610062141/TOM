@@ -1,0 +1,9 @@
+unsafe module
+extern def c_abs(x:Int)->Int
+extern def c_reset()
+def main() -> Int:
+    let mut r = 0
+    unsafe:
+        r = c_abs(0-42)
+        c_reset()
+    return r

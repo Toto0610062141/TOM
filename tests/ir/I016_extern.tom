@@ -1,0 +1,11 @@
+unsafe module
+
+extern def c_double(x: Int) -> Int
+extern def c_bump()
+
+def main() -> Int:
+    let mut r = 0
+    unsafe:
+        c_bump()
+        r = c_double(21)
+    return r

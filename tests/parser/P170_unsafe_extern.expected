@@ -1,0 +1,22 @@
+(program
+  (unsafe-module)
+  (extern pub c_abs @3:1
+    (params (x : Int @3:22))
+    (returns Int))
+  (extern c_reset @4:1
+    (params)
+    (returns -))
+  (def main @6:1
+    (params)
+    (returns Int)
+    (body
+      (let mut r = (int 0 @7:17) @7:5)
+      (unsafe @8:5
+        (assign = (ident r @9:9) (call (ident c_abs @9:13) (- (int 0 @9:19) (int 42 @9:23) @9:19) @9:13) @9:9)
+        (unsafe @10:9
+          (expr (call (ident c_reset @11:13) @11:13) @11:13)
+        )
+      )
+      (return (ident r @12:12) @12:5)
+    ))
+)

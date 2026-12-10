@@ -1,0 +1,18 @@
+unsafe module
+
+extern def c_half(x: Float) -> Float
+extern def c_neg(b: Bool) -> Bool
+extern def c_inc_u(x: UInt) -> UInt
+
+def main() -> Int:
+    unsafe:
+        let f = c_half(5.0)
+        let b = c_neg(false)
+        let u = c_inc_u(41)
+        stdout_write(float_to_string(f))
+        stdout_write(" ")
+        stdout_write(bool_to_string(b))
+        stdout_write(" ")
+        stdout_write(uint_to_string(u))
+        stdout_write("\n")
+    return 0

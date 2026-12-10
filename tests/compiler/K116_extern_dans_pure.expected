@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+K116_extern_dans_pure.tom:7:16: erreur[TOM-TYPE-013]: la fonction pure « double_pur » appelle « c_double », qui n'est pas pure
+  aide : appeler une fonction pure, ou retirer « pure » de la déclaration
+--- exit 1

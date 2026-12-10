@@ -1816,3 +1816,67 @@ file = "K108_ops_tableau_impure_dans_pure.tom"
 mode = "REJECT"
 object = "0.6 : filter_array (impure) dans une pure def : TOM-TYPE-013"
 rule = "OD-076 point 4 / TOM-TYPE-013"
+
+[[case]]
+id = "K109"
+alias = "PARSE-109"
+file = "K109_unsafe_module_apres_import.tom"
+mode = "REJECT"
+object = "0.6 : « unsafe module » après un import : TOM-PARSE-011"
+rule = "OD-079 / TOM-PARSE-011"
+
+[[case]]
+id = "K110"
+alias = "PARSE-110"
+file = "K110_unsafe_module_en_double.tom"
+mode = "REJECT"
+object = "0.6 : « unsafe module » en double : TOM-PARSE-011"
+rule = "OD-079 / TOM-PARSE-011"
+
+[[case]]
+id = "K111"
+alias = "TYPE-109"
+file = "K111_appel_extern_hors_unsafe.tom"
+mode = "REJECT"
+object = "0.6 : appel d'une fonction extern hors d'un bloc « unsafe: » : TOM-TYPE-021"
+rule = "OD-079 / TOM-TYPE-021"
+
+[[case]]
+id = "K112"
+alias = "TYPE-110"
+file = "K112_extern_module_sur.tom"
+mode = "REJECT"
+object = "0.6 : déclaration extern dans un module non déclaré non sûr : TOM-TYPE-022"
+rule = "OD-079 / TOM-TYPE-022"
+
+[[case]]
+id = "K113"
+alias = "TYPE-111"
+file = "K113_bloc_unsafe_module_sur.tom"
+mode = "REJECT"
+object = "0.6 : bloc « unsafe: » dans un module non déclaré non sûr : TOM-TYPE-022"
+rule = "OD-079 / TOM-TYPE-022"
+
+[[case]]
+id = "K114"
+alias = "TYPE-112"
+file = "K114_extern_param_string.tom"
+mode = "REJECT"
+object = "0.6 : paramètre String dans une signature extern : TOM-TYPE-023"
+rule = "OD-079 / TOM-TYPE-023"
+
+[[case]]
+id = "K115"
+alias = "TYPE-113"
+file = "K115_extern_retour_tableau.tom"
+mode = "REJECT"
+object = "0.6 : retour Array[Int] dans une signature extern : TOM-TYPE-023"
+rule = "OD-079 / TOM-TYPE-023"
+
+[[case]]
+id = "K116"
+alias = "TYPE-114"
+file = "K116_extern_dans_pure.tom"
+mode = "REJECT"
+object = "0.6 : appel extern dans une pure def, à l'intérieur d'un bloc « unsafe: » (le bloc ne blanchit pas la pureté) : TOM-TYPE-013"
+rule = "OD-079 / TOM-TYPE-013"

@@ -1,0 +1,5 @@
+def main() -> Int:
+    let mut r = 0
+    unsafe:
+        r = 42
+    return r

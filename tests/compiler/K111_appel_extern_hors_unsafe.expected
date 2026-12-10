@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+K111_appel_extern_hors_unsafe.tom:6:12: erreur[TOM-TYPE-021]: appel de la fonction « extern » « c_double » hors d'un bloc « unsafe: »
+  aide : placer l'appel dans un bloc « unsafe: » du même module, lui-même déclaré « unsafe module »
+--- exit 1

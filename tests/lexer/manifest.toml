@@ -320,3 +320,11 @@ file = "L116_new_keywords_active.tom"
 mode = "ACCEPT"
 object = "import, trait, impl, fn et Self reconnus comme mots-clés actifs en contexte"
 rule = "keywords.txt / OD-070, OD-071, OD-072"
+
+[[case]]
+id = "L117"
+alias = "LEX-117"
+file = "L117_unsafe_extern_keywords.tom"
+mode = "ACCEPT"
+object = "unsafe et extern reconnus comme mots-clés actifs ; module reste réservé (RESERVED)"
+rule = "keywords.txt / OD-079"
