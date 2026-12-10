@@ -1,0 +1,11 @@
+struct Config:
+    facteur:Int
+zeta scale(x:Int)->Int:
+    context cfg:Config
+    effects IO
+    return x*cfg.facteur
+zeta plus_un(x : Int) -> Int:
+    return x + 1
+chain calcul = zeta scale>>zeta plus_un
+def main() -> Int:
+    return run(calcul,10,cfg=Config(3))

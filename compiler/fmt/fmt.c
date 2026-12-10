@@ -172,6 +172,11 @@ static int expr_prec(const TomNode *n) {
         case TOM_TK_STAR:
         case TOM_TK_SLASH:
         case TOM_TK_PERCENT: return 5;
+        /* ZÊTA : la composition (niveau 25 de la spec) se place entre
+         * « and » (2) et les comparaisons (3) dans l'échelle du fmt ;
+         * les parenthèses du source sont conservées par print_expr. */
+        case TOM_TK_CHAIN:
+        case TOM_TK_CHAINQ: return 2;
         default: return 1;
         }
     case TOM_N_UNARY: return 6;
@@ -268,6 +273,21 @@ static void print_expr(Fmt *f, const TomNode *n, int ctx) {
         /* Fils droit : précédence strictement supérieure, pour préserver
          * l'associativité à gauche (a - (b - c) garde ses parenthèses). */
         print_expr(f, n->b, p + 1);
+        break;
+    case TOM_N_ZETA_REF:
+        /* ZÊTA : « zeta nom » ou « zeta alias.nom ». */
+        sb_puts(&f->line, "zeta ");
+        if (n->a) {
+            print_expr(f, n->a, 7);
+            sb_putc(&f->line, '.');
+        }
+        print_name(f, n);
+        break;
+    case TOM_N_INJECT:
+        /* ZÊTA : argument nommé de « run » : « nom = valeur ». */
+        print_name(f, n);
+        sb_puts(&f->line, " = ");
+        print_expr(f, n->a, 0);
         break;
     case TOM_N_CALL:
         print_expr(f, n->a, 7);
@@ -415,6 +435,27 @@ static void emit_stmt(Fmt *f, const TomNode *n, int level) {
     case TOM_N_CONTRACT:
         sb_puts(&f->line, n->is_requires ? "requires " : "ensures ");
         print_expr(f, n->a, 0);
+        flush_line(f, level, line, stmt_end_line(f, n));
+        break;
+    case TOM_N_ZETA_CLAUSE:
+        /* ZÊTA : clauses de tête « context nom: Type, … » et
+         * « effects A, B » (listes à virgules, comme au source). */
+        if (n->op == TOM_TK_KW_CONTEXT) {
+            sb_puts(&f->line, "context ");
+            for (size_t i = 0; i < n->list.count; i++) {
+                const TomNode *rn = n->list.items[i];
+                if (i > 0) sb_puts(&f->line, ", ");
+                print_name(f, rn);
+                sb_puts(&f->line, ": ");
+                print_type(f, rn->a);
+            }
+        } else {
+            sb_puts(&f->line, "effects ");
+            for (size_t i = 0; i < n->list.count; i++) {
+                if (i > 0) sb_puts(&f->line, ", ");
+                print_name(f, n->list.items[i]);
+            }
+        }
         flush_line(f, level, line, stmt_end_line(f, n));
         break;
     case TOM_N_LET:
@@ -589,6 +630,56 @@ static void emit_function_at(Fmt *f, const TomNode *fn, bool first, int level) {
     emit_stmts(f, &fn->list2, level + 1);
 }
 
+/* ZÊTA : en-tête « [pub] zeta nom(p: T, ...) [-> R] » — comme un
+ * « def » sans « pure », avec le mot-clé « zeta ». */
+static void print_zeta_head(Fmt *f, const TomNode *fn) {
+    if (fn->is_pub) sb_puts(&f->line, "pub ");
+    sb_puts(&f->line, "zeta ");
+    print_name(f, fn);
+    if (fn->list3.count) {
+        sb_putc(&f->line, '[');
+        for (size_t i = 0; i < fn->list3.count; i++) {
+            if (i > 0) sb_puts(&f->line, ", ");
+            print_tparam(f, fn->list3.items[i]);
+        }
+        sb_putc(&f->line, ']');
+    }
+    sb_putc(&f->line, '(');
+    for (size_t i = 0; i < fn->list.count; i++) {
+        const TomNode *prm = fn->list.items[i];
+        if (i > 0) sb_puts(&f->line, ", ");
+        print_name(f, prm);
+        sb_puts(&f->line, ": ");
+        print_type(f, prm->a);
+    }
+    sb_putc(&f->line, ')');
+    if (fn->a) {
+        sb_puts(&f->line, " -> ");
+        print_type(f, fn->a);
+    }
+}
+
+static void emit_zeta(Fmt *f, const TomNode *fn, bool first) {
+    if (!first) sb_putc(&f->out, '\n');
+    flush_standalone_before(f, fn->span.line, 0);
+    print_zeta_head(f, fn);
+    sb_putc(&f->line, ':');
+    flush_line(f, 0, fn->span.line, fn->span.line);
+    emit_stmts(f, &fn->list2, 1);
+}
+
+/* ZÊTA : déclaration « chain nom = <composition> » sur une ligne. */
+static void emit_chain_decl(Fmt *f, const TomNode *d, bool first) {
+    if (!first) sb_putc(&f->out, '\n');
+    flush_standalone_before(f, d->span.line, 0);
+    if (d->is_pub) sb_puts(&f->line, "pub ");
+    sb_puts(&f->line, "chain ");
+    print_name(f, d);
+    sb_puts(&f->line, " = ");
+    print_expr(f, d->a, 0);
+    flush_line(f, 0, d->span.line, d->span.line);
+}
+
 static void emit_function(Fmt *f, const TomNode *fn, bool first) {
     emit_function_at(f, fn, first, 0);
 }
@@ -725,6 +816,8 @@ bool tom_fmt(const unsigned char *src, size_t len, char **out, TomDiagList *diag
         else if (d->kind == TOM_N_TRAIT) emit_trait(&f, d, first);
         else if (d->kind == TOM_N_IMPL) emit_impl(&f, d, first);
         else if (d->kind == TOM_N_EXTERN) emit_extern(&f, d, first);
+        else if (d->kind == TOM_N_ZETA_DECL) emit_zeta(&f, d, first);
+        else if (d->kind == TOM_N_CHAIN_DECL) emit_chain_decl(&f, d, first);
         else emit_function(&f, d, first);
     }
     /* Commentaires après la dernière fonction (ou fichier sans fonction). */
