@@ -1,13 +1,15 @@
 --- stdout
 --- stderr
-tomc 1.0.0 — compilateur TOM
+tomc 1.1.0 — compilateur TOM
 
 usage :
   tomc check <source.tom> [--format human|json] [--contracts]
+             [--zeta-graph dot|json]
   tomc build <source.tom> [-o <exécutable>] [--emit-c <fichier.c>]
              [--backend c11] [--target native] [--format human|json]
-             [--manifest <fichier.json>]
-  tomc run <source.tom> [-- arguments du programme...]
+             [--manifest <fichier.json>] [--zeta-trace]
+             [--zeta-graph dot|json]
+  tomc run <source.tom> [--zeta-trace] [-- arguments du programme...]
   tomc lint <source.tom> [--format human|json]
   tomc ir <source.tom>
   tomc test [racine-du-projet]

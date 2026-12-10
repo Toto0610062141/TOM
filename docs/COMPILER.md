@@ -1,6 +1,6 @@
-# tomc 1.0 — compilateur TOM complet (langage 1.0)
+# tomc 1.1 — compilateur TOM complet (langage 1.1, ZÊTA)
 
-Jalons T3 à T6, puis 0.2 (DR-12, DR-04, DR-03, DR-01, DR-05, DR-10), puis 0.3 (DR-02 partie 1, DR-06, génériques OD-007, DR-11), puis 0.4 (DR-08, contrats), puis 0.5 (DR-07 modules, bibliothèque standard en TOM, DR-02 partie 2 traits, DR-13 partiel lambdas, égalité structurelle), puis 0.6 (DR-13 opérations fonctionnelles, DR-09 IR, backend LLVM, FFI/Unsafe), puis 1.0 (auto-hébergement : `tomc` réécrit en TOM, voir « Auto-hébergement 1.0 » et `docs/BOOTSTRAP.md`). `tomc` compile un programme multi-modules `.tom` en exécutable natif via C11 (défaut) ou via LLVM (`--backend llvm`).
+Jalons T3 à T6, puis 0.2 (DR-12, DR-04, DR-03, DR-01, DR-05, DR-10), puis 0.3 (DR-02 partie 1, DR-06, génériques OD-007, DR-11), puis 0.4 (DR-08, contrats), puis 0.5 (DR-07 modules, bibliothèque standard en TOM, DR-02 partie 2 traits, DR-13 partiel lambdas, égalité structurelle), puis 0.6 (DR-13 opérations fonctionnelles, DR-09 IR, backend LLVM, FFI/Unsafe), puis 1.0 (auto-hébergement : `tomc` réécrit en TOM, voir « Auto-hébergement 1.0 » et `docs/BOOTSTRAP.md`), puis ZÊTA (calculs composables, voir « ZÊTA 1.1 » ci-dessous et `docs/ZETA.md`). `tomc` compile un programme multi-modules `.tom` en exécutable natif via C11 (défaut) ou via LLVM (`--backend llvm`).
 
 ## Utilisation
 
@@ -474,6 +474,41 @@ OD-078 (LLVM), OD-079 (FFI/Unsafe) ; spécifications :
   épinglante dans le codegen C11 (X124) ; libération des temporaires
   d'opérandes aux points de consommation sûrs.
 
+## ZÊTA 1.1 — implémenté (cahier des charges ZÊTA, décisions D-01 à D-12 = OD-082 à OD-093)
+
+Spécification : `spec/zeta.md` ; guide : `docs/ZETA.md` ; rapport :
+`docs/milestones/zeta.md`.
+
+- **Langage** : déclarations `zeta` (un paramètre d'entrée, clauses
+  `context` et `effects` en tête de corps, contrats réutilisés),
+  références `zeta <nom>`, compositions `>>` et `>>?` (jetons
+  uniques, précédence 25, règle de type du `flat_map` DR-13),
+  déclarations `chain` au niveau fichier, forme d'exécution
+  `run(chaîne, entrée, nom = valeur...)` à injections nommées.
+- **Typage** : sorte dédiée `Zeta[In, Out]` (entrée, sortie,
+  signature de contexte internée triée par nom, masque d'effets) —
+  aucune HKT, aucune représentation d'exécution (D-07). Contextes
+  fusionnés à la composition (conflit = TOM-TYPE-026) ; effets
+  utilisés calculés statiquement et inclus dans les effets déclarés
+  (TOM-TYPE-024) ; usages d'une valeur Zeta restreints
+  (TOM-TYPE-028). Diagnostics : TOM-PARSE-012, TOM-NAME-012,
+  TOM-TYPE-024 à 029, TOM-LINT-006/007.
+- **Backends** : abaissement statique sur les deux backends — une
+  zêta devient une fonction (paramètre, puis ressources triées) ;
+  chaque `run` devient des appels directs (helper statique en C11,
+  expansion en ligne dans l'IR). Aucun nœud Zeta dans l'IR, aucun
+  dispatch dynamique ; parité C11/LLVM vérifiée (P18).
+- **Outils** : `--zeta-trace` (build/run, C11) — lignes
+  `zeta-trace: début|fin <nom>` sur stderr, durée monotone du
+  runtime, aucune valeur tracée ; `--zeta-graph dot|json`
+  (check/build) — JSON versionné déterministe, limité à l'unité
+  d'entrée. `tomc fmt` et le vérificateur de contrats connaissent
+  les déclarations Zêta ; `std.text` gagne `to_lower_ascii`.
+- **Facultativité** : un programme classique n'émet aucun symbole
+  `tom_zeta` (`scripts/run_zeta_tests.sh`). tomc-sh rejette les
+  programmes Zêta proprement (TOM-PARSE-001) : ZÊTA est hors
+  TOM-SH en v1 (D-12).
+
 ## Limites annoncées (0.3 et 0.4)
 
 - **1.0 / tomc-sh** : périmètre TOM-SH seulement (voir ci-dessus) —
@@ -497,6 +532,10 @@ OD-078 (LLVM), OD-079 (FFI/Unsafe) ; spécifications :
   construction (clés de variables = identifiants de symboles) ;
   R3(e) n'a pas de cible (aucun fait extrait des motifs de `match`).
 - Non testé sous Windows ; `tomc` reste POSIX.
+- **ZÊTA v1** : un paramètre d'entrée par zêta ; pas de zêtas
+  génériques ; effets `State`/`Database`/`Network` déclaratifs
+  seulement ; trace sur le backend C11 seulement ; graphe limité à
+  l'unité d'entrée ; tomc-sh ne couvre pas ZÊTA.
 
 - Pas de ramasse-miettes : la mémoire des chaînes produites par `to_string` est rendue à la fin du programme (OD-010). Un détecteur de fuites la signale ; c'est attendu.
 - Limites exactes du comptage de références (0.3, voir « Comptage de références et copie à l'écriture ») : les temporaires ne sont jamais libérés ; le `return` anticipé de `?` ne libère pas les variables nommées ; `break` / `continue` sautent les releases de fin d'itération ; `ASAN_OPTIONS=detect_leaks=0` est conservé. Cap de 1024 spécialisations génériques par programme.

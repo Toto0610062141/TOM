@@ -423,7 +423,22 @@ compilateur : **1.0.0**. Critère central atteint et prouvé :
   de prouveur dans tomc-sh ; identité des binaires stage1/stage2 non
   retenue (OD-080) ; non testé sous Windows (« Testée (Linux) »).
 
-## Jalon ZÊTA — spécification livrée (phase 2), implémentation en cours
+## Jalon ZÊTA livré le 2026-12-10 — calculs composables (tomc 1.1.0)
+
+- **Implémentation complète** sur les deux backends (C11 et
+  LLVM/IR, parité vérifiée) : déclaration et typage des zêtas
+  (sorte `Zeta[In, Out]` sans HKT), compositions `>>` et `>>?`
+  (règle flat_map DR-13, sans imbrication), contextes fusionnés et
+  injection nommée à `run`, effets vérifiés statiquement, contrats
+  réutilisés, trace opt-in `--zeta-trace` (C11), graphe
+  `--zeta-graph dot|json`, abaissement statique sans dispatch ;
+  facultativité démontrée (aucun symbole `tom_zeta` dans le C d'un
+  programme classique). Guide : `docs/ZETA.md` ; rapport :
+  `docs/milestones/zeta.md`.
+- **Renommage imposé par D-08** : le mot-clé `chain` a obligé à
+  renommer une variable locale `chain` → `chaine` dans
+  `selfhost/codegen.tom` (chaîne d'amorçage stage2 ≡ stage3
+  toujours verte).
 
 - **Spécification formelle** : `spec/zeta.md` (déclaration, clauses
   `context`/`effects`, référence `zeta nom`, compositions `>>` et

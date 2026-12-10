@@ -31,7 +31,7 @@
 #include "manifest.h"
 #include "program.h"
 
-#define TOMC_VERSION "1.0.0"
+#define TOMC_VERSION "1.1.0"
 
 enum { EXIT_OK = 0, EXIT_COMPILE = 1, EXIT_USAGE = 2, EXIT_CC = 3 };
 
@@ -39,10 +39,12 @@ static void usage(void) {
     fputs("tomc " TOMC_VERSION " — compilateur TOM\n\n"
           "usage :\n"
           "  tomc check <source.tom> [--format human|json] [--contracts]\n"
+          "             [--zeta-graph dot|json]\n"
           "  tomc build <source.tom> [-o <exécutable>] [--emit-c <fichier.c>]\n"
           "             [--backend c11] [--target native] [--format human|json]\n"
-          "             [--manifest <fichier.json>]\n"
-          "  tomc run <source.tom> [-- arguments du programme...]\n"
+          "             [--manifest <fichier.json>] [--zeta-trace]\n"
+          "             [--zeta-graph dot|json]\n"
+          "  tomc run <source.tom> [--zeta-trace] [-- arguments du programme...]\n"
           "  tomc lint <source.tom> [--format human|json]\n"
           "  tomc ir <source.tom>\n"
           "  tomc test [racine-du-projet]\n"
@@ -1198,7 +1200,7 @@ int main(int argc, char **argv) {
     }
     const char *cmd = argv[1];
     if (!strcmp(cmd, "--version")) {
-        puts("tomc " TOMC_VERSION " (TOM 1.0, backends C11 et LLVM)");
+        puts("tomc " TOMC_VERSION " (TOM 1.1, backends C11 et LLVM)");
         return EXIT_OK;
     }
     if (!strcmp(cmd, "--help") || !strcmp(cmd, "help")) {
