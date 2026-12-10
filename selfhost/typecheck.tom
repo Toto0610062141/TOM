@@ -1,0 +1,1814 @@
+# typecheck.tom — passe 4 de tomc-sh : typage et annotation des nœuds.
+#
+# Consomme les annotations du resolver (passe 3) : sur les nœuds "type",
+# "call" (via le callee), "pctor" et les "member" qualifiés, les champs
+# sym/aux désignent fonctions (prog.funcs), déclarations de types
+# (prog.decls), constructeurs (kind "ctor"/"bctor" du callee) et
+# builtins génériques (kind "tapp"). Les variables locales et les champs
+# ne sont pas résolus par le resolver : les portées locales vivent ici.
+#
+# Chaque nœud d'expression ressort annoté : ty = indice du type interné
+# dans CheckRes.tys (tys[0] = type "error"). L'état est transmis : le
+# contexte Ctx entre et ressort de chaque fonction dans les structures
+# résultat (ResE / ResS / ResP / ResT). Aucun état global.
+#
+# Les « trous » : une expression dont le type contient un sous-type
+# "error" en position d'argument (None, Ok, Err sans type attendu)
+# rend hole = true et son type partiel dans ResE.part ; le contexte
+# liant tente un secours par le type attendu (fill_ty) et émet
+# TOM-TYPE-009 si le trou survit jusqu'à lui.
+
+import ast
+import resolver
+
+pub struct CheckRes:
+    mods: Array[ast.Node]
+    errs: Array[String]
+    warns: Array[String]
+    tys: Array[ast.Ty]
+
+# ---------------------------------------------------------------------------
+# Contexte et résultats internes
+# ---------------------------------------------------------------------------
+
+struct Ctx:
+    prog: resolver.Prog
+    tys: Array[ast.Ty]
+    errs: Array[String]
+    warns: Array[String]
+    modidx: Int
+    ret: Int
+    est_pure: Bool
+    inclause: Int
+    snames: Array[String]
+    stys: Array[Int]
+    smuts: Array[Bool]
+    marks: Array[Int]
+
+struct ResE:
+    ctx: Ctx
+    node: ast.Node
+    ty: Int
+    hole: Bool
+    part: ast.Ty
+
+struct ResS:
+    ctx: Ctx
+    node: ast.Node
+
+struct ResI:
+    ctx: Ctx
+    idx: Int
+
+struct ResT:
+    ctx: Ctx
+    node: ast.Node
+    ty: Int
+    rootmut: Bool
+    rootfound: Bool
+
+struct ResP:
+    ctx: Ctx
+    node: ast.Node
+    ok: Bool
+    bnames: Array[String]
+    btys: Array[Int]
+    bnodes: Array[ast.Node]
+
+struct ResF:
+    ok: Bool
+    ty: ast.Ty
+
+# ---------------------------------------------------------------------------
+# Diagnostics et accès de base
+# ---------------------------------------------------------------------------
+
+def path_of(ctx: Ctx) -> String:
+    if ctx.modidx >= 0 and ctx.modidx < array_len[String](ctx.prog.paths):
+        return ctx.prog.paths[ctx.modidx]
+    return ""
+
+def err_at(ctx0: Ctx, node: ast.Node, code: String, msg: String) -> Ctx:
+    let mut ctx = ctx0
+    ctx.errs = array_push[String](ctx.errs, ast.diag(path_of(ctx), node.line, node.col, code, msg))
+    return ctx
+
+def warn_at(ctx0: Ctx, node: ast.Node, code: String, msg: String) -> Ctx:
+    let mut ctx = ctx0
+    ctx.warns = array_push[String](ctx.warns, ast.diag(path_of(ctx), node.line, node.col, code, msg))
+    return ctx
+
+def ty_at(ctx: Ctx, idx: Int) -> ast.Ty:
+    if idx >= 0 and idx < array_len[ast.Ty](ctx.tys):
+        return ctx.tys[idx]
+    return ast.t_error()
+
+def intern(ctx0: Ctx, t: ast.Ty) -> ResI:
+    let mut ctx = ctx0
+    let mut i = 0
+    while i < array_len[ast.Ty](ctx.tys):
+        if ast.ty_eq(ctx.tys[i], t):
+            return ResI(ctx, i)
+        i += 1
+    ctx.tys = array_push[ast.Ty](ctx.tys, t)
+    return ResI(ctx, array_len[ast.Ty](ctx.tys) - 1)
+
+def intern2(ctx: Ctx, kind: String, a: ast.Ty) -> ResI:
+    return intern(ctx, ast.ty1(kind, a))
+
+def set_ty(node: ast.Node, ty: Int) -> ast.Node:
+    let mut n = node
+    n.ty = ty
+    return n
+
+def kid_at(node: ast.Node, i: Int) -> ast.Node:
+    if i >= 0 and i < array_len[ast.Node](node.kids):
+        return node.kids[i]
+    return ast.nd("none", node.line, node.col)
+
+def nkids(node: ast.Node) -> Int:
+    return array_len[ast.Node](node.kids)
+
+def replace_kid(node: ast.Node, i: Int, enfant: ast.Node) -> ast.Node:
+    let mut n = node
+    let mut ks = ast.empty_nodes()
+    let mut j = 0
+    while j < nkids(n):
+        if j == i:
+            ks = array_push[ast.Node](ks, enfant)
+        else:
+            ks = array_push[ast.Node](ks, n.kids[j])
+        j += 1
+    n.kids = ks
+    return n
+
+def is_numeric_kind(k: String) -> Bool:
+    return k == "int" or k == "uint" or k == "float"
+
+def is_integer_kind(k: String) -> Bool:
+    return k == "int" or k == "uint"
+
+# ---------------------------------------------------------------------------
+# Portées locales : trois tableaux parallèles + pile de marques.
+# ---------------------------------------------------------------------------
+
+def trunc_strs(a: Array[String], n: Int) -> Array[String]:
+    let mut r = ast.empty_strs()
+    let mut i = 0
+    while i < n and i < array_len[String](a):
+        r = array_push[String](r, a[i])
+        i += 1
+    return r
+
+def trunc_ints(a: Array[Int], n: Int) -> Array[Int]:
+    let mut r = ast.empty_ints()
+    let mut i = 0
+    while i < n and i < array_len[Int](a):
+        r = array_push[Int](r, a[i])
+        i += 1
+    return r
+
+def trunc_bools(a: Array[Bool], n: Int) -> Array[Bool]:
+    let mut r = ast.empty_bools()
+    let mut i = 0
+    while i < n and i < array_len[Bool](a):
+        r = array_push[Bool](r, a[i])
+        i += 1
+    return r
+
+def push_scope(ctx0: Ctx) -> Ctx:
+    let mut ctx = ctx0
+    ctx.marks = array_push[Int](ctx.marks, array_len[String](ctx.snames))
+    return ctx
+
+def pop_scope(ctx0: Ctx) -> Ctx:
+    let mut ctx = ctx0
+    if array_len[Int](ctx.marks) == 0:
+        return ctx
+    let m = ctx.marks[array_len[Int](ctx.marks) - 1]
+    ctx.snames = trunc_strs(ctx.snames, m)
+    ctx.stys = trunc_ints(ctx.stys, m)
+    ctx.smuts = trunc_bools(ctx.smuts, m)
+    ctx.marks = trunc_ints(ctx.marks, array_len[Int](ctx.marks) - 1)
+    return ctx
+
+def scope_base(ctx: Ctx) -> Int:
+    if array_len[Int](ctx.marks) == 0:
+        return 0
+    return ctx.marks[array_len[Int](ctx.marks) - 1]
+
+# Indice de la liaison la plus interne de « name », ou -1.
+def lookup_idx(ctx: Ctx, name: String) -> Int:
+    let mut i = array_len[String](ctx.snames) - 1
+    while i >= 0:
+        if ctx.snames[i] == name:
+            return i
+        i -= 1
+    return -1
+
+def in_current_scope(ctx: Ctx, name: String) -> Bool:
+    let mut i = array_len[String](ctx.snames) - 1
+    let base = scope_base(ctx)
+    while i >= base:
+        if ctx.snames[i] == name:
+            return true
+        i -= 1
+    return false
+
+def bind_name(ctx0: Ctx, name: String, ty: Int, mutable: Bool) -> Ctx:
+    let mut ctx = ctx0
+    ctx.snames = array_push[String](ctx.snames, name)
+    ctx.stys = array_push[Int](ctx.stys, ty)
+    ctx.smuts = array_push[Bool](ctx.smuts, mutable)
+    return ctx
+
+# ---------------------------------------------------------------------------
+# Types : secours d'un trou, comparabilité structurelle
+# ---------------------------------------------------------------------------
+
+# Là où part a un sous-type "error", prendre le sous-type de att à la
+# même place ; ailleurs les formes doivent coïncider structurellement.
+def fill_ty(part: ast.Ty, att: ast.Ty) -> ResF:
+    if part.kind == "error":
+        return ResF(true, att)
+    if part.kind != att.kind:
+        return ResF(false, part)
+    if part.kind == "named":
+        if part.name == att.name and part.modidx == att.modidx:
+            return ResF(true, part)
+        return ResF(false, part)
+    if array_len[ast.Ty](part.args) != array_len[ast.Ty](att.args):
+        return ResF(false, part)
+    let mut args = ast.empty_tys()
+    let mut i = 0
+    while i < array_len[ast.Ty](part.args):
+        let r = fill_ty(part.args[i], att.args[i])
+        if r.ok == false:
+            return ResF(false, part)
+        args = array_push[ast.Ty](args, r.ty)
+        i += 1
+    return ResF(true, ast.Ty(part.kind, part.name, part.modidx, args))
+
+def find_decl(ctx: Ctx, t: ast.Ty) -> Int:
+    let mut i = 0
+    while i < array_len[ast.TypeDecl](ctx.prog.decls):
+        let d = ctx.prog.decls[i]
+        if d.name == t.name and d.modidx == t.modidx:
+            return i
+        i += 1
+    return -1
+
+def ty_in_list(a: Array[ast.Ty], t: ast.Ty) -> Bool:
+    let mut i = 0
+    while i < array_len[ast.Ty](a):
+        if ast.ty_eq(a[i], t):
+            return true
+        i += 1
+    return false
+
+# Comparabilité pour == / != (OD-073) : récursive sur les composants ;
+# vis coupe les cycles des types récursifs (cycle = comparable).
+def comparable_ty(ctx: Ctx, t: ast.Ty, vis: Array[ast.Ty]) -> Bool:
+    let k = t.kind
+    if k == "int" or k == "uint" or k == "float" or k == "bool" or k == "string" or k == "error":
+        return true
+    if k == "array" or k == "option":
+        if array_len[ast.Ty](t.args) == 1:
+            return comparable_ty(ctx, t.args[0], vis)
+        return false
+    if k == "result":
+        if array_len[ast.Ty](t.args) == 2:
+            if comparable_ty(ctx, t.args[0], vis) == false:
+                return false
+            return comparable_ty(ctx, t.args[1], vis)
+        return false
+    if k == "named":
+        if ty_in_list(vis, t):
+            return true
+        let di = find_decl(ctx, t)
+        if di < 0:
+            return false
+        let d = ctx.prog.decls[di]
+        let mut vis2 = array_push[ast.Ty](vis, t)
+        if d.is_enum:
+            let mut v = 0
+            while v < array_len[Array[ast.Ty]](d.vtypes):
+                let charges = d.vtypes[v]
+                let mut j = 0
+                while j < array_len[ast.Ty](charges):
+                    if comparable_ty(ctx, charges[j], vis2) == false:
+                        return false
+                    j += 1
+                v += 1
+            return true
+        let mut j = 0
+        while j < array_len[ast.Ty](d.ftypes):
+            if comparable_ty(ctx, d.ftypes[j], vis2) == false:
+                return false
+            j += 1
+        return true
+    return false
+
+# ---------------------------------------------------------------------------
+# Littéraux entiers : décodage et plages (TOM-TYPE-003)
+# ---------------------------------------------------------------------------
+
+def digit_val(b: Int) -> Int:
+    if b >= 48 and b <= 57:
+        return b - 48
+    if b >= 97 and b <= 102:
+        return b - 87
+    if b >= 65 and b <= 70:
+        return b - 55
+    return -1
+
+# Vrai si le littéral (lexème brut, « _ » et bases 0x/0b admis) sort de
+# la plage du type visé : UInt si want_uint, sinon Int (borne négative
+# relevée d'une unité si negated, pour -9223372036854775808).
+def lit_overflow(s: String, want_uint: Bool, negated: Bool) -> Bool:
+    let octets = string_bytes(s)
+    let n = array_len[UInt](octets)
+    let mut base: UInt = 10
+    let mut i = 0
+    if n >= 2 and uint_to_int(octets[0]) == 48:
+        if uint_to_int(octets[1]) == 120:
+            base = 16
+            i = 2
+        elif uint_to_int(octets[1]) == 98:
+            base = 2
+            i = 2
+    let maxu: UInt = 18446744073709551615
+    let mut acc: UInt = 0
+    let mut over = false
+    while i < n:
+        let b = uint_to_int(octets[i])
+        if b != 95:
+            let d = digit_val(b)
+            if d < 0 or int_to_uint(d) >= base:
+                over = true
+            elif over == false:
+                let du = int_to_uint(d)
+                if acc > (maxu - du) / base:
+                    over = true
+                else:
+                    acc = acc * base + du
+        i += 1
+    if over:
+        return true
+    if want_uint:
+        return false
+    let mut lim: UInt = 9223372036854775807
+    if negated:
+        lim = 9223372036854775808
+    return acc > lim
+
+def expr_int(ctx0: Ctx, node: ast.Node, expected: Int, negated: Bool) -> ResE:
+    let mut ctx = ctx0
+    let want_uint = expected >= 0 and ty_at(ctx, expected).kind == "uint"
+    if lit_overflow(node.s, want_uint, negated):
+        ctx = err_at(ctx, node, "TOM-TYPE-003", concat("littéral « ", concat(node.s, " » hors de la plage du type entier")))
+    let mut want = ast.t_int()
+    if want_uint:
+        want = ast.t_uint()
+    let ri = intern(ctx, want)
+    ctx = ri.ctx
+    return ResE(ctx, set_ty(node, ri.idx), ri.idx, false, ast.t_error())
+
+# ---------------------------------------------------------------------------
+# Expressions
+# ---------------------------------------------------------------------------
+
+def err_res(ctx: Ctx, node: ast.Node) -> ResE:
+    return ResE(ctx, set_ty(node, 0), 0, false, ast.t_error())
+
+# Expression formée uniquement de littéraux entiers, de « - » unaire et
+# d'opérateurs arithmétiques : elle prend le type de l'autre opérande.
+def is_int_lit(node: ast.Node) -> Bool:
+    if node.kind == "int":
+        return true
+    if node.kind == "unary" and node.s == "-":
+        if nkids(node) == 1:
+            return is_int_lit(kid_at(node, 0))
+        return false
+    if node.kind == "binop":
+        if node.s == "+" or node.s == "-" or node.s == "*" or node.s == "/" or node.s == "%":
+            if nkids(node) == 2:
+                if is_int_lit(kid_at(node, 0)):
+                    return is_int_lit(kid_at(node, 1))
+            return false
+    return false
+
+def check_expr(ctx: Ctx, node: ast.Node, expected: Int) -> ResE:
+    let k = node.kind
+    if k == "int":
+        return expr_int(ctx, node, expected, false)
+    if k == "float":
+        return expr_float(ctx, node)
+    if k == "str":
+        let ri = intern(ctx, ast.t_string())
+        return ResE(ri.ctx, set_ty(node, ri.idx), ri.idx, false, ast.t_error())
+    if k == "bool":
+        let ri = intern(ctx, ast.t_bool())
+        return ResE(ri.ctx, set_ty(node, ri.idx), ri.idx, false, ast.t_error())
+    if k == "array":
+        return expr_array(ctx, node, expected)
+    if k == "name":
+        return expr_name(ctx, node, expected)
+    if k == "member":
+        return expr_member(ctx, node, expected)
+    if k == "index":
+        return expr_index(ctx, node, expected)
+    if k == "unary":
+        return expr_unary(ctx, node, expected)
+    if k == "binop":
+        return expr_binop(ctx, node, expected)
+    if k == "call":
+        return expr_call(ctx, node, expected)
+    if k == "try":
+        return expr_try(ctx, node, expected)
+    if k == "pctor":
+        return expr_pctor(ctx, node, expected)
+    return err_res(ctx, node)
+
+def expr_float(ctx0: Ctx, node: ast.Node) -> ResE:
+    let mut ctx = ctx0
+    match parse_float(node.s):
+        Ok(v):
+            if v > 1.7976931348623157e308:
+                ctx = err_at(ctx, node, "TOM-TYPE-003", concat("littéral « ", concat(node.s, " » hors de la plage de Float")))
+        Err(_):
+            ctx = err_at(ctx, node, "TOM-TYPE-003", concat("littéral « ", concat(node.s, " » hors de la plage de Float")))
+    let ri = intern(ctx, ast.t_float())
+    return ResE(ri.ctx, set_ty(node, ri.idx), ri.idx, false, ast.t_error())
+
+def expr_name(ctx0: Ctx, node: ast.Node, expected: Int) -> ResE:
+    let mut ctx = ctx0
+    if node.s == "result":
+        if ctx.inclause == 1:
+            ctx = err_at(ctx, node, "TOM-TYPE-017", "« result » n'est disponible que dans une clause « ensures »")
+            return err_res(ctx, node)
+        if ctx.inclause == 2:
+            return ResE(ctx, set_ty(node, ctx.ret), ctx.ret, false, ast.t_error())
+    let i = lookup_idx(ctx, node.s)
+    if i >= 0:
+        let ty = ctx.stys[i]
+        return ResE(ctx, set_ty(node, ty), ty, false, ast.t_error())
+    ctx = err_at(ctx, node, "TOM-NAME-001", concat("nom inconnu « ", concat(node.s, " »")))
+    return err_res(ctx, node)
+
+# Type d'un champ : decl du type nommé de base, indice du champ.
+# Rend (indice interné du type du champ, indice du champ) ou (-1, -1)
+# après avoir émis le diagnostic.
+def field_type(ctx0: Ctx, node: ast.Node, base_ty: Int) -> ResI:
+    let mut ctx = ctx0
+    let bt = ty_at(ctx, base_ty)
+    if bt.kind == "named":
+        let di = find_decl(ctx, bt)
+        if di >= 0:
+            let d = ctx.prog.decls[di]
+            if d.is_enum == false:
+                let mut j = 0
+                while j < array_len[String](d.fnames):
+                    if d.fnames[j] == node.s:
+                        if j < array_len[ast.Ty](d.ftypes):
+                            let ri = intern(ctx, d.ftypes[j])
+                            return ResI(ri.ctx, j * 1000000 + ri.idx)
+                    j += 1
+                ctx = err_at(ctx, node, "TOM-TYPE-001", concat("champ « ", concat(node.s, concat(" » inconnu pour le struct « ", concat(bt.name, " »")))))
+                return ResI(ctx, -1)
+    ctx = err_at(ctx, node, "TOM-TYPE-001", concat("accès membre sur ", concat(ast.ty_show(bt), " : un struct est attendu")))
+    return ResI(ctx, -1)
+
+def expr_member(ctx0: Ctx, node: ast.Node, expected: Int) -> ResE:
+    let mut ctx = ctx0
+    if node.sym != -1:
+        # Référence qualifiée résolue par le resolver : en position de
+        # valeur, ce n'est ni un champ ni une variable (les appels et
+        # les constructeurs sont traités par expr_call / expr_pctor).
+        ctx = err_at(ctx, node, "TOM-NAME-001", concat("nom « ", concat(node.s, " » utilisé comme une valeur")))
+        return err_res(ctx, node)
+    if nkids(node) < 1:
+        return err_res(ctx, node)
+    let rb = check_expr(ctx, kid_at(node, 0), -1)
+    ctx = rb.ctx
+    let mut n = replace_kid(node, 0, rb.node)
+    if rb.ty == 0:
+        return ResE(ctx, set_ty(n, 0), 0, false, ast.t_error())
+    let rf = field_type(ctx, n, rb.ty)
+    ctx = rf.ctx
+    if rf.idx < 0:
+        return ResE(ctx, set_ty(n, 0), 0, false, ast.t_error())
+    n.aux = rf.idx / 1000000
+    let fty = rf.idx % 1000000
+    return ResE(ctx, set_ty(n, fty), fty, false, ast.t_error())
+
+def expr_index(ctx0: Ctx, node: ast.Node, expected: Int) -> ResE:
+    let mut ctx = ctx0
+    if nkids(node) < 2:
+        return err_res(ctx, node)
+    let rb = check_expr(ctx, kid_at(node, 0), -1)
+    ctx = rb.ctx
+    let ri0 = intern(ctx, ast.t_int())
+    ctx = ri0.ctx
+    let ridx = check_expr(ctx, kid_at(node, 1), ri0.idx)
+    ctx = ridx.ctx
+    let mut n = replace_kid(node, 0, rb.node)
+    n = replace_kid(n, 1, ridx.node)
+    if ridx.ty != ri0.idx and ridx.ty != 0:
+        ctx = err_at(ctx, ridx.node, "TOM-TYPE-001", concat("indice de type ", concat(ast.ty_show(ty_at(ctx, ridx.ty)), " : Int attendu")))
+    if rb.ty == 0:
+        return ResE(ctx, set_ty(n, 0), 0, false, ast.t_error())
+    let bt = ty_at(ctx, rb.ty)
+    if bt.kind == "array" and array_len[ast.Ty](bt.args) == 1:
+        let re = intern(ctx, bt.args[0])
+        return ResE(re.ctx, set_ty(n, re.idx), re.idx, false, ast.t_error())
+    ctx = err_at(ctx, n, "TOM-TYPE-006", concat("indexation de ", concat(ast.ty_show(bt), " : seul un Array peut être indexé")))
+    return ResE(ctx, set_ty(n, 0), 0, false, ast.t_error())
+
+def expr_unary(ctx0: Ctx, node: ast.Node, expected: Int) -> ResE:
+    let mut ctx = ctx0
+    if nkids(node) < 1:
+        return err_res(ctx, node)
+    let kid = kid_at(node, 0)
+    if node.s == "not":
+        let rb = intern(ctx, ast.t_bool())
+        ctx = rb.ctx
+        let r = check_expr(ctx, kid, rb.idx)
+        ctx = r.ctx
+        let n = replace_kid(node, 0, r.node)
+        if r.ty != rb.idx and r.ty != 0:
+            ctx = err_at(ctx, r.node, "TOM-TYPE-001", concat("« not » sur ", concat(ast.ty_show(ty_at(ctx, r.ty)), " : Bool attendu")))
+        return ResE(ctx, set_ty(n, rb.idx), rb.idx, false, ast.t_error())
+    if node.s == "+":
+        let r = check_expr(ctx, kid, -1)
+        ctx = r.ctx
+        let n = replace_kid(node, 0, r.node)
+        ctx = err_at(ctx, n, "TOM-TYPE-006", "« + » unaire non supporté")
+        return ResE(ctx, set_ty(n, 0), 0, false, ast.t_error())
+    # « - » unaire
+    if kid.kind == "int":
+        let ek = expected
+        let rk = expr_int(ctx, kid, ek, true)
+        ctx = rk.ctx
+        let n = replace_kid(node, 0, rk.node)
+        if ty_at(ctx, rk.ty).kind == "uint":
+            ctx = err_at(ctx, n, "TOM-TYPE-006", "moins unaire sur UInt non supporté")
+            return ResE(ctx, set_ty(n, 0), 0, false, ast.t_error())
+        return ResE(ctx, set_ty(n, rk.ty), rk.ty, false, ast.t_error())
+    let mut exp2 = -1
+    if expected >= 0:
+        let ek2 = ty_at(ctx, expected).kind
+        if ek2 == "int" or ek2 == "float":
+            exp2 = expected
+    let r = check_expr(ctx, kid, exp2)
+    ctx = r.ctx
+    let n = replace_kid(node, 0, r.node)
+    if r.ty == 0:
+        return ResE(ctx, set_ty(n, 0), 0, false, ast.t_error())
+    let k = ty_at(ctx, r.ty).kind
+    if k == "uint":
+        ctx = err_at(ctx, n, "TOM-TYPE-006", "moins unaire sur UInt non supporté")
+        return ResE(ctx, set_ty(n, 0), 0, false, ast.t_error())
+    if k == "int" or k == "float":
+        return ResE(ctx, set_ty(n, r.ty), r.ty, false, ast.t_error())
+    ctx = err_at(ctx, n, "TOM-TYPE-001", concat("moins unaire non défini pour ", ast.ty_show(ty_at(ctx, r.ty))))
+    return ResE(ctx, set_ty(n, 0), 0, false, ast.t_error())
+
+# Littéral de tableau : éléments de même type ; l'élément du type
+# attendu (si Array) sert d'attendu au premier élément, puis le type
+# du premier élément sert d'attendu aux suivants.
+def expr_array(ctx0: Ctx, node: ast.Node, expected: Int) -> ResE:
+    let mut ctx = ctx0
+    let mut elem_exp = -1
+    if expected >= 0:
+        let et = ty_at(ctx, expected)
+        if et.kind == "array" and array_len[ast.Ty](et.args) == 1:
+            let re = intern(ctx, et.args[0])
+            ctx = re.ctx
+            elem_exp = re.idx
+    if nkids(node) == 0:
+        if elem_exp >= 0:
+            return ResE(ctx, set_ty(node, expected), expected, false, ast.t_error())
+        ctx = err_at(ctx, node, "TOM-TYPE-009", "type du tableau vide indéterminé : annoter la variable ou le type de retour")
+        return err_res(ctx, node)
+    # Premier passage : typer chaque élément (attendu : elem_exp, puis
+    # le type du premier élément complet rencontré).
+    let mut kids2 = ast.empty_nodes()
+    let mut tys = ast.empty_ints()
+    let mut holes = ast.empty_bools()
+    let mut parts = ast.empty_tys()
+    let mut cur_exp = elem_exp
+    let mut i = 0
+    while i < nkids(node):
+        let r = check_expr(ctx, kid_at(node, i), cur_exp)
+        ctx = r.ctx
+        kids2 = array_push[ast.Node](kids2, r.node)
+        tys = array_push[Int](tys, r.ty)
+        holes = array_push[Bool](holes, r.hole)
+        parts = array_push[ast.Ty](parts, r.part)
+        if r.hole == false and r.ty != 0 and cur_exp < 0:
+            cur_exp = r.ty
+        i += 1
+    # Type d'élément candidat : attendu, sinon premier élément complet.
+    let mut cand = elem_exp
+    if cand < 0:
+        let mut j = 0
+        while j < array_len[Int](tys):
+            if holes[j] == false and tys[j] != 0:
+                cand = tys[j]
+                j = array_len[Int](tys)
+            else:
+                j += 1
+    let mut n = node
+    n.kids = kids2
+    if cand < 0:
+        ctx = err_at(ctx, node, "TOM-TYPE-009", "type des éléments du tableau indéterminé")
+        return ResE(ctx, set_ty(n, 0), 0, false, ast.t_error())
+    let cand_ty = ty_at(ctx, cand)
+    let mut j = 0
+    while j < array_len[Int](tys):
+        if holes[j]:
+            let f = fill_ty(parts[j], cand_ty)
+            if f.ok == false:
+                ctx = err_at(ctx, kids2[j], "TOM-TYPE-009", "type de l'élément indéterminé dans ce contexte")
+        elif tys[j] != cand and tys[j] != 0:
+            ctx = err_at(ctx, kids2[j], "TOM-TYPE-001", concat("élément de type ", concat(ast.ty_show(ty_at(ctx, tys[j])), concat(" : ", concat(ast.ty_show(cand_ty), " attendu")))))
+        j += 1
+    let ra = intern(ctx, ast.ty1("array", cand_ty))
+    return ResE(ra.ctx, set_ty(n, ra.idx), ra.idx, false, ast.t_error())
+
+# ---------------------------------------------------------------------------
+# Opérateurs binaires
+# ---------------------------------------------------------------------------
+
+# Type les deux opérandes d'une comparaison ou d'une opération où un
+# littéral entier isolé prend le type de l'autre côté. Rend les deux
+# résultats dans un tableau [gauche, droite] via deux ResE chaînés :
+# on code la paire par un ResE dont node est un nœud binop reconstruit
+# et ty/hole ceux de la gauche ; la droite passe par res_pair_droite.
+struct ResPair:
+    ctx: Ctx
+    gauche: ResE
+    droite: ResE
+
+def type_operands(ctx0: Ctx, l: ast.Node, r: ast.Node, hint: Int) -> ResPair:
+    let mut ctx = ctx0
+    if is_int_lit(l) and is_int_lit(r) == false:
+        let rr = check_expr(ctx, r, hint)
+        ctx = rr.ctx
+        let lh = rr.ty
+        let mut lexp = hint
+        if rr.hole == false and rr.ty != 0:
+            lexp = rr.ty
+        let ll = check_expr(ctx, l, lexp)
+        ctx = ll.ctx
+        return ResPair(ctx, ll, rr)
+    if is_int_lit(r) and is_int_lit(l) == false:
+        let ll = check_expr(ctx, l, hint)
+        ctx = ll.ctx
+        let mut rexp = hint
+        if ll.hole == false and ll.ty != 0:
+            rexp = ll.ty
+        let rr = check_expr(ctx, r, rexp)
+        ctx = rr.ctx
+        return ResPair(ctx, ll, rr)
+    let ll = check_expr(ctx, l, hint)
+    ctx = ll.ctx
+    let mut rexp = hint
+    if ll.hole == false and ll.ty != 0:
+        rexp = ll.ty
+    let rr = check_expr(ctx, r, rexp)
+    ctx = rr.ctx
+    return ResPair(ctx, ll, rr)
+
+def expr_binop(ctx0: Ctx, node: ast.Node, expected: Int) -> ResE:
+    let mut ctx = ctx0
+    if nkids(node) < 2:
+        return err_res(ctx, node)
+    let l = kid_at(node, 0)
+    let r = kid_at(node, 1)
+    let op = node.s
+    let rb = intern(ctx, ast.t_bool())
+    ctx = rb.ctx
+    let bool_idx = rb.idx
+    if op == "and" or op == "or":
+        let rl = check_expr(ctx, l, bool_idx)
+        ctx = rl.ctx
+        let rr = check_expr(ctx, r, bool_idx)
+        ctx = rr.ctx
+        if rl.ty != bool_idx and rl.ty != 0:
+            ctx = err_at(ctx, rl.node, "TOM-TYPE-001", concat("opérande de « ", concat(op, concat(" » de type ", concat(ast.ty_show(ty_at(ctx, rl.ty)), " : Bool attendu")))))
+        if rr.ty != bool_idx and rr.ty != 0:
+            ctx = err_at(ctx, rr.node, "TOM-TYPE-001", concat("opérande de « ", concat(op, concat(" » de type ", concat(ast.ty_show(ty_at(ctx, rr.ty)), " : Bool attendu")))))
+        let mut n = replace_kid(node, 0, rl.node)
+        n = replace_kid(n, 1, rr.node)
+        return ResE(ctx, set_ty(n, bool_idx), bool_idx, false, ast.t_error())
+    if op == "==" or op == "!=":
+        return binop_eq(ctx, node, l, r, op, bool_idx)
+    if op == "<" or op == "<=" or op == ">" or op == ">=":
+        return binop_ord(ctx, node, l, r, op, bool_idx)
+    # Arithmétique + - * / %
+    let mut hint = -1
+    if expected >= 0 and is_numeric_kind(ty_at(ctx, expected).kind):
+        hint = expected
+    let pr = type_operands(ctx, l, r, hint)
+    ctx = pr.ctx
+    let mut n = replace_kid(node, 0, pr.gauche.node)
+    n = replace_kid(n, 1, pr.droite.node)
+    if pr.gauche.hole or pr.droite.hole:
+        ctx = err_at(ctx, n, "TOM-TYPE-001", concat("opération « ", concat(op, " » sur un type indéterminé")))
+        return ResE(ctx, set_ty(n, 0), 0, false, ast.t_error())
+    if pr.gauche.ty == 0 or pr.droite.ty == 0:
+        return ResE(ctx, set_ty(n, 0), 0, false, ast.t_error())
+    if pr.gauche.ty != pr.droite.ty:
+        ctx = err_at(ctx, n, "TOM-TYPE-001", concat("types incompatibles pour « ", concat(op, concat(" » : ", concat(ast.ty_show(ty_at(ctx, pr.gauche.ty)), concat(" et ", ast.ty_show(ty_at(ctx, pr.droite.ty))))))))
+        return ResE(ctx, set_ty(n, 0), 0, false, ast.t_error())
+    let k = ty_at(ctx, pr.gauche.ty).kind
+    if k == "named" or k == "array":
+        ctx = err_at(ctx, n, "TOM-TYPE-001", concat("« ", concat(op, concat(" » non défini pour ", ast.ty_show(ty_at(ctx, pr.gauche.ty))))))
+        return ResE(ctx, set_ty(n, 0), 0, false, ast.t_error())
+    if is_numeric_kind(k):
+        if op == "%" and k == "float":
+            ctx = err_at(ctx, n, "TOM-TYPE-006", "« % » est défini sur les entiers seulement")
+            return ResE(ctx, set_ty(n, 0), 0, false, ast.t_error())
+        return ResE(ctx, set_ty(n, pr.gauche.ty), pr.gauche.ty, false, ast.t_error())
+    if k == "string" and op == "+":
+        ctx = err_at(ctx, n, "TOM-TYPE-006", "pas de « + » sur String : utiliser concat")
+        return ResE(ctx, set_ty(n, 0), 0, false, ast.t_error())
+    ctx = err_at(ctx, n, "TOM-TYPE-006", concat("« ", concat(op, concat(" » non supporté pour ", ast.ty_show(ty_at(ctx, pr.gauche.ty))))))
+    return ResE(ctx, set_ty(n, 0), 0, false, ast.t_error())
+
+# == / != : secours mutuel des trous, puis comparabilité structurelle.
+def binop_eq(ctx0: Ctx, node: ast.Node, l: ast.Node, r: ast.Node, op: String, bool_idx: Int) -> ResE:
+    let mut ctx = ctx0
+    let pr = type_operands(ctx, l, r, -1)
+    ctx = pr.ctx
+    let mut gl = pr.gauche
+    let mut gr = pr.droite
+    let mut n = replace_kid(node, 0, gl.node)
+    n = replace_kid(n, 1, gr.node)
+    if gl.hole and gr.hole:
+        # Aucun côté ne peut secourir l'autre : le trou remonte.
+        return ResE(ctx, set_ty(n, bool_idx), bool_idx, true, ast.t_bool())
+    if gl.hole:
+        let f = fill_ty(gl.part, ty_at(ctx, gr.ty))
+        if f.ok:
+            let ri = intern(ctx, f.ty)
+            ctx = ri.ctx
+            gl = ResE(ctx, set_ty(gl.node, ri.idx), ri.idx, false, ast.t_error())
+            n = replace_kid(n, 0, gl.node)
+        else:
+            ctx = err_at(ctx, n, "TOM-TYPE-001", concat("types incompatibles pour « ", concat(op, " »")))
+            return ResE(ctx, set_ty(n, bool_idx), bool_idx, false, ast.t_error())
+    if gr.hole:
+        let f = fill_ty(gr.part, ty_at(ctx, gl.ty))
+        if f.ok:
+            let ri = intern(ctx, f.ty)
+            ctx = ri.ctx
+            gr = ResE(ctx, set_ty(gr.node, ri.idx), ri.idx, false, ast.t_error())
+            n = replace_kid(n, 1, gr.node)
+        else:
+            ctx = err_at(ctx, n, "TOM-TYPE-001", concat("types incompatibles pour « ", concat(op, " »")))
+            return ResE(ctx, set_ty(n, bool_idx), bool_idx, false, ast.t_error())
+    if gl.ty == 0 or gr.ty == 0:
+        return ResE(ctx, set_ty(n, bool_idx), bool_idx, false, ast.t_error())
+    if gl.ty != gr.ty:
+        ctx = err_at(ctx, n, "TOM-TYPE-001", concat("types incompatibles pour « ", concat(op, concat(" » : ", concat(ast.ty_show(ty_at(ctx, gl.ty)), concat(" et ", ast.ty_show(ty_at(ctx, gr.ty))))))))
+        return ResE(ctx, set_ty(n, bool_idx), bool_idx, false, ast.t_error())
+    let k = ty_at(ctx, gl.ty).kind
+    if k == "unit":
+        ctx = err_at(ctx, n, "TOM-TYPE-006", concat("« ", concat(op, " » non supporté pour Unit")))
+    elif k == "ioerror" or k == "parseerror":
+        ctx = err_at(ctx, n, "TOM-TYPE-001", concat("« ", concat(op, concat(" » non défini pour ", ast.ty_show(ty_at(ctx, gl.ty))))))
+    elif comparable_ty(ctx, ty_at(ctx, gl.ty), ast.empty_tys()) == false:
+        ctx = err_at(ctx, n, "TOM-TYPE-001", concat("« ", concat(op, concat(" » non défini pour ", concat(ast.ty_show(ty_at(ctx, gl.ty)), " : un composant n'est pas comparable")))))
+    return ResE(ctx, set_ty(n, bool_idx), bool_idx, false, ast.t_error())
+
+# < <= > >= : numériques de même type seulement (le bootstrap refuse
+# String : TOM-TYPE-006 ; les composites : TOM-TYPE-001).
+def binop_ord(ctx0: Ctx, node: ast.Node, l: ast.Node, r: ast.Node, op: String, bool_idx: Int) -> ResE:
+    let mut ctx = ctx0
+    let pr = type_operands(ctx, l, r, -1)
+    ctx = pr.ctx
+    let mut n = replace_kid(node, 0, pr.gauche.node)
+    n = replace_kid(n, 1, pr.droite.node)
+    if pr.gauche.hole or pr.droite.hole:
+        ctx = err_at(ctx, n, "TOM-TYPE-001", concat("comparaison « ", concat(op, " » sur un type indéterminé")))
+        return ResE(ctx, set_ty(n, bool_idx), bool_idx, false, ast.t_error())
+    if pr.gauche.ty == 0 or pr.droite.ty == 0:
+        return ResE(ctx, set_ty(n, bool_idx), bool_idx, false, ast.t_error())
+    if pr.gauche.ty != pr.droite.ty:
+        ctx = err_at(ctx, n, "TOM-TYPE-001", concat("types incompatibles pour « ", concat(op, concat(" » : ", concat(ast.ty_show(ty_at(ctx, pr.gauche.ty)), concat(" et ", ast.ty_show(ty_at(ctx, pr.droite.ty))))))))
+        return ResE(ctx, set_ty(n, bool_idx), bool_idx, false, ast.t_error())
+    let k = ty_at(ctx, pr.gauche.ty).kind
+    if is_numeric_kind(k):
+        return ResE(ctx, set_ty(n, bool_idx), bool_idx, false, ast.t_error())
+    if k == "named" or k == "array" or k == "option" or k == "result":
+        ctx = err_at(ctx, n, "TOM-TYPE-001", concat("« ", concat(op, concat(" » non défini pour ", ast.ty_show(ty_at(ctx, pr.gauche.ty))))))
+        return ResE(ctx, set_ty(n, bool_idx), bool_idx, false, ast.t_error())
+    ctx = err_at(ctx, n, "TOM-TYPE-006", concat("« ", concat(op, concat(" » non supporté pour ", ast.ty_show(ty_at(ctx, pr.gauche.ty))))))
+    return ResE(ctx, set_ty(n, bool_idx), bool_idx, false, ast.t_error())
+
+# ---------------------------------------------------------------------------
+# Appels
+# ---------------------------------------------------------------------------
+
+def builtin_impure(b: Int) -> Bool:
+    return b == 2 or b == 9 or b == 13 or b == 35 or b == 36 or b == 37 or b == 38 or b == 42
+
+# Type un argument contre un type attendu (indice interné) : secours
+# d'un trou (échec : TOM-TYPE-009), incompatibilité : TOM-TYPE-001.
+def check_arg(ctx0: Ctx, anode: ast.Node, exp_idx: Int) -> ResE:
+    let mut ctx = ctx0
+    let r = check_expr(ctx, anode, exp_idx)
+    ctx = r.ctx
+    if r.hole:
+        let f = fill_ty(r.part, ty_at(ctx, exp_idx))
+        if f.ok:
+            return ResE(ctx, set_ty(r.node, exp_idx), exp_idx, false, ast.t_error())
+        ctx = err_at(ctx, r.node, "TOM-TYPE-009", "type de l'argument indéterminé dans ce contexte")
+        return ResE(ctx, set_ty(r.node, 0), 0, false, ast.t_error())
+    if r.ty != exp_idx and r.ty != 0:
+        ctx = err_at(ctx, r.node, "TOM-TYPE-001", concat("argument de type ", concat(ast.ty_show(ty_at(ctx, r.ty)), concat(" : ", concat(ast.ty_show(ty_at(ctx, exp_idx)), " attendu")))))
+    return r
+
+# Type tous les arguments d'un appel sans attendu (annotation seule).
+def type_args_plain(ctx0: Ctx, node: ast.Node, callee: ast.Node) -> ResS:
+    let mut ctx = ctx0
+    let mut ks = ast.empty_nodes()
+    ks = array_push[ast.Node](ks, callee)
+    let mut i = 1
+    while i < nkids(node):
+        let r = check_expr(ctx, kid_at(node, i), -1)
+        ctx = r.ctx
+        ks = array_push[ast.Node](ks, r.node)
+        i += 1
+    let mut n = node
+    n.kids = ks
+    return ResS(ctx, n)
+
+def expr_call(ctx0: Ctx, node: ast.Node, expected: Int) -> ResE:
+    let mut ctx = ctx0
+    if nkids(node) < 1:
+        return err_res(ctx, node)
+    let callee = kid_at(node, 0)
+    let mut sym = node.sym
+    if sym == -1:
+        sym = callee.sym
+    let mut aux = node.aux
+    if aux == -1:
+        aux = callee.aux
+    if callee.kind == "bctor":
+        return call_bctor(ctx, node, callee, aux, expected)
+    if callee.kind == "ctor":
+        return call_ctor(ctx, node, callee, sym, aux, expected)
+    if callee.kind == "tapp":
+        return call_tapp(ctx, node, callee, sym, expected)
+    if callee.kind == "name" or callee.kind == "member":
+        if sym >= 0 and sym < array_len[ast.FuncSig](ctx.prog.funcs):
+            return call_func(ctx, node, callee, sym, expected)
+        ctx = err_at(ctx, callee, "TOM-NAME-001", concat("fonction inconnue « ", concat(callee.s, " »")))
+        let rs = type_args_plain(ctx, node, set_ty(callee, 0))
+        return ResE(rs.ctx, set_ty(rs.node, 0), 0, false, ast.t_error())
+    # Appel d'une expression quelconque : hors sous-ensemble (pas de
+    # valeurs fonction) — on type quand même callee et arguments.
+    let rc = check_expr(ctx, callee, -1)
+    ctx = rc.ctx
+    let rs = type_args_plain(ctx, node, rc.node)
+    ctx = err_at(rs.ctx, callee, "TOM-TYPE-006", "appel d'une expression qui n'est pas une fonction nommée")
+    return ResE(ctx, set_ty(rs.node, 0), 0, false, ast.t_error())
+
+# Some / None / Ok / Err (callee "bctor", aux : 0 Some, 1 None, 2 Ok, 3 Err).
+def call_bctor(ctx0: Ctx, node: ast.Node, callee: ast.Node, aux: Int, expected: Int) -> ResE:
+    let mut ctx = ctx0
+    let nargs = nkids(node) - 1
+    let mut exp_ty = ast.t_error()
+    let mut has_exp = false
+    if expected >= 0:
+        exp_ty = ty_at(ctx, expected)
+        has_exp = true
+    if aux == 1:
+        # None
+        if nargs != 0:
+            let rs = type_args_plain(ctx, node, set_ty(callee, 0))
+            ctx = err_at(rs.ctx, node, "TOM-TYPE-005", "« None » attend 0 argument")
+            return ResE(ctx, set_ty(rs.node, 0), 0, false, ast.t_error())
+        let mut n = node
+        n.kids = ast.empty_nodes()
+        if has_exp and exp_ty.kind == "option":
+            n.kids = array_push[ast.Node](n.kids, set_ty(callee, expected))
+            return ResE(ctx, set_ty(n, expected), expected, false, ast.t_error())
+        let part = ast.ty1("option", ast.t_error())
+        n.kids = array_push[ast.Node](n.kids, set_ty(callee, 0))
+        return ResE(ctx, set_ty(n, 0), 0, true, part)
+    if nargs != 1:
+        let rs = type_args_plain(ctx, node, set_ty(callee, 0))
+        ctx = err_at(rs.ctx, node, "TOM-TYPE-005", "constructeur qui attend exactement 1 argument")
+        return ResE(ctx, set_ty(rs.node, 0), 0, false, ast.t_error())
+    let anode = kid_at(node, 1)
+    # Type attendu pour l'argument, selon le constructeur et l'attendu.
+    let mut arg_exp = -1
+    if aux == 0 and has_exp and exp_ty.kind == "option" and array_len[ast.Ty](exp_ty.args) == 1:
+        let ri = intern(ctx, exp_ty.args[0])
+        ctx = ri.ctx
+        arg_exp = ri.idx
+    if aux == 2 and has_exp and exp_ty.kind == "result" and array_len[ast.Ty](exp_ty.args) == 2:
+        let ri = intern(ctx, exp_ty.args[0])
+        ctx = ri.ctx
+        arg_exp = ri.idx
+    if aux == 3 and has_exp and exp_ty.kind == "result" and array_len[ast.Ty](exp_ty.args) == 2:
+        let ri = intern(ctx, exp_ty.args[1])
+        ctx = ri.ctx
+        arg_exp = ri.idx
+    let r = check_expr(ctx, anode, arg_exp)
+    ctx = r.ctx
+    let mut n = node
+    n.kids = ast.empty_nodes()
+    n.kids = array_push[ast.Node](n.kids, callee)
+    n.kids = array_push[ast.Node](n.kids, r.node)
+    # Cas complet par l'attendu : Option[T] pour Some, Result[T, E] pour Ok/Err.
+    if aux == 0 and has_exp and exp_ty.kind == "option":
+        if r.hole:
+            let f = fill_ty(r.part, ty_at(ctx, arg_exp))
+            if f.ok:
+                n = replace_kid(n, 0, set_ty(callee, expected))
+                return ResE(ctx, set_ty(n, expected), expected, false, ast.t_error())
+        elif r.ty == arg_exp or r.ty == 0:
+            n = replace_kid(n, 0, set_ty(callee, expected))
+            return ResE(ctx, set_ty(n, expected), expected, false, ast.t_error())
+        else:
+            ctx = err_at(ctx, r.node, "TOM-TYPE-001", concat("argument de « Some » de type ", concat(ast.ty_show(ty_at(ctx, r.ty)), concat(" : ", concat(ast.ty_show(ty_at(ctx, arg_exp)), " attendu")))))
+            return ResE(ctx, set_ty(n, 0), 0, false, ast.t_error())
+    if (aux == 2 or aux == 3) and has_exp and exp_ty.kind == "result":
+        if r.hole:
+            let f = fill_ty(r.part, ty_at(ctx, arg_exp))
+            if f.ok:
+                n = replace_kid(n, 0, set_ty(callee, expected))
+                return ResE(ctx, set_ty(n, expected), expected, false, ast.t_error())
+        elif r.ty == arg_exp or r.ty == 0:
+            n = replace_kid(n, 0, set_ty(callee, expected))
+            return ResE(ctx, set_ty(n, expected), expected, false, ast.t_error())
+        else:
+            ctx = err_at(ctx, r.node, "TOM-TYPE-001", concat("argument du constructeur de type ", concat(ast.ty_show(ty_at(ctx, r.ty)), concat(" : ", concat(ast.ty_show(ty_at(ctx, arg_exp)), " attendu")))))
+            return ResE(ctx, set_ty(n, 0), 0, false, ast.t_error())
+    # Pas d'attendu exploitable : type partiel ou complet, trou éventuel.
+    if aux == 0:
+        if r.hole:
+            let part = ast.ty1("option", r.part)
+            return ResE(ctx, set_ty(n, 0), 0, true, part)
+        if r.ty == 0:
+            return ResE(ctx, set_ty(n, 0), 0, false, ast.t_error())
+        let ro = intern(ctx, ast.ty1("option", ty_at(ctx, r.ty)))
+        n = replace_kid(n, 0, set_ty(callee, ro.idx))
+        return ResE(ro.ctx, set_ty(n, ro.idx), ro.idx, false, ast.t_error())
+    if aux == 2:
+        if r.hole:
+            let part = ast.ty2("result", r.part, ast.t_error())
+            return ResE(ctx, set_ty(n, 0), 0, true, part)
+        if r.ty == 0:
+            return ResE(ctx, set_ty(n, 0), 0, false, ast.t_error())
+        let part = ast.ty2("result", ty_at(ctx, r.ty), ast.t_error())
+        return ResE(ctx, set_ty(n, 0), 0, true, part)
+    if aux == 3:
+        if r.hole:
+            let part = ast.ty2("result", ast.t_error(), r.part)
+            return ResE(ctx, set_ty(n, 0), 0, true, part)
+        if r.ty == 0:
+            return ResE(ctx, set_ty(n, 0), 0, false, ast.t_error())
+        let part = ast.ty2("result", ast.t_error(), ty_at(ctx, r.ty))
+        return ResE(ctx, set_ty(n, 0), 0, true, part)
+    return ResE(ctx, set_ty(n, 0), 0, false, ast.t_error())
+
+# Constructeur de struct (aux = -1) ou de variant d'enum (aux = variant).
+def call_ctor(ctx0: Ctx, node: ast.Node, callee: ast.Node, sym: Int, aux: Int, expected: Int) -> ResE:
+    let mut ctx = ctx0
+    if sym < 0 or sym >= array_len[ast.TypeDecl](ctx.prog.decls):
+        let rs = type_args_plain(ctx, node, set_ty(callee, 0))
+        return ResE(rs.ctx, set_ty(rs.node, 0), 0, false, ast.t_error())
+    let d = ctx.prog.decls[sym]
+    let mut charges = ast.empty_tys()
+    let mut charges_ok = true
+    if aux == -1:
+        charges = d.ftypes
+    elif aux >= 0 and aux < array_len[Array[ast.Ty]](d.vtypes):
+        charges = d.vtypes[aux]
+    else:
+        charges_ok = false
+    let rn = intern(ctx, ast.ty_named(d.name, d.modidx))
+    ctx = rn.ctx
+    if charges_ok == false or nkids(node) - 1 != array_len[ast.Ty](charges):
+        let rs = type_args_plain(ctx, node, set_ty(callee, rn.idx))
+        ctx = err_at(rs.ctx, node, "TOM-TYPE-005", concat("« ", concat(d.name, concat(" » attend ", concat(to_string(array_len[ast.Ty](charges)), " argument(s)")))))
+        return ResE(ctx, set_ty(rs.node, 0), 0, false, ast.t_error())
+    let mut ks = ast.empty_nodes()
+    ks = array_push[ast.Node](ks, set_ty(callee, rn.idx))
+    let mut i = 0
+    while i < array_len[ast.Ty](charges):
+        let ri = intern(ctx, charges[i])
+        ctx = ri.ctx
+        let r = check_arg(ctx, kid_at(node, i + 1), ri.idx)
+        ctx = r.ctx
+        ks = array_push[ast.Node](ks, r.node)
+        i += 1
+    let mut n = node
+    n.kids = ks
+    return ResE(ctx, set_ty(n, rn.idx), rn.idx, false, ast.t_error())
+
+# Appel d'une fonction (utilisateur ou builtin non générique).
+def call_func(ctx0: Ctx, node: ast.Node, callee: ast.Node, sym: Int, expected: Int) -> ResE:
+    let mut ctx = ctx0
+    let sig = ctx.prog.funcs[sym]
+    if sig.builtin == 32 or sig.builtin == 33 or sig.builtin == 34:
+        ctx = err_at(ctx, node, "TOM-TYPE-014", concat("appel générique sans crochets : « ", concat(sig.name, " » exige un argument de type entre crochets")))
+        let rs = type_args_plain(ctx, node, set_ty(callee, 0))
+        return ResE(rs.ctx, set_ty(rs.node, 0), 0, false, ast.t_error())
+    let mut pure_cal = sig.is_pure
+    if sig.builtin >= 0:
+        pure_cal = builtin_impure(sig.builtin) == false
+    if ctx.est_pure and pure_cal == false:
+        ctx = err_at(ctx, callee, "TOM-TYPE-013", concat("la fonction pure en cours appelle « ", concat(sig.name, " », qui n'est pas pure")))
+    let rr = intern(ctx, sig.ret)
+    ctx = rr.ctx
+    if nkids(node) - 1 != array_len[ast.Ty](sig.ptypes):
+        let rs = type_args_plain(ctx, node, set_ty(callee, 0))
+        ctx = err_at(rs.ctx, node, "TOM-TYPE-005", concat("« ", concat(sig.name, concat(" » attend ", concat(to_string(array_len[ast.Ty](sig.ptypes)), " argument(s)")))))
+        return ResE(ctx, set_ty(rs.node, rr.idx), rr.idx, false, ast.t_error())
+    let mut ks = ast.empty_nodes()
+    ks = array_push[ast.Node](ks, set_ty(callee, 0))
+    let mut i = 0
+    while i < array_len[ast.Ty](sig.ptypes):
+        let ri = intern(ctx, sig.ptypes[i])
+        ctx = ri.ctx
+        let r = check_arg(ctx, kid_at(node, i + 1), ri.idx)
+        ctx = r.ctx
+        ks = array_push[ast.Node](ks, r.node)
+        i += 1
+    let mut n = node
+    n.kids = ks
+    return ResE(ctx, set_ty(n, rr.idx), rr.idx, false, ast.t_error())
+
+# Appel à crochets : builtins génériques 32/33/34, sinon TOM-TYPE-014.
+def call_tapp(ctx0: Ctx, node: ast.Node, callee: ast.Node, sym: Int, expected: Int) -> ResE:
+    let mut ctx = ctx0
+    if sym < 0 or sym >= array_len[ast.FuncSig](ctx.prog.funcs):
+        let rs = type_args_plain(ctx, node, set_ty(callee, 0))
+        return ResE(rs.ctx, set_ty(rs.node, 0), 0, false, ast.t_error())
+    let sig = ctx.prog.funcs[sym]
+    if sig.builtin != 32 and sig.builtin != 33 and sig.builtin != 34:
+        ctx = err_at(ctx, node, "TOM-TYPE-014", concat("« ", concat(sig.name, " » n'est pas une fonction générique : appel à crochets refusé")))
+        let rs = type_args_plain(ctx, node, set_ty(callee, 0))
+        return ResE(rs.ctx, set_ty(rs.node, 0), 0, false, ast.t_error())
+    if nkids(callee) != 1:
+        ctx = err_at(ctx, node, "TOM-TYPE-014", concat("« ", concat(sig.name, " » attend exactement 1 argument de type")))
+        let rs = type_args_plain(ctx, node, set_ty(callee, 0))
+        return ResE(rs.ctx, set_ty(rs.node, 0), 0, false, ast.t_error())
+    let tn = kid_at(callee, 0)
+    let tr = resolver.type_of_node(ctx.prog.mods, ctx.prog.decls, ctx.modidx, tn)
+    if tr.code != "":
+        ctx = err_at(ctx, tn, tr.code, tr.msg)
+        let rs = type_args_plain(ctx, node, set_ty(callee, 0))
+        return ResE(rs.ctx, set_ty(rs.node, 0), 0, false, ast.t_error())
+    let t_arg = tr.ty
+    let ra = intern(ctx, ast.ty1("array", t_arg))
+    ctx = ra.ctx
+    let arr_idx = ra.idx
+    let nargs = nkids(node) - 1
+    if sig.builtin == 32:
+        # array_new[T]() -> Array[T]
+        if nargs != 0:
+            let rs = type_args_plain(ctx, node, set_ty(callee, arr_idx))
+            ctx = err_at(rs.ctx, node, "TOM-TYPE-005", "« array_new » attend 0 argument")
+            return ResE(ctx, set_ty(rs.node, arr_idx), arr_idx, false, ast.t_error())
+        let mut n = node
+        n.kids = ast.empty_nodes()
+        n.kids = array_push[ast.Node](n.kids, set_ty(callee, arr_idx))
+        return ResE(ctx, set_ty(n, arr_idx), arr_idx, false, ast.t_error())
+    if sig.builtin == 33:
+        # array_len[T](a: Array[T]) -> Int
+        let ri = intern(ctx, ast.t_int())
+        ctx = ri.ctx
+        if nargs != 1:
+            let rs = type_args_plain(ctx, node, set_ty(callee, ri.idx))
+            ctx = err_at(rs.ctx, node, "TOM-TYPE-005", "« array_len » attend 1 argument")
+            return ResE(ctx, set_ty(rs.node, ri.idx), ri.idx, false, ast.t_error())
+        let r = check_arg(ctx, kid_at(node, 1), arr_idx)
+        ctx = r.ctx
+        let mut n = node
+        n.kids = ast.empty_nodes()
+        n.kids = array_push[ast.Node](n.kids, set_ty(callee, ri.idx))
+        n.kids = array_push[ast.Node](n.kids, r.node)
+        return ResE(ctx, set_ty(n, ri.idx), ri.idx, false, ast.t_error())
+    # array_push[T](a: Array[T], x: T) -> Array[T]
+    if nargs != 2:
+        let rs = type_args_plain(ctx, node, set_ty(callee, arr_idx))
+        ctx = err_at(rs.ctx, node, "TOM-TYPE-005", "« array_push » attend 2 arguments")
+        return ResE(ctx, set_ty(rs.node, arr_idx), arr_idx, false, ast.t_error())
+    let r0 = check_arg(ctx, kid_at(node, 1), arr_idx)
+    ctx = r0.ctx
+    let rt = intern(ctx, t_arg)
+    ctx = rt.ctx
+    let r1 = check_arg(ctx, kid_at(node, 2), rt.idx)
+    ctx = r1.ctx
+    let mut n = node
+    n.kids = ast.empty_nodes()
+    n.kids = array_push[ast.Node](n.kids, set_ty(callee, arr_idx))
+    n.kids = array_push[ast.Node](n.kids, r0.node)
+    n.kids = array_push[ast.Node](n.kids, r1.node)
+    return ResE(ctx, set_ty(n, arr_idx), arr_idx, false, ast.t_error())
+
+# Postfixe « ? » : Option[T] exige un retour Option[T] ; Result[T, E]
+# exige un retour Result[T', E] de même erreur.
+def expr_try(ctx0: Ctx, node: ast.Node, expected: Int) -> ResE:
+    let mut ctx = ctx0
+    if nkids(node) < 1:
+        return err_res(ctx, node)
+    let r = check_expr(ctx, kid_at(node, 0), -1)
+    ctx = r.ctx
+    let n = replace_kid(node, 0, r.node)
+    if ctx.inclause != 0:
+        ctx = err_at(ctx, n, "TOM-TYPE-018", "opérateur « ? » interdit dans une clause de contrat")
+        return ResE(ctx, set_ty(n, 0), 0, false, ast.t_error())
+    if r.ty == 0:
+        return ResE(ctx, set_ty(n, 0), 0, false, ast.t_error())
+    let t = ty_at(ctx, r.ty)
+    let rt = ty_at(ctx, ctx.ret)
+    if t.kind == "option" and array_len[ast.Ty](t.args) == 1:
+        if rt.kind == "option" and array_len[ast.Ty](rt.args) == 1 and ast.ty_eq(rt.args[0], t.args[0]):
+            let ri = intern(ctx, t.args[0])
+            return ResE(ri.ctx, set_ty(n, ri.idx), ri.idx, false, ast.t_error())
+        ctx = err_at(ctx, n, "TOM-TYPE-010", concat("« ? » sur ", concat(ast.ty_show(t), concat(" impossible dans une fonction qui rend ", ast.ty_show(rt)))))
+        return ResE(ctx, set_ty(n, 0), 0, false, ast.t_error())
+    if t.kind == "result" and array_len[ast.Ty](t.args) == 2:
+        if rt.kind == "result" and array_len[ast.Ty](rt.args) == 2 and ast.ty_eq(rt.args[1], t.args[1]):
+            let ri = intern(ctx, t.args[0])
+            return ResE(ri.ctx, set_ty(n, ri.idx), ri.idx, false, ast.t_error())
+        ctx = err_at(ctx, n, "TOM-TYPE-010", concat("« ? » sur ", concat(ast.ty_show(t), concat(" impossible dans une fonction qui rend ", ast.ty_show(rt)))))
+        return ResE(ctx, set_ty(n, 0), 0, false, ast.t_error())
+    ctx = err_at(ctx, n, "TOM-TYPE-010", concat("« ? » ne s'applique qu'à un Option ou un Result, pas à ", ast.ty_show(t)))
+    return ResE(ctx, set_ty(n, 0), 0, false, ast.t_error())
+
+# Constructeur nu en expression (variant sans charge, None nu) :
+# le resolver l'a déjà transformé en "pctor" (sym/aux posés).
+def expr_pctor(ctx0: Ctx, node: ast.Node, expected: Int) -> ResE:
+    let mut ctx = ctx0
+    if node.sym >= 0 and node.sym < array_len[ast.TypeDecl](ctx.prog.decls):
+        let d = ctx.prog.decls[node.sym]
+        let rn = intern(ctx, ast.ty_named(d.name, d.modidx))
+        return ResE(rn.ctx, set_ty(node, rn.idx), rn.idx, false, ast.t_error())
+    if node.sym == -2:
+        if node.aux == 1:
+            # None nu
+            if expected >= 0 and ty_at(ctx, expected).kind == "option":
+                return ResE(ctx, set_ty(node, expected), expected, false, ast.t_error())
+            let part = ast.ty1("option", ast.t_error())
+            return ResE(ctx, set_ty(node, 0), 0, true, part)
+        ctx = err_at(ctx, node, "TOM-TYPE-006", "constructeur sans argument là où une charge est exigée")
+        return err_res(ctx, node)
+    return err_res(ctx, node)
+
+# ---------------------------------------------------------------------------
+# Motifs de match
+# ---------------------------------------------------------------------------
+
+def pat_add_bind(ctx0: Ctx, acc: ResP, name: String, ty: Int, bnode: ast.Node) -> ResP:
+    let mut ctx = ctx0
+    let mut i = 0
+    let mut dup = false
+    while i < array_len[String](acc.bnames):
+        if acc.bnames[i] == name:
+            dup = true
+        i += 1
+    if dup:
+        ctx = err_at(ctx, bnode, "TOM-NAME-002", concat("liaison « ", concat(name, " » dupliquée dans le même motif")))
+        return ResP(ctx, acc.node, acc.ok, acc.bnames, acc.btys, acc.bnodes)
+    let mut bnames = array_push[String](acc.bnames, name)
+    let mut btys = array_push[Int](acc.btys, ty)
+    let mut bnodes = array_push[ast.Node](acc.bnodes, bnode)
+    return ResP(ctx, acc.node, acc.ok, bnames, btys, bnodes)
+
+def pat_merge(ctx0: Ctx, acc: ResP, sub: ResP) -> ResP:
+    let mut ctx = ctx0
+    let mut r = ResP(ctx, acc.node, acc.ok and sub.ok, acc.bnames, acc.btys, acc.bnodes)
+    let mut i = 0
+    while i < array_len[String](sub.bnames):
+        r = pat_add_bind(ctx, ResP(ctx, r.node, r.ok, r.bnames, r.btys, r.bnodes), sub.bnames[i], sub.btys[i], sub.bnodes[i])
+        ctx = r.ctx
+        i += 1
+    return ResP(ctx, r.node, r.ok, r.bnames, r.btys, r.bnodes)
+
+def check_pattern(ctx0: Ctx, pat: ast.Node, scrut: Int) -> ResP:
+    let mut ctx = ctx0
+    let empty = ResP(ctx, pat, true, ast.empty_strs(), ast.empty_ints(), ast.empty_nodes())
+    if pat.kind == "pwild":
+        return ResP(ctx, set_ty(pat, scrut), true, ast.empty_strs(), ast.empty_ints(), ast.empty_nodes())
+    if pat.kind == "pbind":
+        let r = pat_add_bind(ctx, empty, pat.s, scrut, pat)
+        return ResP(r.ctx, set_ty(pat, scrut), r.ok, r.bnames, r.btys, r.bnodes)
+    if pat.kind == "plit":
+        return pat_lit(ctx, pat, scrut)
+    if pat.kind == "pctor":
+        return pat_ctor(ctx, pat, scrut)
+    return ResP(ctx, set_ty(pat, scrut), false, ast.empty_strs(), ast.empty_ints(), ast.empty_nodes())
+
+def pat_lit(ctx0: Ctx, pat: ast.Node, scrut: Int) -> ResP:
+    let mut ctx = ctx0
+    let lit = kid_at(pat, 0)
+    let mut ok = true
+    if scrut != 0:
+        let sk = ty_at(ctx, scrut).kind
+        if lit.kind == "int":
+            if sk == "int" or sk == "uint":
+                if lit_overflow(lit.s, sk == "uint", false):
+                    ctx = err_at(ctx, pat, "TOM-TYPE-003", concat("littéral « ", concat(lit.s, " » hors de la plage du type")))
+            else:
+                ok = false
+        elif lit.kind == "float":
+            if sk != "float":
+                ok = false
+        elif lit.kind == "str":
+            if sk != "string":
+                ok = false
+        elif lit.kind == "bool":
+            if sk != "bool":
+                ok = false
+        else:
+            ok = false
+    if ok == false:
+        ctx = err_at(ctx, pat, "TOM-TYPE-012", concat("motif littéral invalide pour ", ast.ty_show(ty_at(ctx, scrut))))
+    let mut n = replace_kid(pat, 0, set_ty(lit, scrut))
+    return ResP(ctx, set_ty(n, scrut), ok, ast.empty_strs(), ast.empty_ints(), ast.empty_nodes())
+
+# Vérifie les sous-motifs contre les types de charges donnés.
+def pat_subs(ctx0: Ctx, pat: ast.Node, charges: Array[ast.Ty], scrut: Int) -> ResP:
+    let mut ctx = ctx0
+    if nkids(pat) != array_len[ast.Ty](charges):
+        ctx = err_at(ctx, pat, "TOM-TYPE-012", concat("motif « ", concat(pat.s, concat(" » : ", concat(to_string(array_len[ast.Ty](charges)), " sous-motif(s) attendu(s)")))))
+        # On déclare quand même les liaisons (type erreur) pour éviter
+        # des TOM-NAME-001 en cascade dans le corps du bras.
+        let mut acc2 = ResP(ctx, pat, false, ast.empty_strs(), ast.empty_ints(), ast.empty_nodes())
+        let mut ks2 = ast.empty_nodes()
+        let mut j = 0
+        while j < nkids(pat):
+            let sub2 = check_pattern(ctx, kid_at(pat, j), 0)
+            ctx = sub2.ctx
+            ks2 = array_push[ast.Node](ks2, sub2.node)
+            acc2 = pat_merge(ctx, ResP(ctx, pat, false, acc2.bnames, acc2.btys, acc2.bnodes), sub2)
+            ctx = acc2.ctx
+            j += 1
+        let mut n2 = pat
+        n2.kids = ks2
+        return ResP(ctx, set_ty(n2, scrut), false, acc2.bnames, acc2.btys, acc2.bnodes)
+    let mut acc = ResP(ctx, pat, true, ast.empty_strs(), ast.empty_ints(), ast.empty_nodes())
+    let mut ks = ast.empty_nodes()
+    let mut i = 0
+    while i < nkids(pat):
+        let ri = intern(ctx, charges[i])
+        ctx = ri.ctx
+        let sub = check_pattern(ctx, kid_at(pat, i), ri.idx)
+        ctx = sub.ctx
+        ks = array_push[ast.Node](ks, sub.node)
+        acc = pat_merge(ctx, ResP(ctx, pat, acc.ok, acc.bnames, acc.btys, acc.bnodes), sub)
+        ctx = acc.ctx
+        i += 1
+    let mut n = pat
+    n.kids = ks
+    return ResP(ctx, set_ty(n, scrut), acc.ok, acc.bnames, acc.btys, acc.bnodes)
+
+def pat_ctor(ctx0: Ctx, pat: ast.Node, scrut: Int) -> ResP:
+    let mut ctx = ctx0
+    if scrut == 0:
+        # Type examiné inconnu : on déclare quand même les liaisons.
+        let mut acc = ResP(ctx, pat, true, ast.empty_strs(), ast.empty_ints(), ast.empty_nodes())
+        let mut ks = ast.empty_nodes()
+        let mut i = 0
+        while i < nkids(pat):
+            let sub = check_pattern(ctx, kid_at(pat, i), 0)
+            ctx = sub.ctx
+            ks = array_push[ast.Node](ks, sub.node)
+            acc = pat_merge(ctx, ResP(ctx, pat, acc.ok, acc.bnames, acc.btys, acc.bnodes), sub)
+            ctx = acc.ctx
+            i += 1
+        let mut n0 = pat
+        n0.kids = ks
+        return ResP(ctx, set_ty(n0, 0), true, acc.bnames, acc.btys, acc.bnodes)
+    let sty = ty_at(ctx, scrut)
+    if pat.sym >= 0 and pat.sym < array_len[ast.TypeDecl](ctx.prog.decls):
+        let d = ctx.prog.decls[pat.sym]
+        if sty.kind != "named" or sty.name != d.name or sty.modidx != d.modidx:
+            ctx = err_at(ctx, pat, "TOM-TYPE-012", concat("motif « ", concat(pat.s, concat(" » invalide pour ", ast.ty_show(sty)))))
+            return ResP(ctx, set_ty(pat, scrut), false, ast.empty_strs(), ast.empty_ints(), ast.empty_nodes())
+        if d.is_enum:
+            if pat.aux < 0 or pat.aux >= array_len[Array[ast.Ty]](d.vtypes):
+                ctx = err_at(ctx, pat, "TOM-TYPE-012", concat("variant inconnu dans le motif « ", concat(pat.s, " »")))
+                return ResP(ctx, set_ty(pat, scrut), false, ast.empty_strs(), ast.empty_ints(), ast.empty_nodes())
+            return pat_subs(ctx, pat, d.vtypes[pat.aux], scrut)
+        return pat_subs(ctx, pat, d.ftypes, scrut)
+    if pat.sym == -2:
+        if pat.aux == 0:
+            if sty.kind == "option" and array_len[ast.Ty](sty.args) == 1:
+                let mut charges = ast.empty_tys()
+                charges = array_push[ast.Ty](charges, sty.args[0])
+                return pat_subs(ctx, pat, charges, scrut)
+        elif pat.aux == 1:
+            if sty.kind == "option":
+                return pat_subs(ctx, pat, ast.empty_tys(), scrut)
+        elif pat.aux == 2:
+            if sty.kind == "result" and array_len[ast.Ty](sty.args) == 2:
+                let mut charges = ast.empty_tys()
+                charges = array_push[ast.Ty](charges, sty.args[0])
+                return pat_subs(ctx, pat, charges, scrut)
+        elif pat.aux == 3:
+            if sty.kind == "result" and array_len[ast.Ty](sty.args) == 2:
+                let mut charges = ast.empty_tys()
+                charges = array_push[ast.Ty](charges, sty.args[1])
+                return pat_subs(ctx, pat, charges, scrut)
+        ctx = err_at(ctx, pat, "TOM-TYPE-012", concat("motif invalide pour ", ast.ty_show(sty)))
+        return ResP(ctx, set_ty(pat, scrut), false, ast.empty_strs(), ast.empty_ints(), ast.empty_nodes())
+    # Constructeur non résolu : le resolver a déjà diagnostiqué.
+    let mut acc = ResP(ctx, pat, false, ast.empty_strs(), ast.empty_ints(), ast.empty_nodes())
+    let mut ks = ast.empty_nodes()
+    let mut i = 0
+    while i < nkids(pat):
+        let sub = check_pattern(ctx, kid_at(pat, i), 0)
+        ctx = sub.ctx
+        ks = array_push[ast.Node](ks, sub.node)
+        acc = pat_merge(ctx, ResP(ctx, pat, acc.ok, acc.bnames, acc.btys, acc.bnodes), sub)
+        ctx = acc.ctx
+        i += 1
+    let mut n = pat
+    n.kids = ks
+    return ResP(ctx, set_ty(n, scrut), false, acc.bnames, acc.btys, acc.bnodes)
+
+# ---------------------------------------------------------------------------
+# Cibles d'affectation
+# ---------------------------------------------------------------------------
+
+def check_target(ctx0: Ctx, node: ast.Node) -> ResT:
+    let mut ctx = ctx0
+    if node.kind == "name":
+        let i = lookup_idx(ctx, node.s)
+        if i < 0:
+            ctx = err_at(ctx, node, "TOM-NAME-001", concat("nom inconnu « ", concat(node.s, " »")))
+            return ResT(ctx, set_ty(node, 0), 0, false, false)
+        let ty = ctx.stys[i]
+        return ResT(ctx, set_ty(node, ty), ty, ctx.smuts[i], true)
+    if node.kind == "member":
+        if nkids(node) < 1:
+            return ResT(ctx, set_ty(node, 0), 0, false, false)
+        if node.sym != -1:
+            ctx = err_at(ctx, node, "TOM-NAME-001", concat("nom « ", concat(node.s, " » utilisé comme une cible")))
+            return ResT(ctx, set_ty(node, 0), 0, false, false)
+        let rb = check_target(ctx, kid_at(node, 0))
+        ctx = rb.ctx
+        let mut n = replace_kid(node, 0, rb.node)
+        if rb.ty == 0:
+            return ResT(ctx, set_ty(n, 0), 0, rb.rootmut, rb.rootfound)
+        let rf = field_type(ctx, n, rb.ty)
+        ctx = rf.ctx
+        if rf.idx < 0:
+            return ResT(ctx, set_ty(n, 0), 0, rb.rootmut, rb.rootfound)
+        n.aux = rf.idx / 1000000
+        let fty = rf.idx % 1000000
+        return ResT(ctx, set_ty(n, fty), fty, rb.rootmut, rb.rootfound)
+    if node.kind == "index":
+        if nkids(node) < 2:
+            return ResT(ctx, set_ty(node, 0), 0, false, false)
+        let rb = check_target(ctx, kid_at(node, 0))
+        ctx = rb.ctx
+        let ri0 = intern(ctx, ast.t_int())
+        ctx = ri0.ctx
+        let ridx = check_expr(ctx, kid_at(node, 1), ri0.idx)
+        ctx = ridx.ctx
+        let mut n = replace_kid(node, 0, rb.node)
+        n = replace_kid(n, 1, ridx.node)
+        if ridx.ty != ri0.idx and ridx.ty != 0:
+            ctx = err_at(ctx, ridx.node, "TOM-TYPE-001", concat("indice de type ", concat(ast.ty_show(ty_at(ctx, ridx.ty)), " : Int attendu")))
+        if rb.ty == 0:
+            return ResT(ctx, set_ty(n, 0), 0, rb.rootmut, rb.rootfound)
+        let bt = ty_at(ctx, rb.ty)
+        if bt.kind == "array" and array_len[ast.Ty](bt.args) == 1:
+            let re = intern(ctx, bt.args[0])
+            return ResT(re.ctx, set_ty(n, re.idx), re.idx, rb.rootmut, rb.rootfound)
+        ctx = err_at(ctx, n, "TOM-TYPE-006", concat("indexation de ", concat(ast.ty_show(bt), " : seul un Array peut être indexé")))
+        return ResT(ctx, set_ty(n, 0), 0, rb.rootmut, rb.rootfound)
+    return ResT(ctx, set_ty(node, 0), 0, false, false)
+
+# ---------------------------------------------------------------------------
+# Instructions
+# ---------------------------------------------------------------------------
+
+def check_block(ctx0: Ctx, node: ast.Node) -> ResS:
+    let mut ctx = push_scope(ctx0)
+    let r = check_block_scoped(ctx, node)
+    ctx = pop_scope(r.ctx)
+    return ResS(ctx, r.node)
+
+# Corps d'un bloc dont la portée est déjà empilée par l'appelant
+# (corps de fonction, de boucle « for », de bras de match).
+def check_block_scoped(ctx0: Ctx, node: ast.Node) -> ResS:
+    let mut ctx = ctx0
+    let mut ks = ast.empty_nodes()
+    let mut i = 0
+    while i < nkids(node):
+        let r = check_stmt(ctx, kid_at(node, i))
+        ctx = r.ctx
+        ks = array_push[ast.Node](ks, r.node)
+        i += 1
+    let mut n = node
+    n.kids = ks
+    return ResS(ctx, n)
+
+def check_stmt(ctx0: Ctx, node: ast.Node) -> ResS:
+    let k = node.kind
+    if k == "let":
+        return stmt_let(ctx0, node)
+    if k == "assign":
+        return stmt_assign(ctx0, node)
+    if k == "return":
+        return stmt_return(ctx0, node)
+    if k == "expr":
+        return stmt_expr(ctx0, node)
+    if k == "if":
+        return stmt_if(ctx0, node)
+    if k == "while":
+        return stmt_while(ctx0, node)
+    if k == "for":
+        return stmt_for(ctx0, node)
+    if k == "match":
+        return stmt_match(ctx0, node)
+    if k == "requires" or k == "ensures":
+        return stmt_clause(ctx0, node)
+    if k == "block":
+        return check_block(ctx0, node)
+    return ResS(ctx0, node)
+
+def stmt_clause(ctx0: Ctx, node: ast.Node) -> ResS:
+    let mut ctx = ctx0
+    if nkids(node) < 1:
+        return ResS(ctx, node)
+    let saved = ctx.inclause
+    if node.kind == "requires":
+        ctx.inclause = 1
+    else:
+        ctx.inclause = 2
+    let rb = intern(ctx, ast.t_bool())
+    ctx = rb.ctx
+    let r = check_expr(ctx, kid_at(node, 0), rb.idx)
+    ctx = r.ctx
+    ctx.inclause = saved
+    if r.ty != rb.idx and r.ty != 0:
+        ctx = err_at(ctx, r.node, "TOM-TYPE-016", concat("clause de contrat de type ", concat(ast.ty_show(ty_at(ctx, r.ty)), " : Bool attendu")))
+    let mut n = replace_kid(node, 0, r.node)
+    return ResS(ctx, set_ty(n, rb.idx))
+
+def stmt_let(ctx0: Ctx, node: ast.Node) -> ResS:
+    let mut ctx = ctx0
+    if nkids(node) < 2:
+        return ResS(ctx, node)
+    let tnode = kid_at(node, 0)
+    let vnode = kid_at(node, 1)
+    let mut ann_idx = -1
+    let mut ann_bad = false
+    let mut tnode2 = tnode
+    if tnode.kind == "type":
+        let tr = resolver.type_of_node(ctx.prog.mods, ctx.prog.decls, ctx.modidx, tnode)
+        if tr.code != "":
+            ctx = err_at(ctx, tnode, tr.code, tr.msg)
+            ann_bad = true
+        else:
+            let ri = intern(ctx, tr.ty)
+            ctx = ri.ctx
+            ann_idx = ri.idx
+            tnode2 = set_ty(tnode, ri.idx)
+    let r = check_expr(ctx, vnode, ann_idx)
+    ctx = r.ctx
+    let mut val_ty = r.ty
+    if r.hole:
+        if ann_idx >= 0:
+            let f = fill_ty(r.part, ty_at(ctx, ann_idx))
+            if f.ok:
+                val_ty = ann_idx
+            else:
+                ctx = err_at(ctx, r.node, "TOM-TYPE-009", concat("type de « ", concat(node.s, " » indéterminé : annoter la variable")))
+                val_ty = 0
+        elif ann_bad:
+            val_ty = 0
+        else:
+            ctx = err_at(ctx, r.node, "TOM-TYPE-009", concat("type de « ", concat(node.s, " » indéterminé : annoter la variable")))
+            val_ty = 0
+    elif ann_idx >= 0 and r.ty != ann_idx and r.ty != 0:
+        ctx = err_at(ctx, r.node, "TOM-TYPE-001", concat("types incompatibles : attendu ", concat(ast.ty_show(ty_at(ctx, ann_idx)), concat(", obtenu ", ast.ty_show(ty_at(ctx, r.ty))))))
+    let mut bind_ty = val_ty
+    if ann_idx >= 0:
+        bind_ty = ann_idx
+    if in_current_scope(ctx, node.s):
+        ctx = err_at(ctx, node, "TOM-NAME-002", concat("redéfinition de « ", concat(node.s, " » dans la même portée")))
+    else:
+        if lookup_idx(ctx, node.s) >= 0:
+            ctx = warn_at(ctx, node, "TOM-NAME-003", concat("« ", concat(node.s, " » masque une liaison d'une portée englobante")))
+        ctx = bind_name(ctx, node.s, bind_ty, node.n == 1)
+    let mut n = replace_kid(node, 0, tnode2)
+    n = replace_kid(n, 1, set_ty(r.node, val_ty))
+    return ResS(ctx, set_ty(n, bind_ty))
+
+def stmt_assign(ctx0: Ctx, node: ast.Node) -> ResS:
+    let mut ctx = ctx0
+    if nkids(node) < 2:
+        return ResS(ctx, node)
+    let rt = check_target(ctx, kid_at(node, 0))
+    ctx = rt.ctx
+    if rt.rootfound and rt.rootmut == false:
+        ctx = err_at(ctx, node, "TOM-MUT-001", "réaffectation impossible : la liaison racine est immuable (déclarer avec « let mut »)")
+    let r = check_expr(ctx, kid_at(node, 1), rt.ty)
+    ctx = r.ctx
+    let mut val_ty = r.ty
+    if r.hole:
+        if rt.ty > 0:
+            let f = fill_ty(r.part, ty_at(ctx, rt.ty))
+            if f.ok:
+                val_ty = rt.ty
+            else:
+                ctx = err_at(ctx, r.node, "TOM-TYPE-009", "type de la valeur affectée indéterminé")
+                val_ty = 0
+        else:
+            ctx = err_at(ctx, r.node, "TOM-TYPE-009", "type de la valeur affectée indéterminé")
+            val_ty = 0
+    let mut n = replace_kid(node, 0, rt.node)
+    n = replace_kid(n, 1, set_ty(r.node, val_ty))
+    if rt.ty == 0 or val_ty == 0:
+        return ResS(ctx, set_ty(n, rt.ty))
+    if node.s == "=":
+        if val_ty != rt.ty:
+            ctx = err_at(ctx, r.node, "TOM-TYPE-001", concat("affectation de type ", concat(ast.ty_show(ty_at(ctx, val_ty)), concat(" à une cible de type ", ast.ty_show(ty_at(ctx, rt.ty))))))
+    else:
+        if val_ty != rt.ty:
+            ctx = err_at(ctx, r.node, "TOM-TYPE-001", concat("affectation composée de type ", concat(ast.ty_show(ty_at(ctx, val_ty)), concat(" sur une cible de type ", ast.ty_show(ty_at(ctx, rt.ty))))))
+        else:
+            let tk = ty_at(ctx, rt.ty).kind
+            let mut ok = is_numeric_kind(tk)
+            if node.s == "%=":
+                ok = is_integer_kind(tk)
+            if ok == false:
+                ctx = err_at(ctx, node, "TOM-TYPE-006", concat("« ", concat(node.s, concat(" » non supporté pour ", ast.ty_show(ty_at(ctx, rt.ty))))))
+    return ResS(ctx, set_ty(n, rt.ty))
+
+def stmt_return(ctx0: Ctx, node: ast.Node) -> ResS:
+    let mut ctx = ctx0
+    let ret_ty = ty_at(ctx, ctx.ret)
+    if nkids(node) == 0:
+        if ret_ty.kind != "unit" and ctx.ret != 0:
+            ctx = err_at(ctx, node, "TOM-TYPE-001", concat("« return » sans valeur dans une fonction qui rend ", ast.ty_show(ret_ty)))
+        return ResS(ctx, set_ty(node, ctx.ret))
+    let r = check_expr(ctx, kid_at(node, 0), ctx.ret)
+    ctx = r.ctx
+    let mut val_ty = r.ty
+    if r.hole:
+        let f = fill_ty(r.part, ret_ty)
+        if f.ok:
+            val_ty = ctx.ret
+        else:
+            ctx = err_at(ctx, r.node, "TOM-TYPE-009", "type de la valeur rendue indéterminé")
+            val_ty = 0
+    let n = replace_kid(node, 0, set_ty(r.node, val_ty))
+    if ret_ty.kind == "unit":
+        if val_ty != 0:
+            ctx = err_at(ctx, r.node, "TOM-TYPE-001", "valeur rendue dans une fonction qui rend Unit")
+    elif val_ty != ctx.ret and val_ty != 0 and ctx.ret != 0:
+        ctx = err_at(ctx, r.node, "TOM-TYPE-001", concat("valeur rendue de type ", concat(ast.ty_show(ty_at(ctx, val_ty)), concat(" : ", concat(ast.ty_show(ret_ty), " attendu")))))
+    return ResS(ctx, set_ty(n, ctx.ret))
+
+def stmt_expr(ctx0: Ctx, node: ast.Node) -> ResS:
+    let mut ctx = ctx0
+    if nkids(node) < 1:
+        return ResS(ctx, node)
+    let r = check_expr(ctx, kid_at(node, 0), -1)
+    ctx = r.ctx
+    if r.hole:
+        ctx = err_at(ctx, r.node, "TOM-TYPE-009", "type de l'expression indéterminé dans ce contexte")
+    elif r.ty != 0 and ty_at(ctx, r.ty).kind == "result":
+        ctx = warn_at(ctx, r.node, "TOM-TYPE-007", "valeur Result ignorée : l'examiner avec match ou la propager avec « ? »")
+    let n = replace_kid(node, 0, r.node)
+    return ResS(ctx, set_ty(n, r.ty))
+
+def check_condition(ctx0: Ctx, node: ast.Node) -> ResE:
+    let mut ctx = ctx0
+    let rb = intern(ctx, ast.t_bool())
+    ctx = rb.ctx
+    let r = check_expr(ctx, node, rb.idx)
+    ctx = r.ctx
+    if r.ty != rb.idx and r.ty != 0:
+        ctx = err_at(ctx, r.node, "TOM-TYPE-002", concat("condition de type ", concat(ast.ty_show(ty_at(ctx, r.ty)), " : Bool attendu")))
+    return ResE(ctx, r.node, r.ty, r.hole, r.part)
+
+def stmt_if(ctx0: Ctx, node: ast.Node) -> ResS:
+    let mut ctx = ctx0
+    if nkids(node) < 3:
+        return ResS(ctx, node)
+    let rc = check_condition(ctx, kid_at(node, 0))
+    ctx = rc.ctx
+    let rblock = check_block(ctx, kid_at(node, 1))
+    ctx = rblock.ctx
+    let suite = kid_at(node, 2)
+    let mut suite2 = suite
+    if suite.kind == "if":
+        let rs = stmt_if(ctx, suite)
+        ctx = rs.ctx
+        suite2 = rs.node
+    elif suite.kind == "block":
+        let rs = check_block(ctx, suite)
+        ctx = rs.ctx
+        suite2 = rs.node
+    let mut n = replace_kid(node, 0, rc.node)
+    n = replace_kid(n, 1, rblock.node)
+    n = replace_kid(n, 2, suite2)
+    return ResS(ctx, n)
+
+def stmt_while(ctx0: Ctx, node: ast.Node) -> ResS:
+    let mut ctx = ctx0
+    if nkids(node) < 2:
+        return ResS(ctx, node)
+    let rc = check_condition(ctx, kid_at(node, 0))
+    ctx = rc.ctx
+    let rblock = check_block(ctx, kid_at(node, 1))
+    ctx = rblock.ctx
+    let mut n = replace_kid(node, 0, rc.node)
+    n = replace_kid(n, 1, rblock.node)
+    return ResS(ctx, n)
+
+def stmt_for(ctx0: Ctx, node: ast.Node) -> ResS:
+    let mut ctx = ctx0
+    if nkids(node) < 2:
+        return ResS(ctx, node)
+    let r = check_expr(ctx, kid_at(node, 0), -1)
+    ctx = r.ctx
+    let mut elem = 0
+    if r.ty != 0:
+        let bt = ty_at(ctx, r.ty)
+        if bt.kind == "array" and array_len[ast.Ty](bt.args) == 1:
+            let re = intern(ctx, bt.args[0])
+            ctx = re.ctx
+            elem = re.idx
+        else:
+            ctx = err_at(ctx, r.node, "TOM-TYPE-001", concat("« for » exige un Array, trouvé ", ast.ty_show(bt)))
+    ctx = push_scope(ctx)
+    ctx = bind_name(ctx, node.s, elem, false)
+    let rblock = check_block_scoped(ctx, kid_at(node, 1))
+    ctx = pop_scope(rblock.ctx)
+    let mut n = replace_kid(node, 0, r.node)
+    n = replace_kid(n, 1, rblock.node)
+    return ResS(ctx, set_ty(n, elem))
+
+def stmt_match(ctx0: Ctx, node: ast.Node) -> ResS:
+    let mut ctx = ctx0
+    if nkids(node) < 1:
+        return ResS(ctx, node)
+    let r = check_expr(ctx, kid_at(node, 0), -1)
+    ctx = r.ctx
+    let mut scrut = r.ty
+    if r.hole:
+        ctx = err_at(ctx, r.node, "TOM-TYPE-009", "type de l'expression examinée indéterminé")
+        scrut = 0
+    let mut ks = ast.empty_nodes()
+    ks = array_push[ast.Node](ks, r.node)
+    let mut i = 1
+    while i < nkids(node):
+        let arm = kid_at(node, i)
+        if arm.kind == "arm" and nkids(arm) >= 2:
+            ctx = push_scope(ctx)
+            let rp = check_pattern(ctx, kid_at(arm, 0), scrut)
+            ctx = rp.ctx
+            let mut j = 0
+            while j < array_len[String](rp.bnames):
+                ctx = bind_name(ctx, rp.bnames[j], rp.btys[j], false)
+                j += 1
+            let rblock = check_block_scoped(ctx, kid_at(arm, 1))
+            ctx = pop_scope(rblock.ctx)
+            let mut arm2 = replace_kid(arm, 0, rp.node)
+            arm2 = replace_kid(arm2, 1, rblock.node)
+            ks = array_push[ast.Node](ks, arm2)
+        else:
+            ks = array_push[ast.Node](ks, arm)
+        i += 1
+    let mut n = node
+    n.kids = ks
+    return ResS(ctx, set_ty(n, scrut))
+
+# ---------------------------------------------------------------------------
+# Fonctions et programme
+# ---------------------------------------------------------------------------
+
+# Résout un nœud "type" par le resolver ; émet ses codes tels quels.
+# Rend l'indice interné, ou 0 si le resolver a refusé l'annotation.
+def resolve_type(ctx0: Ctx, tnode: ast.Node) -> ResI:
+    let mut ctx = ctx0
+    let tr = resolver.type_of_node(ctx.prog.mods, ctx.prog.decls, ctx.modidx, tnode)
+    if tr.code != "":
+        ctx = err_at(ctx, tnode, tr.code, tr.msg)
+        return ResI(ctx, 0)
+    let ri = intern(ctx, tr.ty)
+    return ResI(ri.ctx, ri.idx)
+
+def check_func(ctx0: Ctx, node: ast.Node) -> ResS:
+    let mut ctx = ctx0
+    if nkids(node) < 3:
+        return ResS(ctx, node)
+    let is_pure = node.n == 2 or node.n == 3
+    let rt = resolve_type(ctx, kid_at(node, 0))
+    ctx = rt.ctx
+    let saved_ret = ctx.ret
+    let saved_pure = ctx.est_pure
+    let saved_clause = ctx.inclause
+    ctx.ret = rt.idx
+    ctx.est_pure = is_pure
+    ctx.inclause = 0
+    ctx = push_scope(ctx)
+    # Paramètres : liés immuables dans la portée du corps.
+    let params = kid_at(node, 1)
+    let mut pks = ast.empty_nodes()
+    let mut i = 0
+    while i < nkids(params):
+        let par = kid_at(params, i)
+        let mut pty = 0
+        if nkids(par) >= 1:
+            let rp = resolve_type(ctx, kid_at(par, 0))
+            ctx = rp.ctx
+            pty = rp.idx
+        if in_current_scope(ctx, par.s):
+            ctx = err_at(ctx, par, "TOM-NAME-002", concat("paramètre « ", concat(par.s, " » dupliqué")))
+        else:
+            ctx = bind_name(ctx, par.s, pty, false)
+        pks = array_push[ast.Node](pks, set_ty(par, pty))
+        i += 1
+    let mut params2 = params
+    params2.kids = pks
+    let rblock = check_block_scoped(ctx, kid_at(node, 2))
+    ctx = pop_scope(rblock.ctx)
+    ctx.ret = saved_ret
+    ctx.est_pure = saved_pure
+    ctx.inclause = saved_clause
+    let mut n = replace_kid(node, 0, set_ty(kid_at(node, 0), rt.idx))
+    n = replace_kid(n, 1, params2)
+    n = replace_kid(n, 2, rblock.node)
+    return ResS(ctx, n)
+
+def check_main(ctx0: Ctx, mods: Array[ast.Node]) -> Ctx:
+    let mut ctx = ctx0
+    if array_len[ast.Node](mods) == 0:
+        return ctx
+    ctx.modidx = 0
+    let root = mods[0]
+    let mut found = -1
+    let mut i = 0
+    while i < nkids(root):
+        let d = kid_at(root, i)
+        if d.kind == "func" and d.s == "main":
+            found = i
+        i += 1
+    if found < 0:
+        ctx = err_at(ctx, root, "TOM-NAME-004", "le module racine doit déclarer « def main() -> Int »")
+        return ctx
+    let m = kid_at(root, found)
+    let mut bad = false
+    if nkids(m) >= 3:
+        if nkids(kid_at(m, 1)) != 0:
+            bad = true
+        let tr = resolver.type_of_node(ctx.prog.mods, ctx.prog.decls, 0, kid_at(m, 0))
+        if tr.code == "":
+            if ast.ty_eq(tr.ty, ast.t_int()) == false:
+                bad = true
+    else:
+        bad = true
+    if bad:
+        ctx = err_at(ctx, m, "TOM-TYPE-008", "signature de « main » invalide : « def main() -> Int » sans paramètre attendu")
+    return ctx
+
+pub def check_program(prog: resolver.Prog) -> CheckRes:
+    let mut tys0 = ast.empty_tys()
+    tys0 = array_push[ast.Ty](tys0, ast.t_error())
+    let mut ctx = Ctx(prog, tys0, ast.empty_strs(), ast.empty_strs(), 0, 0, false, 0, ast.empty_strs(), ast.empty_ints(), ast.empty_bools(), ast.empty_ints())
+    let ru = intern(ctx, ast.t_unit())
+    ctx = ru.ctx
+    ctx.ret = ru.idx
+    let mut mods2 = ast.empty_nodes()
+    let mut mi = 0
+    while mi < array_len[ast.Node](prog.mods):
+        ctx.modidx = mi
+        let modnode = prog.mods[mi]
+        let mut ks = ast.empty_nodes()
+        let mut i = 0
+        while i < nkids(modnode):
+            let d = kid_at(modnode, i)
+            if d.kind == "func":
+                let r = check_func(ctx, d)
+                ctx = r.ctx
+                ks = array_push[ast.Node](ks, r.node)
+            else:
+                ks = array_push[ast.Node](ks, d)
+            i += 1
+        let mut m2 = modnode
+        m2.kids = ks
+        m2.ty = 0
+        mods2 = array_push[ast.Node](mods2, m2)
+        mi += 1
+    ctx = check_main(ctx, mods2)
+    return CheckRes(mods2, ctx.errs, ctx.warns, ctx.tys)
