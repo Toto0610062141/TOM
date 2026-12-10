@@ -1583,7 +1583,7 @@ static void emit_op_helper(Gen *g, const OpSpec *sp) {
         fputs("for (int64_t j = 0; j < tom_arr_len(sub); j++)\n", out);
         g->ind++;
         line(g);
-        fprintf(out, "r = tom_arr_push(r, &((%s *)sub->data)[j]);\n", ctype(U));
+        fprintf(out, "r = tom_arr_push_owned(r, &((%s *)sub->data)[j]);\n", ctype(U));
         g->ind--;
         g->ind--;
         line(g);
@@ -1608,7 +1608,7 @@ static void emit_op_helper(Gen *g, const OpSpec *sp) {
         fprintf(out, "if (f.call(f.env, ((%s *)v->data)[i]))\n", ctype(T));
         g->ind++;
         line(g);
-        fprintf(out, "r = tom_arr_push(r, &((%s *)v->data)[i]);\n", ctype(T));
+        fprintf(out, "r = tom_arr_push_owned(r, &((%s *)v->data)[i]);\n", ctype(T));
         g->ind--;
         g->ind--;
         line(g);
@@ -2040,7 +2040,12 @@ static unsigned call(Gen *g, const TomNode *e) {
         }
         case TOM_B_ARRAY_LEN: fprintf(g->out, "tom_arr_len(t%u);\n", args[0]); break;
         case TOM_B_ARRAY_PUSH:
-            fprintf(g->out, "tom_arr_push(t%u, &t%u);\n", args[0], args[1]);
+            /* 1.0 : variante avec transfert de propriété — la référence
+             * du temporaire argument est consommée (croissance en place
+             * si propriétaire unique, copie + libération sinon). Sans
+             * elle, chaque ajout fuyait le tableau précédent et la
+             * construction d'un tableau était quadratique en mémoire. */
+            fprintf(g->out, "tom_arr_push_owned(t%u, &t%u);\n", args[0], args[1]);
             break;
         case TOM_B_READ_FILE: fprintf(g->out, "tom_b_read_file(t%u);\n", args[0]); break;
         case TOM_B_WRITE_FILE:
@@ -2688,6 +2693,40 @@ static void target_path(Gen *g, const TomNode *n, Str *root, Path *path) {
     }
 }
 
+/* 1.0 : reconnaissance du patron accumulateur « place = array_push(place, e) ».
+ * same_place compare deux chaînes d'accès (identifiant racine résolu,
+ * puis membres) ; array_push_parts décompose un appel au builtin. */
+static bool same_place(Gen *g, const TomNode *a, const TomNode *b) {
+    if (a->kind != b->kind) return false;
+    if (a->kind == TOM_N_IDENT) {
+        const TomSymbol *sa = tom_symbol_of(g->res, a);
+        const TomSymbol *sb = tom_symbol_of(g->res, b);
+        return sa && sa == sb;
+    }
+    if (a->kind == TOM_N_MEMBER) {
+        return a->name_len == b->name_len &&
+               memcmp(a->name, b->name, a->name_len) == 0 &&
+               same_place(g, a->a, b->a);
+    }
+    return false;
+}
+
+static bool array_push_parts(Gen *g, const TomNode *e, const TomNode **arg0,
+                             const TomNode **elem) {
+    if (e->kind != TOM_N_CALL || e->list.count != 2) return false;
+    const TomNode *callee = e->a;
+    const TomSymbol *s = NULL;
+    if (callee->kind == TOM_N_MEMBER && callee->parens == 0)
+        s = tom_symbol_of_x(g->res, callee, NULL);
+    else if (callee->kind == TOM_N_IDENT && callee->parens == 0)
+        s = tom_symbol_of(g->res, callee);
+    if (!s || s->kind != TOM_SYM_BUILTIN || s->builtin != TOM_B_ARRAY_PUSH)
+        return false;
+    *arg0 = e->list.items[0];
+    *elem = e->list.items[1];
+    return true;
+}
+
 static void gen_assign(Gen *g, const TomNode *n) {
     Str root;
     str_init(&root);
@@ -2717,7 +2756,25 @@ static void gen_assign(Gen *g, const TomNode *n) {
             str_addf(&lv, ".%s", st->field);
         }
     }
-    if (n->op == TOM_TK_ASSIGN) {
+    /* 1.0 : patron accumulateur « place = array_push(place, e) » sur une
+     * place sans indexation — émission directe par tom_arr_push_owned
+     * sur la place elle-même : la référence consommée est celle de la
+     * place (immédiatement réécrite), la croissance est en place quand
+     * la place est propriétaire unique, et la copie à l'écriture est
+     * préservée sinon. Sans ce cas, l'idiome central des programmes
+     * TOM (accumuler dans un tableau) est quadratique en temps et en
+     * mémoire, ce qui interdisait l'auto-hébergement à l'échelle. */
+    const TomNode *push_arg0 = NULL, *push_elem = NULL;
+    bool member_only = true;
+    for (size_t i = 0; i < path.count; i++)
+        if (path.items[i].is_index) member_only = false;
+    if (n->op == TOM_TK_ASSIGN && member_only &&
+        array_push_parts(g, n->b, &push_arg0, &push_elem) &&
+        same_place(g, n->a, push_arg0)) {
+        unsigned ve = expr(g, push_elem);
+        line(g);
+        fprintf(g->out, "%s = tom_arr_push_owned(%s, &t%u);\n", lv.buf, lv.buf, ve);
+    } else if (n->op == TOM_TK_ASSIGN) {
         unsigned v = expr(g, n->b);
         emit_release_lv(g, tt, lv.buf);
         line(g);

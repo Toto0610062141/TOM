@@ -1,0 +1,33 @@
+# 1.0 : non-régression sémantique — la copie à l'écriture doit être
+# préservée par le chemin rapide tom_arr_push_owned : alias partagés,
+# élément auto-référencé, champ aliasé, pushes chaînés et stockage
+# dans une autre variable.
+struct Boite:
+    items: Array[Int]
+
+def affiche(a: Array[Int]) -> String:
+    let mut s = ""
+    let mut i = 0
+    while i < array_len[Int](a):
+        if i > 0:
+            s = concat(s, ",")
+        s = concat(s, to_string(a[i]))
+        i += 1
+    return s
+
+def main() -> Int:
+    let mut a = [1, 2]
+    let b = a
+    a = array_push[Int](a, 3)
+    let _r1 = stdout_write(concat(affiche(a), concat("/", concat(affiche(b), "\n"))))
+    a = array_push[Int](a, a[0])
+    let _r2 = stdout_write(concat(affiche(a), "\n"))
+    let mut boite = Boite([10])
+    let alias = boite.items
+    boite.items = array_push[Int](boite.items, 20)
+    let _r3 = stdout_write(concat(affiche(boite.items), concat("/", concat(affiche(alias), "\n"))))
+    let c = array_push[Int](array_push[Int](b, 7), 8)
+    let _r4 = stdout_write(concat(affiche(c), concat("/", concat(affiche(b), "\n"))))
+    let d = array_push[Int](c, 9)
+    let _r5 = stdout_write(concat(affiche(d), concat("/", concat(affiche(c), "\n"))))
+    return 0

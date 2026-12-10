@@ -1,0 +1,89 @@
+# main.tom — pilote du compilateur auto-hébergé tomc-sh (jalon 1.0).
+#
+# Usage : tomc-sh <source.tom> <sortie.c> [--tokens | --contracts]
+#   (sans mode)   : compile le programme (source + modules importés)
+#                   et écrit le C11 produit dans <sortie.c>.
+#   --tokens      : affiche les jetons du fichier racine, un par ligne
+#                   (« kind|text|ligne|colonne ») ; <sortie.c> ignoré.
+#   --contracts   : affiche le rapport de contrats de la passe 5
+#                   (une ligne par obligation, statut RUNTIME_CHECKED).
+#
+# Codes de sortie : 0 succès ; 1 erreur (diagnostics sur la sortie
+# standard — le langage n'a pas de primitive d'écriture sur la sortie
+# d'erreur, spec/selfhost.md §3.3) ; 2 usage incorrect.
+
+import ast
+import lexer
+import resolver
+import typecheck
+import verifier
+import codegen
+
+def out(s: String):
+    let _r = stdout_write(s)
+
+def print_all(lines: Array[String]):
+    let mut i = 0
+    while i < array_len[String](lines):
+        out(lines[i])
+        i += 1
+
+def arg_or(i: Int, defaut: String) -> String:
+    match arg(i):
+        Some(v):
+            return v
+        None:
+            return defaut
+
+def mode_tokens(source_path: String) -> Int:
+    match read_file_text(source_path):
+        Err(_):
+            out(concat("tomc-sh : fichier illisible : ", concat(source_path, "\n")))
+            return 1
+        Ok(texte):
+            let res = lexer.lex_source(source_path, texte)
+            print_all(res.errs)
+            if array_len[String](res.errs) > 0:
+                return 1
+            let mut i = 0
+            while i < array_len[ast.Token](res.toks):
+                let t = res.toks[i]
+                out(concat(t.kind, concat("|", concat(t.text, concat("|", concat(to_string(t.line), concat(":", concat(to_string(t.col), "\n"))))))))
+                i += 1
+            return 0
+
+def main() -> Int:
+    if arg_count() < 2:
+        out("usage : tomc-sh <source.tom> <sortie.c> [--tokens|--contracts]\n")
+        return 2
+    let source_path = arg_or(0, "")
+    let out_path = arg_or(1, "")
+    let mode = arg_or(2, "")
+    if mode == "--tokens":
+        return mode_tokens(source_path)
+    let prog = resolver.load_program(source_path)
+    print_all(prog.errs)
+    if array_len[String](prog.errs) > 0:
+        return 1
+    let chk = typecheck.check_program(prog)
+    print_all(chk.warns)
+    print_all(chk.errs)
+    if array_len[String](chk.errs) > 0:
+        return 1
+    let ver = verifier.verify_program(prog, chk)
+    print_all(ver.errs)
+    if array_len[String](ver.errs) > 0:
+        return 1
+    if mode == "--contracts":
+        print_all(ver.contracts)
+        return 0
+    let gen = codegen.gen_program(prog, chk)
+    print_all(gen.errs)
+    if array_len[String](gen.errs) > 0:
+        return 1
+    match write_file_text(out_path, gen.c_text):
+        Ok(_):
+            return 0
+        Err(_):
+            out(concat("tomc-sh : écriture impossible : ", concat(out_path, "\n")))
+            return 1

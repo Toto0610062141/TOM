@@ -1,0 +1,22 @@
+# 1.0 : non-régression d'échelle — le patron accumulateur
+# « x = array_push(x, e) » (variable et champ de struct) doit être
+# amorti : avant la correction (tom_arr_push_owned, backend C11),
+# construire 200 000 éléments copiait et fuyait chaque tableau
+# intermédiaire (quadratique ; > 5 Go mesurés à 100 000 éléments).
+struct Acc:
+    valeurs: Array[Int]
+
+def main() -> Int:
+    let mut a = array_new[Int]()
+    let mut i = 0
+    while i < 200000:
+        a = array_push[Int](a, i)
+        i += 1
+    let mut acc = Acc(array_new[Int]())
+    let mut j = 0
+    while j < 200000:
+        acc.valeurs = array_push[Int](acc.valeurs, j * 2)
+        j += 1
+    let _r = stdout_write(to_string(a[199999] + acc.valeurs[199999]))
+    let _r2 = stdout_write("\n")
+    return 0

@@ -163,6 +163,38 @@ static tom_arr tom_arr_push(tom_arr a, const void *elem) {
     return n;
 }
 
+/* array_push avec transfert de propriété (1.0) : comme tom_arr_push,
+ * mais consomme UNE référence de « a » (celle de l'appelant). Si « a »
+ * n'a qu'un seul propriétaire (ref == 1), la croissance se fait en
+ * place, avec doublement de la capacité : le patron accumulateur
+ * « x = array_push(x, e) » devient amorti O(1) au lieu de copier tout
+ * le tableau à chaque ajout (et de fuir chaque copie intermédiaire,
+ * les temporaires n'étant jamais libérés par le code produit).
+ * Sinon, copie comme tom_arr_push, puis libération de la référence
+ * transférée. Le résultat possède la référence consommée. */
+static tom_arr tom_arr_push_owned(tom_arr a, const void *elem) {
+    if (a && a->ref == 1) {
+        if (a->len == a->cap) {
+            int64_t ncap = a->cap > 0 ? a->cap * 2 : 8;
+            tom_arr n = malloc(sizeof(struct tom_arr_hdr) + a->elem_size * (size_t)ncap);
+            if (!n) tom_rt_oom();
+            *n = *a;
+            n->cap = ncap;
+            if (a->len > 0) memcpy(n->data, a->data, (size_t)a->len * a->elem_size);
+            free(a);
+            a = n;
+        }
+        if (a->elem_size > 0)
+            memcpy(a->data + (size_t)a->len * a->elem_size, elem, a->elem_size);
+        if (a->retain_elem) a->retain_elem(a->data + (size_t)a->len * a->elem_size);
+        a->len++;
+        return a;
+    }
+    tom_arr r = tom_arr_push(a, elem);
+    tom_arr_release(a);
+    return r;
+}
+
 /* Élément vérifié : hors bornes -> TOM-RUN-008, code 101. */
 static inline void *tom_arr_at(tom_arr a, int64_t i, int l, int c) {
     int64_t len = a ? a->len : 0;

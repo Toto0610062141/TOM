@@ -1888,3 +1888,19 @@ file = "X121_affectations_composees.tom"
 mode = "RUN"
 object = "1.0 : non-régression — affectations composées %= sur Int et UInt (cibles simple, membre, indexée) ; le backend C11 émettait « tom_?_i64 » (arith_fn sans TOM_TK_PERCENT_ASSIGN)"
 rule = "OD-029 / TOM-TYPE-006"
+
+[[case]]
+id = "X122"
+alias = "RUN-152"
+file = "X122_accumulateur_echelle.tom"
+mode = "RUN"
+object = "1.0 : non-régression d'échelle — accumulateur array_push (variable et champ) amorti par tom_arr_push_owned ; avant correction, quadratique en temps et mémoire (OOM mesuré)"
+rule = "DR-06 / OD-080"
+
+[[case]]
+id = "X123"
+alias = "RUN-153"
+file = "X123_push_owned_cow.tom"
+mode = "RUN"
+object = "1.0 : non-régression sémantique — copie à l'écriture préservée par tom_arr_push_owned (alias, auto-référence, champ aliasé, pushes chaînés)"
+rule = "DR-06 / OD-080"
