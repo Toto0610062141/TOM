@@ -1,0 +1,1073 @@
+# resolver.tom — passe 3 de tomc-sh : chargement des modules, tables
+# de symboles, résolution des noms et visibilité.
+#
+# Fidèle au bootstrap (compiler/driver/program.c pour le chargement,
+# compiler/resolver/resolver.c pour la résolution), restreint au
+# sous-ensemble TOM-SH 1.0 (spec/selfhost.md §2) : imports relatifs
+# uniquement (std.* refusé par TOM-BUILD-005), pas de génériques
+# utilisateur, pas de traits/impl.
+#
+# État transmis : le struct St (modules, chemins, tables, erreurs,
+# pile de chargement) est passé par valeur et rendu augmenté, comme
+# dans les passes 1 et 2. Aucun état global.
+#
+# Conventions d'annotation produites (consommées par les passes 4-6) :
+# - nœud "type" : sym = indice dans decls si type nommé utilisateur.
+# - nœud "call" : sym porté par le "call" (fonction : indice funcs ;
+#   constructeur struct : indice decls, aux = -1, callee -> "ctor" ;
+#   variant : indice decls, aux = indice du variant, callee -> "ctor" ;
+#   Some/None/Ok/Err : sym = -2, aux = 0/1/2/3, callee -> "bctor").
+# - "name" nu désignant un variant sans charge -> nœud "pctor".
+# - "pctor" : sym/aux résolus comme les constructeurs.
+# - "member" sur alias de module : sym = indice funcs ou decls.
+
+import ast
+import lexer
+import parser
+
+pub struct Prog:
+    mods: Array[ast.Node]
+    paths: Array[String]
+    funcs: Array[ast.FuncSig]
+    decls: Array[ast.TypeDecl]
+    errs: Array[String]
+
+pub struct TyRes:
+    ty: ast.Ty
+    code: String
+    msg: String
+
+# ---------------------------------------------------------------------------
+# État du resolver
+# ---------------------------------------------------------------------------
+
+struct St:
+    mods: Array[ast.Node]
+    paths: Array[String]
+    funcs: Array[ast.FuncSig]
+    decls: Array[ast.TypeDecl]
+    errs: Array[String]
+    stack: Array[String]
+    curmod: Int
+
+struct SN:
+    st: St
+    node: ast.Node
+
+struct SI:
+    st: St
+    idx: Int
+
+struct SR:
+    st: St
+    ok: Bool
+    text: String
+
+struct VR:
+    didx: Int
+    vidx: Int
+
+def diag_add(st: St, path: String, line: Int, col: Int, code: String, msg: String) -> St:
+    let mut r = st
+    r.errs = array_push[String](r.errs, ast.diag(path, line, col, code, msg))
+    return r
+
+def cur_path(st: St) -> String:
+    if st.curmod >= 0 and st.curmod < array_len[String](st.paths):
+        return st.paths[st.curmod]
+    return ""
+
+# ---------------------------------------------------------------------------
+# Utilitaires chaînes / chemins (travail par octets, comme le lexer)
+# ---------------------------------------------------------------------------
+
+def find_byte(s: String, cible: Int, dernier: Bool) -> Int:
+    let n = byte_len(s)
+    let mut res = -1
+    let mut i = 0
+    while i < n:
+        if byte_at(s, i) == cible:
+            res = i
+            if dernier == false:
+                return res
+        i += 1
+    return res
+
+def last_segment(dotted: String) -> String:
+    let d = find_byte(dotted, 46, true)
+    if d < 0:
+        return dotted
+    return ast.sub_str(dotted, d + 1, byte_len(dotted))
+
+def first_segment(dotted: String) -> String:
+    let d = find_byte(dotted, 46, false)
+    if d < 0:
+        return dotted
+    return ast.sub_str(dotted, 0, d)
+
+def after_first_dot(dotted: String) -> String:
+    let d = find_byte(dotted, 46, false)
+    if d < 0:
+        return ""
+    return ast.sub_str(dotted, d + 1, byte_len(dotted))
+
+def is_std_import(dotted: String) -> Bool:
+    if byte_len(dotted) < 4:
+        return false
+    return ast.sub_str(dotted, 0, 4) == "std."
+
+def dir_of(path: String) -> String:
+    let d = find_byte(path, 47, true)
+    if d < 0:
+        return ""
+    return ast.sub_str(path, 0, d)
+
+def base_alias(path: String) -> String:
+    let d = find_byte(path, 47, true)
+    let mut nom = path
+    if d >= 0:
+        nom = ast.sub_str(path, d + 1, byte_len(path))
+    let n = byte_len(nom)
+    if n > 4 and ast.sub_str(nom, n - 4, n) == ".tom":
+        return ast.sub_str(nom, 0, n - 4)
+    return nom
+
+def dotted_rel(dotted: String) -> String:
+    let octets = string_bytes(dotted)
+    let mut out = ast.empty_uints()
+    let mut i = 0
+    while i < array_len[UInt](octets):
+        let v = uint_to_int(octets[i])
+        if v == 46:
+            out = array_push[UInt](out, int_to_uint(47))
+        else:
+            out = array_push[UInt](out, octets[i])
+        i += 1
+    return concat(ast.bytes_to_str(out), ".tom")
+
+def import_target_path(importer_path: String, dotted: String) -> String:
+    let rel = dotted_rel(dotted)
+    let d = dir_of(importer_path)
+    if d == "":
+        return rel
+    return concat(d, concat("/", rel))
+
+def str_in(a: Array[String], s: String) -> Bool:
+    let mut i = 0
+    while i < array_len[String](a):
+        if a[i] == s:
+            return true
+        i += 1
+    return false
+
+def find_path_idx(st: St, path: String) -> Int:
+    let mut i = 0
+    while i < array_len[String](st.paths):
+        if st.paths[i] == path:
+            return i
+        i += 1
+    return -1
+
+def pop_str(a: Array[String]) -> Array[String]:
+    let mut r = ast.empty_strs()
+    let mut i = 0
+    while i < array_len[String](a) - 1:
+        r = array_push[String](r, a[i])
+        i += 1
+    return r
+
+# ---------------------------------------------------------------------------
+# Recherches dans les tables
+# ---------------------------------------------------------------------------
+
+def find_decl_idx(decls: Array[ast.TypeDecl], modidx: Int, nom: String) -> Int:
+    let mut i = 0
+    while i < array_len[ast.TypeDecl](decls):
+        if decls[i].modidx == modidx and decls[i].name == nom:
+            return i
+        i += 1
+    return -1
+
+def find_user_func_idx(funcs: Array[ast.FuncSig], modidx: Int, nom: String) -> Int:
+    let mut i = 0
+    while i < array_len[ast.FuncSig](funcs):
+        if funcs[i].builtin == -1 and funcs[i].modidx == modidx and funcs[i].name == nom:
+            return i
+        i += 1
+    return -1
+
+def find_builtin_idx(funcs: Array[ast.FuncSig], nom: String) -> Int:
+    let mut i = 0
+    while i < array_len[ast.FuncSig](funcs):
+        if funcs[i].builtin >= 0 and funcs[i].name == nom:
+            return i
+        i += 1
+    return -1
+
+def find_any_func_idx(funcs: Array[ast.FuncSig], modidx: Int, nom: String) -> Int:
+    let u = find_user_func_idx(funcs, modidx, nom)
+    if u >= 0:
+        return u
+    return find_builtin_idx(funcs, nom)
+
+def variant_lookup(decls: Array[ast.TypeDecl], modidx: Int, nom: String) -> VR:
+    let mut i = 0
+    while i < array_len[ast.TypeDecl](decls):
+        if decls[i].modidx == modidx and decls[i].is_enum:
+            let mut j = 0
+            while j < array_len[String](decls[i].fnames):
+                if decls[i].fnames[j] == nom:
+                    return VR(i, j)
+                j += 1
+        i += 1
+    return VR(-1, -1)
+
+def module_by_alias(mods: Array[ast.Node], alias: String) -> Int:
+    let mut i = 0
+    while i < array_len[ast.Node](mods):
+        if mods[i].s == alias:
+            return i
+        i += 1
+    return -1
+
+def prelude_ctor_aux(nom: String) -> Int:
+    if nom == "Some":
+        return 0
+    if nom == "None":
+        return 1
+    if nom == "Ok":
+        return 2
+    if nom == "Err":
+        return 3
+    return -1
+
+def is_generic_builtin_id(bid: Int) -> Bool:
+    return bid == 32 or bid == 33 or bid == 34
+
+# Module importé par le module courant sous cet alias, ou -1.
+def import_target(st: St, curmod: Int, alias: String) -> Int:
+    if curmod < 0 or curmod >= array_len[ast.Node](st.mods):
+        return -1
+    let m = st.mods[curmod]
+    let mut i = 0
+    while i < array_len[ast.Node](m.kids):
+        let k = m.kids[i]
+        if k.kind == "import" and last_segment(k.s) == alias:
+            if is_std_import(k.s):
+                return -1
+            return find_path_idx(st, import_target_path(st.paths[curmod], k.s))
+        i += 1
+    return -1
+
+def func_is_pub(st: St, fidx: Int) -> Bool:
+    if fidx < 0 or fidx >= array_len[ast.FuncSig](st.funcs):
+        return false
+    let sig = st.funcs[fidx]
+    if sig.builtin >= 0:
+        return true
+    if sig.modidx < 0 or sig.modidx >= array_len[ast.Node](st.mods):
+        return false
+    let m = st.mods[sig.modidx]
+    if sig.decl < 0 or sig.decl >= array_len[ast.Node](m.kids):
+        return false
+    let n = m.kids[sig.decl].n
+    return n == 1 or n == 3
+
+# ---------------------------------------------------------------------------
+# Table des builtins (ast.tom ; signatures de spec/stdlib-api.toml)
+#
+# array_new / array_len / array_push (32/33/34) sont génériques : leur
+# signature ne peut pas être exprimée sans paramètre de type. Leurs
+# ptypes/ret sont donc le Ty « error » placeholder ci-dessous ; le
+# typecheck les traitera spécialement par leur identifiant builtin.
+# ---------------------------------------------------------------------------
+
+def bf0(nom: String, est_pur: Bool, bid: Int, ret: ast.Ty) -> ast.FuncSig:
+    return ast.FuncSig(nom, -1, ast.empty_strs(), ast.empty_tys(), ret, est_pur, bid, -1)
+
+def bf1(nom: String, est_pur: Bool, bid: Int, pn: String, pt: ast.Ty, ret: ast.Ty) -> ast.FuncSig:
+    let mut pns = ast.empty_strs()
+    pns = array_push[String](pns, pn)
+    let mut pts = ast.empty_tys()
+    pts = array_push[ast.Ty](pts, pt)
+    return ast.FuncSig(nom, -1, pns, pts, ret, est_pur, bid, -1)
+
+def bf2(nom: String, est_pur: Bool, bid: Int, pn1: String, pt1: ast.Ty, pn2: String, pt2: ast.Ty, ret: ast.Ty) -> ast.FuncSig:
+    let mut pns = ast.empty_strs()
+    pns = array_push[String](pns, pn1)
+    pns = array_push[String](pns, pn2)
+    let mut pts = ast.empty_tys()
+    pts = array_push[ast.Ty](pts, pt1)
+    pts = array_push[ast.Ty](pts, pt2)
+    return ast.FuncSig(nom, -1, pns, pts, ret, est_pur, bid, -1)
+
+def res_ty(a: ast.Ty, b: ast.Ty) -> ast.Ty:
+    return ast.ty2("result", a, b)
+
+def opt_ty(a: ast.Ty) -> ast.Ty:
+    return ast.ty1("option", a)
+
+def arr_ty(a: ast.Ty) -> ast.Ty:
+    return ast.ty1("array", a)
+
+def builtin_funcs() -> Array[ast.FuncSig]:
+    let mut f = ast.empty_funcs()
+    let ti = ast.t_int()
+    let tu = ast.t_uint()
+    let tf = ast.t_float()
+    let tb = ast.t_bool()
+    let ts = ast.t_string()
+    let tun = ast.t_unit()
+    let te = ast.t_error()
+    f = array_push[ast.FuncSig](f, bf1("to_string", true, 0, "x", ti, ts))
+    f = array_push[ast.FuncSig](f, bf2("assert", true, 1, "cond", tb, "msg", ts, tun))
+    f = array_push[ast.FuncSig](f, bf1("stdout_write", false, 2, "s", ts, res_ty(tun, ast.t_ioerror())))
+    f = array_push[ast.FuncSig](f, bf1("abs", true, 3, "x", ti, ti))
+    f = array_push[ast.FuncSig](f, bf1("sqrt", true, 4, "x", tf, tf))
+    f = array_push[ast.FuncSig](f, bf1("sin", true, 5, "x", tf, tf))
+    f = array_push[ast.FuncSig](f, bf1("cos", true, 6, "x", tf, tf))
+    f = array_push[ast.FuncSig](f, bf1("log", true, 7, "x", tf, tf))
+    f = array_push[ast.FuncSig](f, bf2("pow", true, 8, "x", tf, "y", tf, tf))
+    f = array_push[ast.FuncSig](f, bf0("stdin_read_line", false, 9, res_ty(ts, ast.t_ioerror())))
+    f = array_push[ast.FuncSig](f, bf1("parse_int", true, 10, "s", ts, res_ty(ti, ast.t_parseerror())))
+    f = array_push[ast.FuncSig](f, bf0("arg_count", true, 11, ti))
+    f = array_push[ast.FuncSig](f, bf1("arg", true, 12, "i", ti, opt_ty(ts)))
+    f = array_push[ast.FuncSig](f, bf2("random_int", false, 13, "a", ti, "b", ti, ti))
+    f = array_push[ast.FuncSig](f, bf2("min", true, 14, "a", ti, "b", ti, ti))
+    f = array_push[ast.FuncSig](f, bf2("max", true, 15, "a", ti, "b", ti, ti))
+    f = array_push[ast.FuncSig](f, bf1("int_to_float", true, 16, "x", ti, tf))
+    f = array_push[ast.FuncSig](f, bf1("float_to_int", true, 17, "x", tf, ti))
+    f = array_push[ast.FuncSig](f, bf1("int_to_uint", true, 18, "x", ti, tu))
+    f = array_push[ast.FuncSig](f, bf1("uint_to_int", true, 19, "x", tu, ti))
+    f = array_push[ast.FuncSig](f, bf1("float_to_string", true, 20, "x", tf, ts))
+    f = array_push[ast.FuncSig](f, bf1("uint_to_string", true, 21, "x", tu, ts))
+    f = array_push[ast.FuncSig](f, bf1("bool_to_string", true, 22, "x", tb, ts))
+    f = array_push[ast.FuncSig](f, bf2("concat", true, 23, "a", ts, "b", ts, ts))
+    f = array_push[ast.FuncSig](f, bf1("byte_len", true, 24, "s", ts, ti))
+    f = array_push[ast.FuncSig](f, bf1("parse_float", true, 25, "s", ts, res_ty(tf, ast.t_parseerror())))
+    f = array_push[ast.FuncSig](f, bf2("bit_and", true, 26, "a", tu, "b", tu, tu))
+    f = array_push[ast.FuncSig](f, bf2("bit_or", true, 27, "a", tu, "b", tu, tu))
+    f = array_push[ast.FuncSig](f, bf2("bit_xor", true, 28, "a", tu, "b", tu, tu))
+    f = array_push[ast.FuncSig](f, bf1("bit_not", true, 29, "x", tu, tu))
+    f = array_push[ast.FuncSig](f, bf2("shl", true, 30, "a", tu, "b", tu, tu))
+    f = array_push[ast.FuncSig](f, bf2("shr", true, 31, "a", tu, "b", tu, tu))
+    # Génériques : signature placeholder (Ty « error »), voir l'en-tête.
+    f = array_push[ast.FuncSig](f, bf0("array_new", true, 32, te))
+    f = array_push[ast.FuncSig](f, bf0("array_len", true, 33, te))
+    f = array_push[ast.FuncSig](f, bf0("array_push", true, 34, te))
+    f = array_push[ast.FuncSig](f, bf1("read_file", false, 35, "path", ts, res_ty(arr_ty(tu), ast.t_ioerror())))
+    f = array_push[ast.FuncSig](f, bf2("write_file", false, 36, "path", ts, "data", arr_ty(tu), res_ty(tun, ast.t_ioerror())))
+    f = array_push[ast.FuncSig](f, bf1("read_file_text", false, 37, "path", ts, res_ty(ts, ast.t_ioerror())))
+    f = array_push[ast.FuncSig](f, bf2("write_file_text", false, 38, "path", ts, "text", ts, res_ty(tun, ast.t_ioerror())))
+    f = array_push[ast.FuncSig](f, bf1("string_bytes", true, 39, "s", ts, arr_ty(tu)))
+    f = array_push[ast.FuncSig](f, bf1("string_from_bytes", true, 40, "bytes", arr_ty(tu), res_ty(ts, ast.t_parseerror())))
+    f = array_push[ast.FuncSig](f, bf2("byte_at", true, 41, "s", ts, "i", ti, ti))
+    f = array_push[ast.FuncSig](f, bf0("monotonic_ns", false, 42, ti))
+    return f
+
+# ---------------------------------------------------------------------------
+# type_of_node : résolution d'un nœud "type" en Ty (sans position dans
+# le message : l'appelant formate le diagnostic).
+# ---------------------------------------------------------------------------
+
+def base_ty(nom: String) -> ast.Ty:
+    if nom == "Int":
+        return ast.t_int()
+    if nom == "UInt":
+        return ast.t_uint()
+    if nom == "Float":
+        return ast.t_float()
+    if nom == "Bool":
+        return ast.t_bool()
+    if nom == "String":
+        return ast.t_string()
+    if nom == "Unit":
+        return ast.t_unit()
+    if nom == "IoError":
+        return ast.t_ioerror()
+    if nom == "ParseError":
+        return ast.t_parseerror()
+    return ast.t_error()
+
+def is_base_ty(nom: String) -> Bool:
+    return nom == "Int" or nom == "UInt" or nom == "Float" or nom == "Bool" or nom == "String" or nom == "Unit" or nom == "IoError" or nom == "ParseError"
+
+def alias_idx(aliases: Array[String], alias: String) -> Int:
+    let mut i = 0
+    while i < array_len[String](aliases):
+        if aliases[i] == alias:
+            return i
+        i += 1
+    return -1
+
+def mods_aliases(mods: Array[ast.Node]) -> Array[String]:
+    let mut r = ast.empty_strs()
+    let mut i = 0
+    while i < array_len[ast.Node](mods):
+        r = array_push[String](r, mods[i].s)
+        i += 1
+    return r
+
+# Cœur de type_of_node sur contexte léger (alias au lieu des AST des
+# modules) : les collectes l'appellent pour chaque type de signature
+# sans repasser les modules entiers par valeur à chaque fois.
+def type_of_light(aliases: Array[String], decls: Array[ast.TypeDecl], modidx: Int, tn: ast.Node) -> TyRes:
+    let nom = tn.s
+    let nargs = array_len[ast.Node](tn.kids)
+    if find_byte(nom, 46, false) >= 0:
+        let alias = first_segment(nom)
+        let tname = after_first_dot(nom)
+        let target = alias_idx(aliases, alias)
+        if target < 0:
+            return TyRes(ast.t_error(), "TOM-NAME-001", concat("module inconnu « ", concat(alias, " » (aucun import sous cet alias)")))
+        let didx = find_decl_idx(decls, target, tname)
+        if didx < 0:
+            return TyRes(ast.t_error(), "TOM-NAME-001", concat("type inconnu « ", concat(nom, " »")))
+        if target != modidx and decls[didx].is_pub == false:
+            return TyRes(ast.t_error(), "TOM-NAME-006", concat("le type « ", concat(nom, " » n'est pas public")))
+        if nargs > 0:
+            return TyRes(ast.t_error(), "TOM-BUILD-005", concat("arguments de type sur le type utilisateur « ", concat(tname, " » : génériques utilisateur hors sous-ensemble TOM-SH 1.0")))
+        return TyRes(ast.ty_named(tname, target), "", "")
+    if nom == "fn":
+        return TyRes(ast.t_error(), "TOM-BUILD-005", "type fonction « fn(...) -> ... » hors sous-ensemble TOM-SH 1.0")
+    if is_base_ty(nom):
+        if nargs > 0:
+            return TyRes(ast.t_error(), "TOM-TYPE-006", concat("« ", concat(nom, " » ne prend pas d'argument de type")))
+        return TyRes(base_ty(nom), "", "")
+    if nom == "Array" or nom == "Option":
+        if nargs != 1:
+            return TyRes(ast.t_error(), "TOM-TYPE-006", concat("« ", concat(nom, " » attend 1 argument de type")))
+        let r0 = type_of_light(aliases, decls, modidx, tn.kids[0])
+        if r0.code != "":
+            return r0
+        if nom == "Array":
+            return TyRes(ast.ty1("array", r0.ty), "", "")
+        return TyRes(ast.ty1("option", r0.ty), "", "")
+    if nom == "Result":
+        if nargs != 2:
+            return TyRes(ast.t_error(), "TOM-TYPE-006", "« Result » attend 2 arguments de type")
+        let ra = type_of_light(aliases, decls, modidx, tn.kids[0])
+        if ra.code != "":
+            return ra
+        let rb = type_of_light(aliases, decls, modidx, tn.kids[1])
+        if rb.code != "":
+            return rb
+        return TyRes(ast.ty2("result", ra.ty, rb.ty), "", "")
+    let didx2 = find_decl_idx(decls, modidx, nom)
+    if didx2 >= 0:
+        if nargs > 0:
+            return TyRes(ast.t_error(), "TOM-BUILD-005", concat("arguments de type sur le type utilisateur « ", concat(nom, " » : génériques utilisateur hors sous-ensemble TOM-SH 1.0")))
+        return TyRes(ast.ty_named(nom, modidx), "", "")
+    return TyRes(ast.t_error(), "TOM-NAME-001", concat("type inconnu « ", concat(nom, " »")))
+
+def cur_path_of(st: St, modidx: Int) -> String:
+    if modidx >= 0 and modidx < array_len[String](st.paths):
+        return st.paths[modidx]
+    return ""
+
+pub def type_of_node(mods: Array[ast.Node], decls: Array[ast.TypeDecl], modidx: Int, tn: ast.Node) -> TyRes:
+    return type_of_light(mods_aliases(mods), decls, modidx, tn)
+
+# Résolution d'un type avec diagnostic, sur contexte léger TC
+# (déclarations + alias + erreurs) : utilisé par les collectes, qui
+# résolvent des centaines de types de signatures.
+struct TC:
+    decls: Array[ast.TypeDecl]
+    aliases: Array[String]
+    errs: Array[String]
+    path: String
+
+struct TR:
+    tc: TC
+    ty: ast.Ty
+
+def resolve_ty2(tc: TC, modidx: Int, tn: ast.Node) -> TR:
+    let r = type_of_light(tc.aliases, tc.decls, modidx, tn)
+    if r.code == "":
+        return TR(tc, r.ty)
+    let mut ntc = tc
+    ntc.errs = array_push[String](ntc.errs, ast.diag(tc.path, tn.line, tn.col, r.code, r.msg))
+    return TR(ntc, ast.t_error())
+
+# ---------------------------------------------------------------------------
+# Chargement des modules (DFS depuis la racine)
+# ---------------------------------------------------------------------------
+
+def try_read(st: St, path: String, imp_path: String, line: Int, col: Int, dotted: String) -> SR:
+    match read_file_text(path):
+        Ok(texte):
+            return SR(st, true, texte)
+        Err(_):
+            let ns = diag_add(st, imp_path, line, col, "TOM-NAME-007", concat("module « ", concat(dotted, " » introuvable")))
+            return SR(ns, false, "")
+
+def load_one(st0: St, path: String, alias: String, imp_path: String, line: Int, col: Int, dotted: String) -> SI:
+    let mut st = st0
+    if str_in(st.stack, path):
+        st = diag_add(st, imp_path, line, col, "TOM-NAME-008", concat("cycle d'imports : « ", concat(dotted, " » est déjà en cours de chargement")))
+        return SI(st, -1)
+    let deja = find_path_idx(st, path)
+    if deja >= 0:
+        return SI(st, deja)
+    let rd = try_read(st, path, imp_path, line, col, dotted)
+    st = rd.st
+    if rd.ok == false:
+        return SI(st, -1)
+    let lr = lexer.lex_source(path, rd.text)
+    let mut i = 0
+    while i < array_len[String](lr.errs):
+        st.errs = array_push[String](st.errs, lr.errs[i])
+        i += 1
+    let pr = parser.parse_module(path, lr.toks)
+    i = 0
+    while i < array_len[String](pr.errs):
+        st.errs = array_push[String](st.errs, pr.errs[i])
+        i += 1
+    let idx = array_len[ast.Node](st.mods)
+    let mut modnode = pr.node
+    modnode.s = alias
+    modnode.n = idx
+    st.mods = array_push[ast.Node](st.mods, modnode)
+    st.paths = array_push[String](st.paths, path)
+    st.stack = array_push[String](st.stack, path)
+    # Parcours des imports du module fraîchement chargé.
+    let kids = modnode.kids
+    let mut seen_alias = ast.empty_strs()
+    let mut k = 0
+    while k < array_len[ast.Node](kids):
+        let kid = kids[k]
+        if kid.kind == "import":
+            let imp_alias = last_segment(kid.s)
+            if is_std_import(kid.s):
+                st = diag_add(st, path, kid.line, kid.col, "TOM-BUILD-005", concat("import « ", concat(kid.s, " » hors sous-ensemble TOM-SH 1.0 (modules std.* non pris en charge)")))
+            elif str_in(seen_alias, imp_alias):
+                st = diag_add(st, path, kid.line, kid.col, "TOM-NAME-009", concat("l'alias « ", concat(imp_alias, " » désigne déjà un autre module importé")))
+            else:
+                seen_alias = array_push[String](seen_alias, imp_alias)
+                # Collision alias / déclaration du module.
+                let mut c = 0
+                let mut collision = false
+                while c < array_len[ast.Node](kids):
+                    let d = kids[c]
+                    if (d.kind == "func" or d.kind == "struct" or d.kind == "enum") and d.s == imp_alias:
+                        collision = true
+                    c += 1
+                if collision:
+                    st = diag_add(st, path, kid.line, kid.col, "TOM-NAME-009", concat("l'alias « ", concat(imp_alias, " » est déjà pris par une déclaration du fichier")))
+                let cible = import_target_path(path, kid.s)
+                let sub = load_one(st, cible, imp_alias, path, kid.line, kid.col, kid.s)
+                st = sub.st
+        k += 1
+    st.stack = pop_str(st.stack)
+    return SI(st, idx)
+
+# ---------------------------------------------------------------------------
+# Collecte des déclarations de types (deux temps : coquilles, puis
+# types des champs / charges résolus, pour que les références en avant
+# et inter-modules se résolvent).
+# ---------------------------------------------------------------------------
+
+def collect_decls(st0: St) -> St:
+    let mut st = st0
+    let mut shells = ast.empty_decls()
+    let mut mi = 0
+    while mi < array_len[ast.Node](st.mods):
+        let m = st.mods[mi]
+        let mut type_names = ast.empty_strs()
+        let mut variant_names = ast.empty_strs()
+        let mut ki = 0
+        while ki < array_len[ast.Node](m.kids):
+            let d = m.kids[ki]
+            if d.kind == "struct" or d.kind == "enum":
+                let is_enum = d.kind == "enum"
+                if str_in(type_names, d.s):
+                    st = diag_add(st, cur_path_of(st, mi), d.line, d.col, "TOM-NAME-005", concat("le type « ", concat(d.s, " » est déjà déclaré")))
+                type_names = array_push[String](type_names, d.s)
+                let mut fnames = ast.empty_strs()
+                let mut ftypes = ast.empty_tys()
+                let mut vtypes = ast.empty_tyarrs()
+                if is_enum:
+                    let mut vi = 0
+                    while vi < array_len[ast.Node](d.kids):
+                        let v = d.kids[vi]
+                        if str_in(variant_names, v.s):
+                            st = diag_add(st, cur_path_of(st, mi), v.line, v.col, "TOM-NAME-005", concat("le variant « ", concat(v.s, " » est déjà déclaré")))
+                        variant_names = array_push[String](variant_names, v.s)
+                        fnames = array_push[String](fnames, v.s)
+                        vtypes = array_push[Array[ast.Ty]](vtypes, ast.empty_tys())
+                        vi += 1
+                else:
+                    let mut field_names = ast.empty_strs()
+                    let mut fi = 0
+                    while fi < array_len[ast.Node](d.kids):
+                        let fld = d.kids[fi]
+                        if str_in(field_names, fld.s):
+                            st = diag_add(st, cur_path_of(st, mi), fld.line, fld.col, "TOM-NAME-005", concat("le champ « ", concat(fld.s, " » est déjà déclaré dans ce struct")))
+                        field_names = array_push[String](field_names, fld.s)
+                        fnames = array_push[String](fnames, fld.s)
+                        ftypes = array_push[ast.Ty](ftypes, ast.t_error())
+                        fi += 1
+                let is_pub = d.n == 1
+                shells = array_push[ast.TypeDecl](shells, ast.TypeDecl(d.s, mi, is_enum, is_pub, fnames, ftypes, vtypes))
+            ki += 1
+        mi += 1
+    st.decls = shells
+    # Second temps : résolution des types des champs et des charges.
+    let mut tc = TC(shells, mods_aliases(st.mods), ast.empty_strs(), "")
+    let mut finals = ast.empty_decls()
+    let mut di = 0
+    while di < array_len[ast.TypeDecl](shells):
+        let sh = shells[di]
+        # Retrouver le nœud de déclaration correspondant.
+        let m = st.mods[sh.modidx]
+        let mut dnode = ast.nd("none", 1, 1)
+        let mut found = false
+        let mut ki2 = 0
+        let mut seen_same = 0
+        while ki2 < array_len[ast.Node](m.kids):
+            let d = m.kids[ki2]
+            if (d.kind == "struct" or d.kind == "enum") and d.s == sh.name:
+                if found == false:
+                    dnode = d
+                    found = true
+                seen_same += 1
+            ki2 += 1
+        tc.path = cur_path_of(st, sh.modidx)
+        let mut fnames = sh.fnames
+        let mut ftypes = ast.empty_tys()
+        let mut vtypes = ast.empty_tyarrs()
+        if sh.is_enum:
+            let mut vi = 0
+            while vi < array_len[ast.Node](dnode.kids):
+                let v = dnode.kids[vi]
+                let mut payload = ast.empty_tys()
+                let mut pi = 0
+                while pi < array_len[ast.Node](v.kids):
+                    let tr = resolve_ty2(tc, sh.modidx, v.kids[pi])
+                    tc = tr.tc
+                    payload = array_push[ast.Ty](payload, tr.ty)
+                    pi += 1
+                vtypes = array_push[Array[ast.Ty]](vtypes, payload)
+                vi += 1
+        else:
+            let mut fi = 0
+            while fi < array_len[ast.Node](dnode.kids):
+                let fld = dnode.kids[fi]
+                if array_len[ast.Node](fld.kids) >= 1:
+                    let tr = resolve_ty2(tc, sh.modidx, fld.kids[0])
+                    tc = tr.tc
+                    ftypes = array_push[ast.Ty](ftypes, tr.ty)
+                else:
+                    ftypes = array_push[ast.Ty](ftypes, ast.t_error())
+                fi += 1
+        finals = array_push[ast.TypeDecl](finals, ast.TypeDecl(sh.name, sh.modidx, sh.is_enum, sh.is_pub, fnames, ftypes, vtypes))
+        di += 1
+    let mut ei = 0
+    while ei < array_len[String](tc.errs):
+        st.errs = array_push[String](st.errs, tc.errs[ei])
+        ei += 1
+    st.decls = finals
+    return st
+
+# ---------------------------------------------------------------------------
+# Collecte des fonctions utilisateur
+# ---------------------------------------------------------------------------
+
+def collect_funcs(st0: St) -> St:
+    let mut st = st0
+    let mut funcs = st.funcs
+    let mut tc = TC(st.decls, mods_aliases(st.mods), ast.empty_strs(), "")
+    let mut mi = 0
+    while mi < array_len[ast.Node](st.mods):
+        let m = st.mods[mi]
+        tc.path = cur_path_of(st, mi)
+        let mut fnames_seen = ast.empty_strs()
+        let mut ki = 0
+        while ki < array_len[ast.Node](m.kids):
+            let d = m.kids[ki]
+            if d.kind == "func":
+                if str_in(fnames_seen, d.s):
+                    st = diag_add(st, cur_path_of(st, mi), d.line, d.col, "TOM-NAME-002", concat("« ", concat(d.s, " » est déjà déclaré dans cette portée")))
+                fnames_seen = array_push[String](fnames_seen, d.s)
+                let mut ret = ast.t_unit()
+                if array_len[ast.Node](d.kids) >= 1:
+                    let tr = resolve_ty2(tc, mi, d.kids[0])
+                    tc = tr.tc
+                    ret = tr.ty
+                let mut pnames = ast.empty_strs()
+                let mut ptypes = ast.empty_tys()
+                if array_len[ast.Node](d.kids) >= 2:
+                    let params = d.kids[1]
+                    let mut pi = 0
+                    while pi < array_len[ast.Node](params.kids):
+                        let prm = params.kids[pi]
+                        pnames = array_push[String](pnames, prm.s)
+                        if array_len[ast.Node](prm.kids) >= 1:
+                            let tr = resolve_ty2(tc, mi, prm.kids[0])
+                            tc = tr.tc
+                            ptypes = array_push[ast.Ty](ptypes, tr.ty)
+                        else:
+                            ptypes = array_push[ast.Ty](ptypes, ast.t_error())
+                        pi += 1
+                let is_pure = d.n == 2 or d.n == 3
+                funcs = array_push[ast.FuncSig](funcs, ast.FuncSig(d.s, mi, pnames, ptypes, ret, is_pure, -1, ki))
+            ki += 1
+        mi += 1
+    let mut ei = 0
+    while ei < array_len[String](tc.errs):
+        st.errs = array_push[String](st.errs, tc.errs[ei])
+        ei += 1
+    st.funcs = funcs
+    return st
+
+# ---------------------------------------------------------------------------
+# Résolution des références (reconstruction fonctionnelle)
+#
+# Le contexte RC est volontairement LÉGER : il ne contient pas les
+# AST des modules (seulement les tables plates decls/funcs, les
+# alias et les visibilités précalculées). Le passer par valeur à
+# chaque nœud reste donc proportionnel aux tables, pas à la taille
+# du programme — passer les modules entiers rendait la passe
+# quadratique en mémoire sur les gros fichiers (auto-hébergement).
+# ---------------------------------------------------------------------------
+
+struct RC:
+    decls: Array[ast.TypeDecl]
+    fnames_all: Array[String]
+    fmods: Array[Int]
+    fbuiltins: Array[Int]
+    func_pubs: Array[Bool]
+    aliases: Array[String]
+    errs: Array[String]
+    curmod: Int
+    path: String
+    caliases: Array[String]
+    ctargets: Array[Int]
+
+struct RN:
+    rc: RC
+    node: ast.Node
+
+def rdiag(rc: RC, line: Int, col: Int, code: String, msg: String) -> RC:
+    let mut r = rc
+    r.errs = array_push[String](r.errs, ast.diag(r.path, line, col, code, msg))
+    return r
+
+def rebuild(noeud: ast.Node, kids: Array[ast.Node], sym: Int, aux: Int, kind: String, s: String) -> ast.Node:
+    return ast.Node(kind, s, noeud.n, noeud.f, noeud.line, noeud.col, kids, sym, aux, noeud.ty)
+
+def r_import_target(rc: RC, alias: String) -> Int:
+    let mut i = 0
+    while i < array_len[String](rc.caliases):
+        if rc.caliases[i] == alias:
+            return rc.ctargets[i]
+        i += 1
+    return -1
+
+def r_module_by_alias(rc: RC, alias: String) -> Int:
+    let mut i = 0
+    while i < array_len[String](rc.aliases):
+        if rc.aliases[i] == alias:
+            return i
+        i += 1
+    return -1
+
+def r_find_user_func(rc: RC, modidx: Int, nom: String) -> Int:
+    let mut i = 0
+    while i < array_len[String](rc.fnames_all):
+        if rc.fbuiltins[i] == -1 and rc.fmods[i] == modidx and rc.fnames_all[i] == nom:
+            return i
+        i += 1
+    return -1
+
+def r_find_builtin(rc: RC, nom: String) -> Int:
+    let mut i = 0
+    while i < array_len[String](rc.fnames_all):
+        if rc.fbuiltins[i] >= 0 and rc.fnames_all[i] == nom:
+            return i
+        i += 1
+    return -1
+
+def resolve_kids(rc0: RC, noeud: ast.Node) -> RN:
+    let mut rc = rc0
+    let mut nk = ast.empty_nodes()
+    let mut i = 0
+    while i < array_len[ast.Node](noeud.kids):
+        let r = resolve_node(rc, noeud.kids[i])
+        rc = r.rc
+        nk = array_push[ast.Node](nk, r.node)
+        i += 1
+    return RN(rc, rebuild(noeud, nk, noeud.sym, noeud.aux, noeud.kind, noeud.s))
+
+def type_sym(rc: RC, tn: ast.Node) -> Int:
+    if find_byte(tn.s, 46, false) >= 0:
+        let target = r_module_by_alias(rc, first_segment(tn.s))
+        if target < 0:
+            return -1
+        return find_decl_idx(rc.decls, target, after_first_dot(tn.s))
+    return find_decl_idx(rc.decls, rc.curmod, tn.s)
+
+def ctor_lookup_cur(rc: RC, nom: String) -> VR:
+    let sidx = find_decl_idx(rc.decls, rc.curmod, nom)
+    if sidx >= 0 and rc.decls[sidx].is_enum == false:
+        return VR(sidx, -2)
+    return variant_lookup(rc.decls, rc.curmod, nom)
+
+def ctor_lookup_in(rc: RC, target: Int, nom: String) -> VR:
+    let sidx = find_decl_idx(rc.decls, target, nom)
+    if sidx >= 0 and rc.decls[sidx].is_enum == false:
+        return VR(sidx, -2)
+    return variant_lookup(rc.decls, target, nom)
+
+def aux_of(cl: VR) -> Int:
+    if cl.vidx == -2:
+        return -1
+    return cl.vidx
+
+def with_callee(noeud: ast.Node, nk: Array[ast.Node], callee: ast.Node) -> Array[ast.Node]:
+    let mut r = ast.empty_nodes()
+    r = array_push[ast.Node](r, callee)
+    let mut j = 1
+    while j < array_len[ast.Node](nk):
+        r = array_push[ast.Node](r, nk[j])
+        j += 1
+    return r
+
+def resolve_pctor(rc0: RC, noeud: ast.Node) -> RN:
+    let mut rc = rc0
+    let mut nk = ast.empty_nodes()
+    let mut i = 0
+    while i < array_len[ast.Node](noeud.kids):
+        let r = resolve_node(rc, noeud.kids[i])
+        rc = r.rc
+        nk = array_push[ast.Node](nk, r.node)
+        i += 1
+    let nom = noeud.s
+    if find_byte(nom, 46, false) >= 0:
+        let alias = first_segment(nom)
+        let tname = after_first_dot(nom)
+        let mut target = r_import_target(rc, alias)
+        if target < 0:
+            target = r_module_by_alias(rc, alias)
+        if target < 0:
+            rc = rdiag(rc, noeud.line, noeud.col, "TOM-NAME-001", concat("nom inconnu « ", concat(nom, " »")))
+            return RN(rc, rebuild(noeud, nk, -1, -1, noeud.kind, noeud.s))
+        let cl = ctor_lookup_in(rc, target, tname)
+        if cl.didx < 0:
+            rc = rdiag(rc, noeud.line, noeud.col, "TOM-NAME-001", concat("nom inconnu « ", concat(nom, " »")))
+            return RN(rc, rebuild(noeud, nk, -1, -1, noeud.kind, noeud.s))
+        if target != rc.curmod and rc.decls[cl.didx].is_pub == false:
+            rc = rdiag(rc, noeud.line, noeud.col, "TOM-NAME-006", concat("« ", concat(nom, " » n'est pas public")))
+            return RN(rc, rebuild(noeud, nk, -1, -1, noeud.kind, noeud.s))
+        return RN(rc, rebuild(noeud, nk, cl.didx, aux_of(cl), noeud.kind, noeud.s))
+    let pa = prelude_ctor_aux(nom)
+    if pa >= 0:
+        return RN(rc, rebuild(noeud, nk, -2, pa, noeud.kind, noeud.s))
+    let cl2 = ctor_lookup_cur(rc, nom)
+    if cl2.didx < 0:
+        rc = rdiag(rc, noeud.line, noeud.col, "TOM-NAME-001", concat("nom inconnu « ", concat(nom, " »")))
+        return RN(rc, rebuild(noeud, nk, -1, -1, noeud.kind, noeud.s))
+    return RN(rc, rebuild(noeud, nk, cl2.didx, aux_of(cl2), noeud.kind, noeud.s))
+
+def resolve_member(rc0: RC, noeud: ast.Node) -> RN:
+    let mut rc = rc0
+    if array_len[ast.Node](noeud.kids) >= 1 and noeud.kids[0].kind == "name":
+        let target = r_import_target(rc, noeud.kids[0].s)
+        if target >= 0:
+            let nom = noeud.s
+            let fidx = r_find_user_func(rc, target, nom)
+            if fidx >= 0:
+                return RN(rc, rebuild(noeud, noeud.kids, fidx, -1, noeud.kind, noeud.s))
+            let cl = ctor_lookup_in(rc, target, nom)
+            if cl.didx >= 0:
+                return RN(rc, rebuild(noeud, noeud.kids, cl.didx, aux_of(cl), noeud.kind, noeud.s))
+            rc = rdiag(rc, noeud.line, noeud.col, "TOM-NAME-001", concat("nom inconnu « ", concat(noeud.kids[0].s, concat(".", concat(nom, " »")))))
+            return RN(rc, rebuild(noeud, noeud.kids, -1, -1, noeud.kind, noeud.s))
+    return resolve_kids(rc, noeud)
+
+def resolve_call(rc0: RC, noeud: ast.Node) -> RN:
+    let mut rc = rc0
+    if array_len[ast.Node](noeud.kids) == 0:
+        return RN(rc, noeud)
+    let callee = noeud.kids[0]
+    let mut nk = ast.empty_nodes()
+    nk = array_push[ast.Node](nk, callee)
+    let mut i = 1
+    while i < array_len[ast.Node](noeud.kids):
+        let r = resolve_node(rc, noeud.kids[i])
+        rc = r.rc
+        nk = array_push[ast.Node](nk, r.node)
+        i += 1
+    if callee.kind == "name":
+        let nom = callee.s
+        let pa = prelude_ctor_aux(nom)
+        if pa >= 0:
+            let bc = rebuild(callee, callee.kids, -1, -1, "bctor", callee.s)
+            return RN(rc, rebuild(noeud, with_callee(noeud, nk, bc), -2, pa, noeud.kind, noeud.s))
+        let fidx = r_find_user_func(rc, rc.curmod, nom)
+        if fidx >= 0:
+            return RN(rc, rebuild(noeud, nk, fidx, -1, noeud.kind, noeud.s))
+        let cl = ctor_lookup_cur(rc, nom)
+        if cl.didx >= 0:
+            let cc = rebuild(callee, callee.kids, -1, -1, "ctor", callee.s)
+            return RN(rc, rebuild(noeud, with_callee(noeud, nk, cc), cl.didx, aux_of(cl), noeud.kind, noeud.s))
+        let bidx = r_find_builtin(rc, nom)
+        if bidx >= 0:
+            return RN(rc, rebuild(noeud, nk, bidx, -1, noeud.kind, noeud.s))
+        rc = rdiag(rc, callee.line, callee.col, "TOM-NAME-001", concat("nom inconnu « ", concat(nom, " »")))
+        return RN(rc, rebuild(noeud, nk, -1, -1, noeud.kind, noeud.s))
+    if callee.kind == "member" and array_len[ast.Node](callee.kids) >= 1 and callee.kids[0].kind == "name":
+        let target = r_import_target(rc, callee.kids[0].s)
+        if target >= 0:
+            let nom = callee.s
+            let qual = concat(callee.kids[0].s, concat(".", nom))
+            let fidx = r_find_user_func(rc, target, nom)
+            if fidx >= 0:
+                if target != rc.curmod and rc.func_pubs[fidx] == false:
+                    rc = rdiag(rc, callee.line, callee.col, "TOM-NAME-006", concat("« ", concat(qual, " » n'est pas public")))
+                    return RN(rc, rebuild(noeud, nk, -1, -1, noeud.kind, noeud.s))
+                return RN(rc, rebuild(noeud, nk, fidx, -1, noeud.kind, noeud.s))
+            let cl = ctor_lookup_in(rc, target, nom)
+            if cl.didx >= 0:
+                if target != rc.curmod and rc.decls[cl.didx].is_pub == false:
+                    rc = rdiag(rc, callee.line, callee.col, "TOM-NAME-006", concat("« ", concat(qual, " » n'est pas public")))
+                    return RN(rc, rebuild(noeud, nk, -1, -1, noeud.kind, noeud.s))
+                let cc = rebuild(callee, callee.kids, -1, -1, "ctor", callee.s)
+                return RN(rc, rebuild(noeud, with_callee(noeud, nk, cc), cl.didx, aux_of(cl), noeud.kind, noeud.s))
+            rc = rdiag(rc, callee.line, callee.col, "TOM-NAME-001", concat("nom inconnu « ", concat(qual, " »")))
+            return RN(rc, rebuild(noeud, nk, -1, -1, noeud.kind, noeud.s))
+        let rb = resolve_node(rc, callee.kids[0])
+        rc = rb.rc
+        let mc = rebuild(callee, [rb.node], callee.sym, callee.aux, callee.kind, callee.s)
+        return RN(rc, rebuild(noeud, with_callee(noeud, nk, mc), -1, -1, noeud.kind, noeud.s))
+    if callee.kind == "tapp":
+        let mut tk = ast.empty_nodes()
+        let mut ti2 = 0
+        while ti2 < array_len[ast.Node](callee.kids):
+            let r = resolve_node(rc, callee.kids[ti2])
+            rc = r.rc
+            tk = array_push[ast.Node](tk, r.node)
+            ti2 += 1
+        let tc = rebuild(callee, tk, callee.sym, callee.aux, callee.kind, callee.s)
+        let nk6 = with_callee(noeud, nk, tc)
+        let nom = callee.s
+        if find_byte(nom, 46, false) >= 0:
+            let alias = first_segment(nom)
+            let tname = after_first_dot(nom)
+            let mut target = r_import_target(rc, alias)
+            if target < 0:
+                target = r_module_by_alias(rc, alias)
+            if target < 0:
+                rc = rdiag(rc, callee.line, callee.col, "TOM-NAME-001", concat("nom inconnu « ", concat(nom, " »")))
+                return RN(rc, rebuild(noeud, nk6, -1, -1, noeud.kind, noeud.s))
+            let fidx = r_find_user_func(rc, target, tname)
+            if fidx >= 0:
+                if target != rc.curmod and rc.func_pubs[fidx] == false:
+                    rc = rdiag(rc, callee.line, callee.col, "TOM-NAME-006", concat("« ", concat(nom, " » n'est pas public")))
+                    return RN(rc, rebuild(noeud, nk6, -1, -1, noeud.kind, noeud.s))
+                return RN(rc, rebuild(noeud, nk6, fidx, -1, noeud.kind, noeud.s))
+            let cl = ctor_lookup_in(rc, target, tname)
+            if cl.didx >= 0:
+                rc = rdiag(rc, callee.line, callee.col, "TOM-BUILD-005", concat("constructeur générique « ", concat(nom, " » : génériques utilisateur hors sous-ensemble TOM-SH 1.0")))
+                return RN(rc, rebuild(noeud, nk6, -1, -1, noeud.kind, noeud.s))
+            rc = rdiag(rc, callee.line, callee.col, "TOM-NAME-001", concat("nom inconnu « ", concat(nom, " »")))
+            return RN(rc, rebuild(noeud, nk6, -1, -1, noeud.kind, noeud.s))
+        let bidx = r_find_builtin(rc, nom)
+        if bidx >= 0:
+            return RN(rc, rebuild(noeud, nk6, bidx, -1, noeud.kind, noeud.s))
+        let fidx2 = r_find_user_func(rc, rc.curmod, nom)
+        if fidx2 >= 0:
+            return RN(rc, rebuild(noeud, nk6, fidx2, -1, noeud.kind, noeud.s))
+        if prelude_ctor_aux(nom) >= 0:
+            rc = rdiag(rc, callee.line, callee.col, "TOM-BUILD-005", concat("constructeur générique « ", concat(nom, " » hors sous-ensemble TOM-SH 1.0")))
+            return RN(rc, rebuild(noeud, nk6, -1, -1, noeud.kind, noeud.s))
+        let cl2 = ctor_lookup_cur(rc, nom)
+        if cl2.didx >= 0:
+            rc = rdiag(rc, callee.line, callee.col, "TOM-BUILD-005", concat("constructeur générique « ", concat(nom, " » : génériques utilisateur hors sous-ensemble TOM-SH 1.0")))
+            return RN(rc, rebuild(noeud, nk6, -1, -1, noeud.kind, noeud.s))
+        rc = rdiag(rc, callee.line, callee.col, "TOM-NAME-001", concat("nom inconnu « ", concat(nom, " »")))
+        return RN(rc, rebuild(noeud, nk6, -1, -1, noeud.kind, noeud.s))
+    let rc2 = resolve_node(rc, callee)
+    rc = rc2.rc
+    return RN(rc, rebuild(noeud, with_callee(noeud, nk, rc2.node), noeud.sym, noeud.aux, noeud.kind, noeud.s))
+
+def resolve_node(rc0: RC, noeud: ast.Node) -> RN:
+    let mut rc = rc0
+    if noeud.kind == "type":
+        let r = resolve_kids(rc, noeud)
+        rc = r.rc
+        let sym = type_sym(rc, noeud)
+        return RN(rc, rebuild(r.node, r.node.kids, sym, -1, r.node.kind, r.node.s))
+    if noeud.kind == "call":
+        return resolve_call(rc, noeud)
+    if noeud.kind == "pctor":
+        return resolve_pctor(rc, noeud)
+    if noeud.kind == "member":
+        return resolve_member(rc, noeud)
+    if noeud.kind == "name":
+        let cl = variant_lookup(rc.decls, rc.curmod, noeud.s)
+        if cl.didx >= 0:
+            return RN(rc, rebuild(noeud, ast.empty_nodes(), cl.didx, cl.vidx, "pctor", noeud.s))
+        if noeud.s == "None":
+            return RN(rc, rebuild(noeud, ast.empty_nodes(), -2, 1, "pctor", noeud.s))
+        return RN(rc, noeud)
+    return resolve_kids(rc, noeud)
+
+# ---------------------------------------------------------------------------
+# Point d'entrée
+# ---------------------------------------------------------------------------
+
+pub def load_program(root_path: String) -> Prog:
+    let vide = ast.empty_nodes()
+    let mut st = St(vide, ast.empty_strs(), builtin_funcs(), ast.empty_decls(), ast.empty_strs(), ast.empty_strs(), 0)
+    let alias = base_alias(root_path)
+    let r = load_one(st, root_path, alias, root_path, 1, 1, alias)
+    st = r.st
+    if r.idx < 0:
+        return Prog(st.mods, st.paths, st.funcs, st.decls, st.errs)
+    st = collect_decls(st)
+    st = collect_funcs(st)
+    # Visibilités et alias précalculés pour le contexte léger RC.
+    let mut aliases = ast.empty_strs()
+    let mut ai = 0
+    while ai < array_len[ast.Node](st.mods):
+        aliases = array_push[String](aliases, st.mods[ai].s)
+        ai += 1
+    let mut func_pubs = ast.empty_bools()
+    let mut fnames_all = ast.empty_strs()
+    let mut fmods = ast.empty_ints()
+    let mut fbuiltins = ast.empty_ints()
+    let mut fi = 0
+    while fi < array_len[ast.FuncSig](st.funcs):
+        func_pubs = array_push[Bool](func_pubs, func_is_pub(st, fi))
+        fnames_all = array_push[String](fnames_all, st.funcs[fi].name)
+        fmods = array_push[Int](fmods, st.funcs[fi].modidx)
+        fbuiltins = array_push[Int](fbuiltins, st.funcs[fi].builtin)
+        fi += 1
+    # Résolution des références, module par module.
+    let mut resolved = ast.empty_nodes()
+    let mut mi = 0
+    while mi < array_len[ast.Node](st.mods):
+        let mut caliases = ast.empty_strs()
+        let mut ctargets = ast.empty_ints()
+        let m = st.mods[mi]
+        let mut ki = 0
+        while ki < array_len[ast.Node](m.kids):
+            let kid = m.kids[ki]
+            if kid.kind == "import":
+                caliases = array_push[String](caliases, last_segment(kid.s))
+                if is_std_import(kid.s):
+                    ctargets = array_push[Int](ctargets, -1)
+                else:
+                    ctargets = array_push[Int](ctargets, find_path_idx(st, import_target_path(st.paths[mi], kid.s)))
+            ki += 1
+        let rc0 = RC(st.decls, fnames_all, fmods, fbuiltins, func_pubs, aliases, ast.empty_strs(), mi, st.paths[mi], caliases, ctargets)
+        let rr = resolve_node(rc0, m)
+        let mut ei = 0
+        while ei < array_len[String](rr.rc.errs):
+            st.errs = array_push[String](st.errs, rr.rc.errs[ei])
+            ei += 1
+        resolved = array_push[ast.Node](resolved, rr.node)
+        mi += 1
+    st.mods = resolved
+    return Prog(st.mods, st.paths, st.funcs, st.decls, st.errs)
