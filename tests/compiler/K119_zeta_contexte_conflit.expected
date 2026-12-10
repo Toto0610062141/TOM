@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+K119_zeta_contexte_conflit.tom:17:16: erreur[TOM-TYPE-026]: conflit de contexte : la ressource « cfg » est déclarée avec des types différents par les deux étapes
+  aide : donner le même type à la ressource dans toutes les étapes, ou renommer l'une des deux ressources
+--- exit 1

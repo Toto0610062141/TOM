@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+K117_zeta_composition_incompatible.tom:9:16: erreur[TOM-TYPE-025]: composition incompatible : l'étape de gauche produit String, celle de droite attend Int en entrée
+  aide : aucune conversion implicite : aligner les types, ou insérer une zêta de conversion explicite
+--- exit 1

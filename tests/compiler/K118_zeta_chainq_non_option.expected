@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+K118_zeta_chainq_non_option.tom:9:16: erreur[TOM-TYPE-025]: « >>? » impossible : la sortie de l'étape de gauche est Int, ni Option ni Result
+  aide : « >>? » propage None ou Err : la sortie de l'étape de gauche doit être un Option ou un Result
+--- exit 1

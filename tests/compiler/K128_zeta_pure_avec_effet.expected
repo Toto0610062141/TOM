@@ -1,0 +1,4 @@
+--- stdout
+--- stderr
+K128_zeta_pure_avec_effet.tom:2:1: erreur[TOM-TYPE-029]: « Pure » signifie « aucun effet » et ne se combine à aucune autre catégorie
+--- exit 1

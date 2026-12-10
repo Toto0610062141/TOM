@@ -1,0 +1,7 @@
+# ZÊTA : catégorie d'effet inconnue — TOM-TYPE-029 (§7).
+zeta f(x: Int) -> Int:
+    effects Magie
+    return x
+
+def main() -> Int:
+    return run(zeta f, 1)

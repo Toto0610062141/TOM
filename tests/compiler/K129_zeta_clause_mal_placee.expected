@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+K129_zeta_clause_mal_placee.tom:7:5: erreur[TOM-PARSE-012]: clause « context » mal placée : elle n'est admise qu'en tête d'un corps de zêta
+  aide : placer les clauses « context » / « effects » juste après la ligne « zeta …: », avant la première instruction du corps
+--- exit 1

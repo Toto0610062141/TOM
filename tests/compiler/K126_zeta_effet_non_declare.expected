@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+K126_zeta_effet_non_declare.tom:2:1: erreur[TOM-TYPE-024]: la zêta « affiche » utilise l'effet IO sans le déclarer
+  aide : ajouter l'effet à la clause « effects » de la zêta, ou retirer l'opération qui le produit
+--- exit 1

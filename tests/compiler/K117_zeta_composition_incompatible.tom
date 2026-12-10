@@ -1,0 +1,9 @@
+# ZÊTA : sortie String vers entrée Int — TOM-TYPE-025 (spec/zeta.md §4).
+zeta vers_texte(x: Int) -> String:
+    return "n"
+
+zeta plus_un(x: Int) -> Int:
+    return x + 1
+
+def main() -> Int:
+    return run(zeta vers_texte >> zeta plus_un, 20)

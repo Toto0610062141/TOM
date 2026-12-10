@@ -1,0 +1,8 @@
+# ZÊTA : une zêta seule, exécutée par « run » (spec/zeta.md §1 et §5).
+zeta double(x: Int) -> Int:
+    return x * 2
+
+def main() -> Int:
+    let r = run(zeta double, 21)
+    let _r = stdout_write(concat(to_string(r), "\n"))
+    return 0

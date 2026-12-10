@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+K125_zeta_let_mut.tom:6:5: erreur[TOM-TYPE-028]: une valeur de type Zeta[Int, Int] ne se lie pas avec « let mut »
+  aide : retirer « mut » : une chaîne liée localement est figée
+--- exit 1

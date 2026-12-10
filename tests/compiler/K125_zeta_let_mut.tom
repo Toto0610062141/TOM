@@ -1,0 +1,7 @@
+# ZÊTA : une chaîne liée par « let mut » — TOM-TYPE-028 (§3).
+zeta double(x: Int) -> Int:
+    return x * 2
+
+def main() -> Int:
+    let mut z = zeta double
+    return run(z, 21)

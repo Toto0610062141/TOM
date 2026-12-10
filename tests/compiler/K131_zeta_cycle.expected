@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+K131_zeta_cycle.tom:5:1: erreur[TOM-TYPE-025]: déclaration de chaîne cyclique : « chain boucle » se référence elle-même
+  aide : rompre le cycle : une chaîne ne peut pas se contenir elle-même
+--- exit 1

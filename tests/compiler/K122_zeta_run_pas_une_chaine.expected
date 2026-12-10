@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+K122_zeta_run_pas_une_chaine.tom:3:16: erreur[TOM-TYPE-027]: « run » ne peut pas exécuter une valeur de type Int
+  aide : le premier argument de « run » doit être une référence « zeta nom », une chaîne déclarée ou une composition
+--- exit 1

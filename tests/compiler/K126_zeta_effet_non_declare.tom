@@ -1,0 +1,7 @@
+# ZÊTA : effet IO utilisé sans clause « effects » — TOM-TYPE-024 (§7).
+zeta affiche(x: Int) -> Int:
+    let ignore = stdout_write("vu\n")
+    return x
+
+def main() -> Int:
+    return run(zeta affiche, 1)

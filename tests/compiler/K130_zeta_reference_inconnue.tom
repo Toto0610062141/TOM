@@ -1,0 +1,6 @@
+# ZÊTA : référence « zeta nom » vers une fonction — TOM-NAME-012 (§3).
+def double(x: Int) -> Int:
+    return x * 2
+
+def main() -> Int:
+    return run(zeta double, 21)

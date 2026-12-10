@@ -1,0 +1,10 @@
+# ZÊTA : injection manquante à « run » — TOM-TYPE-027 (§5).
+struct Config:
+    facteur: Int
+
+zeta scale(x: Int) -> Int:
+    context cfg: Config
+    return x * cfg.facteur
+
+def main() -> Int:
+    return run(zeta scale, 10)

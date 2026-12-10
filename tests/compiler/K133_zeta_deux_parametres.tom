@@ -1,0 +1,6 @@
+# ZÊTA : exactement un paramètre d'entrée en v1 — TOM-TYPE-028 (§1).
+zeta somme(a: Int, b: Int) -> Int:
+    return a + b
+
+def main() -> Int:
+    return 0

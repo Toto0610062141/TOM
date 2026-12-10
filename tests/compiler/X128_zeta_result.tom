@@ -1,0 +1,23 @@
+# ZÊTA : « >>? » sur Result — Ok poursuit, Err court-circuite (§6).
+zeta divise(x: Int) -> Result[Int, String]:
+    if x == 0:
+        return Err("zero")
+    return Ok(100 / x)
+
+zeta plus_un(x: Int) -> Int:
+    return x + 1
+
+def main() -> Int:
+    let a = run(zeta divise >>? zeta plus_un, 4)
+    match a:
+        Ok(v):
+            let _r = stdout_write(concat(concat("ok ", to_string(v)), "\n"))
+        Err(e):
+            let _r = stdout_write(concat(concat("err ", e), "\n"))
+    let b = run(zeta divise >>? zeta plus_un, 0)
+    match b:
+        Ok(v):
+            let _r = stdout_write(concat(concat("ok ", to_string(v)), "\n"))
+        Err(e):
+            let _r = stdout_write(concat(concat("err ", e), "\n"))
+    return 0

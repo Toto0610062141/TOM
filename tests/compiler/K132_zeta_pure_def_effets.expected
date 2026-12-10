@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+K132_zeta_pure_def_effets.tom:8:12: erreur[TOM-TYPE-013]: la fonction pure « calcule » exécute une chaîne dont les effets ne sont pas Pure
+  aide : la chaîne exécutée doit être d'effets Pure, ou la fonction ne doit pas être déclarée « pure »
+--- exit 1

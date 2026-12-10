@@ -1,0 +1,4 @@
+--- stdout
+--- stderr
+K120_zeta_run_sans_contexte.tom:10:12: erreur[TOM-TYPE-027]: contexte incomplet pour « run » : la ressource « cfg » (Config) n'est pas injectée
+--- exit 1

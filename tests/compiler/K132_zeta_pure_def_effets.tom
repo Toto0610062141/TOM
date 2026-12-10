@@ -1,0 +1,11 @@
+# ZÊTA : un « pure def » ne peut exécuter qu'une chaîne Pure — TOM-TYPE-013 (§7).
+zeta affiche(x: Int) -> Int:
+    effects IO
+    let ignore = stdout_write("vu\n")
+    return x
+
+pure def calcule(x: Int) -> Int:
+    return run(zeta affiche, x)
+
+def main() -> Int:
+    return calcule(1)

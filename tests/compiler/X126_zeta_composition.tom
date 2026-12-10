@@ -1,0 +1,14 @@
+# ZÊTA : composition « >> » de trois zêtas (spec/zeta.md §4).
+zeta double(x: Int) -> Int:
+    return x * 2
+
+zeta plus_un(x: Int) -> Int:
+    return x + 1
+
+zeta carre(x: Int) -> Int:
+    return x * x
+
+def main() -> Int:
+    let r = run(zeta double >> zeta plus_un >> zeta carre, 3)
+    let _r = stdout_write(concat(to_string(r), "\n"))
+    return 0

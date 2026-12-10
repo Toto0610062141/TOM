@@ -1,0 +1,6 @@
+# ZÊTA : injection inconnue à « run » — TOM-TYPE-027 (§5).
+zeta double(x: Int) -> Int:
+    return x * 2
+
+def main() -> Int:
+    return run(zeta double, 10, cfg = 3)

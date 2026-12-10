@@ -1,0 +1,11 @@
+# ZÊTA : une zêta qui exécute une autre chaîne par « run » (§5).
+zeta double(x: Int) -> Int:
+    return x * 2
+
+zeta quadruple(x: Int) -> Int:
+    return run(zeta double >> zeta double, x)
+
+def main() -> Int:
+    let r = run(zeta quadruple, 5)
+    let _r = stdout_write(concat(to_string(r), "\n"))
+    return 0

@@ -1,0 +1,14 @@
+# ZÊTA : chaîne déclarée « chain » et chaîne liée par « let » (§3, §5).
+zeta double(x: Int) -> Int:
+    return x * 2
+
+zeta plus_un(x: Int) -> Int:
+    return x + 1
+
+chain calcul = zeta double >> zeta plus_un
+
+def main() -> Int:
+    let prolongee = calcul >> zeta double
+    let r = run(prolongee, 10)
+    let _r = stdout_write(concat(to_string(r), "\n"))
+    return 0

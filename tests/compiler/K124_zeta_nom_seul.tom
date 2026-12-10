@@ -1,0 +1,7 @@
+# ZÊTA : le nom seul ne référence pas une zêta — TOM-TYPE-028 (§3).
+zeta double(x: Int) -> Int:
+    return x * 2
+
+def main() -> Int:
+    let z = double
+    return 0

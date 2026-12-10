@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+K124_zeta_nom_seul.tom:6:13: erreur[TOM-TYPE-028]: la zêta « double » ne se référence pas par son nom seul
+  aide : référencer la zêta par « zeta <nom> » pour la composer ou l'exécuter
+--- exit 1

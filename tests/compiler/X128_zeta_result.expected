@@ -1,0 +1,5 @@
+--- stdout
+ok 26
+err zero
+--- stderr
+--- exit 0

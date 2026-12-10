@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+K134_zeta_generique.tom:2:1: erreur[TOM-TYPE-028]: zêta générique non supportée en v1 : « zeta id » déclare des paramètres de type
+  aide : retirer les paramètres de type : les zêtas génériques sont reportées après retour d'usage (OD-091)
+--- exit 1

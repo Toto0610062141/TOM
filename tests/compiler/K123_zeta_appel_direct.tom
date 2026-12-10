@@ -1,0 +1,6 @@
+# ZÊTA : une zêta ne s'appelle pas directement — TOM-TYPE-028 (§3).
+zeta double(x: Int) -> Int:
+    return x * 2
+
+def main() -> Int:
+    return double(21)

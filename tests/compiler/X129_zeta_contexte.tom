@@ -1,0 +1,21 @@
+# ZÊTA : contextes fusionnés de deux étapes, injection à « run » (§2, §5).
+struct Config:
+    facteur: Int
+
+struct Seuil:
+    minimum: Int
+
+zeta scale(x: Int) -> Int:
+    context cfg: Config
+    return x * cfg.facteur
+
+zeta borne(x: Int) -> Int:
+    context seuil: Seuil
+    if x < seuil.minimum:
+        return seuil.minimum
+    return x
+
+def main() -> Int:
+    let r = run(zeta scale >> zeta borne, 4, cfg = Config(3), seuil = Seuil(20))
+    let _r = stdout_write(concat(to_string(r), "\n"))
+    return 0

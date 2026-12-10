@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+K133_zeta_deux_parametres.tom:2:1: erreur[TOM-TYPE-028]: une zêta prend exactement un paramètre d'entrée en v1 : « zeta somme » en déclare 2
+  aide : regrouper les entrées dans un « struct », ou n'en garder qu'une
+--- exit 1

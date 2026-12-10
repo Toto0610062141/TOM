@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+K123_zeta_appel_direct.tom:6:12: erreur[TOM-TYPE-028]: la zêta « double » ne s'appelle pas directement
+  aide : exécuter par la forme « run(...) » : run(chaine, entrée, ...)
+--- exit 1

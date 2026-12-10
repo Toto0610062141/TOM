@@ -1,0 +1,6 @@
+# ZÊTA : pas de zêta générique en v1 — TOM-TYPE-028 (§1).
+zeta id[T](x: T) -> T:
+    return x
+
+def main() -> Int:
+    return 0

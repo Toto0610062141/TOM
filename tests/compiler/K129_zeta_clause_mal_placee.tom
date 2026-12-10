@@ -1,0 +1,11 @@
+# ZÊTA : clause « context » hors tête de corps — TOM-PARSE-012 (§2).
+struct Config:
+    facteur: Int
+
+zeta scale(x: Int) -> Int:
+    let y = x + 1
+    context cfg: Config
+    return y * cfg.facteur
+
+def main() -> Int:
+    return run(zeta scale, 10, cfg = Config(3))

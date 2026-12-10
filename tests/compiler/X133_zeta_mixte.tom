@@ -1,0 +1,26 @@
+# ZÊTA : « >> » et « >>? » mélangés dans une même chaîne (§4, §6).
+zeta plus_un(x: Int) -> Int:
+    return x + 1
+
+zeta cherche(x: Int) -> Option[Int]:
+    if x >= 10:
+        return Some(x)
+    return None
+
+zeta double(x: Int) -> Int:
+    return x * 2
+
+def main() -> Int:
+    let a = run(zeta plus_un >> zeta cherche >>? zeta double, 9)
+    match a:
+        Some(v):
+            let _r = stdout_write(concat(concat("some ", to_string(v)), "\n"))
+        None:
+            let _r = stdout_write("none\n")
+    let b = run(zeta plus_un >> zeta cherche >>? zeta double, 4)
+    match b:
+        Some(v):
+            let _r = stdout_write(concat(concat("some ", to_string(v)), "\n"))
+        None:
+            let _r = stdout_write("none\n")
+    return 0

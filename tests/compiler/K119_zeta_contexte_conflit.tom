@@ -1,0 +1,17 @@
+# ZÊTA : même ressource, types différents — TOM-TYPE-026 (§2).
+struct A:
+    v: Int
+
+struct B:
+    v: Int
+
+zeta un(x: Int) -> Int:
+    context cfg: A
+    return x + cfg.v
+
+zeta deux(x: Int) -> Int:
+    context cfg: B
+    return x + cfg.v
+
+def main() -> Int:
+    return run(zeta un >> zeta deux, 1, cfg = A(1))

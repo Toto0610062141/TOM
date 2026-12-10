@@ -1912,3 +1912,199 @@ file = "X124_lecture_membre_etat.tom"
 mode = "RUN"
 object = "1.0 : non-régression mémoire — lecture de champ d'un état enfilé sans épinglage des versions du champ tableau (accès membre direct, backend C11)"
 rule = "DR-06 / OD-080"
+
+[[case]]
+id = "X125"
+file = "X125_zeta_simple.tom"
+mode = "RUN"
+object = "ZÊTA : une zêta seule exécutée par run"
+rule = "spec/zeta.md §1, §5"
+
+[[case]]
+id = "X126"
+file = "X126_zeta_composition.tom"
+mode = "RUN"
+object = "ZÊTA : composition >> de trois zêtas"
+rule = "spec/zeta.md §4"
+
+[[case]]
+id = "X127"
+file = "X127_zeta_option.tom"
+mode = "RUN"
+object = "ZÊTA : >>? sur Option, Some et None"
+rule = "spec/zeta.md §6"
+
+[[case]]
+id = "X128"
+file = "X128_zeta_result.tom"
+mode = "RUN"
+object = "ZÊTA : >>? sur Result, Ok et Err"
+rule = "spec/zeta.md §6"
+
+[[case]]
+id = "X129"
+file = "X129_zeta_contexte.tom"
+mode = "RUN"
+object = "ZÊTA : contextes fusionnés, injection nommée à run"
+rule = "spec/zeta.md §2, §5"
+
+[[case]]
+id = "X130"
+file = "X130_zeta_contrats.tom"
+mode = "RUN"
+object = "ZÊTA : requires/ensures sur une zêta"
+rule = "spec/zeta.md §2"
+
+[[case]]
+id = "X131"
+file = "X131_zeta_effets.tom"
+mode = "RUN"
+object = "ZÊTA : effet IO déclaré et exercé"
+rule = "spec/zeta.md §7"
+
+[[case]]
+id = "X132"
+file = "X132_zeta_chaine_let.tom"
+mode = "RUN"
+object = "ZÊTA : déclaration chain et chaîne liée par let"
+rule = "spec/zeta.md §3, §5"
+
+[[case]]
+id = "X133"
+file = "X133_zeta_mixte.tom"
+mode = "RUN"
+object = "ZÊTA : >> et >>? mélangés"
+rule = "spec/zeta.md §4, §6"
+
+[[case]]
+id = "X134"
+file = "X134_zeta_run_imbrique.tom"
+mode = "RUN"
+object = "ZÊTA : run imbriqué dans un corps de zêta"
+rule = "spec/zeta.md §5"
+
+[[case]]
+id = "K117"
+file = "K117_zeta_composition_incompatible.tom"
+mode = "REJECT"
+object = "ZÊTA : composition incompatible"
+rule = "TOM-TYPE-025 / spec/zeta.md §4"
+
+[[case]]
+id = "K118"
+file = "K118_zeta_chainq_non_option.tom"
+mode = "REJECT"
+object = "ZÊTA : >>? sans Option ni Result à gauche"
+rule = "TOM-TYPE-025 / spec/zeta.md §6"
+
+[[case]]
+id = "K119"
+file = "K119_zeta_contexte_conflit.tom"
+mode = "REJECT"
+object = "ZÊTA : conflit de fusion de contextes"
+rule = "TOM-TYPE-026 / spec/zeta.md §2"
+
+[[case]]
+id = "K120"
+file = "K120_zeta_run_sans_contexte.tom"
+mode = "REJECT"
+object = "ZÊTA : injection manquante à run"
+rule = "TOM-TYPE-027 / spec/zeta.md §5"
+
+[[case]]
+id = "K121"
+file = "K121_zeta_run_injection_inconnue.tom"
+mode = "REJECT"
+object = "ZÊTA : injection inconnue à run"
+rule = "TOM-TYPE-027 / spec/zeta.md §5"
+
+[[case]]
+id = "K122"
+file = "K122_zeta_run_pas_une_chaine.tom"
+mode = "REJECT"
+object = "ZÊTA : run sur une valeur ordinaire"
+rule = "TOM-TYPE-027 / spec/zeta.md §5"
+
+[[case]]
+id = "K123"
+file = "K123_zeta_appel_direct.tom"
+mode = "REJECT"
+object = "ZÊTA : appel direct d'une zêta"
+rule = "TOM-TYPE-028 / spec/zeta.md §3"
+
+[[case]]
+id = "K124"
+file = "K124_zeta_nom_seul.tom"
+mode = "REJECT"
+object = "ZÊTA : nom seul d'une zêta"
+rule = "TOM-TYPE-028 / spec/zeta.md §3"
+
+[[case]]
+id = "K125"
+file = "K125_zeta_let_mut.tom"
+mode = "REJECT"
+object = "ZÊTA : chaîne liée par let mut"
+rule = "TOM-TYPE-028 / spec/zeta.md §3"
+
+[[case]]
+id = "K126"
+file = "K126_zeta_effet_non_declare.tom"
+mode = "REJECT"
+object = "ZÊTA : effet IO non déclaré"
+rule = "TOM-TYPE-024 / spec/zeta.md §7"
+
+[[case]]
+id = "K127"
+file = "K127_zeta_effet_inconnu.tom"
+mode = "REJECT"
+object = "ZÊTA : catégorie d'effet inconnue"
+rule = "TOM-TYPE-029 / spec/zeta.md §7"
+
+[[case]]
+id = "K128"
+file = "K128_zeta_pure_avec_effet.tom"
+mode = "REJECT"
+object = "ZÊTA : Pure combiné à IO"
+rule = "TOM-TYPE-029 / spec/zeta.md §7"
+
+[[case]]
+id = "K129"
+file = "K129_zeta_clause_mal_placee.tom"
+mode = "REJECT"
+object = "ZÊTA : clause context hors tête de corps"
+rule = "TOM-PARSE-012 / spec/zeta.md §2"
+
+[[case]]
+id = "K130"
+file = "K130_zeta_reference_inconnue.tom"
+mode = "REJECT"
+object = "ZÊTA : référence zeta vers une fonction"
+rule = "TOM-NAME-012 / spec/zeta.md §3"
+
+[[case]]
+id = "K131"
+file = "K131_zeta_cycle.tom"
+mode = "REJECT"
+object = "ZÊTA : chaîne cyclique"
+rule = "TOM-TYPE-025 / spec/zeta.md §5"
+
+[[case]]
+id = "K132"
+file = "K132_zeta_pure_def_effets.tom"
+mode = "REJECT"
+object = "ZÊTA : pure def exécutant une chaîne à effets"
+rule = "TOM-TYPE-013 / spec/zeta.md §7"
+
+[[case]]
+id = "K133"
+file = "K133_zeta_deux_parametres.tom"
+mode = "REJECT"
+object = "ZÊTA : deux paramètres d'entrée"
+rule = "TOM-TYPE-028 / spec/zeta.md §1"
+
+[[case]]
+id = "K134"
+file = "K134_zeta_generique.tom"
+mode = "REJECT"
+object = "ZÊTA : zêta générique en v1"
+rule = "TOM-TYPE-028 / spec/zeta.md §1"

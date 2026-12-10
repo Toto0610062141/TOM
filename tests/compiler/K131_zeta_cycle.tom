@@ -1,0 +1,8 @@
+# ZÊTA : chaîne cyclique — TOM-TYPE-025 (§5).
+zeta double(x: Int) -> Int:
+    return x * 2
+
+chain boucle = zeta double >> boucle
+
+def main() -> Int:
+    return run(boucle, 1)

@@ -1,0 +1,9 @@
+# ZÊTA : « >>? » exige Option ou Result à gauche — TOM-TYPE-025 (§6).
+zeta double(x: Int) -> Int:
+    return x * 2
+
+zeta plus_un(x: Int) -> Int:
+    return x + 1
+
+def main() -> Int:
+    return run(zeta double >>? zeta plus_un, 20)

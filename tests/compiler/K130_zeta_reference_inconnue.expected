@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+K130_zeta_reference_inconnue.tom:6:16: erreur[TOM-NAME-012]: « zeta double » ne désigne pas une déclaration de zêta
+  aide : déclarer « zeta <nom>(...) » dans le fichier, ou vérifier le nom
+--- exit 1

@@ -1,0 +1,7 @@
+# ZÊTA : « Pure » combiné à un autre effet — TOM-TYPE-029 (§7).
+zeta f(x: Int) -> Int:
+    effects Pure, IO
+    return x
+
+def main() -> Int:
+    return run(zeta f, 1)

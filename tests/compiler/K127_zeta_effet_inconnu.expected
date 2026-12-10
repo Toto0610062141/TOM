@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+K127_zeta_effet_inconnu.tom:3:13: erreur[TOM-TYPE-029]: catégorie d'effet inconnue « Magie »
+  aide : catégories admises : Pure, IO, State, Database, Network, Unsafe
+--- exit 1

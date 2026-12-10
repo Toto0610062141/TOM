@@ -1,0 +1,4 @@
+--- stdout
+--- stderr
+K121_zeta_run_injection_inconnue.tom:6:33: erreur[TOM-TYPE-027]: injection « cfg » inconnue : la chaîne ne déclare pas cette ressource de contexte
+--- exit 1
