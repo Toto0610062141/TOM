@@ -25,6 +25,8 @@ typedef struct {
                                   FUNC : paramètres, dans l'ordre (copie possédée) */
     size_t nargs;
     uint32_t tp;               /* TYPE_PARAM : indice du paramètre */
+    TomCtxId ctx;              /* ZETA : signature de contexte internée */
+    uint32_t eff;              /* ZETA : masque d'effets (TOM_EFF_*) */
     char *name;                /* nom TOM, ex. « Array[Int] », « Pile[Int] », « T » */
     char *mangle;              /* nom C, ex. « arr__int », « user__pile__int », « tp0 » */
 } TypeEntry;
@@ -250,6 +252,244 @@ static TomType intern_full(TomTypeKind kind, TomType a, TomType b, const char *u
 
 static TomType intern(TomTypeKind kind, TomType a, TomType b) {
     return intern_full(kind, a, b, NULL, 0, NULL, 0, 0, NULL, 0);
+}
+
+/* ------------------------------------------------------------------ */
+/* ZÊTA : signatures de contexte internées (spec/zeta.md §2.1, §6)     */
+
+typedef struct {
+    char *name; /* copie possédée */
+    uint32_t name_len;
+    TomType type;
+} CtxRes;
+
+typedef struct {
+    CtxRes *items; /* triés par nom */
+    size_t count;
+} CtxSig;
+
+static CtxSig *ctxs; /* ctxs[0] = signature vide */
+static size_t nctxs, capctxs;
+
+static void ctx_init(void) {
+    if (ctxs) return;
+    capctxs = 16;
+    ctxs = calloc(capctxs, sizeof *ctxs);
+    if (!ctxs) exit(70);
+    nctxs = 1; /* l'identifiant 0 est la signature vide */
+}
+
+static int ctx_res_cmp(const void *x, const void *y) {
+    const CtxRes *a = x, *b = y;
+    uint32_t n = a->name_len < b->name_len ? a->name_len : b->name_len;
+    int c = memcmp(a->name, b->name, n);
+    if (c) return c;
+    return a->name_len < b->name_len ? -1 : a->name_len > b->name_len ? 1 : 0;
+}
+
+TomCtxId tom_ctx_intern(const char *const *names, const uint32_t *name_lens,
+                        const TomType *types_, size_t n) {
+    ctx_init();
+    if (n == 0) return 0;
+    CtxRes *tmp = malloc(n * sizeof *tmp);
+    if (!tmp) exit(70);
+    for (size_t i = 0; i < n; i++) {
+        tmp[i].name = dupn(names[i], name_lens[i]);
+        tmp[i].name_len = name_lens[i];
+        tmp[i].type = types_[i];
+    }
+    qsort(tmp, n, sizeof *tmp, ctx_res_cmp);
+    for (size_t id = 1; id < nctxs; id++) {
+        if (ctxs[id].count != n) continue;
+        bool same = true;
+        for (size_t i = 0; i < n; i++)
+            if (ctxs[id].items[i].name_len != tmp[i].name_len ||
+                memcmp(ctxs[id].items[i].name, tmp[i].name, tmp[i].name_len) != 0 ||
+                ctxs[id].items[i].type != tmp[i].type) {
+                same = false;
+                break;
+            }
+        if (same) {
+            for (size_t i = 0; i < n; i++) free(tmp[i].name);
+            free(tmp);
+            return (TomCtxId)id;
+        }
+    }
+    if (nctxs == capctxs) {
+        capctxs *= 2;
+        CtxSig *nt = realloc(ctxs, capctxs * sizeof *nt);
+        if (!nt) exit(70);
+        ctxs = nt;
+    }
+    ctxs[nctxs].items = tmp;
+    ctxs[nctxs].count = n;
+    return (TomCtxId)nctxs++;
+}
+
+size_t tom_ctx_count(TomCtxId id) {
+    ctx_init();
+    return id < nctxs ? ctxs[id].count : 0;
+}
+
+const char *tom_ctx_name(TomCtxId id, size_t i, uint32_t *len) {
+    ctx_init();
+    if (id >= nctxs || i >= ctxs[id].count) {
+        if (len) *len = 0;
+        return NULL;
+    }
+    if (len) *len = ctxs[id].items[i].name_len;
+    return ctxs[id].items[i].name;
+}
+
+TomType tom_ctx_type(TomCtxId id, size_t i) {
+    ctx_init();
+    if (id >= nctxs || i >= ctxs[id].count) return TOM_TY_ERROR;
+    return ctxs[id].items[i].type;
+}
+
+int tom_ctx_find(TomCtxId id, const char *name, uint32_t len) {
+    ctx_init();
+    if (id >= nctxs) return -1;
+    for (size_t i = 0; i < ctxs[id].count; i++)
+        if (ctxs[id].items[i].name_len == len &&
+            memcmp(ctxs[id].items[i].name, name, len) == 0)
+            return (int)i;
+    return -1;
+}
+
+TomCtxId tom_ctx_union(TomCtxId a, TomCtxId b, bool *conflict, const char **cname,
+                       uint32_t *clen) {
+    ctx_init();
+    if (conflict) *conflict = false;
+    size_t na = tom_ctx_count(a), nb = tom_ctx_count(b);
+    if (na == 0) return b;
+    if (nb == 0) return a;
+    const char **names = malloc((na + nb) * sizeof *names);
+    uint32_t *lens = malloc((na + nb) * sizeof *lens);
+    TomType *tys = malloc((na + nb) * sizeof *tys);
+    if (!names || !lens || !tys) exit(70);
+    size_t n = 0;
+    for (size_t i = 0; i < na; i++) {
+        uint32_t l;
+        names[n] = tom_ctx_name(a, i, &l);
+        lens[n] = l;
+        tys[n] = tom_ctx_type(a, i);
+        n++;
+    }
+    for (size_t j = 0; j < nb; j++) {
+        uint32_t l;
+        const char *nm = tom_ctx_name(b, j, &l);
+        int found = -1;
+        for (size_t i = 0; i < n; i++)
+            if (lens[i] == l && memcmp(names[i], nm, l) == 0) found = (int)i;
+        if (found >= 0) {
+            if (tys[found] != tom_ctx_type(b, j)) {
+                if (conflict) {
+                    *conflict = true;
+                    if (cname) *cname = nm;
+                    if (clen) *clen = l;
+                }
+                free(names);
+                free(lens);
+                free(tys);
+                return 0;
+            }
+        } else {
+            names[n] = nm;
+            lens[n] = l;
+            tys[n] = tom_ctx_type(b, j);
+            n++;
+        }
+    }
+    TomCtxId r = tom_ctx_intern(names, lens, tys, n);
+    free(names);
+    free(lens);
+    free(tys);
+    return r;
+}
+
+/* ------------------------------------------------------------------ */
+/* ZÊTA : catégories d'effets (ensemble fermé, OD-090)                */
+
+bool tom_effect_from_name(const char *name, uint32_t len, uint32_t *mask, bool *is_pure) {
+    static const struct { const char *n; uint32_t bit; } cats[] = {
+        {"IO", TOM_EFF_IO},           {"State", TOM_EFF_STATE},
+        {"Database", TOM_EFF_DATABASE}, {"Network", TOM_EFF_NETWORK},
+        {"Unsafe", TOM_EFF_UNSAFE},
+    };
+    if (is_pure) *is_pure = false;
+    if (len == 4 && memcmp(name, "Pure", 4) == 0) {
+        if (mask) *mask = 0;
+        if (is_pure) *is_pure = true;
+        return true;
+    }
+    for (size_t i = 0; i < sizeof cats / sizeof cats[0]; i++)
+        if (strlen(cats[i].n) == len && memcmp(name, cats[i].n, len) == 0) {
+            if (mask) *mask = cats[i].bit;
+            return true;
+        }
+    return false;
+}
+
+const char *tom_effect_name(uint32_t bit) {
+    switch (bit) {
+    case TOM_EFF_IO: return "IO";
+    case TOM_EFF_STATE: return "State";
+    case TOM_EFF_DATABASE: return "Database";
+    case TOM_EFF_NETWORK: return "Network";
+    case TOM_EFF_UNSAFE: return "Unsafe";
+    default: return "?";
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* ZÊTA : type Zeta (sorte dédiée, OD-088)                            */
+
+TomType tom_type_zeta(TomType input, TomType output, TomCtxId ctx, uint32_t effects) {
+    init_types();
+    for (size_t i = TOM_TY__BASE_COUNT; i < ntypes; i++) {
+        TypeEntry *e = &types[i];
+        if (e->kind == TOM_TYK_ZETA && e->a == input && e->b == output && e->ctx == ctx &&
+            e->eff == effects)
+            return (TomType)i;
+    }
+    if (ntypes == captypes) {
+        captypes *= 2;
+        TypeEntry *nt = realloc(types, captypes * sizeof *nt);
+        if (!nt) exit(70);
+        types = nt;
+    }
+    TypeEntry *e = &types[ntypes];
+    memset(e, 0, sizeof *e);
+    e->kind = TOM_TYK_ZETA;
+    e->a = input;
+    e->b = output;
+    e->ctx = ctx;
+    e->eff = effects;
+    size_t n = strlen(types[input].name) + strlen(types[output].name) +
+               strlen(types[input].mangle) + strlen(types[output].mangle) + 48;
+    e->name = malloc(n);
+    e->mangle = malloc(n);
+    if (!e->name || !e->mangle) exit(70);
+    /* Nom : « Zeta[String, String] » (contexte et effets non affichés,
+     * comme le fixe spec/zeta.md §3). Mangle : jamais matérialisé au
+     * runtime ; le suffixe __c<ctx>__e<eff> distingue les variantes. */
+    snprintf(e->name, n, "Zeta[%s, %s]", types[input].name, types[output].name);
+    snprintf(e->mangle, n, "zeta__%s__%s__c%u__e%u", types[input].mangle,
+             types[output].mangle, (unsigned)ctx, (unsigned)effects);
+    return (TomType)ntypes++;
+}
+
+TomCtxId tom_type_zeta_ctx(TomType t) {
+    init_types();
+    if (t >= ntypes || types[t].kind != TOM_TYK_ZETA) return 0;
+    return types[t].ctx;
+}
+
+uint32_t tom_type_zeta_effects(TomType t) {
+    init_types();
+    if (t >= ntypes || types[t].kind != TOM_TYK_ZETA) return 0;
+    return types[t].eff;
 }
 
 TomType tom_type_option(TomType elem) { return intern(TOM_TYK_OPTION, elem, 0); }

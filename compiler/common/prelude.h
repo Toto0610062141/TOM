@@ -32,8 +32,51 @@ typedef enum {
     TOM_TYK_ARRAY,      /* 0.3 (DR-06) : un argument, le type élément */
     TOM_TYK_USER,       /* 0.3 (DR-02) : nom de la déclaration + arguments de type */
     TOM_TYK_TYPE_PARAM, /* 0.3 (OD-007) : indice du paramètre dans sa déclaration */
-    TOM_TYK_FUNC        /* 0.5 (OD-071) : paramètres + type de retour */
+    TOM_TYK_FUNC,       /* 0.5 (OD-071) : paramètres + type de retour */
+    TOM_TYK_ZETA        /* ZÊTA (OD-088) : entrée (a), sortie (b), signature de
+                           contexte internée et masque d'effets ; aucune
+                           représentation runtime (abaissement statique) */
 } TomTypeKind;
+
+/* ZÊTA : signatures de contexte internées (spec/zeta.md §2.1, §6).
+ * Une signature est une liste de (nom, type) en forme normale triée
+ * par nom ; deux signatures égales par contenu ont le même identifiant.
+ * L'identifiant 0 désigne la signature vide. */
+typedef uint32_t TomCtxId;
+
+/* Interne une signature : les noms sont recopiés et triés ; l'appelant
+ * garantit l'absence de doublons de noms (vérifié au typage). */
+TomCtxId tom_ctx_intern(const char *const *names, const uint32_t *name_lens,
+                        const TomType *types, size_t n);
+size_t tom_ctx_count(TomCtxId id);
+const char *tom_ctx_name(TomCtxId id, size_t i, uint32_t *len);
+TomType tom_ctx_type(TomCtxId id, size_t i);
+/* Indice de la ressource « name » dans la signature, ou -1. */
+int tom_ctx_find(TomCtxId id, const char *name, uint32_t len);
+/* Union de deux signatures (fusion de contextes, spec/zeta.md §6).
+ * En cas de nom commun à types différents : *conflict vaut true, le
+ * nom fautif est rendu dans *cname/*clen et le résultat est 0. */
+TomCtxId tom_ctx_union(TomCtxId a, TomCtxId b, bool *conflict, const char **cname,
+                       uint32_t *clen);
+
+/* ZÊTA : catégories d'effets (ensemble fermé, OD-090). « Pure » est
+ * le masque vide. */
+enum {
+    TOM_EFF_IO = 1u << 0,
+    TOM_EFF_STATE = 1u << 1,
+    TOM_EFF_DATABASE = 1u << 2,
+    TOM_EFF_NETWORK = 1u << 3,
+    TOM_EFF_UNSAFE = 1u << 4
+};
+/* Nom d'une catégorie -> masque (Pure -> 0, *is_pure vrai) ; false si
+ * le nom n'est pas une catégorie de l'ensemble fermé. */
+bool tom_effect_from_name(const char *name, uint32_t len, uint32_t *mask, bool *is_pure);
+/* Nom canonique d'un bit d'effet (masque à un seul bit). */
+const char *tom_effect_name(uint32_t bit);
+
+TomType tom_type_zeta(TomType input, TomType output, TomCtxId ctx, uint32_t effects);
+TomCtxId tom_type_zeta_ctx(TomType t);     /* ZETA : signature de contexte ; 0 sinon */
+uint32_t tom_type_zeta_effects(TomType t); /* ZETA : masque d'effets ; 0 sinon */
 
 TomType tom_type_option(TomType elem);
 TomType tom_type_result(TomType ok, TomType err);
