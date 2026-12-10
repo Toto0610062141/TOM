@@ -317,11 +317,15 @@ pub def is_alnum_b(b: Int) -> Bool:
     return is_alpha_b(b)
 
 pub def sub_str(s: String, debut: Int, fin: Int) -> String:
-    let octets = string_bytes(s)
+    # Extraction octet par octet via byte_at (O(1) dans le runtime) :
+    # NE PAS passer par string_bytes(s), qui matérialise toute la
+    # chaîne à chaque appel — sur un fichier source complet, chaque
+    # texte de jeton coûtait une copie du fichier entier (quadratique
+    # en temps et en mémoire, mesuré : 3,5 Go pour 11 000 jetons).
     let mut morceaux = empty_uints()
     let mut i = debut
     while i < fin:
-        morceaux = array_push[UInt](morceaux, octets[i])
+        morceaux = array_push[UInt](morceaux, int_to_uint(byte_at(s, i)))
         i += 1
     match string_from_bytes(morceaux):
         Ok(texte):
