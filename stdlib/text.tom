@@ -130,3 +130,18 @@ pub pure def to_upper_ascii(s: String) -> String:
             return t
         Err(_):
             return repli_octets(r)
+
+pub pure def to_lower_ascii(s: String) -> String:
+    let octets = string_bytes(s)
+    let mut r = array_new[UInt]()
+    for b in octets:
+        let v = uint_to_int(b)
+        if v >= 65 and v <= 90:
+            r = array_push[UInt](r, int_to_uint(v + 32))
+        else:
+            r = array_push[UInt](r, b)
+    match string_from_bytes(r):
+        Ok(t):
+            return t
+        Err(_):
+            return repli_octets(r)

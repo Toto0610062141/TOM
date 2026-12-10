@@ -1,0 +1,1 @@
+{"version": 1, "zetas": [{"name": "double", "input": "Int", "output": "Int", "context": [], "effects": ["Pure"]}, {"name": "scale", "input": "Int", "output": "Int", "context": [{"name": "cfg", "type": "Config"}], "effects": ["IO"]}], "chains": [{"name": "calcul", "steps": ["double", "scale"]}]}

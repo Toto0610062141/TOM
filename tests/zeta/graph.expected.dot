@@ -1,0 +1,7 @@
+digraph zeta {
+  "double" [shape=box];
+  "scale" [shape=box];
+  "chain:calcul" [shape=ellipse];
+  "chain:calcul" -> "double";
+  "double" -> "scale";
+}

@@ -31,6 +31,9 @@ pub def test_trim_ascii() -> Bool:
 pub def test_to_upper_ascii() -> Bool:
     return text.to_upper_ascii("Salut 42!") == "SALUT 42!"
 
+pub def test_to_lower_ascii() -> Bool:
+    return text.to_lower_ascii("SALUT 42!") == "salut 42!"
+
 pub def test_vers_chaine() -> Bool:
     return text.vers_chaine[Int](42) == "42" and text.vers_chaine[Bool](true) == "true"
 

@@ -6,6 +6,7 @@ PASS tests_stdlib::test_slice_bornes
 PASS tests_stdlib::test_starts_with
 PASS tests_stdlib::test_trim_ascii
 PASS tests_stdlib::test_to_upper_ascii
+PASS tests_stdlib::test_to_lower_ascii
 PASS tests_stdlib::test_vers_chaine
 PASS tests_stdlib::test_fold_capture
 PASS tests_stdlib::test_find
