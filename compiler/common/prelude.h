@@ -55,7 +55,7 @@ TomType tom_ctx_type(TomCtxId id, size_t i);
 int tom_ctx_find(TomCtxId id, const char *name, uint32_t len);
 /* Union de deux signatures (fusion de contextes, spec/zeta.md §6).
  * En cas de nom commun à types différents : *conflict vaut true, le
- * nom fautif est rendu dans *cname/*clen et le résultat est 0. */
+ * nom fautif est rendu via cname et clen, et le résultat est 0. */
 TomCtxId tom_ctx_union(TomCtxId a, TomCtxId b, bool *conflict, const char **cname,
                        uint32_t *clen);
 
