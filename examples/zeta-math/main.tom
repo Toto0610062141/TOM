@@ -1,0 +1,17 @@
+# ZÊTA — mathématiques : une chaîne de calculs purs.
+# ((x + 1) * 2)^2 pour x = 3 donne 64.
+zeta plus_un(x: Int) -> Int:
+    return x + 1
+
+zeta double(x: Int) -> Int:
+    return x * 2
+
+zeta carre(x: Int) -> Int:
+    return x * x
+
+chain calcul = zeta plus_un >> zeta double >> zeta carre
+
+def main() -> Int:
+    let r = run(calcul, 3)
+    let _r = stdout_write(concat(to_string(r), "\n"))
+    return 0

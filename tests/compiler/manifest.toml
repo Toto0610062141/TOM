@@ -2108,3 +2108,10 @@ file = "K134_zeta_generique.tom"
 mode = "REJECT"
 object = "ZÊTA : zêta générique en v1"
 rule = "TOM-TYPE-028 / spec/zeta.md §1"
+
+[[case]]
+id = "X135"
+file = "X135_zeta_flatmap.tom"
+mode = "RUN"
+object = "ZÊTA : >>? en flat_map — étapes Result enchaînées sans imbrication"
+rule = "DR-13 / spec/zeta.md §4.2"

@@ -1,0 +1,37 @@
+# ZÊTA : « >>? » suit flat_map (DR-13) — des étapes qui rendent déjà
+# un Result s'enchaînent sans imbrication (spec/zeta.md §4.2).
+zeta non_vide(s: String) -> Result[String, String]:
+    if byte_len(s) == 0:
+        return Err("vide")
+    return Ok(s)
+
+zeta assez_long(s: String) -> Result[String, String]:
+    if byte_len(s) < 3:
+        return Err("trop court")
+    return Ok(s)
+
+zeta premier(s: String) -> Option[String]:
+    if byte_len(s) > 0:
+        return Some(s)
+    return None
+
+def main() -> Int:
+    let a = run(zeta non_vide >>? zeta assez_long, "tom")
+    match a:
+        Ok(v):
+            let _r = stdout_write(concat(concat("ok ", v), "\n"))
+        Err(e):
+            let _r = stdout_write(concat(concat("err ", e), "\n"))
+    let b = run(zeta non_vide >>? zeta assez_long, "go")
+    match b:
+        Ok(v):
+            let _s = stdout_write(concat(concat("ok ", v), "\n"))
+        Err(e):
+            let _s = stdout_write(concat(concat("err ", e), "\n"))
+    let c = run(zeta premier >>? zeta premier, "x")
+    match c:
+        Some(v):
+            let _t = stdout_write(concat(concat("some ", v), "\n"))
+        None:
+            let _t = stdout_write("none\n")
+    return 0

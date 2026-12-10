@@ -345,8 +345,16 @@ static TomType compose_types(Checker *c, const TomNode *e, TomType l, TomType r,
                     tom_type_name(out_l), tom_type_name(in_r));
             return TOM_TY_ERROR;
         }
-        out = k == TOM_TYK_OPTION ? tom_type_option(out_r)
-                                  : tom_type_result(out_r, tom_type_arg(out_l, 1));
+        /* Règle du flat_map (DR-13, spec/zeta.md §4.2) : si la sortie
+         * de droite est déjà dans la même monade (même famille, même
+         * erreur pour Result), elle est le résultat tel quel ; sinon
+         * elle est enveloppée une fois. */
+        if (tom_type_kind(out_r) == k &&
+            (k == TOM_TYK_OPTION || tom_type_arg(out_r, 1) == tom_type_arg(out_l, 1)))
+            out = out_r;
+        else
+            out = k == TOM_TYK_OPTION ? tom_type_option(out_r)
+                                      : tom_type_result(out_r, tom_type_arg(out_l, 1));
     } else {
         if (out_l != in_r) {
             if (!quiet)

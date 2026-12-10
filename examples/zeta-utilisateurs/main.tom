@@ -1,0 +1,28 @@
+# ZÊTA — utilisateurs : normaliser, valider, enrichir (esprit du CdC).
+import std.text
+
+struct Utilisateur:
+    nom: String
+    age: Int
+
+zeta nettoie(u: Utilisateur) -> Utilisateur:
+    return Utilisateur(text.trim_ascii(u.nom), u.age)
+
+zeta valide(u: Utilisateur) -> Result[Utilisateur, String]:
+    if byte_len(u.nom) == 0:
+        return Err("nom vide")
+    if u.age < 0:
+        return Err("âge négatif")
+    return Ok(u)
+
+zeta presente(u: Utilisateur) -> String:
+    return concat(u.nom, concat(" (", concat(to_string(u.age), " ans)")))
+
+def main() -> Int:
+    let r = run(zeta nettoie >> zeta valide >>? zeta presente, Utilisateur("  Ada  ", 36))
+    match r:
+        Ok(s):
+            let _r = stdout_write(concat(s, "\n"))
+        Err(e):
+            let _r = stdout_write(concat("erreur: ", concat(e, "\n")))
+    return 0

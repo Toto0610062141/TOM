@@ -1,0 +1,16 @@
+# ZÊTA — pipeline de texte avec la bibliothèque standard.
+import std.text
+
+zeta propre(s: String) -> String:
+    return text.trim_ascii(s)
+
+zeta minuscules(s: String) -> String:
+    return text.to_lower_ascii(s)
+
+zeta souligne(s: String) -> String:
+    return concat(s, concat("\n", "----------"))
+
+def main() -> Int:
+    let r = run(zeta propre >> zeta minuscules >> zeta souligne, "  TOM ZÊTA  ")
+    let _r = stdout_write(concat(r, "\n"))
+    return 0

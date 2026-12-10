@@ -1662,8 +1662,12 @@ static unsigned ir_zeta_steps(IrGen *g, const TomNode *e, unsigned inval) {
         unsigned cv = ir_get_field(g, l, 0, carried);
         ir_retain_val(g, carried, cv);
         unsigned w = ir_zeta_steps(g, e->b, cv);
-        unsigned r1 = ir_make_variant(g, out, is_opt ? "Some" : "Ok", is_opt ? 4 : 2, &w,
-                                      1, true);
+        /* flat_map (DR-13) : sortie de droite déjà monadique = le
+         * résultat tel quel ; sinon enveloppe Some / Ok. */
+        bool flat = out == tom_type_arg(type_of(g, e->b), 1);
+        unsigned r1 = flat ? w
+                           : ir_make_variant(g, out, is_opt ? "Some" : "Ok",
+                                             is_opt ? 4 : 2, &w, 1, true);
         ir_store(g, slot, r1);
         ir_term(g, "br -> %s", ir_label(g, join_b));
         ir_go_block(g, join_b);

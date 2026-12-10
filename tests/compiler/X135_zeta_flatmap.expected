@@ -1,0 +1,6 @@
+--- stdout
+ok tom
+err trop court
+some x
+--- stderr
+--- exit 0

@@ -1,0 +1,23 @@
+# ZÊTA — base de données simulée : la « base » est une ressource de
+# contexte (un struct porteur de données), jamais un global.
+struct Base:
+    prix_unitaire: Int
+    stock: Int
+
+zeta commande(q: Int) -> Result[Int, String]:
+    context base: Base
+    if q > base.stock:
+        return Err("rupture")
+    return Ok(q * base.prix_unitaire)
+
+zeta facture(total: Int) -> String:
+    return concat("total: ", concat(to_string(total), " EUR"))
+
+def main() -> Int:
+    let r = run(zeta commande >>? zeta facture, 3, base = Base(10, 5))
+    match r:
+        Ok(s):
+            let _r = stdout_write(concat(s, "\n"))
+        Err(e):
+            let _r = stdout_write(concat("erreur: ", concat(e, "\n")))
+    return 0

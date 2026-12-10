@@ -157,10 +157,15 @@ préfixe, avant `>` et `>=`).
 
 `a >>? b` exige que la sortie de `a` soit `Option[T]` ou
 `Result[T, E]`, et que l'entrée de `b` soit exactement `T`, sinon
-**TOM-TYPE-025**. Le résultat est `Zeta[I1, Option[O2]]` ou
-`Zeta[I1, Result[O2, E]]` respectivement : l'erreur `E` est
-conservée telle quelle (aucune conversion d'erreur implicite ;
-les conversions passent par `map_error_result`, DR-13).
+**TOM-TYPE-025**. Le résultat suit la règle du `flat_map` (DR-13) :
+si la sortie `O2` de `b` est déjà un `Option[O2']` (respectivement
+un `Result[O2', E]` de même erreur `E`), le résultat est
+`Zeta[I1, O2]` tel quel — les étapes qui rendent elles-mêmes un
+`Option`/`Result` s'enchaînent donc sans imbrication ; sinon le
+résultat est `Zeta[I1, Option[O2]]` ou `Zeta[I1, Result[O2, E]]`.
+L'erreur `E` est conservée telle quelle (aucune conversion
+d'erreur implicite ; les conversions passent par
+`map_error_result`, DR-13).
 
 Sémantique : `a >>? b` est **équivalent** au `flat_map` de DR-13
 appliqué à la sortie de `a` — si `a` produit `None` ou `Err(e)`,

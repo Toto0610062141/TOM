@@ -1,0 +1,17 @@
+# ZÊTA — multi-dépendances : une chaîne en réutilise une autre ; le
+# même maillon sert dans deux chaînes différentes.
+zeta double(x: Int) -> Int:
+    return x * 2
+
+zeta plus_un(x: Int) -> Int:
+    return x + 1
+
+chain base = zeta double >> zeta plus_un
+chain etendue = base >> zeta double
+chain autre = base >> zeta plus_un
+
+def main() -> Int:
+    let a = run(etendue, 10)
+    let b = run(autre, 10)
+    let _r = stdout_write(concat(to_string(a), concat(" ", concat(to_string(b), "\n"))))
+    return 0

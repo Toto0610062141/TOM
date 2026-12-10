@@ -2127,20 +2127,31 @@ static unsigned zeta_steps(Gen *g, const TomNode *e, const char *inval, TomType 
         char vbuf[32];
         snprintf(vbuf, sizeof vbuf, "t%u.value", l);
         unsigned w = zeta_steps(g, e->b, vbuf, tom_type_arg(lout, 0), (unsigned)-1);
+        /* flat_map (DR-13) : si la sortie de droite est déjà dans la
+         * monade, elle devient le résultat telle quelle, sans
+         * enveloppe supplémentaire. */
+        bool flat = out == tom_type_arg(type_of(g, e->b), 1);
         line(g);
-        if (is_opt)
+        if (flat) {
+            fprintf(g->out, "t%u = t%u;\n", r, w);
+            ztmp_consume(g, w); /* transféré au résultat */
+        } else if (is_opt) {
             fprintf(g->out, "t%u = (%s){ .some = true, .value = t%u };\n", r,
                     ctype(out), w);
-        else
-            fprintf(g->out, "t%u = (%s){ .ok = true, .value = t%u };\n", r, ctype(out),
-                    w);
-        {
             char rb[24];
             snprintf(rb, sizeof rb, "t%u", r);
             emit_retain_lv(g, out, rb);
+            release_tmp(g, tom_type_arg(type_of(g, e->b), 1), w);
+            ztmp_consume(g, w);
+        } else {
+            fprintf(g->out, "t%u = (%s){ .ok = true, .value = t%u };\n", r, ctype(out),
+                    w);
+            char rb[24];
+            snprintf(rb, sizeof rb, "t%u", r);
+            emit_retain_lv(g, out, rb);
+            release_tmp(g, tom_type_arg(type_of(g, e->b), 1), w);
+            ztmp_consume(g, w);
         }
-        release_tmp(g, tom_type_arg(type_of(g, e->b), 1), w);
-        ztmp_consume(g, w);
         /* Temporaires nés dans la branche et non consommés (par
          * exemple le côté gauche d'un « >>? » imbriqué) : ils sont
          * libérés ici, avant la fin de leur portée C. */

@@ -1,0 +1,23 @@
+# ZÊTA — Option : la recherche échoue proprement avec None.
+zeta indice(x: Int) -> Option[Int]:
+    if x >= 0 and x < 5:
+        return Some(x * 10)
+    return None
+
+zeta etiquette(v: Int) -> String:
+    return concat("valeur ", to_string(v))
+
+def main() -> Int:
+    let a = run(zeta indice >>? zeta etiquette, 3)
+    match a:
+        Some(s):
+            let _r = stdout_write(concat(s, "\n"))
+        None:
+            let _r = stdout_write("absent\n")
+    let b = run(zeta indice >>? zeta etiquette, 9)
+    match b:
+        Some(s):
+            let _s = stdout_write(concat(s, "\n"))
+        None:
+            let _s = stdout_write("absent\n")
+    return 0

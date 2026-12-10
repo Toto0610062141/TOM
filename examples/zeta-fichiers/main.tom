@@ -1,0 +1,22 @@
+# ZÊTA — fichiers simulés : un « fichier » est un struct en mémoire ;
+# la chaîne compte ses lignes puis formate un résumé.
+struct Fichier:
+    nom: String
+    lignes: Int
+
+zeta verifie(f: Fichier) -> Result[Fichier, String]:
+    if byte_len(f.nom) == 0:
+        return Err("sans nom")
+    return Ok(f)
+
+zeta resume(f: Fichier) -> String:
+    return concat(f.nom, concat(": ", concat(to_string(f.lignes), " lignes")))
+
+def main() -> Int:
+    let r = run(zeta verifie >>? zeta resume, Fichier("notes.txt", 12))
+    match r:
+        Ok(s):
+            let _r = stdout_write(concat(s, "\n"))
+        Err(e):
+            let _r = stdout_write(concat("erreur: ", concat(e, "\n")))
+    return 0

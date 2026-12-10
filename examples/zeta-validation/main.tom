@@ -1,0 +1,28 @@
+# ZÊTA — validation : « >>? » propage la première erreur rencontrée.
+zeta non_vide(s: String) -> Result[String, String]:
+    if byte_len(s) == 0:
+        return Err("vide")
+    return Ok(s)
+
+zeta assez_long(s: String) -> Result[String, String]:
+    if byte_len(s) < 3:
+        return Err("trop court")
+    return Ok(s)
+
+zeta normalise(s: String) -> String:
+    return concat("[", concat(s, "]"))
+
+def main() -> Int:
+    let a = run(zeta non_vide >>? zeta assez_long >>? zeta normalise, "tom")
+    match a:
+        Ok(v):
+            let _r = stdout_write(concat(v, "\n"))
+        Err(e):
+            let _r = stdout_write(concat("erreur: ", concat(e, "\n")))
+    let b = run(zeta non_vide >>? zeta assez_long >>? zeta normalise, "go")
+    match b:
+        Ok(v):
+            let _s = stdout_write(concat(v, "\n"))
+        Err(e):
+            let _s = stdout_write(concat("erreur: ", concat(e, "\n")))
+    return 0
