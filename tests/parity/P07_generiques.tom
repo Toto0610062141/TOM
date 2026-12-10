@@ -1,0 +1,31 @@
+struct Pile[T]:
+    vals: Array[T]
+
+def premier[T](a: Array[T]) -> Option[T]:
+    if array_len[T](a) == 0:
+        return None
+    return Some(a[0])
+
+def somme_rec(n: Int) -> Int:
+    if n <= 0:
+        return 0
+    return n + somme_rec(n - 1)
+
+def p(n: Int):
+    let _r = stdout_write(concat(to_string(n), "\n"))
+
+def main() -> Int:
+    let pile: Pile[String] = Pile[String](["a", "b"])
+    let _r = stdout_write(concat(pile.vals[1], "\n"))
+    match premier[Int]([7, 8]):
+        Some(v):
+            p(v)
+        None:
+            p(-1)
+    match premier[Int]([]):
+        Some(v):
+            p(v)
+        None:
+            p(-1)
+    p(somme_rec(100))
+    return 0

@@ -1,0 +1,13 @@
+def main() -> Int:
+    let _r = stdout_write(concat(to_string(arg_count()), "\n"))
+    match arg(1):
+        Some(s):
+            let _s = stdout_write(concat(s, "\n"))
+        None:
+            let _s = stdout_write("aucun\n")
+    match arg(9):
+        Some(s):
+            let _s = stdout_write(concat(s, "\n"))
+        None:
+            let _s = stdout_write("absent\n")
+    return 0

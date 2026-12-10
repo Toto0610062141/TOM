@@ -1,0 +1,43 @@
+def cherche(n: Int) -> Option[Int]:
+    if n > 0:
+        return Some(n * 3)
+    return None
+
+def divise(a: Int, b: Int) -> Result[Int, String]:
+    if b == 0:
+        return Err("zéro")
+    return Ok(a / b)
+
+def chaine(n: Int) -> Option[Int]:
+    let v = cherche(n)?
+    return Some(v + 1)
+
+def calcul(a: Int, b: Int) -> Result[Int, String]:
+    let q = divise(a, b)?
+    return Ok(q * 10)
+
+def p(n: Int):
+    let _r = stdout_write(concat(to_string(n), "\n"))
+
+def main() -> Int:
+    match chaine(5):
+        Some(v):
+            p(v)
+        None:
+            p(-1)
+    match chaine(-2):
+        Some(v):
+            p(v)
+        None:
+            p(-1)
+    match calcul(84, 2):
+        Ok(v):
+            p(v)
+        Err(m):
+            let _r = stdout_write(concat(m, "\n"))
+    match calcul(1, 0):
+        Ok(v):
+            p(v)
+        Err(m):
+            let _r = stdout_write(concat(m, "\n"))
+    return 0

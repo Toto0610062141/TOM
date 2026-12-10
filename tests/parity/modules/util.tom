@@ -1,0 +1,6 @@
+pub struct Point:
+    x: Int
+    y: Int
+
+pub def norme2(p: Point) -> Int:
+    return p.x * p.x + p.y * p.y

@@ -1,0 +1,21 @@
+def applique(f: fn(Int) -> Int, x: Int) -> Int:
+    return f(x)
+
+def triple(n: Int) -> Int:
+    return n * 3
+
+def p(n: Int):
+    let _r = stdout_write(concat(to_string(n), "\n"))
+
+def main() -> Int:
+    let base = 100
+    let ajoute = (x: Int) => x + base
+    p(applique(ajoute, 1))
+    p(applique(triple, 14))
+    let fs: Array[fn(Int) -> Int] = [triple, ajoute, x => x - 1]
+    p(fs[0](2))
+    p(fs[1](2))
+    p(fs[2](2))
+    let compose = (x: Int) => ajoute(triple(x))
+    p(compose(1))
+    return 0

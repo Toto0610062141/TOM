@@ -1,0 +1,8 @@
+import util
+import std.text
+
+def main() -> Int:
+    let pt = util.Point(3, 4)
+    let _r = stdout_write(concat(to_string(util.norme2(pt)), "\n"))
+    let _s = stdout_write(concat(text.repeat("z", 2), "\n"))
+    return 0

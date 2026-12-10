@@ -1,0 +1,13 @@
+def p(n: Int):
+    let _r = stdout_write(concat(to_string(n), "\n"))
+
+def main() -> Int:
+    p(1 + 2 * 3 - 4 / 2 % 3)
+    p(-7 / 2)
+    p(-7 % 2)
+    p(7 % -2)
+    p(9223372036854775807 - 9223372036854775807 + 42)
+    p(1000000 * 1000000 % 97)
+    let u = int_to_uint(40) + int_to_uint(2)
+    p(uint_to_int(u))
+    return 0

@@ -1,0 +1,11 @@
+def p(s: String):
+    let _r = stdout_write(concat(s, "\n"))
+
+def main() -> Int:
+    p(float_to_string(1.5 + 2.25))
+    p(float_to_string(10.0 / 4.0))
+    p(float_to_string(2.0 * 3.5 - 1.0))
+    p(float_to_string(int_to_float(7) / 2.0))
+    p(to_string(float_to_int(9.99)))
+    p(bool_to_string(1.5 < 2.5 and 3.5 >= 3.5))
+    return 0

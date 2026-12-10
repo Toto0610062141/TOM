@@ -1,0 +1,3 @@
+name = "parite-modules"
+version = "0.6.0"
+entry = "main.tom"

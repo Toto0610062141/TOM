@@ -1,0 +1,22 @@
+def p(s: String):
+    let _r = stdout_write(concat(s, "\n"))
+
+def main() -> Int:
+    let a = concat("bon", "jour")
+    p(a)
+    p(to_string(byte_len(a)))
+    p(bool_to_string(a == "bonjour"))
+    p(bool_to_string("abc" == "abc"))
+    p(bool_to_string("abc" != "abd"))
+    let octets = string_bytes("é€")
+    p(to_string(array_len[UInt](octets)))
+    p(to_string(byte_at("abc", 1)))
+    match string_from_bytes(octets):
+        Ok(s):
+            p(s)
+        Err(_e):
+            p("erreur")
+    p(uint_to_string(int_to_uint(123456)))
+    p(float_to_string(2.5))
+    p(bool_to_string(true))
+    return 0

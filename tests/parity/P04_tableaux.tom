@@ -1,0 +1,29 @@
+def p(n: Int):
+    let _r = stdout_write(concat(to_string(n), "\n"))
+
+def main() -> Int:
+    let a = [1, 2, 3]
+    let b = a
+    let c = array_push[Int](b, 4)
+    p(array_len[Int](a))
+    p(array_len[Int](c))
+    let mut m = [10, 20, 30]
+    m[1] = 99
+    p(m[1])
+    p(a[1])
+    let mut copie = m
+    copie[0] = 7
+    p(m[0])
+    p(copie[0])
+    let mut vide: Array[String] = array_new[String]()
+    vide = array_push[String](vide, "x")
+    vide = array_push[String](vide, "y")
+    p(array_len[String](vide))
+    let _r = stdout_write(concat(vide[1], "\n"))
+    let mut total = 0
+    for x in c:
+        total += x
+    p(total)
+    let imbrique = [[1, 2], [3]]
+    p(imbrique[1][0])
+    return 0

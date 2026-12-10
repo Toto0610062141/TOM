@@ -1,0 +1,25 @@
+def p(n: Int):
+    let _r = stdout_write(concat(to_string(n), "\n"))
+
+def main() -> Int:
+    let o: Option[Int] = Some(10)
+    p(unwrap_or_option[Int](map_option[Int, Int](o, x => x + 5), -1))
+    p(unwrap_or_option[Int](flat_map_option[Int, Int](o, x => Some(x * 2)), -1))
+    p(unwrap_or_option[Int](filter_option[Int](o, x => x > 50), -1))
+    let r: Result[Int, String] = Ok(7)
+    p(unwrap_or_result[Int, String](map_result[Int, Int, String](r, x => x * 3), -1))
+    let e: Result[Int, String] = Err("boom")
+    match map_error_result[Int, String, String](e, m => concat(m, "!")):
+        Ok(v):
+            p(v)
+        Err(m):
+            let _r = stdout_write(concat(m, "\n"))
+    let a = [1, 2, 3, 4]
+    let m = map_array[Int, Int](a, x => x * x)
+    let f = filter_array[Int](m, x => x > 5)
+    let fm = flat_map_array[Int, Int](f, x => [x, x + 100])
+    let mut total = 0
+    for x in fm:
+        total += x
+    p(total)
+    return 0

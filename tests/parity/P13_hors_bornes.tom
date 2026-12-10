@@ -1,0 +1,4 @@
+def main() -> Int:
+    let a = [1, 2]
+    let _x = a[5]
+    return 0

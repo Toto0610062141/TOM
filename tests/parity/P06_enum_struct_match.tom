@@ -1,0 +1,34 @@
+enum Forme:
+    Cercle(Int)
+    Rect(Int, Int)
+    Point
+
+struct Mesure:
+    forme: Forme
+    poids: Int
+
+def aire(f: Forme) -> Int:
+    match f:
+        Cercle(r):
+            return r * r * 3
+        Rect(l, h):
+            return l * h
+        Point:
+            return 0
+    return -1
+
+def p(n: Int):
+    let _r = stdout_write(concat(to_string(n), "\n"))
+
+def main() -> Int:
+    let m = Mesure(Rect(3, 4), 10)
+    p(aire(m.forme))
+    p(m.poids)
+    let m2 = Mesure(Cercle(2), 1)
+    match m2:
+        Mesure(Cercle(r), w):
+            p(r + w)
+        Mesure(_, w):
+            p(1000 + w)
+    p(aire(Point))
+    return 0

@@ -1,0 +1,7 @@
+def f(n: Int) -> Int:
+    requires n > 10
+    return n
+
+def main() -> Int:
+    let _x = f(3)
+    return 0

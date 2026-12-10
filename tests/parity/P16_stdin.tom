@@ -1,0 +1,7 @@
+def main() -> Int:
+    match stdin_read_line():
+        Ok(ligne):
+            let _r = stdout_write(concat("lu: ", concat(ligne, "\n")))
+        Err(_e):
+            let _r = stdout_write("erreur\n")
+    return 0

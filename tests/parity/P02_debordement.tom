@@ -1,0 +1,4 @@
+def main() -> Int:
+    let max = 9223372036854775807
+    let _x = max + 1
+    return 0

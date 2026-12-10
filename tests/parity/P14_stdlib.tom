@@ -1,0 +1,13 @@
+import std.text
+import std.collections
+
+def p(s: String):
+    let _r = stdout_write(concat(s, "\n"))
+
+def main() -> Int:
+    p(text.repeat("ab", 3))
+    let a = [5, 2, 8, 1]
+    let r = collections.reverse[Int](a)
+    p(to_string(r[0] + r[3]))
+    p(text.vers_chaine[Bool](true))
+    return 0

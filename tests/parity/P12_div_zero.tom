@@ -1,0 +1,5 @@
+def main() -> Int:
+    let a = 10
+    let b = 0
+    let _x = a / b
+    return 0
