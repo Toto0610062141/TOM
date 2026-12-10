@@ -1799,7 +1799,7 @@ static const char *arith_fn(TomTokenKind op) {
     case TOM_TK_MINUS: case TOM_TK_MINUS_ASSIGN: return "sub";
     case TOM_TK_STAR: case TOM_TK_STAR_ASSIGN: return "mul";
     case TOM_TK_SLASH: case TOM_TK_SLASH_ASSIGN: return "div";
-    case TOM_TK_PERCENT: return "mod";
+    case TOM_TK_PERCENT: case TOM_TK_PERCENT_ASSIGN: return "mod";
     default: return "?";
     }
 }

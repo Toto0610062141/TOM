@@ -1880,3 +1880,11 @@ file = "K116_extern_dans_pure.tom"
 mode = "REJECT"
 object = "0.6 : appel extern dans une pure def, à l'intérieur d'un bloc « unsafe: » (le bloc ne blanchit pas la pureté) : TOM-TYPE-013"
 rule = "OD-079 / TOM-TYPE-013"
+
+[[case]]
+id = "X121"
+alias = "RUN-151"
+file = "X121_affectations_composees.tom"
+mode = "RUN"
+object = "1.0 : non-régression — affectations composées %= sur Int et UInt (cibles simple, membre, indexée) ; le backend C11 émettait « tom_?_i64 » (arith_fn sans TOM_TK_PERCENT_ASSIGN)"
+rule = "OD-029 / TOM-TYPE-006"
