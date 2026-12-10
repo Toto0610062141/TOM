@@ -1280,7 +1280,9 @@ int tom_verify(const TomAst *ast, const TomResolution *res, const TomTypes *type
     const TomNodeList *items = &ast->root->list;
     for (size_t fi = 0; fi < items->count; fi++) {
         const TomNode *fn = items->items[fi];
-        if (fn->kind != TOM_N_FUNC) continue;
+        /* ZÊTA : les clauses des zêtas forment des obligations comme
+         * celles des fonctions (spec/zeta.md §2). */
+        if (fn->kind != TOM_N_FUNC && fn->kind != TOM_N_ZETA_DECL) continue;
         const TomNode *clauses[64];
         size_t nclauses = 0;
         for (size_t i = 0; i < fn->list2.count && nclauses < 64; i++)

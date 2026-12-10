@@ -290,3 +290,10 @@ file = "C036_requires_tableau.tom"
 mode = "CONTRACT"
 object = "0.5 (OD-073) : requires a == [1, 2] (égalité de tableaux dans une clause) → RUNTIME_CHECKED"
 rule = "OD-073"
+
+[[case]]
+id = "C037"
+file = "C037_zeta_contrats.tom"
+mode = "CONTRACT"
+object = "ZÊTA : obligations requires/ensures d'une zêta"
+rule = "spec/zeta.md §2"

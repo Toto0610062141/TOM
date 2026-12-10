@@ -1,0 +1,7 @@
+zeta double_positif(x: Int) -> Int:
+    requires x > 0
+    ensures result > x
+    return x * 2
+
+def main() -> Int:
+    return run(zeta double_positif, 3)
