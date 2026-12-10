@@ -1,4 +1,4 @@
-title: TOM 0.5 — Bibliothèque standard
+title: TOM 0.6 — Bibliothèque standard
 subtitle: Le prélude disponible en 0.5, les modules de la bibliothèque standard écrite en TOM, et le catalogue des modules prévus.
 short: Bibliothèque standard
 status: **Statut.** Le prélude (section 2) est ratifié (OD-058, étendu par OD-066 et OD-067, puis DR-03, DR-05 et DR-06) et implémenté ; le jalon 0.5 y ajoute huit primitives (fichiers, octets, horloge monotone) et les modules écrits en TOM `std.text`, `std.collections`, `std.io`, `std.time` (`spec/stdlib-api.toml`). Le catalogue de la section 4 reste une proposition de conception : ces fonctions n'existent pas encore et ne doivent pas être codées avant la ratification des décisions dont elles dépendent (alias, Option/Result manipulables).
@@ -86,6 +86,42 @@ La graine de `random_int` est tirée de l'horloge au démarrage du programme. Po
 ```text
 build/tomc run jeu.tom -- 30 humain      # arg(0) = "30", arg(1) = "humain"
 ./jeu 30 humain                          # exécutable produit par tomc build
+```
+
+## 2.5 Opérations fonctionnelles (0.6, DR-13, OD-076)
+
+Onze fonctions génériques du prélude, nommées par opération et par
+type (pas de surcharge en TOM) ; arguments de type explicites à
+l'appel. La fonction reçue n'est jamais appelée sur `None` ou `Err`.
+
+| Fonction | Sens |
+|---|---|
+| `map_option[T, U](Option[T], fn(T) -> U) -> Option[U]` | transforme la valeur si présente |
+| `flat_map_option[T, U](Option[T], fn(T) -> Option[U]) -> Option[U]` | enchaîne un calcul optionnel |
+| `filter_option[T](Option[T], fn(T) -> Bool) -> Option[T]` | conserve si le prédicat tient |
+| `unwrap_or_option[T](Option[T], T) -> T` | valeur ou défaut (pure) |
+| `map_result[T, U, E](Result[T, E], fn(T) -> U) -> Result[U, E]` | transforme le succès |
+| `flat_map_result[T, U, E](Result[T, E], fn(T) -> Result[U, E]) -> Result[U, E]` | enchaîne |
+| `map_error_result[T, E, F](Result[T, E], fn(E) -> F) -> Result[T, F]` | transforme l'erreur |
+| `unwrap_or_result[T, E](Result[T, E], T) -> T` | valeur ou défaut (pure) |
+| `map_array[T, U](Array[T], fn(T) -> U) -> Array[U]` | transforme chaque élément |
+| `flat_map_array[T, U](Array[T], fn(T) -> Array[U]) -> Array[U]` | transforme et concatène |
+| `filter_array[T](Array[T], fn(T) -> Bool) -> Array[T]` | conserve les éléments retenus |
+
+Les trois lois des monades (identité gauche, identité droite,
+associativité de `flat_map`) sont vérifiées par des tests de
+propriétés. Toutes sont impures sauf les deux `unwrap_or`.
+
+```tom
+def main() -> Int:
+    let a = [1, 2, 3, 4]
+    let b = map_array[Int, Int](a, x => x * 10)
+    let c = filter_array[Int](b, x => x > 20)
+    let o = Some(2)
+    let p = map_option[Int, Int](o, x => x + 1)
+    if array_len[Int](c) == 2 and unwrap_or_option[Int](p, 0) == 3:
+        return 0
+    return 1
 ```
 
 ## 2.4 Ce que le prélude ne contient pas

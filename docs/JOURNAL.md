@@ -356,3 +356,45 @@ Rapport : docs/milestones/0.5.md. Archive :
 ~/workspace/your_files/TOM-Developer-Kit-0.5.zip.
 Prochain jalon : 0.6 (arbitrage opérations fonctionnelles DR-13 /
 IR/LLVM à son démarrage).
+
+## 2026-12-09/10 — Jalon 0.6 : opérations fonctionnelles, IR, LLVM, FFI
+
+Gouvernance : autonomie complète accordée par Thomas le 2026-12-09 au
+soir — les points ouverts sont décidés par Muse selon les
+recommandations documentées, mention « décidé par Muse, sur
+délégation de Thomas » dans spec/OPEN_DECISIONS.md.
+
+Spec d'abord (commit 484485b) : OD-076 (arbitrage du conflit de
+feuille de route signalé par DR-13 §8 : le 0.6 livre les opérations
+fonctionnelles PUIS l'IR/LLVM ; forme des opérations = fonctions
+génériques du prélude nommées par type), OD-077 (TOM-IR en fin de
+passe 5, format spec/ir.md, commande `tomc ir` ; le backend C11
+continue de consommer l'AST — divergence assumée), OD-078 (backend
+LLVM : runtime C compilé en bitcode, ABI calquée sur les typedef du
+runtime), OD-079 (FFI/Unsafe : `unsafe module`, `extern def`, blocs
+`unsafe:`, types scalaires seulement, TOM-PARSE-011,
+TOM-TYPE-021/022/023, TOM-BUILD-004).
+
+Livré en quatre parties coordonnées :
+- A (opérations DR-13) : 11 builtins du prélude, substitution
+  générique portée à 3 paramètres de type, helpers C11 spécialisés ;
+  lois des monades testées par propriétés (X117–X119) ; différentiel
+  Python étendu, oracle contrôlé par mutation.
+- B (IR) : compiler/ir (~2 900 lignes, port de la logique de codegen),
+  `tomc ir`, 25 tests de conformité (I001–I015, stabilités).
+- C (LLVM) : compiler/backend_llvm (~3 200 lignes) consommant l'IR
+  textuelle canonique ; runtime en bitcode (parade `-Dstatic=
+  -Dinline=` validée par test éclair du coordinateur : sans elle, le
+  bitcode du runtime est vide et llvm-link ne lie pas) ; parité
+  différentielle : 25/25 programmes du corpus dédié et 119/119
+  programmes RUN du corpus compilateur, stdout/stderr/code identiques.
+- D (FFI/Unsafe) : lexer/parser/resolver/typecheck, C11 (symbole
+  verbatim), IR (en-tête extern), LLVM (déclarations depuis
+  l'en-tête) ; harnais FFI bout en bout sur les deux backends ;
+  check_keywords redevient vert.
+
+Gates de clôture : voir docs/milestones/0.6.md (873 PASS avant bump
+de version ; totaux finaux dans le rapport). Rapport :
+docs/milestones/0.6.md. Archive :
+~/workspace/your_files/TOM-Developer-Kit-0.6.zip.
+Prochain jalon : 1.0 (auto-hébergement), puis ZÊTA en touche finale.

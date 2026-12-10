@@ -328,6 +328,52 @@ exécutant sa propre suite (`tests/projet/` : 18 tests PASS).
   affectation d'une capture syntaxiquement inatteignable (corps de
   lambda = expression) ; `slice` voir OD-074 ; non testé sous Windows.
 
+## Jalon 0.6 livré le 2026-12-10 — IR, LLVM, plateformes ; opérations fonctionnelles (DR-13, DR-09, DR-08 partie B)
+
+Rapport : `docs/milestones/0.6.md`. Archive :
+`~/workspace/your_files/TOM-Developer-Kit-0.6.zip`. Critères de sortie
+atteints : un binaire natif produit via LLVM ; l'IR est documenté
+(`spec/ir.md`).
+
+- **Enregistrements (spec d'abord, commit `484485b`)** : OD-076
+  (arbitrage du conflit DR-13 §8 : le 0.6 livre les opérations
+  fonctionnelles puis l'IR/LLVM ; forme des opérations), OD-077
+  (TOM-IR), OD-078 (backend LLVM), OD-079 (FFI/Unsafe) — décidés par
+  Muse sur délégation de Thomas (autonomie complète accordée le
+  2026-12-09).
+- **Opérations fonctionnelles** : 11 fonctions génériques du prélude
+  (`map_option` … `filter_array`, `spec/stdlib-api.toml`
+  [functional_ops_0_6]) ; substitution générique à 3 paramètres de
+  type ; helpers C11 et LLVM par spécialisation ; trois lois des
+  monades testées par propriétés (X117–X119) ; différentiel Python
+  étendu, oracle contrôlé par mutation.
+- **TOM-IR** : émis en fin de passe 5 (`compiler/ir/`), format
+  textuel stable (`spec/ir.md`), `tomc ir` ; 26 tests IR (I001–I016,
+  stabilités sur les exemples). Le backend C11 consomme toujours
+  l'AST (OD-077 point 3, divergence assumée) ; le prouveur raisonne
+  sur l'AST.
+- **Backend LLVM** : `tomc build/run --backend llvm`, `--emit-llvm` ;
+  runtime C en bitcode (`clang-18 -O0 -emit-llvm -c -Dstatic=
+  -Dinline= -w`, parade vérifiée), `llvm-link-18`, `clang-18 -O2` ;
+  TOM-BUILD-004 `registered`. **Parité différentielle C11/LLVM** :
+  corpus dédié 25/25 et 119/119 programmes RUN identiques (stdout,
+  stderr, code) ; zéro écart résiduel.
+- **FFI/Unsafe** : `unsafe module` (TOM-PARSE-011), `extern def`
+  (types scalaires, TOM-TYPE-023), blocs `unsafe:` (TOM-TYPE-021),
+  modules déclarés seulement (TOM-TYPE-022), extern appelable dans
+  son seul module déclarant ; `--link` aux deux backends ; harnais
+  FFI bout en bout (3 programmes × 2 backends). Diagnostics
+  TOM-PARSE-011, TOM-TYPE-021/022/023, TOM-BUILD-004 `registered`.
+- **Tests** : `make CC=gcc test` et `make CC=clang test` : lexer 56,
+  parser 108, compilateur 248, modules 6, tomc test 3, contrats 38,
+  ir 26, parité 25, ffi 6, lint 13, fmt 53, outillage 276,
+  manifeste 15 = **873 PASS, 0 FAIL** ; `make sanitize` **873
+  PASS** ; `make fuzz` vert (différentiel 500 programmes, 0 échec,
+  graine 20261209) ; `make pdf` 7 PDF régénérés.
+- **Limites** : pas de CI Windows ni d'isolation os_win32 (aucune
+  machine Windows ; « Testée (Linux) ») ; FFI scalaire seulement ;
+  détails et périmètres exacts dans `docs/milestones/0.6.md`.
+
 ## Baseline vérifiée le 2026-12-09 (étape 0 de la mission 0.1 → 1.0)
 
 - `make CC=gcc test` : lexer 47, parser 55, compilateur 59, lint 10, outillage 48 = **219 PASS**, exit 0.

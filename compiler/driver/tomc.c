@@ -31,7 +31,7 @@
 #include "manifest.h"
 #include "program.h"
 
-#define TOMC_VERSION "0.5.0"
+#define TOMC_VERSION "0.6.0"
 
 enum { EXIT_OK = 0, EXIT_COMPILE = 1, EXIT_USAGE = 2, EXIT_CC = 3 };
 
@@ -1035,7 +1035,7 @@ int main(int argc, char **argv) {
     }
     const char *cmd = argv[1];
     if (!strcmp(cmd, "--version")) {
-        puts("tomc " TOMC_VERSION " (TOM 0.5, backend C11)");
+        puts("tomc " TOMC_VERSION " (TOM 0.6, backends C11 et LLVM)");
         return EXIT_OK;
     }
     if (!strcmp(cmd, "--help") || !strcmp(cmd, "help")) {

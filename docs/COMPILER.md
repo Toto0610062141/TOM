@@ -1,6 +1,6 @@
-# tomc 0.5 — compilateur TOM complet (sous-ensemble 0.5)
+# tomc 0.6 — compilateur TOM complet (sous-ensemble 0.6)
 
-Jalons T3 à T6, puis 0.2 (DR-12, DR-04, DR-03, DR-01, DR-05, DR-10), puis 0.3 (DR-02 partie 1, DR-06, génériques OD-007, DR-11), puis 0.4 (DR-08, contrats), puis 0.5 (DR-07 modules, bibliothèque standard en TOM, DR-02 partie 2 traits, DR-13 partiel lambdas, égalité structurelle). `tomc` compile un programme multi-modules `.tom` en exécutable natif via C11.
+Jalons T3 à T6, puis 0.2 (DR-12, DR-04, DR-03, DR-01, DR-05, DR-10), puis 0.3 (DR-02 partie 1, DR-06, génériques OD-007, DR-11), puis 0.4 (DR-08, contrats), puis 0.5 (DR-07 modules, bibliothèque standard en TOM, DR-02 partie 2 traits, DR-13 partiel lambdas, égalité structurelle), puis 0.6 (DR-13 opérations fonctionnelles, DR-09 IR, backend LLVM, FFI/Unsafe). `tomc` compile un programme multi-modules `.tom` en exécutable natif via C11 (défaut) ou via LLVM (`--backend llvm`).
 
 ## Utilisation
 
@@ -35,7 +35,9 @@ Compilateur C : variable `TOM_CC` (par défaut `cc`), appelé avec `-std=c11 -O2
 | 3 Resolver | `compiler/resolver/` | portées, masquage, références anticipées (OD-044, OD-045), prélude (OD-058), `main` |
 | 4 Type checker | `compiler/typecheck/` | types, littéraux, mutabilité, chemins de retour, constructions refusées en 0.1 |
 | 5 Contract verifier | `compiler/verifier/` | obligations (une par clause) et prouveur sûr R1/R2/R3 depuis la 0.4 : statuts PROVED / RUNTIME_CHECKED / FAILED (UNKNOWN jamais produit), niveaux P0–P5, rapport `tomc check --contracts` (humain et JSON) ; FAILED = avertissement TOM-VERIFY-002 non bloquant ; PROVED ne supprime pas le contrôle à l'exécution |
+| 5 (suite) Production de l'IR | `compiler/ir/` | depuis la 0.6 (DR-09, OD-077) : émission de la TOM-IR du programme entier en fin de passe 5 (format : `spec/ir.md`) ; pas de septième passe |
 | 6 Backend C11 | `compiler/backend_c11/` + `runtime/tom_runtime.h` | lowering en temporaires (ordre gauche-droite garanti), arithmétique vérifiée |
+| 6 Backend LLVM | `compiler/backend_llvm/` | depuis la 0.6 (OD-078) : traduit la TOM-IR en LLVM IR, lié au runtime C compilé en bitcode |
 
 Chaque passe ne s'exécute que si les précédentes n'ont produit aucune erreur. Les passes 3 et 4 produisent des tables indexées par identifiant de nœud ; l'AST n'est jamais modifié (D04 §2).
 
@@ -373,6 +375,57 @@ Spécification : `spec/types.toml` ([modules], [function_types],
   horloge monotone). `Instant`/`Duration` sont des struct de
   `std.time`, plus des noms du prélude.
 
+## Opérations fonctionnelles, IR, LLVM et FFI 0.6 — implémentés (DR-13, DR-09, DR-08 partie B)
+
+Décisions : OD-076 (arbitrage et forme des opérations), OD-077 (IR),
+OD-078 (LLVM), OD-079 (FFI/Unsafe) ; spécifications :
+`spec/stdlib-api.toml` ([functional_ops_0_6]), `spec/ir.md`,
+`spec/cli.toml`, `spec/grammar.ebnf` ; rapport :
+`docs/milestones/0.6.md`.
+
+- **Opérations fonctionnelles** (DR-13) : 11 fonctions génériques du
+  prélude (`map_option`, `flat_map_option`, `filter_option`,
+  `unwrap_or_option`, `map_result`, `flat_map_result`,
+  `map_error_result`, `unwrap_or_result`, `map_array`,
+  `flat_map_array`, `filter_array`), arguments de type explicites ;
+  substitution générique du typage portée à 3 paramètres de type.
+  Backend C11 : helpers `tom_op_<nom>__<mangles>` émis par
+  spécialisation, sur le patron des helpers d'égalité ; la fonction
+  reçue n'est jamais appelée sur `None`/`Err` (ni sur `Ok` pour
+  `map_error_result`). Impures, sauf les deux `unwrap_or` (pures).
+  Les trois lois des monades sont testées par propriétés (X117–X119).
+- **TOM-IR** (`compiler/ir/`, `tomc ir`) : blocs de base, variables
+  locales par emplacements (`alloc`/`load`/`store`, aucun phi),
+  expressions en SSA, positions sur les instructions faillibles.
+  L'émetteur est un port du backend C11 : même monomorphisation
+  (plafond 1024), même discipline retain/release, mêmes points
+  d'instrumentation des contrats (`check.contract`). Format stable :
+  double émission identique octet pour octet (tests/ir, I001–I016).
+- **Backend LLVM** (`compiler/backend_llvm/`, `--backend llvm`) :
+  traduit l'IR textuelle canonique en LLVM IR. Le runtime C est
+  compilé en bitcode par `clang-18 -O0 -emit-llvm -c -Dstatic=
+  -Dinline= -w` (les fonctions `static` de l'en-tête deviennent des
+  symboles externes ; sans cela le bitcode est vide et `llvm-link`
+  ne lie pas), puis `llvm-link-18` et `clang-18 -O2`. Les deux
+  backends partagent donc la même sémantique d'exécution (messages,
+  positions, garde de pile). ABI : OD-078 point 3 (dispositions
+  `Option`/`Result` identiques aux typedef du runtime). Aides
+  régénérées en LLVM IR par type : égalité profonde, retain/release,
+  opérations fonctionnelles. Échec d'outillage : TOM-BUILD-004,
+  code 3. Parité différentielle C11/LLVM : `scripts/run_parity_tests.sh`
+  (25 programmes, stdout/stderr/code comparés octet pour octet) ;
+  les 119 programmes RUN du corpus compilateur produisent aussi des
+  résultats identiques sur les deux backends.
+- **FFI et Unsafe** (OD-079) : ligne `unsafe module` en première
+  ligne (TOM-PARSE-011 ailleurs), `extern def` sans corps (symbole C
+  = nom TOM exact, types scalaires seulement — TOM-TYPE-023), blocs
+  `unsafe:` seuls lieux d'appel des extern (TOM-TYPE-021), le tout
+  réservé aux modules déclarés non sûrs (TOM-TYPE-022) ; un extern
+  n'est appelable que dans le module qui le déclare. La pureté n'est
+  pas blanchie par un bloc unsafe (TOM-TYPE-013). `--link <fichier>`
+  (répétable) fournit les symboles aux deux backends. Socle
+  seulement : ni chaînes ni composites ni callbacks en frontière C.
+
 ## Limites annoncées (0.3 et 0.4)
 
 - Message TOM-PARSE-004 pour `require` / `ensure` (singulier) : « non
@@ -390,5 +443,5 @@ Spécification : `spec/types.toml` ([modules], [function_types],
 - Récursion par valeur via `Option` / `Result` (ex. `enum E: A(Option[E])`) acceptée au typage mais C produit incompilable (taille infinie) — hors périmètre du codegen 0.3.
 - Chaque `stdout_write` dont le Result est ignoré produit l'avertissement `TOM-TYPE-007`, comme ratifié ; un `match` sur ce Result le fait disparaître.
 - Une récursion trop profonde produit TOM-RUN-007 (code 101) sur les systèmes POSIX ; ailleurs, le comportement dépend de la plateforme.
-- Un seul fichier source ; `pub` est accepté sans effet (pas de modules).
-- Pas de backend LLVM (`TOM-BUILD-002`).
+- Un seul fichier source ; `pub` est accepté sans effet (pas de modules). *(historique 0.1 — les modules existent depuis la 0.5)*
+- Pas de backend LLVM (`TOM-BUILD-002`). *(historique 0.1 — le backend LLVM existe depuis la 0.6, OD-078)*

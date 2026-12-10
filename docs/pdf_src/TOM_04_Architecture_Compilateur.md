@@ -1,4 +1,4 @@
-title: tomc 0.5 — Architecture du compilateur
+title: tomc 0.6 — Architecture du compilateur
 subtitle: Les six passes telles qu'implémentées en C11, le backend, le runtime, la ligne de commande et le registre des diagnostics.
 short: Architecture du compilateur
 status: **Statut.** tomc 0.5 compile le sous-ensemble 0.5 complet vers un exécutable natif, en passant par du C11. Ce document décrit le code livré dans compiler/, runtime/ et tools/. Les contrats sont implémentés au jalon 0.4 (`spec/contracts.toml`) ; les modules, la bibliothèque standard en TOM, les traits et les fermetures au jalon 0.5 (pilote `compiler/driver/program.c`, génération multi-unités) ; le backend LLVM et l'auto-hébergement restent à venir.
@@ -126,7 +126,19 @@ Le code compile sans avertissement avec gcc 13 et clang 18, en `-std=c11 -Wall -
 | tomfmt | fait (DR-10, 0.2) |
 | Tableaux et `for` | fait (OD-005, OD-046, OD-047, 0.3) |
 | Bit à bit (SYBIL) | fonctions `bit_*` faites (DR-05, 0.2) ; opérateurs reportés (OD-004) |
-| Contrats | spécifiés au jalon 0.4 (`spec/contracts.toml`), à implémenter |
-| Modules et `import` | OD-014 (jalon 0.5) |
-| Backend LLVM | IR et ABI stabilisées (OD-011, jalon 0.6) |
+| Contrats | fait (DR-08, 0.4 : `spec/contracts.toml`, prouveur R1/R2/R3) |
+| Modules et `import` | fait (DR-07, 0.5) |
+| Backend LLVM | fait (DR-09, OD-077, OD-078, 0.6 ; voir §10) |
 | Auto-hébergement | compilateur réécrit en TOM, reconstruction reproductible |
+
+# 10. IR et backend LLVM (0.6, DR-09, OD-077, OD-078)
+
+Depuis la 0.6, la passe 5 produit aussi la TOM-IR du programme
+entier (blocs de base, variables locales par emplacements,
+expressions en SSA ; format : `spec/ir.md`, commande `tomc ir`).
+Le backend C11 continue de consommer l'AST typée ; le backend LLVM
+(`tomc build --backend llvm`) traduit l'IR en LLVM IR et le lie au
+runtime C compilé en bitcode (`clang-18`, `llvm-link-18`), ce qui
+garantit la même sémantique d'exécution des deux côtés. La parité
+est vérifiée par un test différentiel C11 contre LLVM sur un corpus
+de programmes (sorties et codes comparés octet pour octet).

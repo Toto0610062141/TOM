@@ -1,4 +1,4 @@
-title: TOM 0.5 — Grammaire et sémantique
+title: TOM 0.6 — Grammaire et sémantique
 subtitle: Référence du langage tel qu'il est ratifié et compilé : lexique, indentation, grammaire, priorités, règles d'exécution.
 short: Grammaire et sémantique
 status: **Statut.** Ce document décrit le sous-ensemble 0.5 de TOM, ratifié le 9 décembre 2026 et entièrement implémenté par tomc 0.5. Les modules, les traits, les lambdas et l'égalité structurelle ont été ajoutés au jalon 0.5 (OD-070 à OD-073). Ce qui n'y figure pas n'existe pas encore dans le langage : les constructions évoquées dans les éditions antérieures (classes, exceptions, pipeline…) restent des propositions non ratifiées. Le registre des décisions (spec/OPEN_DECISIONS.md) fait foi.
@@ -307,3 +307,29 @@ Les constructions suivantes apparaissent dans les éditions antérieures mais ne
 # 9. Décisions encore ouvertes
 
 {{OPEN}}
+
+# 10. Jalon 0.6 — FFI et modules non sûrs (OD-079)
+
+Un module peut appeler des fonctions C, à trois conditions, toutes
+vérifiées statiquement : le fichier commence par la ligne
+`unsafe module` (TOM-PARSE-011 ailleurs) ; les fonctions externes
+sont déclarées par `extern def`, sans corps, avec des types à
+représentation C directe seulement (`Int`, `UInt`, `Float`, `Bool`,
+`Unit` — TOM-TYPE-023 sinon) ; et chaque appel se fait dans un bloc
+`unsafe:` (TOM-TYPE-021 sinon). Déclaration ou bloc dans un module
+non déclaré : TOM-TYPE-022. Les symboles sont fournis à l'édition de
+liens par `tomc build --link <fichier>`.
+
+```tom
+unsafe module
+
+extern def c_compteur() -> Int
+
+def main() -> Int:
+    let mut n = 0
+    unsafe:
+        n = c_compteur()
+    if n < 0:
+        return 1
+    return 0
+```
