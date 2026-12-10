@@ -108,6 +108,18 @@ static void walk(Linter *l, const TomNode *n) {
         check_block(l, &n->list2);
         walk_list(l, &n->list2);
         return;
+    case TOM_N_ZETA_DECL:
+        /* ZÊTA : même contrôle de code mort que les fonctions. */
+        check_block(l, &n->list2);
+        walk_list(l, &n->list2);
+        return;
+    case TOM_N_ZETA_REF: {
+        /* ZÊTA : une référence « zeta nom » compte comme une lecture
+         * du symbole de la zêta (base du TOM-LINT-006). */
+        uint32_t s = sym_index(l, n);
+        if (s) l->reads[s - 1]++;
+        return;
+    }
     case TOM_N_IF_BRANCH:
         walk(l, n->a);
         check_block(l, &n->list);
@@ -175,6 +187,30 @@ size_t tom_lint(const TomAst *ast, const TomResolution *res, TomDiagList *diags)
     walk(&l, ast->root);
     for (size_t i = 0; i < res->nsyms; i++) {
         const TomSymbol *s = &res->syms[i];
+        /* ZÊTA (TOM-LINT-006) : zêta privée jamais référencée dans son
+         * unité — un usage depuis une autre unité exige « pub ». */
+        if (s->kind == TOM_SYM_ZETA && s->decl && !s->decl->is_pub &&
+            s->name_len > 0 && s->name[0] != '_' && l.reads[i] == 0) {
+            tom_diag_add(diags, "TOM-LINT-006", TOM_SEV_WARNING, s->decl->span,
+                         "supprimer la zêta, la rendre « pub » si elle sert "
+                         "ailleurs, ou préfixer son nom par « _ »",
+                         "la zêta « %.*s » n'est jamais utilisée", (int)s->name_len,
+                         s->name);
+            l.count++;
+            continue;
+        }
+        /* ZÊTA (TOM-LINT-007) : ressource de contexte déclarée mais
+         * jamais lue dans le corps de la zêta. */
+        if (s->kind == TOM_SYM_PARAM && s->decl && s->decl->kind == TOM_N_CTX_RES &&
+            s->name_len > 0 && s->name[0] != '_' && l.reads[i] == 0) {
+            tom_diag_add(diags, "TOM-LINT-007", TOM_SEV_WARNING, s->decl->span,
+                         "retirer la ressource de la clause « context », ou "
+                         "préfixer son nom par « _ »",
+                         "la ressource de contexte « %.*s » n'est jamais lue",
+                         (int)s->name_len, s->name);
+            l.count++;
+            continue;
+        }
         if (s->kind != TOM_SYM_LOCAL || !s->decl || s->name_len == 0 || s->name[0] == '_')
             continue;
         if (l.reads[i] == 0) {

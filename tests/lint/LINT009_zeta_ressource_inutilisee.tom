@@ -1,0 +1,10 @@
+# TOM-LINT-007 : ressource de contexte déclarée mais jamais lue.
+struct Config:
+    facteur: Int
+
+zeta scale(x: Int) -> Int:
+    context cfg: Config
+    return x * 2
+
+def main() -> Int:
+    return run(zeta scale, 10, cfg = Config(3))

@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+LINT009_zeta_ressource_inutilisee.tom:6:13: avertissement[TOM-LINT-007]: la ressource de contexte « cfg » n'est jamais lue
+  aide : retirer la ressource de la clause « context », ou préfixer son nom par « _ »
+--- exit 0

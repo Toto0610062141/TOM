@@ -1,0 +1,10 @@
+# ZÊTA : zêta utilisée et ressource lue — aucun avertissement.
+struct Config:
+    facteur: Int
+
+zeta scale(x: Int) -> Int:
+    context cfg: Config
+    return x * cfg.facteur
+
+def main() -> Int:
+    return run(zeta scale, 10, cfg = Config(3))

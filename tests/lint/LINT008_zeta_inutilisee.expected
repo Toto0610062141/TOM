@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+LINT008_zeta_inutilisee.tom:5:1: avertissement[TOM-LINT-006]: la zêta « triple » n'est jamais utilisée
+  aide : supprimer la zêta, la rendre « pub » si elle sert ailleurs, ou préfixer son nom par « _ »
+--- exit 0

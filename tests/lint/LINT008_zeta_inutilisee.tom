@@ -1,0 +1,9 @@
+# TOM-LINT-006 : zêta privée jamais référencée.
+zeta double(x: Int) -> Int:
+    return x * 2
+
+zeta triple(x: Int) -> Int:
+    return x * 3
+
+def main() -> Int:
+    return run(zeta double, 21)
