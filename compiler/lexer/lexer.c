@@ -27,7 +27,9 @@ const TomKeyword tom_keywords[] = {
     {"import", TOM_TK_KW_IMPORT},   {"trait", TOM_TK_KW_TRAIT},
     {"impl", TOM_TK_KW_IMPL},       {"fn", TOM_TK_KW_FN},
     {"Self", TOM_TK_KW_SELF},       {"unsafe", TOM_TK_KW_UNSAFE},
-    {"extern", TOM_TK_KW_EXTERN},   {"function", TOM_TK_RESERVED},
+    {"extern", TOM_TK_KW_EXTERN},   {"zeta", TOM_TK_KW_ZETA},
+    {"context", TOM_TK_KW_CONTEXT}, {"effects", TOM_TK_KW_EFFECTS},
+    {"chain", TOM_TK_KW_CHAIN},     {"function", TOM_TK_RESERVED},
     {"type", TOM_TK_RESERVED},      {"class", TOM_TK_RESERVED},
     {"interface", TOM_TK_RESERVED}, {"module", TOM_TK_RESERVED},
     {"export", TOM_TK_RESERVED},
@@ -714,7 +716,11 @@ bool tom_lex_with_comments(const unsigned char *src, size_t len, TomTokenList *o
             else op(&L, TOM_TK_LT, 1);
             break;
         case '>':
-            if (peek(&L, 1) == '=') op(&L, TOM_TK_GE, 2);
+            /* ZÊTA (OD-085) : « >> » et « >>? » sont des jetons uniques,
+             * plus long préfixe avant « >= » et « > ». */
+            if (peek(&L, 1) == '>' && peek(&L, 2) == '?') op(&L, TOM_TK_CHAINQ, 3);
+            else if (peek(&L, 1) == '>') op(&L, TOM_TK_CHAIN, 2);
+            else if (peek(&L, 1) == '=') op(&L, TOM_TK_GE, 2);
             else op(&L, TOM_TK_GT, 1);
             break;
         default:

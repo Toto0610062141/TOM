@@ -28,7 +28,8 @@
     X(KW_STRUCT, "struct") X(KW_REQUIRES, "requires") X(KW_ENSURES, "ensures") \
     X(KW_IMPORT, "import") X(KW_TRAIT, "trait") X(KW_IMPL, "impl")            \
     X(KW_FN, "fn") X(KW_SELF, "Self") X(KW_UNSAFE, "unsafe") \
-    X(KW_EXTERN, "extern")                                         \
+    X(KW_EXTERN, "extern") X(KW_ZETA, "zeta") X(KW_CONTEXT, "context") \
+    X(KW_EFFECTS, "effects") X(KW_CHAIN, "chain")                        \
     /* ponctuation et opérateurs */                                           \
     X(LPAREN, "(") X(RPAREN, ")") X(LBRACKET, "[") X(RBRACKET, "]")           \
     X(COMMA, ",") X(COLON, ":") X(DOT, ".") X(QUESTION, "?") X(ARROW, "->")   \
@@ -36,7 +37,8 @@
     X(PLUS, "+") X(MINUS, "-") X(STAR, "*") X(SLASH, "/") X(PERCENT, "%")     \
     X(ASSIGN, "=") X(EQ, "==") X(NE, "!=") X(LT, "<") X(LE, "<=") X(GT, ">")  \
     X(GE, ">=") X(PLUS_ASSIGN, "+=") X(MINUS_ASSIGN, "-=")                    \
-    X(STAR_ASSIGN, "*=") X(SLASH_ASSIGN, "/=") X(PERCENT_ASSIGN, "%=")
+    X(STAR_ASSIGN, "*=") X(SLASH_ASSIGN, "/=") X(PERCENT_ASSIGN, "%=")       \
+    X(CHAIN, ">>") X(CHAINQ, ">>?")
 
 typedef enum {
 #define TOM_X(name, str) TOM_TK_##name,
