@@ -80,6 +80,7 @@ test: $(TOMLEX) $(TOMPARSE) $(TOMC)
 	sh scripts/run_fmt_tests.sh $(TOMC) $(TOMPARSE)
 	sh scripts/check_tooling.sh $(TOMC)
 	sh scripts/check_manifest.sh $(TOMC)
+	sh scripts/bootstrap_selfhost.sh $(TOMC)
 
 sanitize:
 	$(MAKE) BUILD=build-san EXTRA="$(SAN)" OPT=-O1 test

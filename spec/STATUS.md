@@ -1,6 +1,8 @@
 # État de la spécification TOM
 
-Révision 2026-12-09 (audit T0 et ratifications, voir `OPEN_DECISIONS.md`).
+Révision 2026-12-10 (jalon 1.0 livré : édition 1.0.0 figée ; révisions
+antérieures 2026-12-09, audit T0 et ratifications, voir
+`OPEN_DECISIONS.md`).
 
 ## Préséance des sources (OD-061, ratifié)
 1. Décision explicitement ratifiée dans `OPEN_DECISIONS.md`.
@@ -373,6 +375,53 @@ atteints : un binaire natif produit via LLVM ; l'IR est documenté
 - **Limites** : pas de CI Windows ni d'isolation os_win32 (aucune
   machine Windows ; « Testée (Linux) ») ; FFI scalaire seulement ;
   détails et périmètres exacts dans `docs/milestones/0.6.md`.
+
+## Jalon 1.0 livré le 2026-12-10 — Auto-hébergement
+
+Rapport : `docs/milestones/1.0.md`. Archive :
+`~/workspace/your_files/TOM-Developer-Kit-1.0.zip`. Version du
+compilateur : **1.0.0**. Critère central atteint et prouvé :
+**tomc se compile lui-même à l'identique**.
+
+- **Enregistrements (spec d'abord)** : `spec/selfhost.md`
+  (sous-ensemble TOM-SH 1.0, chaîne d'amorçage, critères de preuve) ;
+  OD-080 (périmètre TOM-SH ; critère = identité des sorties
+  stage1/stage2 + point fixe stage2.c ≡ stage3.c ; écart assumé avec
+  l'identité des binaires stage1/stage2, deux émetteurs C distincts) ;
+  OD-081 (divergence OD-077 maintenue en 1.0, justification) —
+  décidés par Muse sur délégation de Thomas (autonomie complète
+  accordée le 2026-12-09). Diagnostic TOM-BUILD-005 `registered`
+  (construction hors TOM-SH).
+- **tomc-sh** (`selfhost/`, 8 449 lignes de TOM hors runtime généré) :
+  les six passes réécrites en TOM (lexer, parser, resolver,
+  typecheck, verifier, codegen C11), corpus `tests/selfhost/`
+  (32 cas). Hors TOM-SH : génériques utilisateur, traits, lambdas,
+  FFI, imports `std.*`, backend LLVM, prouveur (contrats toujours
+  RUNTIME_CHECKED).
+- **Preuves** (rejouées par `make test` via
+  `scripts/bootstrap_selfhost.sh`) : stage2.c ≡ stage3.c octet pour
+  octet (SHA-256
+  `aa5559854160a84b3d49f161c824ec4d3ad13d5b01c67194eea18e7d72f10e73`) ;
+  identité des sorties stage1/stage2 sur les sources de tomc-sh ;
+  corpus 32/32 exécuté par stage2 en parité avec le bootstrap.
+- **Défauts corrigés à la racine** : `%=` émettait du C invalide
+  (X121) ; échelle mémoire du bootstrap (`tom_arr_push_owned` X122,
+  COW X123, `sub_str` linéaire, lectures de membres sans copie
+  épinglante X124, libération des temporaires d'opérandes) ;
+  discipline de libération complète du codegen de tomc-sh (mesures
+  dans `docs/milestones/1.0.md`).
+- **Tests** : `make CC=gcc test` et `make CC=clang test` : lexer 56,
+  parser 108, compilateur 252, modules 6, tomc test 3, contrats 38,
+  ir 26, parité 25, ffi 6, lint 13, fmt 53, outillage 284,
+  manifeste 15, auto-hébergement 34 = **919 PASS, 0 FAIL** ;
+  `make sanitize` **919 PASS** ; `make fuzz` vert (lexer 3 000,
+  parser 1 500 + 300, différentiel 500 programmes, 0 échec, graine
+  20261209) ; `make pdf` 7 PDF régénérés. Guide de reconstruction :
+  `docs/BOOTSTRAP.md`.
+- **Limites** : TOM-SH seulement pour tomc-sh (le bootstrap C reste
+  le compilateur de référence du langage complet) ; pas de LLVM ni
+  de prouveur dans tomc-sh ; identité des binaires stage1/stage2 non
+  retenue (OD-080) ; non testé sous Windows (« Testée (Linux) »).
 
 ## Baseline vérifiée le 2026-12-09 (étape 0 de la mission 0.1 → 1.0)
 

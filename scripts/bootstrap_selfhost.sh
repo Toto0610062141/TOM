@@ -19,6 +19,10 @@
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 TOMC="${1:-$ROOT/build/tomc}"
+case "$TOMC" in
+    /*) ;;
+    *) TOMC="$(cd "$(dirname "$TOMC")" && pwd)/$(basename "$TOMC")" ;;
+esac
 W="${2:-$ROOT/build/selfhost}"
 mkdir -p "$W"
 W=$(cd "$W" && pwd)

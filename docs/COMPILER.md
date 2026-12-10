@@ -1,6 +1,6 @@
-# tomc 0.6 — compilateur TOM complet (sous-ensemble 0.6)
+# tomc 1.0 — compilateur TOM complet (langage 1.0)
 
-Jalons T3 à T6, puis 0.2 (DR-12, DR-04, DR-03, DR-01, DR-05, DR-10), puis 0.3 (DR-02 partie 1, DR-06, génériques OD-007, DR-11), puis 0.4 (DR-08, contrats), puis 0.5 (DR-07 modules, bibliothèque standard en TOM, DR-02 partie 2 traits, DR-13 partiel lambdas, égalité structurelle), puis 0.6 (DR-13 opérations fonctionnelles, DR-09 IR, backend LLVM, FFI/Unsafe). `tomc` compile un programme multi-modules `.tom` en exécutable natif via C11 (défaut) ou via LLVM (`--backend llvm`).
+Jalons T3 à T6, puis 0.2 (DR-12, DR-04, DR-03, DR-01, DR-05, DR-10), puis 0.3 (DR-02 partie 1, DR-06, génériques OD-007, DR-11), puis 0.4 (DR-08, contrats), puis 0.5 (DR-07 modules, bibliothèque standard en TOM, DR-02 partie 2 traits, DR-13 partiel lambdas, égalité structurelle), puis 0.6 (DR-13 opérations fonctionnelles, DR-09 IR, backend LLVM, FFI/Unsafe), puis 1.0 (auto-hébergement : `tomc` réécrit en TOM, voir « Auto-hébergement 1.0 » et `docs/BOOTSTRAP.md`). `tomc` compile un programme multi-modules `.tom` en exécutable natif via C11 (défaut) ou via LLVM (`--backend llvm`).
 
 ## Utilisation
 
@@ -426,8 +426,68 @@ OD-078 (LLVM), OD-079 (FFI/Unsafe) ; spécifications :
   (répétable) fournit les symboles aux deux backends. Socle
   seulement : ni chaînes ni composites ni callbacks en frontière C.
 
+## Auto-hébergement 1.0 — implémenté (OD-080, OD-081)
+
+- **tomc-sh** (`selfhost/`, 8 449 lignes de TOM hors texte du runtime
+  généré) : le compilateur réécrit en TOM — six passes (lexer 604,
+  parser 1 321, resolver 1 073, typecheck 1 815, verifier 509,
+  codegen 2 221 lignes ; contrat d'AST partagé `ast.tom`, pilote
+  `main.tom`). Il couvre le sous-ensemble **TOM-SH 1.0**
+  (`spec/selfhost.md`) : modules relatifs et imports qualifiés,
+  struct/enum non génériques, match complet, `?`, contrats vérifiés
+  à l'exécution, prélude 0.1+0.3+0.5. Hors sous-ensemble (génériques
+  utilisateur, traits/impl, lambdas, FFI/unsafe, imports `std.*`) :
+  refus explicite **TOM-BUILD-005**. Un seul backend : C11.
+  Diagnostics émis sur stdout (pas de primitive stderr en TOM) ;
+  codes de sortie 0/1/2 ; mode `--contracts` = passes 1 à 5.
+- **Chaîne d'amorçage** (`scripts/bootstrap_selfhost.sh`, exécutée
+  par `make test`) : le tomc C (stage0) compile tomc-sh → stage1 ;
+  stage1 compile tomc-sh → stage2.c ; stage2 compile tomc-sh →
+  stage3.c. **Point fixe prouvé : stage2.c ≡ stage3.c octet pour
+  octet** (SHA-256
+  `aa5559854160a84b3d49f161c824ec4d3ad13d5b01c67194eea18e7d72f10e73`
+  pour les deux fichiers lors de la clôture 1.0) ; identité des
+  sorties de stage1 et stage2 sur les sources de tomc-sh ; corpus
+  `tests/selfhost/` (32 cas) exécuté par stage2 en parité complète
+  avec le bootstrap (stdout, stderr, code de sortie).
+- **Divergence OD-077 maintenue** (OD-081) : le backend C11 du
+  bootstrap consomme l'AST, seul le backend LLVM consomme l'IR ;
+  justification dans `spec/OPEN_DECISIONS.md` (parité comportementale
+  déjà prouvée par le différentiel ; la réécriture n'apporterait
+  aucun gain vérifiable au jalon d'amorçage). tomc-sh n'a pas de
+  backend LLVM et pas de prouveur de contrats (statut toujours
+  `RUNTIME_CHECKED`, jamais PROVED).
+- **Discipline mémoire du codegen de tomc-sh** : libérations miroirs
+  des retenues (fonctions `tom_release_<type>` émises), temporaires
+  propriétaires et magasins transférants, cas accumulateur
+  `array_push` émis en `tom_arr_push_owned`, lectures de membres et
+  d'index par lvalue C (`place_of`) sans copie de la structure
+  racine. Mesuré à la clôture (VM Linux, ~1,5 CPU) : stage2 compile
+  tomc-sh en ≈ 10 s, pic ≈ 365 Mo ; sans le chemin lvalue, la même
+  compilation dépassait 677 Mo sur un programme de 500 instructions
+  là où stage1 en prend 17.
+- **Défauts du bootstrap corrigés au passage** (chacun avec test de
+  non-régression) : `x %= 7` produisait du C invalide (X121) ;
+  `tom_arr_push_owned` — croissance en place d'un accumulateur
+  (X122, sémantique de copie à l'écriture vérifiée par X123) ;
+  `ast.sub_str` devenu linéaire ; lectures de membres sans copie
+  épinglante dans le codegen C11 (X124) ; libération des temporaires
+  d'opérandes aux points de consommation sûrs.
+
 ## Limites annoncées (0.3 et 0.4)
 
+- **1.0 / tomc-sh** : périmètre TOM-SH seulement (voir ci-dessus) —
+  le langage complet (génériques, traits, lambdas, FFI, stdlib
+  `std.*`, backend LLVM, prouveur) reste l'affaire du bootstrap C,
+  qui demeure le compilateur de référence. L'identité des
+  **binaires** stage1/stage2 n'est pas retenue comme critère (deux
+  émetteurs C distincts : bootstrap AST et tomc-sh) ; le critère
+  prouvé est l'identité des **sorties** et le point fixe
+  stage2.c ≡ stage3.c — les binaires stage2 et stage3 sont donc
+  identiques dès que le C l'est (OD-080). Le lexer de tomc-sh
+  n'émet pas TOM-LEX-003 (entrée déjà validée UTF-8, admis par
+  `spec/selfhost.md`) ; le parser rattache PARSE-004/006 à
+  PARSE-001 ; positions des nœuds composés = premier jeton.
 - Message TOM-PARSE-004 pour `require` / `ensure` (singulier) : « non
   supporté en 0.3 » — libellé conservé tel quel en 0.4 (trop de
   snapshots en dépendent) ; c'est une limite connue, consignée dans

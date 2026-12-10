@@ -1,4 +1,4 @@
-version = "0.6.0"
+version = "1.0.0"
 revision = "2026-12-09 (jalon 0.6 : backend llvm, commande ir, --link ; jalon 0.5 : tomc test, tom.toml, programmes multi-modules)"
 status = "proposed"
 
