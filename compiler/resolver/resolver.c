@@ -141,6 +141,11 @@ typedef struct {
      * nommé `result`, sans avertissement TOM-NAME-003). */
     uint32_t result_sym;
     bool has_result_sym;
+    /* ZÊTA : pseudo-symbole de la forme « run », créé paresseusement
+     * à la première utilisation non résolue de l'identifiant « run »
+     * comme appelé (spec/zeta.md §5). */
+    uint32_t run_sym;
+    bool has_run_sym;
 } Resolver;
 
 static uint32_t new_symbol(Resolver *r, TomSymKind kind, const char *name, uint32_t len,
@@ -187,6 +192,9 @@ static const char *kind_word(TomSymKind k) {
     case TOM_SYM_CTOR: return "le constructeur";
     case TOM_SYM_USER_CTOR: return "le constructeur";
     case TOM_SYM_FUNC: return "la fonction";
+    case TOM_SYM_ZETA: return "la zêta";
+    case TOM_SYM_CHAIN: return "la chaîne";
+    case TOM_SYM_ZETA_RUN: return "la forme d'exécution";
     case TOM_SYM_PARAM: return "le paramètre";
     case TOM_SYM_RESULT: return "la valeur rendue";
     case TOM_SYM_LOCAL: return "la variable";
@@ -497,7 +505,20 @@ static void expr(Resolver *r, const TomNode *n) {
          * typecheck résout (ou signale TOM-NAME-001 lui-même). */
         if (n->a->kind == TOM_N_IDENT && n->a->parens == 0) {
             Entry *e = table_find(&r->table, n->a->name, n->a->name_len, false);
-            if (e && e->n > 0) use(r, n->a);
+            if (e && e->n > 0) {
+                use(r, n->a);
+            } else if (n->a->name_len == 3 && memcmp(n->a->name, "run", 3) == 0) {
+                /* ZÊTA (spec/zeta.md §5) : « run » non résolu par
+                 * ailleurs est la forme d'exécution ; on le lie au
+                 * pseudo-symbole dédié, que le typage reconnaît. Une
+                 * fonction utilisateur nommée « run » le masque (elle
+                 * est trouvée par la branche précédente). */
+                if (!r->has_run_sym) {
+                    r->run_sym = new_symbol(r, TOM_SYM_ZETA_RUN, "run", 3, NULL);
+                    r->has_run_sym = true;
+                }
+                r->res->node_sym[n->a->id] = r->run_sym + 1;
+            }
         } else {
             expr(r, n->a);
         }
@@ -520,6 +541,7 @@ static void expr(Resolver *r, const TomNode *n) {
             const TomSymbol *s =
                 foreign_symbol(m, n->name, n->name_len, TOM_SYM_FUNC);
             if (!s) s = foreign_symbol(m, n->name, n->name_len, TOM_SYM_USER_CTOR);
+            if (!s) s = foreign_symbol(m, n->name, n->name_len, TOM_SYM_CHAIN);
             if (!s) {
                 tom_diag_add(r->diags, "TOM-NAME-001", TOM_SEV_ERROR, n->span, NULL,
                              "nom inconnu « %.*s.%.*s »", (int)base->name_len, base->name,
@@ -564,6 +586,47 @@ static void expr(Resolver *r, const TomNode *n) {
     case TOM_N_ARRAY_LIT:
         for (size_t i = 0; i < n->list.count; i++) expr(r, n->list.items[i]);
         break;
+    case TOM_N_INJECT:
+        /* ZÊTA : la valeur d'une injection nommée de « run ». */
+        expr(r, n->a);
+        break;
+    case TOM_N_ZETA_REF: {
+        /* ZÊTA (spec/zeta.md §3) : la référence doit désigner une
+         * déclaration « zeta », locale ou qualifiée par un alias. */
+        if (n->mod) {
+            TomModule *m = alias_module(r, n->mod, n->mod_len);
+            const TomSymbol *s =
+                m ? foreign_symbol(m, n->name, n->name_len, TOM_SYM_ZETA) : NULL;
+            if (!s) {
+                tom_diag_add(r->diags, "TOM-NAME-012", TOM_SEV_ERROR, n->span,
+                             "une référence « zeta alias.nom » exige une déclaration "
+                             "« pub zeta nom » dans le module importé",
+                             "« zeta %.*s.%.*s » ne désigne pas une déclaration de zêta",
+                             (int)n->mod_len, n->mod, (int)n->name_len, n->name);
+            } else if (!s->decl->is_pub) {
+                tom_diag_add(r->diags, "TOM-NAME-006", TOM_SEV_ERROR, n->span,
+                             "déclarer la zêta avec « pub » dans son module",
+                             "la zêta « %.*s.%.*s » n'est pas publique", (int)n->mod_len,
+                             n->mod, (int)n->name_len, n->name);
+            } else if (m) {
+                r->res->node_sym[n->id] = s->id + 1;
+                r->res->node_xmod[n->id] = tom_module_index(r->prog, m) + 1;
+            }
+            break;
+        }
+        Entry *e = table_find(&r->table, n->name, n->name_len, false);
+        const TomSymbol *s =
+            (e && e->n > 0) ? &r->res->syms[e->stack[e->n - 1].sym] : NULL;
+        if (!s || s->kind != TOM_SYM_ZETA) {
+            tom_diag_add(r->diags, "TOM-NAME-012", TOM_SEV_ERROR, n->span,
+                         "déclarer « zeta <nom>(...) » dans le fichier, ou vérifier le nom",
+                         "« zeta %.*s » ne désigne pas une déclaration de zêta",
+                         (int)n->name_len, n->name);
+        } else {
+            r->res->node_sym[n->id] = s->id + 1;
+        }
+        break;
+    }
     default: break;
     }
 }
@@ -965,6 +1028,17 @@ static void resolve_decls_b(Resolver *r) {
             memcmp(f->name, "main", 4) == 0)
             res->main_fn = f;
     }
+    /* ZÊTA : déclarations « zeta » et « chain » de niveau fichier,
+     * déclarées comme les fonctions (visibles dans tout le fichier,
+     * OD-045). Leurs signatures et leurs membres droits sont résolus
+     * dans la phase des corps. */
+    for (size_t i = 0; i < fns->count; i++) {
+        const TomNode *f = fns->items[i];
+        if (f->kind != TOM_N_ZETA_DECL && f->kind != TOM_N_CHAIN_DECL) continue;
+        uint32_t s = new_symbol(r, f->kind == TOM_N_ZETA_DECL ? TOM_SYM_ZETA : TOM_SYM_CHAIN,
+                                f->name, f->name_len, f);
+        declare(r, s, f->span);
+    }
     /* 0.5 : alias en collision avec une déclaration du fichier
      * (TOM-NAME-009, résumé du registre). */
     for (size_t a = 0; a < r->nalias; a++) {
@@ -1089,6 +1163,43 @@ static void resolve_bodies(Resolver *r, bool require_main) {
                 r->tparams = NULL;
                 pop_scope(r);
             }
+            continue;
+        }
+        if (f->kind == TOM_N_ZETA_DECL) {
+            /* ZÊTA : corps résolu comme un corps de fonction, avec les
+             * ressources de contexte déclarées en plus des paramètres,
+             * avant toutes les instructions (les clauses de tête, dans
+             * n'importe quel ordre, peuvent les référencer). */
+            push_scope(r);
+            r->has_result_sym = false;
+            r->result_sym = 0;
+            r->tparams = &f->list3;
+            check_type_params(r, &f->list3);
+            for (size_t j = 0; j < f->list.count; j++) {
+                const TomNode *prm = f->list.items[j];
+                check_type(r, prm->a);
+                uint32_t s = new_symbol(r, TOM_SYM_PARAM, prm->name, prm->name_len, prm);
+                declare(r, s, prm->span);
+            }
+            for (size_t j = 0; j < f->list2.count; j++) {
+                const TomNode *cl = f->list2.items[j];
+                if (cl->kind != TOM_N_ZETA_CLAUSE || cl->op != TOM_TK_KW_CONTEXT) continue;
+                for (size_t k = 0; k < cl->list.count; k++) {
+                    const TomNode *rn = cl->list.items[k];
+                    check_type(r, rn->a);
+                    uint32_t s = new_symbol(r, TOM_SYM_PARAM, rn->name, rn->name_len, rn);
+                    declare(r, s, rn->span);
+                }
+            }
+            check_type(r, f->a);
+            stmts(r, &f->list2);
+            r->tparams = NULL;
+            pop_scope(r);
+            continue;
+        }
+        if (f->kind == TOM_N_CHAIN_DECL) {
+            /* ZÊTA : le membre droit se résout au niveau fichier. */
+            expr(r, f->a);
             continue;
         }
         if (f->kind != TOM_N_FUNC) continue;

@@ -39,6 +39,10 @@ zeta normalize_email(email: String) -> String:
 - Le corps est un bloc indenté ordinaire. Le retour se fait par
   **`return`** (D-01/OD-082, cohérent avec OD-038) ; il n'existe
   pas de `yield`.
+- **En v1, une zêta a exactement un paramètre** : son entrée, que
+  la composition transmet de valeur en valeur. Une déclaration à
+  zéro ou plusieurs paramètres est rejetée (TOM-TYPE-028) ; un
+  calcul à plusieurs entrées passe par un `struct` d'entrée.
 - Les clauses `requires`/`ensures` (DR-08) s'appliquent sans
   changement : mêmes nœuds, mêmes obligations, même prouveur, même
   rapport `--contracts`, même violation TOM-RUN-011. `result` est

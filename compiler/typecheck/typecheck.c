@@ -17,6 +17,10 @@ typedef struct {
     bool bad_annotation;    /* annotation refusée : pas de TOM-TYPE-009 en cascade */
     bool in_pure;           /* la fonction courante est déclarée pure (DR-01) */
     const TomNode *cur_fn;  /* fonction courante, pour les messages */
+    const TomNode *cur_zeta; /* ZÊTA : zêta dont le corps est vérifié
+                               * (NULL hors d'un corps de zêta) */
+    uint32_t zeta_used;      /* ZÊTA : effets utilisés accumulés dans
+                               * le corps de cur_zeta (spec/zeta.md §7) */
     int unsafe_depth;       /* 0.6 (OD-079) : profondeur d'imbrication des
                                * blocs « unsafe: » dans le corps courant */
     bool in_clause;         /* 0.4 : vérification d'une clause de contrat */
@@ -281,6 +285,187 @@ static bool is_int_literal(const TomNode *e) {
 
 static TomType set(Checker *c, const TomNode *n, TomType t) {
     c->ty->node_type[n->id] = t;
+    return t;
+}
+
+/* ------------------------------------------------------------------ */
+/* ZÊTA : composition et typage structurel des chaînes                 */
+/* (spec/zeta.md §3 à §6). Le type d'une chaîne se calcule à partir   */
+/* des seules signatures : aucun corps n'est revérifié ici. Les       */
+/* types des sous-expressions sont rangés dans les TomTypes de        */
+/* l'unité propriétaire, dont le backend se sert pour l'abaissement.  */
+
+/* Résolution d'une unité : l'unité courante du Checker si m est NULL
+ * ou égale à c->module, sinon l'unité désignée. */
+static const TomResolution *zeta_res_of(Checker *c, const TomModule *m) {
+    if (!m || m == c->module) return c->res;
+    return &m->res;
+}
+
+typedef struct {
+    const TomModule *mod;
+    const TomNode *decl;
+} ZetaVisit;
+
+/* Composition de deux types Zeta (spec/zeta.md §4 et §6). « quiet » :
+ * aucun diagnostic — le calcul sert une unité étrangère, dont les
+ * erreurs sont rapportées par son propre passage. */
+static TomType compose_types(Checker *c, const TomNode *e, TomType l, TomType r,
+                             bool is_q, bool quiet) {
+    if (tom_type_kind(l) != TOM_TYK_ZETA || tom_type_kind(r) != TOM_TYK_ZETA) {
+        if (!quiet)
+            err(c, "TOM-TYPE-025", e->span,
+                "composer des références « zeta nom » ou des chaînes déclarées",
+                "les opérandes de « %s » doivent être des zêtas : trouvé %s et %s",
+                is_q ? ">>?" : ">>", tom_type_name(l), tom_type_name(r));
+        return TOM_TY_ERROR;
+    }
+    TomType in = tom_type_arg(l, 0), out_l = tom_type_arg(l, 1);
+    TomType in_r = tom_type_arg(r, 0), out_r = tom_type_arg(r, 1);
+    TomType out;
+    if (is_q) {
+        TomTypeKind k = tom_type_kind(out_l);
+        if (k != TOM_TYK_OPTION && k != TOM_TYK_RESULT) {
+            if (!quiet)
+                err(c, "TOM-TYPE-025", e->span,
+                    "« >>? » propage None ou Err : la sortie de l'étape de gauche "
+                    "doit être un Option ou un Result",
+                    "« >>? » impossible : la sortie de l'étape de gauche est %s, "
+                    "ni Option ni Result",
+                    tom_type_name(out_l));
+            return TOM_TY_ERROR;
+        }
+        if (tom_type_arg(out_l, 0) != in_r) {
+            if (!quiet)
+                err(c, "TOM-TYPE-025", e->span,
+                    "l'entrée de l'étape de droite doit être le type porté par "
+                    "l'Option ou le Result de gauche",
+                    "« >>? » incompatible : l'étape de gauche produit %s, celle de "
+                    "droite attend %s en entrée",
+                    tom_type_name(out_l), tom_type_name(in_r));
+            return TOM_TY_ERROR;
+        }
+        out = k == TOM_TYK_OPTION ? tom_type_option(out_r)
+                                  : tom_type_result(out_r, tom_type_arg(out_l, 1));
+    } else {
+        if (out_l != in_r) {
+            if (!quiet)
+                err(c, "TOM-TYPE-025", e->span,
+                    "aucune conversion implicite : aligner les types, ou insérer "
+                    "une zêta de conversion explicite",
+                    "composition incompatible : l'étape de gauche produit %s, "
+                    "celle de droite attend %s en entrée",
+                    tom_type_name(out_l), tom_type_name(in_r));
+            return TOM_TY_ERROR;
+        }
+        out = out_r;
+    }
+    bool conflict = false;
+    const char *cn = NULL;
+    uint32_t cl = 0;
+    TomCtxId ctx = tom_ctx_union(tom_type_zeta_ctx(l), tom_type_zeta_ctx(r), &conflict,
+                                 &cn, &cl);
+    if (conflict) {
+        if (!quiet)
+            err(c, "TOM-TYPE-026", e->span,
+                "donner le même type à la ressource dans toutes les étapes, ou "
+                "renommer l'une des deux ressources",
+                "conflit de contexte : la ressource « %.*s » est déclarée avec des "
+                "types différents par les deux étapes",
+                (int)cl, cn);
+        return TOM_TY_ERROR;
+    }
+    return tom_type_zeta(in, out, ctx,
+                         tom_type_zeta_effects(l) | tom_type_zeta_effects(r));
+}
+
+static TomType chain_decl_type(Checker *c, const TomModule *m, const TomNode *decl,
+                               ZetaVisit *vis, size_t nvis, bool quiet);
+
+/* Type d'une expression de chaîne dans l'unité m, calculé
+ * structurellement. Voir chain_decl_type pour la mémoïsation. */
+static TomType zeta_expr_type(Checker *c, const TomModule *m, const TomNode *e,
+                              ZetaVisit *vis, size_t nvis, bool quiet) {
+    TomTypes *mt = (TomTypes *)types_for(c, m);
+    TomType t = TOM_TY_ERROR;
+    switch (e->kind) {
+    case TOM_N_ZETA_REF: {
+        const TomModule *fm = NULL;
+        const TomSymbol *s = tom_symbol_of_x(zeta_res_of(c, m), e, &fm);
+        if (s && s->kind == TOM_SYM_ZETA) t = types_for(c, fm)->zeta_type[s->decl->id];
+        break;
+    }
+    case TOM_N_IDENT: {
+        const TomSymbol *s = tom_symbol_of(zeta_res_of(c, m), e);
+        if (s && s->kind == TOM_SYM_CHAIN) {
+            t = chain_decl_type(c, m, s->decl, vis, nvis, quiet);
+        } else if (s && s->kind == TOM_SYM_ZETA) {
+            if (!quiet)
+                err(c, "TOM-TYPE-028", e->span,
+                    "référencer la zêta par « zeta <nom> »",
+                    "la zêta « %.*s » ne se référence pas par son nom seul",
+                    (int)s->name_len, s->name);
+        } else if (!quiet) {
+            err(c, "TOM-TYPE-028", e->span, NULL,
+                "le membre droit d'une « chain » doit être une composition de zêtas");
+        }
+        break;
+    }
+    case TOM_N_MEMBER: {
+        const TomModule *fm = NULL;
+        const TomSymbol *s = tom_symbol_of_x(zeta_res_of(c, m), e, &fm);
+        if (s && s->kind == TOM_SYM_CHAIN)
+            t = chain_decl_type(c, fm, s->decl, vis, nvis, quiet || fm != m);
+        else if (!quiet)
+            err(c, "TOM-TYPE-028", e->span, NULL,
+                "le membre droit d'une « chain » doit être une composition de zêtas");
+        break;
+    }
+    case TOM_N_BINARY:
+        if (e->op == TOM_TK_CHAIN || e->op == TOM_TK_CHAINQ) {
+            TomType l = zeta_expr_type(c, m, e->a, vis, nvis, quiet);
+            TomType r = zeta_expr_type(c, m, e->b, vis, nvis, quiet);
+            if (l != TOM_TY_ERROR && r != TOM_TY_ERROR)
+                t = compose_types(c, e, l, r, e->op == TOM_TK_CHAINQ, quiet);
+        } else if (!quiet) {
+            err(c, "TOM-TYPE-028", e->span, NULL,
+                "le membre droit d'une « chain » doit être une composition de zêtas");
+        }
+        break;
+    default:
+        if (!quiet)
+            err(c, "TOM-TYPE-028", e->span, NULL,
+                "le membre droit d'une « chain » doit être une composition de zêtas");
+        break;
+    }
+    mt->node_type[e->id] = t;
+    return t;
+}
+
+/* Type d'une déclaration « chain », mémoïsé dans les TomTypes de son
+ * unité (zeta_type / zeta_done). Les cycles sont TOM-TYPE-025. Un
+ * calcul pour une unité étrangère est toujours silencieux : ses
+ * erreurs appartiennent à son propre passage. */
+static TomType chain_decl_type(Checker *c, const TomModule *m, const TomNode *decl,
+                               ZetaVisit *vis, size_t nvis, bool quiet) {
+    TomTypes *mt = (TomTypes *)types_for(c, m);
+    if (mt->zeta_done[decl->id]) return mt->zeta_type[decl->id];
+    for (size_t i = 0; i < nvis; i++)
+        if (vis[i].mod == m && vis[i].decl == decl) {
+            if (!quiet)
+                err(c, "TOM-TYPE-025", decl->span,
+                    "rompre le cycle : une chaîne ne peut pas se contenir elle-même",
+                    "déclaration de chaîne cyclique : « chain %.*s » se référence "
+                    "elle-même",
+                    (int)decl->name_len, decl->name);
+            return TOM_TY_ERROR;
+        }
+    if (nvis >= 32) return TOM_TY_ERROR; /* profondeur bornée, sans diagnostic */
+    vis[nvis].mod = m;
+    vis[nvis].decl = decl;
+    TomType t = zeta_expr_type(c, m, decl->a, vis, nvis + 1, quiet);
+    mt->zeta_type[decl->id] = t;
+    mt->zeta_done[decl->id] = true;
     return t;
 }
 
@@ -683,6 +868,16 @@ static TomType named_call(Checker *c, const TomNode *e, const TomSymbol *s,
     bool callee_pure = true;
     if (s->kind == TOM_SYM_CTOR) return ctor_call(c, e, s->ctor, expected);
     if (s->kind == TOM_SYM_USER_CTOR) return user_ctor_call(c, e, s, expected);
+    if (s->kind == TOM_SYM_ZETA || s->kind == TOM_SYM_CHAIN) {
+        /* ZÊTA (spec/zeta.md §3 et §5) : pas d'appel direct. */
+        for (size_t i = 0; i < e->list.count; i++) expr(c, e->list.items[i], NONE);
+        err(c, "TOM-TYPE-028", callee->span,
+            "exécuter par la forme « run(...) » : run(chaine, entrée, ...)",
+            "%s « %.*s » ne s'appelle pas directement",
+            s->kind == TOM_SYM_ZETA ? "la zêta" : "la chaîne", (int)s->name_len,
+            s->name);
+        return set(c, e, TOM_TY_ERROR);
+    }
     TomType targs[16];
     bool generic_ok = true;
     if (s->kind == TOM_SYM_BUILTIN) {
@@ -759,6 +954,8 @@ static TomType named_call(Checker *c, const TomNode *e, const TomSymbol *s,
             "appeler une fonction pure, ou retirer « pure » de la déclaration",
             "la fonction pure « %.*s » appelle « %s », qui n'est pas pure",
             (int)c->cur_fn->name_len, c->cur_fn->name, fname);
+    /* ZÊTA : un appel non pur dans un corps de zêta compte comme IO. */
+    if (c->cur_zeta && !callee_pure) c->zeta_used |= TOM_EFF_IO;
     if ((int)e->list.count != np) {
         for (size_t i = 0; i < e->list.count; i++) expr(c, e->list.items[i], NONE);
         err(c, "TOM-TYPE-005", e->span, NULL, "« %s » attend %d argument%s, %zu fourni%s", fname,
@@ -788,6 +985,7 @@ static TomType value_call(Checker *c, const TomNode *e, TomType ft, bool pure_ok
             "la pureté d'une valeur fonction reçue est inconnue (OD-071)",
             "la fonction pure « %.*s » appelle une valeur fonction",
             (int)c->cur_fn->name_len, c->cur_fn->name);
+    if (c->cur_zeta && !pure_ok) c->zeta_used |= TOM_EFF_IO;
     size_t np = tom_type_nparams(ft);
     if (e->list.count != np) {
         for (size_t i = 0; i < e->list.count; i++) expr(c, e->list.items[i], NONE);
@@ -858,6 +1056,7 @@ static TomType method_call(Checker *c, const TomNode *e) {
                 "la signature du trait doit déclarer la méthode « pure »",
                 "la fonction pure « %.*s » appelle la méthode « %.*s », qui n'est pas pure",
                 (int)c->cur_fn->name_len, c->cur_fn->name, (int)callee->name_len, callee->name);
+        if (c->cur_zeta && !sig->is_pure) c->zeta_used |= TOM_EFF_IO;
         if ((int)na != (int)sig->list.count) {
             err(c, "TOM-TYPE-005", e->span, NULL, "« %.*s » attend %zu argument%s, %zu fourni%s",
                 (int)callee->name_len, callee->name, sig->list.count,
@@ -945,6 +1144,7 @@ static TomType method_call(Checker *c, const TomNode *e) {
             "appeler une méthode pure, ou retirer « pure » de la déclaration",
             "la fonction pure « %.*s » appelle la méthode « %.*s », qui n'est pas pure",
             (int)c->cur_fn->name_len, c->cur_fn->name, (int)callee->name_len, callee->name);
+    if (c->cur_zeta && !best_method->is_pure) c->zeta_used |= TOM_EFF_IO;
     size_t np = best_method->list.count;
     if (na != np) {
         err(c, "TOM-TYPE-005", e->span, NULL, "« %.*s » attend %zu argument%s, %zu fourni%s",
@@ -961,8 +1161,125 @@ static TomType method_call(Checker *c, const TomNode *e) {
     return set(c, e, nimpl_params ? subst(c, raw_ret, best_bind, nimpl_params) : raw_ret);
 }
 
+/* ZÊTA : la forme d'exécution « run(chaine, entrée, nom = valeur…) »
+ * (spec/zeta.md §5). Le contexte injecté doit couvrir exactement la
+ * signature fusionnée de la chaîne ; les effets de l'exécution sont
+ * comptés dans la zêta englobante, ou refusés dans un « pure def ». */
+static TomType run_call(Checker *c, const TomNode *e) {
+    set(c, e->a, TOM_TY_ERROR); /* le nom « run » n'a pas de type valeur */
+    for (size_t i = 0; i < e->list.count; i++) {
+        const TomNode *a = e->list.items[i];
+        if (a->kind == TOM_N_INJECT) {
+            TomType vt = expr(c, a->a, NONE);
+            set(c, a, vt);
+        } else {
+            expr(c, a, NONE);
+        }
+    }
+    if (e->list3.count > 0) {
+        err(c, "TOM-TYPE-027", e->span, NULL, "« run » n'attend pas d'argument de type");
+        return set(c, e, TOM_TY_ERROR);
+    }
+    if (e->list.count < 2 || e->list.items[0]->kind == TOM_N_INJECT ||
+        e->list.items[1]->kind == TOM_N_INJECT) {
+        err(c, "TOM-TYPE-027", e->span,
+            "écrire run(chaine, entrée), puis un argument nommé par ressource "
+            "de contexte",
+            "« run » attend une chaîne puis une entrée : %zu argument(s) fourni(s)",
+            e->list.count);
+        return set(c, e, TOM_TY_ERROR);
+    }
+    TomType ct = c->ty->node_type[e->list.items[0]->id];
+    if (ct == TOM_TY_ERROR) return set(c, e, TOM_TY_ERROR);
+    if (tom_type_kind(ct) != TOM_TYK_ZETA) {
+        err(c, "TOM-TYPE-027", e->list.items[0]->span,
+            "le premier argument de « run » doit être une référence « zeta "
+            "nom », une chaîne déclarée ou une composition",
+            "« run » ne peut pas exécuter une valeur de type %s", tom_type_name(ct));
+        return set(c, e, TOM_TY_ERROR);
+    }
+    TomType it = c->ty->node_type[e->list.items[1]->id];
+    if (it != TOM_TY_ERROR && it != tom_type_arg(ct, 0))
+        err(c, "TOM-TYPE-027", e->list.items[1]->span, NULL,
+            "entrée de « run » incompatible : attendu %s, obtenu %s",
+            tom_type_name(tom_type_arg(ct, 0)), tom_type_name(it));
+    TomCtxId ctx = tom_type_zeta_ctx(ct);
+    bool bad = false;
+    for (size_t i = 2; i < e->list.count; i++) {
+        const TomNode *a = e->list.items[i];
+        if (a->kind != TOM_N_INJECT) {
+            err(c, "TOM-TYPE-027", a->span, NULL,
+                "argument positionnel surnuméraire pour « run » : après "
+                "l'entrée, seules les injections nommées « nom = valeur » "
+                "sont admises");
+            bad = true;
+            continue;
+        }
+        int idx = tom_ctx_find(ctx, a->name, a->name_len);
+        if (idx < 0) {
+            err(c, "TOM-TYPE-027", a->span, NULL,
+                "injection « %.*s » inconnue : la chaîne ne déclare pas cette "
+                "ressource de contexte",
+                (int)a->name_len, a->name);
+            bad = true;
+            continue;
+        }
+        for (size_t j = 2; j < i; j++) {
+            const TomNode *o = e->list.items[j];
+            if (o->kind == TOM_N_INJECT && o->name_len == a->name_len &&
+                memcmp(o->name, a->name, a->name_len) == 0) {
+                err(c, "TOM-TYPE-027", a->span, NULL,
+                    "injection « %.*s » fournie deux fois", (int)a->name_len, a->name);
+                bad = true;
+            }
+        }
+        TomType want = tom_ctx_type(ctx, (size_t)idx);
+        TomType got = c->ty->node_type[a->a->id];
+        if (got != TOM_TY_ERROR && got != want) {
+            err(c, "TOM-TYPE-027", a->a->span, NULL,
+                "injection « %.*s » incompatible : attendu %s, obtenu %s",
+                (int)a->name_len, a->name, tom_type_name(want), tom_type_name(got));
+            bad = true;
+        }
+    }
+    if (!bad) {
+        size_t nctx = tom_ctx_count(ctx);
+        for (size_t k = 0; k < nctx; k++) {
+            uint32_t nl = 0;
+            const char *nm = tom_ctx_name(ctx, k, &nl);
+            bool provided = false;
+            for (size_t i = 2; i < e->list.count; i++) {
+                const TomNode *a = e->list.items[i];
+                if (a->kind == TOM_N_INJECT && a->name_len == nl &&
+                    memcmp(a->name, nm, nl) == 0)
+                    provided = true;
+            }
+            if (!provided)
+                err(c, "TOM-TYPE-027", e->span, NULL,
+                    "contexte incomplet pour « run » : la ressource « %.*s » "
+                    "(%s) n'est pas injectée",
+                    (int)nl, nm, tom_type_name(tom_ctx_type(ctx, k)));
+        }
+    }
+    uint32_t eff = tom_type_zeta_effects(ct);
+    if (c->cur_zeta) c->zeta_used |= eff;
+    if (c->in_pure && eff != 0 && c->cur_fn)
+        err(c, "TOM-TYPE-013", e->span,
+            "la chaîne exécutée doit être d'effets Pure, ou la fonction ne doit "
+            "pas être déclarée « pure »",
+            "la fonction pure « %.*s » exécute une chaîne dont les effets ne "
+            "sont pas Pure",
+            (int)c->cur_fn->name_len, c->cur_fn->name);
+    return set(c, e, tom_type_arg(ct, 1));
+}
+
 static TomType call(Checker *c, const TomNode *e, TomType expected) {
     const TomNode *callee = e->a;
+    /* ZÊTA : forme d'exécution « run » (pseudo-symbole du resolver). */
+    if (callee->kind == TOM_N_IDENT && callee->parens == 0) {
+        const TomSymbol *cs = tom_symbol_of(c->res, callee);
+        if (cs && cs->kind == TOM_SYM_ZETA_RUN) return run_call(c, e);
+    }
     /* Appel qualifié « alias.nom » : fonction ou constructeur étranger. */
     if (callee->kind == TOM_N_MEMBER && callee->parens == 0) {
         const TomModule *fm = NULL;
@@ -991,8 +1308,14 @@ static TomType call(Checker *c, const TomNode *e, TomType expected) {
         TomType ft = c->ty->node_type[s->decl->id];
         if (tom_type_kind(ft) != TOM_TYK_FUNC) {
             for (size_t i = 0; i < e->list.count; i++) expr(c, e->list.items[i], NONE);
-            err(c, "TOM-TYPE-006", callee->span, "seules les fonctions peuvent être appelées",
-                "« %.*s » n'est pas une fonction", (int)s->name_len, s->name);
+            if (tom_type_kind(ft) == TOM_TYK_ZETA)
+                err(c, "TOM-TYPE-028", callee->span,
+                    "exécuter la chaîne par « run(...) » : run(chaine, entrée, ...)",
+                    "une valeur de type %s ne s'appelle pas directement",
+                    tom_type_name(ft));
+            else
+                err(c, "TOM-TYPE-006", callee->span, "seules les fonctions peuvent être appelées",
+                    "« %.*s » n'est pas une fonction", (int)s->name_len, s->name);
             return set(c, e, TOM_TY_ERROR);
         }
         set(c, callee, ft);
@@ -1057,6 +1380,13 @@ static bool comparable(Checker *c, TomType t) {
 
 static TomType binary(Checker *c, const TomNode *e, TomType expected) {
     TomTokenKind op = e->op;
+    if (op == TOM_TK_CHAIN || op == TOM_TK_CHAINQ) {
+        /* ZÊTA (spec/zeta.md §4) : composition de deux valeurs Zeta. */
+        TomType l = expr(c, e->a, NONE);
+        TomType r = expr(c, e->b, NONE);
+        if (l == TOM_TY_ERROR || r == TOM_TY_ERROR) return set(c, e, TOM_TY_ERROR);
+        return set(c, e, compose_types(c, e, l, r, op == TOM_TK_CHAINQ, false));
+    }
     if (op == TOM_TK_KW_AND || op == TOM_TK_KW_OR) {
         TomType l = expr(c, e->a, TOM_TY_BOOL), r = expr(c, e->b, TOM_TY_BOOL);
         if (l != TOM_TY_BOOL) mismatch(c, e->a->span, TOM_TY_BOOL, l);
@@ -1076,6 +1406,15 @@ static TomType binary(Checker *c, const TomNode *e, TomType expected) {
         r = expr(c, e->b, l);
     }
     if (l == TOM_TY_ERROR || r == TOM_TY_ERROR) return set(c, e, cmp ? TOM_TY_BOOL : TOM_TY_ERROR);
+    if (tom_type_kind(l) == TOM_TYK_ZETA) {
+        /* ZÊTA (spec/zeta.md §3) : hors composition et exécution,
+         * aucune opération n'est définie sur une valeur Zeta. */
+        err(c, "TOM-TYPE-028", e->span,
+            "une valeur Zeta ne sert qu'à composer (>>, >>?) et à exécuter (run)",
+            "opération « %s » sur une valeur de type %s", tom_token_kind_text(op),
+            tom_type_name(l));
+        return set(c, e, TOM_TY_ERROR);
+    }
     const char *sym = tom_token_kind_text(op);
     if (l != r) {
         err(c, "TOM-TYPE-001", e->span,
@@ -1215,6 +1554,13 @@ static TomType array_literal(Checker *c, const TomNode *e, TomType expected) {
         if (ti != t0) mismatch(c, e->list.items[i]->span, t0, ti);
     }
     if (t0 == TOM_TY_ERROR) return set(c, e, TOM_TY_ERROR);
+    if (tom_type_kind(t0) == TOM_TYK_ZETA) {
+        /* ZÊTA (spec/zeta.md §3) : pas de collection de valeurs Zeta. */
+        err(c, "TOM-TYPE-028", e->span,
+            "une valeur Zeta ne sert qu'à composer (>>, >>?) et à exécuter (run)",
+            "tableau d'éléments de type %s", tom_type_name(t0));
+        return set(c, e, TOM_TY_ERROR);
+    }
     return set(c, e, tom_type_array(t0));
 }
 
@@ -1287,7 +1633,34 @@ static TomType expr(Checker *c, const TomNode *e, TomType expected) {
             for (int i = 0; i < b->nparams; i++) params[i] = b->params[i];
             return set(c, e, tom_type_func(params, (size_t)b->nparams, b->ret));
         }
+        if (s->kind == TOM_SYM_ZETA) {
+            /* ZÊTA (spec/zeta.md §3) : le nom seul ne référence pas. */
+            err(c, "TOM-TYPE-028", e->span,
+                "référencer la zêta par « zeta <nom> » pour la composer ou "
+                "l'exécuter",
+                "la zêta « %.*s » ne se référence pas par son nom seul",
+                (int)s->name_len, s->name);
+            return set(c, e, TOM_TY_ERROR);
+        }
+        if (s->kind == TOM_SYM_CHAIN) {
+            ZetaVisit vis[32];
+            return set(c, e, chain_decl_type(c, c->module, s->decl, vis, 0, false));
+        }
+        if (s->kind == TOM_SYM_ZETA_RUN) {
+            err(c, "TOM-TYPE-028", e->span, NULL,
+                "« run » est la forme d'exécution des chaînes : "
+                "run(chaine, entrée, ...)");
+            return set(c, e, TOM_TY_ERROR);
+        }
         return set(c, e, c->ty->node_type[s->decl->id]);
+    }
+    case TOM_N_ZETA_REF: {
+        /* ZÊTA (spec/zeta.md §3) : le type est celui de la déclaration,
+         * calculé à la phase des signatures de son unité. */
+        const TomModule *fm = NULL;
+        const TomSymbol *s = tom_symbol_of_x(c->res, e, &fm);
+        if (!s || s->kind != TOM_SYM_ZETA) return set(c, e, TOM_TY_ERROR);
+        return set(c, e, types_for(c, fm)->zeta_type[s->decl->id]);
     }
     case TOM_N_UNARY: {
         if (e->op == TOM_TK_KW_NOT) {
@@ -1347,6 +1720,11 @@ static TomType expr(Checker *c, const TomNode *e, TomType expected) {
             return set(c, e, tom_type_func(params, f->list.count, ft2->fn_ret[f->id]));
         }
         if (xs && xs->kind == TOM_SYM_USER_CTOR) return user_ctor_bare(c, e, xs, expected);
+        if (xs && xs->kind == TOM_SYM_CHAIN) {
+            /* ZÊTA : référence à une chaîne d'une autre unité. */
+            ZetaVisit vis[32];
+            return set(c, e, chain_decl_type(c, fm, xs->decl, vis, 0, fm != c->module));
+        }
         TomType base = expr(c, e->a, NONE);
         if (base == TOM_TY_ERROR) return set(c, e, TOM_TY_ERROR);
         return member_field_type(c, base, e);
@@ -1878,6 +2256,14 @@ static void stmt_assign(Checker *c, const TomNode *n) {
         }
     }
     TomType target = info.type;
+    if (tom_type_kind(target) == TOM_TYK_ZETA) {
+        /* ZÊTA (spec/zeta.md §3) : pas d'affectation d'une valeur Zeta. */
+        err(c, "TOM-TYPE-028", n->span,
+            "une valeur Zeta ne sert qu'à composer (>>, >>?) et à exécuter (run)",
+            "affectation d'une valeur de type %s", tom_type_name(target));
+        expr(c, n->b, NONE);
+        return;
+    }
     TomType v = expr(c, n->b, target);
     if (target == TOM_TY_ERROR || v == TOM_TY_ERROR) return;
     if (n->op == TOM_TK_ASSIGN) {
@@ -1902,6 +2288,13 @@ static void stmt(Checker *c, const TomNode *n) {
         TomType got = expr(c, n->b, want);
         c->bad_annotation = false;
         if (n->a && want != TOM_TY_ERROR && got != want) mismatch(c, n->b->span, want, got);
+        /* ZÊTA (spec/zeta.md §3) : une valeur Zeta peut être liée par
+         * un « let » immuable local, jamais par « let mut ». */
+        if (tom_type_kind(got) == TOM_TYK_ZETA && n->is_mut)
+            err(c, "TOM-TYPE-028", n->span,
+                "retirer « mut » : une chaîne liée localement est figée",
+                "une valeur de type %s ne se lie pas avec « let mut »",
+                tom_type_name(got));
         c->ty->node_type[n->id] = n->a ? want : got;
         break;
     }
@@ -1932,7 +2325,14 @@ static void stmt(Checker *c, const TomNode *n) {
                     tom_type_name(c->ret));
         } else {
             TomType t = expr(c, n->a, c->ret);
-            if (c->ret != TOM_TY_ERROR && t != c->ret) mismatch(c, n->a->span, c->ret, t);
+            if (tom_type_kind(t) == TOM_TYK_ZETA)
+                /* ZÊTA (spec/zeta.md §3) : aucune fonction ni zêta ne
+                 * retourne une valeur Zeta. */
+                err(c, "TOM-TYPE-028", n->a->span,
+                    "composer la valeur dans le corps, puis exécuter la "
+                    "chaîne par « run »",
+                    "« return » d'une valeur de type %s", tom_type_name(t));
+            else if (c->ret != TOM_TY_ERROR && t != c->ret) mismatch(c, n->a->span, c->ret, t);
         }
         break;
     case TOM_N_EXPR_STMT: {
@@ -1964,6 +2364,9 @@ static void stmt(Checker *c, const TomNode *n) {
                 "ajouter la ligne « unsafe module » en première ligne du fichier, "
                 "ou retirer le bloc unsafe",
                 "bloc « unsafe: » dans un module non déclaré non sûr");
+        /* ZÊTA : un bloc « unsafe: » dans un corps de zêta compte
+         * comme l'effet Unsafe (spec/zeta.md §7). */
+        if (c->cur_zeta) c->zeta_used |= TOM_EFF_UNSAFE;
         c->unsafe_depth++;
         stmts(c, &n->list);
         c->unsafe_depth--;
@@ -2111,8 +2514,11 @@ static void types_alloc(TomTypes *types, size_t nnodes) {
     types->call_impl_unit = calloc(n, sizeof *types->call_impl_unit);
     types->call_trait = calloc(n, sizeof *types->call_trait);
     types->impl_target = calloc(n, sizeof *types->impl_target);
+    types->zeta_type = calloc(n, sizeof *types->zeta_type);
+    types->zeta_done = calloc(n, sizeof *types->zeta_done);
     if (!types->node_type || !types->neg_literal || !types->fn_ret || !types->call_impl ||
-        !types->call_impl_unit || !types->call_trait || !types->impl_target)
+        !types->call_impl_unit || !types->call_trait || !types->impl_target ||
+        !types->zeta_type || !types->zeta_done)
         exit(70);
 }
 
@@ -2167,6 +2573,82 @@ static void signatures_phase(Checker *c) {
                 const TomNode *prm = d->list.items[j];
                 c->ty->node_type[prm->id] = annotation(c, prm->a);
             }
+            c->tparams = NULL;
+        } else if (d->kind == TOM_N_ZETA_DECL) {
+            /* ZÊTA (spec/zeta.md §1 et §2) : signature comme une
+             * fonction ; les clauses de tête fournissent le contexte
+             * (ressources typées) et les effets, qui forment avec
+             * l'entrée et la sortie le type Zeta de la déclaration. */
+            c->tparams = &d->list3;
+            if (d->list3.count > 0)
+                err(c, "TOM-TYPE-028", d->span,
+                    "retirer les paramètres de type : les zêtas génériques sont "
+                    "reportées après retour d'usage (OD-091)",
+                    "zêta générique non supportée en v1 : « zeta %.*s » déclare "
+                    "des paramètres de type",
+                    (int)d->name_len, d->name);
+            c->ty->fn_ret[d->id] = d->a ? annotation(c, d->a) : TOM_TY_UNIT;
+            for (size_t j = 0; j < d->list.count; j++) {
+                const TomNode *prm = d->list.items[j];
+                c->ty->node_type[prm->id] = annotation(c, prm->a);
+            }
+            const char *cnames[64];
+            uint32_t clens[64];
+            TomType ctys[64];
+            size_t nres = 0;
+            uint32_t mask = 0;
+            bool pure_seen = false;
+            size_t ncat = 0;
+            for (size_t j = 0; j < d->list2.count; j++) {
+                const TomNode *cl = d->list2.items[j];
+                if (cl->kind != TOM_N_ZETA_CLAUSE) continue;
+                if (cl->op == TOM_TK_KW_CONTEXT) {
+                    for (size_t k = 0; k < cl->list.count; k++) {
+                        const TomNode *rn = cl->list.items[k];
+                        TomType rt = annotation(c, rn->a);
+                        c->ty->node_type[rn->id] = rt;
+                        if (nres < 64) {
+                            cnames[nres] = rn->name;
+                            clens[nres] = rn->name_len;
+                            ctys[nres] = rt;
+                            nres++;
+                        }
+                    }
+                } else {
+                    for (size_t k = 0; k < cl->list.count; k++) {
+                        const TomNode *en = cl->list.items[k];
+                        uint32_t bit = 0;
+                        bool isp = false;
+                        if (!tom_effect_from_name(en->name, en->name_len, &bit, &isp)) {
+                            err(c, "TOM-TYPE-029", en->span,
+                                "catégories admises : Pure, IO, State, Database, "
+                                "Network, Unsafe",
+                                "catégorie d'effet inconnue « %.*s »",
+                                (int)en->name_len, en->name);
+                            continue;
+                        }
+                        ncat++;
+                        if (isp) pure_seen = true;
+                        else mask |= bit;
+                    }
+                }
+            }
+            if (pure_seen && (mask != 0 || ncat > 1))
+                err(c, "TOM-TYPE-029", d->span, NULL,
+                    "« Pure » signifie « aucun effet » et ne se combine à aucune "
+                    "autre catégorie");
+            if (d->list.count != 1)
+                err(c, "TOM-TYPE-028", d->span,
+                    "regrouper les entrées dans un « struct », ou n'en garder "
+                    "qu'une",
+                    "une zêta prend exactement un paramètre d'entrée en v1 : "
+                    "« zeta %.*s » en déclare %zu",
+                    (int)d->name_len, d->name, d->list.count);
+            TomType input = d->list.count >= 1 ? c->ty->node_type[d->list.items[0]->id]
+                                               : TOM_TY_UNIT;
+            TomCtxId zctx = tom_ctx_intern(cnames, clens, ctys, nres);
+            c->ty->zeta_type[d->id] = tom_type_zeta(input, c->ty->fn_ret[d->id], zctx, mask);
+            c->ty->zeta_done[d->id] = true;
             c->tparams = NULL;
         } else if (d->kind == TOM_N_EXTERN) {
             /* 0.6 (OD-079) : signature FFI — TOM-TYPE-022 si le module
@@ -2347,6 +2829,42 @@ static void bodies_phase(Checker *c) {
                         "la méthode « %.*s » peut se terminer sans rendre de valeur %s",
                         (int)m->name_len, m->name, tom_type_name(c->ret));
             }
+        } else if (d->kind == TOM_N_ZETA_DECL) {
+            /* ZÊTA : corps vérifié comme un corps de fonction, avec
+             * en plus la comptabilité des effets utilisés (accumulés
+             * par les appels, les blocs unsafe et les « run » pendant
+             * stmts), comparée aux effets déclarés (spec/zeta.md §7). */
+            c->ret = c->ty->fn_ret[d->id];
+            c->in_pure = false;
+            c->cur_fn = d;
+            c->cur_zeta = d;
+            c->zeta_used = 0;
+            c->tparams = &d->list3;
+            c->self_ty = TOM_TY_ERROR;
+            stmts(c, &d->list2);
+            c->tparams = NULL;
+            uint32_t declared = tom_type_zeta_effects(c->ty->zeta_type[d->id]);
+            uint32_t missing = c->zeta_used & ~declared;
+            if (missing) {
+                uint32_t bit = 1;
+                while (bit && !(missing & bit)) bit <<= 1;
+                err(c, "TOM-TYPE-024", d->span,
+                    "ajouter l'effet à la clause « effects » de la zêta, ou "
+                    "retirer l'opération qui le produit",
+                    "la zêta « %.*s » utilise l'effet %s sans le déclarer",
+                    (int)d->name_len, d->name, tom_effect_name(bit));
+            }
+            c->cur_zeta = NULL;
+            if (c->ret != TOM_TY_UNIT && c->ret != TOM_TY_ERROR && !list_returns(&d->list2))
+                err(c, "TOM-TYPE-004", d->span,
+                    "ajouter un « return » sur chaque chemin (OD-038)",
+                    "la zêta « %.*s » peut se terminer sans rendre de valeur %s",
+                    (int)d->name_len, d->name, tom_type_name(c->ret));
+        } else if (d->kind == TOM_N_CHAIN_DECL) {
+            /* ZÊTA : le type de la chaîne est calculé (et ses erreurs
+             * rapportées) même si la chaîne n'est jamais utilisée. */
+            ZetaVisit vis[32];
+            chain_decl_type(c, c->module, d, vis, 0, false);
         }
     }
 }
@@ -2430,5 +2948,7 @@ void tom_types_free(TomTypes *types) {
     free(types->call_impl_unit);
     free(types->call_trait);
     free(types->impl_target);
+    free(types->zeta_type);
+    free(types->zeta_done);
     memset(types, 0, sizeof *types);
 }

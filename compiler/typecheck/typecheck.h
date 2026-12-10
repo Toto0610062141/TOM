@@ -28,6 +28,14 @@ typedef struct TomTypes {
     /* 0.5 : type cible de chaque TOM_N_IMPL (par id de nœud), avec les
      * paramètres de type de l'impl comme paramètres abstraits. */
     TomType *impl_target;
+    /* ZÊTA : type Zeta de chaque déclaration TOM_N_ZETA_DECL et
+     * TOM_N_CHAIN_DECL (par id de nœud), calculé à partir des
+     * signatures (entrée, sortie, contexte interné, effets). Pour
+     * les chaînes, zeta_done marque le calcul effectué (le membre
+     * droit peut référencer des chaînes d'autres unités : le calcul
+     * est récursif et mémoïsé). */
+    TomType *zeta_type;
+    bool *zeta_done;
 } TomTypes;
 
 bool tom_typecheck(const TomAst *ast, const TomResolution *res, TomTypes *types,

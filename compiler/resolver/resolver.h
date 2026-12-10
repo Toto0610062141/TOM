@@ -21,6 +21,10 @@ typedef enum {
     TOM_SYM_CTOR,    /* constructeur Some, None, Ok, Err (OD-065) */
     TOM_SYM_USER_CTOR, /* 0.3 (DR-02) : constructeur de variant d'enum ou de struct */
     TOM_SYM_FUNC,    /* fonction de niveau fichier */
+    TOM_SYM_ZETA,    /* ZÊTA : déclaration « zeta » de niveau fichier */
+    TOM_SYM_CHAIN,   /* ZÊTA : déclaration « chain » de niveau fichier */
+    TOM_SYM_ZETA_RUN, /* ZÊTA : pseudo-symbole de la forme d'exécution
+                       * « run » (créé paresseusement, decl NULL) */
     TOM_SYM_PARAM,
     TOM_SYM_RESULT,   /* 0.4 (DR-08) : `result` lié dans une clause de contrat ;
                          * type = type de retour de la fonction (typecheck) */
