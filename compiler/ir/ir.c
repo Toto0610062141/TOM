@@ -190,6 +190,17 @@ struct IrGen {
      * signature fusionnée et valeurs %tN des injections, par indice. */
     TomCtxId zeta_ctx;
     unsigned zeta_vals[64];
+    /* ZÊTA : emplacements de fusion des « >>? », indexés par (unité,
+     * nœud) — les nœuds d'une chaîne déclarée appartiennent à leur
+     * unité, pas à la fonction qui les abaisse : node_slot, indexé par
+     * le seul id, ne peut pas les distinguer. Table réinitialisée à
+     * chaque fonction. */
+    struct {
+        const TomModule *mod;
+        uint32_t id;
+        int slot;
+    } zslots[256];
+    size_t nzslots;
 };
 
 /* ------------------------------------------------------------------ */
@@ -1159,19 +1170,47 @@ static void prewalk_expr(IrGen *g, const TomNode *e) {
     case TOM_N_BINARY:
         if (e->op == TOM_TK_KW_AND || e->op == TOM_TK_KW_OR)
             g->node_slot[e->id] = new_slot(g, TOM_TY_BOOL) + 1;
-        if (e->op == TOM_TK_CHAINQ)
+        if (e->op == TOM_TK_CHAINQ) {
             /* ZÊTA : emplacement du résultat fusionné de « >>? »
-             * (du type de sortie de la composition). */
-            g->node_slot[e->id] = new_slot(g, tom_type_arg(type_of(g, e), 1)) + 1;
+             * (du type de sortie de la composition), rangé dans la
+             * table (unité, nœud) — voir zslots. */
+            int s = new_slot(g, tom_type_arg(type_of(g, e), 1));
+            if (g->nzslots < 256) {
+                g->zslots[g->nzslots].mod = g->module;
+                g->zslots[g->nzslots].id = e->id;
+                g->zslots[g->nzslots].slot = s;
+                g->nzslots++;
+            }
+        }
         prewalk_expr(g, e->a);
         prewalk_expr(g, e->b);
         return;
+    case TOM_N_IDENT: {
+        /* ZÊTA : le membre droit d'une chaîne référencée doit être
+         * pré-parcouru (ses « >>? » ont besoin d'emplacements dans la
+         * fonction qui abaisse l'exécution). */
+        const TomSymbol *s = tom_symbol_of(g->res, e);
+        if (s && s->kind == TOM_SYM_CHAIN) prewalk_expr(g, s->decl->a);
+        return;
+    }
+    case TOM_N_MEMBER: {
+        const TomModule *fm = NULL;
+        const TomSymbol *xs = tom_symbol_of_x(g->res, e, &fm);
+        if (xs && xs->kind == TOM_SYM_CHAIN) {
+            const TomModule *save = g->module;
+            gen_use_unit(g, (TomModule *)fm);
+            prewalk_expr(g, xs->decl->a);
+            gen_use_unit(g, (TomModule *)save);
+        } else if (e->a) {
+            prewalk_expr(g, e->a);
+        }
+        return;
+    }
     case TOM_N_INJECT:
         prewalk_expr(g, e->a);
         return;
     case TOM_N_UNARY:
     case TOM_N_TRY:
-    case TOM_N_MEMBER:
         prewalk_expr(g, e->a);
         return;
     case TOM_N_INDEX:
@@ -1594,7 +1633,10 @@ static unsigned ir_zeta_steps(IrGen *g, const TomNode *e, unsigned inval) {
         TomType lout = tom_type_arg(lt, 1);
         TomType out = tom_type_arg(type_of(g, e), 1);
         bool is_opt = tom_type_kind(lout) == TOM_TYK_OPTION;
-        int slot = (int)g->node_slot[e->id] - 1;
+        int slot = -1;
+        for (size_t i = 0; i < g->nzslots; i++)
+            if (g->zslots[i].mod == g->module && g->zslots[i].id == e->id)
+                slot = g->zslots[i].slot;
         unsigned tag = ir_get_tag(g, l);
         unsigned one = ir_const_int(g, 1, TOM_TY_INT);
         unsigned alive = ir_new_tmp(g);
@@ -2547,6 +2589,7 @@ static void ir_fn_reset(IrGen *g) {
     g->nslots = 0;
     g->nscopes = 0;
     g->nloops = 0;
+    g->nzslots = 0;
     g->result_slot = -1;
     g->cur_term = false;
     g->cur_blk = 0;

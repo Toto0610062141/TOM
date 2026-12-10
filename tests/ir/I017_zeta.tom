@@ -1,0 +1,16 @@
+zeta double(x: Int) -> Int:
+    return x * 2
+
+zeta cherche(x: Int) -> Option[Int]:
+    if x > 0:
+        return Some(x)
+    return None
+
+def main() -> Int:
+    let a = run(zeta double >> zeta double, 3)
+    let b = run(zeta cherche >>? zeta double, a)
+    match b:
+        Some(v):
+            return v
+        None:
+            return -1

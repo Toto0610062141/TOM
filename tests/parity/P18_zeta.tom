@@ -1,0 +1,43 @@
+# ZÊTA : parité C11/LLVM — composition, >>? Option et Result, contexte.
+struct Config:
+    facteur: Int
+
+zeta scale(x: Int) -> Int:
+    context cfg: Config
+    return x * cfg.facteur
+
+zeta cherche(x: Int) -> Option[Int]:
+    if x > 0:
+        return Some(x)
+    return None
+
+zeta divise(x: Int) -> Result[Int, String]:
+    if x == 0:
+        return Err("zero")
+    return Ok(100 / x)
+
+zeta plus_un(x: Int) -> Int:
+    return x + 1
+
+chain calcul = zeta cherche >>? zeta scale
+
+def main() -> Int:
+    let a = run(calcul, 4, cfg = Config(3))
+    match a:
+        Some(v):
+            let _r = stdout_write(concat(concat("some ", to_string(v)), "\n"))
+        None:
+            let _r = stdout_write("none\n")
+    let b = run(zeta divise >>? zeta plus_un, 4)
+    match b:
+        Ok(v):
+            let _s = stdout_write(concat(concat("ok ", to_string(v)), "\n"))
+        Err(e):
+            let _s = stdout_write(concat(concat("err ", e), "\n"))
+    let c = run(zeta divise >>? zeta plus_un, 0)
+    match c:
+        Ok(v):
+            let _t = stdout_write(concat(concat("ok ", to_string(v)), "\n"))
+        Err(e):
+            let _t = stdout_write(concat(concat("err ", e), "\n"))
+    return 0

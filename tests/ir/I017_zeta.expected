@@ -1,0 +1,89 @@
+; TOM-IR 0.6
+; source : I017_zeta.tom
+
+entry @tom_f_main
+
+def @tom_f_main() -> Int:
+entry:
+    %s1 = alloc : Int
+    %s2 = alloc : Option[Int]
+    %s3 = alloc : Option[Int]
+    %s4 = alloc : Int
+    %t1 = const 3 : Int
+    %t2 = call @tom_u0_tom_f_double(%t1) : Int @10:17
+    %t3 = call @tom_u0_tom_f_double(%t2) : Int @10:32
+    store %s1, %t3
+    %t4 = load %s1 : Int
+    %t5 = call @tom_u0_tom_f_cherche(%t4) : Option[Int] @11:17
+    %t6 = get.tag %t5 : Int
+    %t7 = const 1 : Int
+    %t8 = eq %t6, %t7 : Int -> Bool
+    cbr %t8 -> bb1, bb2
+bb1:
+    %t10 = get.field %t5, 0 : Int
+    %t11 = call @tom_u0_tom_f_double(%t10) : Int @11:34
+    %t12 = make.variant <Option[Int]>, Some(%t11) : Option[Int]
+    store %s3, %t12
+    br -> bb3
+bb2:
+    %t9 = make.variant <Option[Int]>, None() : Option[Int]
+    store %s3, %t9
+    br -> bb3
+bb3:
+    %t13 = load %s3 : Option[Int]
+    store %s2, %t13
+    %t14 = load %s2 : Option[Int]
+    %t15 = get.tag %t14 : Int
+    %t16 = const 1 : Int
+    %t17 = eq %t15, %t16 : Int -> Bool
+    cbr %t17 -> bb5, bb4
+bb4:
+    %t20 = get.tag %t14 : Int
+    %t21 = const 0 : Int
+    %t22 = eq %t20, %t21 : Int -> Bool
+    cbr %t22 -> bb9, bb8
+bb5:
+    %t18 = get.field %t14, 0 : Int
+    store %s4, %t18
+    %t19 = load %s4 : Int
+    ret %t19
+bb6:
+    br -> bb7
+bb7:
+    unreachable @9:1
+bb8:
+    unreachable @12:5
+bb9:
+    %t23 = const -1 : Int
+    ret %t23
+bb10:
+    br -> bb7
+
+def @tom_u0_tom_f_double(%a0: Int) -> Int:
+entry:
+    %s1 = alloc : Int
+    store %s1, %a0
+    %t1 = load %s1 : Int
+    %t2 = const 2 : Int
+    %t3 = imul %t1, %t2 : Int @2:12
+    ret %t3
+
+def @tom_u0_tom_f_cherche(%a0: Int) -> Option[Int]:
+entry:
+    %s1 = alloc : Int
+    store %s1, %a0
+    %t1 = load %s1 : Int
+    %t2 = const 0 : Int
+    %t3 = cmp gt %t1, %t2 : Int -> Bool
+    cbr %t3 -> bb1, bb2
+bb1:
+    %t4 = load %s1 : Int
+    %t5 = make.variant <Option[Int]>, Some(%t4) : Option[Int]
+    ret %t5
+bb2:
+    br -> bb4
+bb3:
+    br -> bb4
+bb4:
+    %t6 = make.variant <Option[Int]>, None() : Option[Int]
+    ret %t6

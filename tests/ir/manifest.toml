@@ -114,3 +114,10 @@ file = "I016_extern.tom"
 mode = "IR"
 object = "0.6 : en-tête « extern def @nom(params) -> R » (nom TOM brut), appels « call @nom » ordinaires et appel Unit, bloc unsafe transparent (aucune trace dans l'IR)"
 rule = "OD-079 / spec/ir.md §1 et §4"
+
+[[case]]
+id = "I017"
+file = "I017_zeta.tom"
+mode = "IR"
+object = "ZÊTA : zêta émise comme fonction, run abaissé au site, >>? en branchement avec fusion par emplacement"
+rule = "spec/zeta.md §9 / spec/ir.md"
