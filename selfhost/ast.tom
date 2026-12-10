@@ -1,0 +1,359 @@
+# ast.tom — représentations partagées du compilateur auto-hébergé tomc-sh.
+#
+# Ce module ne dépend d'aucun autre module de selfhost/ et n'utilise que
+# le sous-ensemble TOM-SH 1.0 (spec/selfhost.md §2) : il doit pouvoir
+# être compilé par tomc-sh lui-même.
+#
+# Conventions générales (liantes pour tous les modules selfhost/) :
+# - Aucun état mutable partagé : la sémantique de valeur de TOM
+#   (paramètres immuables, copie à l'écriture) l'interdit. Chaque passe
+#   reçoit son contexte et le rend dans une structure résultat.
+# - Ne jamais aliaser une sous-structure pour la modifier : toujours
+#   écrire à travers le chemin complet depuis la variable propriétaire,
+#   ou reconstruire fonctionnellement (copie + champ remplacé).
+# - Pas de « + » sur les chaînes : utiliser concat.
+# - Les tableaux vides passent par les fabriques typées ci-dessous
+#   (empty_nodes, empty_tys, …) pour que le type attendu soit connu.
+
+# ---------------------------------------------------------------------------
+# Jetons (passe 1)
+#
+# kind : "ident", "int", "float", "string", "newline", "indent",
+# "dedent", "eof", ou le texte même du mot-clé ou du symbole
+# ("def", "let", "+", "==", "=>", ":", …).
+# text : lexème brut pour "ident"/"int"/"float" ; valeur décodée pour
+# "string" ; texte du symbole pour les autres.
+# ---------------------------------------------------------------------------
+
+pub struct Token:
+    kind: String
+    text: String
+    line: Int
+    col: Int
+
+pub def tok(kind: String, text: String, line: Int, col: Int) -> Token:
+    return Token(kind, text, line, col)
+
+# ---------------------------------------------------------------------------
+# Nœuds d'AST (passes 2 à 6)
+#
+# kind : étiquette de forme (table ci-dessous). s : nom, opérateur ou
+# lexème selon la forme. n : drapeaux ou valeur auxiliaire. f : valeur
+# flottante (réserve). kids : enfants, dans l'ordre de la table.
+# sym : symbole résolu (passe 3/4) — indice dans la table des fonctions
+# ou des types selon la forme ; -1 avant résolution.
+# aux : indice auxiliaire (passe 4) — indice de variant ou de champ
+# selon la forme ; -1 par défaut.
+# ty : type interné (passe 4) — indice dans le registre des types du
+# contexte de typage ; -1 avant typage, 0 = type d'erreur.
+#
+# Formes (enfants entre crochets) :
+#   "module"   s = alias du module ; kids = ["import" | déclaration]
+#              n = indice du module (passe 3)
+#   "import"   s = chemin pointé ("a.b.c")
+#   "func"     s = nom ; n : 1 = pub, 2 = pure (bits) ;
+#              kids = ["type" (retour), "params", "block"]
+#   "params"   kids = ["param"]
+#   "param"    s = nom ; kids = ["type"]
+#   "struct"   s = nom ; n : 1 = pub ; kids = ["field"]
+#   "field"    s = nom ; kids = ["type"]
+#   "enum"     s = nom ; n : 1 = pub ; kids = ["variant"]
+#   "variant"  s = nom ; kids = ["type"] (charges)
+#   "type"     s = nom pointé tel qu'écrit ("Int", "Array",
+#              "util.Point") ; kids = ["type"] (arguments)
+#   "block"    kids = [instruction]
+#   "none"     marqueur d'absence (type omis, else absent)
+#   "let"      s = nom ; n : 1 = mut ; kids = ["type" | "none", expr]
+#   "assign"   s = opérateur ("=", "+=", …) ; kids = [cible, expr]
+#   "return"   kids = [] | [expr]
+#   "expr"     kids = [expr]  (expression-instruction)
+#   "if"       kids = [cond, "block", suite] où suite = "if" (elif),
+#              "block" (else) ou "none"
+#   "while"    kids = [cond, "block"]
+#   "for"      s = nom de la variable ; kids = [expr, "block"]
+#   "break" / "continue" : kids = []
+#   "match"    kids = [expression scrutée, "arm"…]
+#   "arm"      kids = [motif, "block"]
+#   "requires" / "ensures" : kids = [expr]
+#   "pwild"    motif _
+#   "pbind"    s = nom lié
+#   "plit"     kids = [littéral : "int" | "float" | "str" | "bool"]
+#   "pctor"    s = nom du variant ou du struct (éventuellement
+#              qualifié "alias.Nom") ; kids = [sous-motifs]
+#   "int"      s = lexème brut ; "float" : s = lexème brut
+#   "str"      s = valeur décodée ; "bool" : n = 0 | 1
+#   "array"    kids = [éléments]
+#   "name"     s = nom simple
+#   "member"   s = attribut ; kids = [base]
+#   "call"     kids = [callee, arguments…]
+#   "tapp"     s = nom (éventuellement qualifié) ; kids = ["type"…] ;
+#              n'apparaît que comme callee d'un "call" (f[T](…))
+#   "index"    kids = [base, indice]
+#   "try"      kids = [expr]  (postfixe ?)
+#   "unary"    s = opérateur ("-", "not") ; kids = [expr]
+#   "binop"    s = opérateur ; kids = [gauche, droite]
+# ---------------------------------------------------------------------------
+
+pub struct Node:
+    kind: String
+    s: String
+    n: Int
+    f: Float
+    line: Int
+    col: Int
+    kids: Array[Node]
+    sym: Int
+    aux: Int
+    ty: Int
+
+pub def nd(kind: String, line: Int, col: Int) -> Node:
+    return Node(kind, "", 0, 0.0, line, col, empty_nodes(), -1, -1, -1)
+
+pub def nds(kind: String, s: String, line: Int, col: Int) -> Node:
+    return Node(kind, s, 0, 0.0, line, col, empty_nodes(), -1, -1, -1)
+
+pub def push_kid(noeud: Node, enfant: Node) -> Node:
+    let mut r = noeud
+    r.kids = array_push[Node](r.kids, enfant)
+    return r
+
+# ---------------------------------------------------------------------------
+# Types (passe 4)
+#
+# kind : "int", "uint", "float", "bool", "string", "unit", "ioerror",
+# "parseerror", "array", "option", "result", "named", "error".
+# "named" : name = nom simple du type utilisateur, modidx = indice du
+# module déclarant. args : "array"/"option" = 1, "result" = 2, sinon 0.
+# L'égalité structurelle du langage (==) compare les Ty en profondeur :
+# deux Ty égaux par == désignent le même type.
+# ---------------------------------------------------------------------------
+
+pub struct Ty:
+    kind: String
+    name: String
+    modidx: Int
+    args: Array[Ty]
+
+pub def ty0(kind: String) -> Ty:
+    return Ty(kind, "", -1, empty_tys())
+
+pub def ty1(kind: String, a: Ty) -> Ty:
+    let mut args = empty_tys()
+    args = array_push[Ty](args, a)
+    return Ty(kind, "", -1, args)
+
+pub def ty2(kind: String, a: Ty, b: Ty) -> Ty:
+    let mut args = empty_tys()
+    args = array_push[Ty](args, a)
+    args = array_push[Ty](args, b)
+    return Ty(kind, "", -1, args)
+
+pub def ty_named(name: String, modidx: Int) -> Ty:
+    return Ty("named", name, modidx, empty_tys())
+
+pub def t_error() -> Ty:
+    return ty0("error")
+
+pub def t_int() -> Ty:
+    return ty0("int")
+
+pub def t_uint() -> Ty:
+    return ty0("uint")
+
+pub def t_float() -> Ty:
+    return ty0("float")
+
+pub def t_bool() -> Ty:
+    return ty0("bool")
+
+pub def t_string() -> Ty:
+    return ty0("string")
+
+pub def t_unit() -> Ty:
+    return ty0("unit")
+
+pub def t_ioerror() -> Ty:
+    return ty0("ioerror")
+
+pub def t_parseerror() -> Ty:
+    return ty0("parseerror")
+
+pub def ty_eq(a: Ty, b: Ty) -> Bool:
+    return a == b
+
+pub def ty_show(t: Ty) -> String:
+    if t.kind == "array":
+        return concat("Array[", concat(ty_show(t.args[0]), "]"))
+    if t.kind == "option":
+        return concat("Option[", concat(ty_show(t.args[0]), "]"))
+    if t.kind == "result":
+        return concat("Result[", concat(ty_show(t.args[0]), concat(", ", concat(ty_show(t.args[1]), "]"))))
+    if t.kind == "named":
+        return t.name
+    if t.kind == "int":
+        return "Int"
+    if t.kind == "uint":
+        return "UInt"
+    if t.kind == "float":
+        return "Float"
+    if t.kind == "bool":
+        return "Bool"
+    if t.kind == "string":
+        return "String"
+    if t.kind == "unit":
+        return "Unit"
+    if t.kind == "ioerror":
+        return "IoError"
+    if t.kind == "parseerror":
+        return "ParseError"
+    return "<erreur>"
+
+# Un type est « à compteur » si ses valeurs sont des pointeurs du
+# runtime (String, Array) ou contiennent de tels champs/charges.
+# La passe 6 s'en sert pour la retenue et l'égalité profonde.
+pub def ty_is_ref(t: Ty) -> Bool:
+    if t.kind == "string":
+        return true
+    if t.kind == "array":
+        return true
+    return false
+
+# ---------------------------------------------------------------------------
+# Tables de symboles (passes 3 et 4)
+#
+# builtin : -1 pour une fonction utilisateur ; sinon identifiant du
+# builtin du prélude, dans l'ordre de l'énumération TomBuiltinId du
+# bootstrap (compiler/common/prelude.h), restreint au sous-ensemble :
+#   0 to_string        1 assert          2 stdout_write    3 abs
+#   4 sqrt             5 sin             6 cos             7 log
+#   8 pow              9 stdin_read_line 10 parse_int     11 arg_count
+#  12 arg             13 random_int     14 min            15 max
+#  16 int_to_float    17 float_to_int   18 int_to_uint    19 uint_to_int
+#  20 float_to_string 21 uint_to_string 22 bool_to_string 23 concat
+#  24 byte_len        25 parse_float    26 bit_and        27 bit_or
+#  28 bit_xor         29 bit_not        30 shl            31 shr
+#  32 array_new       33 array_len      34 array_push
+#  35 read_file       36 write_file     37 read_file_text 38 write_file_text
+#  39 string_bytes    40 string_from_bytes 41 byte_at     42 monotonic_ns
+# Impurs : 2, 9, 13, 35, 36, 37, 38, 42. Tous les autres sont purs.
+# Génériques (appel à crochets obligatoire) : 32, 33, 34 (un paramètre
+# de type) ; les opérations fonctionnelles 0.6 sont hors sous-ensemble.
+# ---------------------------------------------------------------------------
+
+pub struct FuncSig:
+    name: String
+    modidx: Int
+    pnames: Array[String]
+    ptypes: Array[Ty]
+    ret: Ty
+    is_pure: Bool
+    builtin: Int
+    decl: Int
+
+pub struct TypeDecl:
+    name: String
+    modidx: Int
+    is_enum: Bool
+    is_pub: Bool
+    fnames: Array[String]
+    ftypes: Array[Ty]
+    vtypes: Array[Array[Ty]]
+
+# ---------------------------------------------------------------------------
+# Fabriques de tableaux vides typés
+# ---------------------------------------------------------------------------
+
+pub def empty_nodes() -> Array[Node]:
+    return []
+
+pub def empty_tys() -> Array[Ty]:
+    return []
+
+pub def empty_strs() -> Array[String]:
+    return []
+
+pub def empty_ints() -> Array[Int]:
+    return []
+
+pub def empty_uints() -> Array[UInt]:
+    return []
+
+pub def empty_tyarrs() -> Array[Array[Ty]]:
+    return []
+
+pub def empty_tokens() -> Array[Token]:
+    return []
+
+pub def empty_funcs() -> Array[FuncSig]:
+    return []
+
+pub def empty_decls() -> Array[TypeDecl]:
+    return []
+
+pub def empty_bools() -> Array[Bool]:
+    return []
+
+# ---------------------------------------------------------------------------
+# Utilitaires octets et chaînes (partagés par toutes les passes)
+#
+# Le travail se fait au niveau octet (byte_at, string_bytes), comme le
+# lexer du bootstrap. sub_str(s, debut, fin) rend les octets
+# [debut, fin) ; les appelants garantissent des frontières valides.
+# ---------------------------------------------------------------------------
+
+pub def is_digit_b(b: Int) -> Bool:
+    return b >= 48 and b <= 57
+
+pub def is_alpha_b(b: Int) -> Bool:
+    if b >= 65 and b <= 90:
+        return true
+    if b >= 97 and b <= 122:
+        return true
+    return b == 95
+
+pub def is_alnum_b(b: Int) -> Bool:
+    if is_digit_b(b):
+        return true
+    return is_alpha_b(b)
+
+pub def sub_str(s: String, debut: Int, fin: Int) -> String:
+    let octets = string_bytes(s)
+    let mut morceaux = empty_uints()
+    let mut i = debut
+    while i < fin:
+        morceaux = array_push[UInt](morceaux, octets[i])
+        i += 1
+    match string_from_bytes(morceaux):
+        Ok(texte):
+            return texte
+        Err(_):
+            return ""
+
+pub def bytes_to_str(a: Array[UInt]) -> String:
+    match string_from_bytes(a):
+        Ok(texte):
+            return texte
+        Err(_):
+            return ""
+
+pub def parse_int_or(s: String, defaut: Int) -> Int:
+    match parse_int(s):
+        Ok(v):
+            return v
+        Err(_):
+            return defaut
+
+pub def rep_str(s: String, n: Int) -> String:
+    let mut r = ""
+    let mut i = 0
+    while i < n:
+        r = concat(r, s)
+        i += 1
+    return r
+
+# Forme canonique d'un diagnostic humain du bootstrap :
+# « fichier:ligne:colonne: erreur[CODE]: message ».
+pub def diag(path: String, line: Int, col: Int, code: String, message: String) -> String:
+    let mut r = concat(path, concat(":", concat(to_string(line), concat(":", concat(to_string(col), ": erreur[")))))
+    r = concat(r, concat(code, concat("]: ", message)))
+    return concat(r, "\n")
