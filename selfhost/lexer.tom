@@ -1,0 +1,604 @@
+# lexer.tom — passe 1 de tomc-sh : source TOM -> jetons.
+#
+# Fidèle à compiler/lexer/lexer.c (qui fait foi) et docs/LEXER.md :
+# mise en page par indentation (OD-018/023), nombres OD-020/021,
+# chaînes OD-022, BOM/CRLF OD-024. Écrit dans le sous-ensemble
+# TOM-SH 1.0 (spec/selfhost.md §2) : uniquement « import ast ».
+#
+# État : aucune variable globale mutable (sémantique de valeur de
+# TOM). L'état du lexer est un struct Lx passé par valeur à chaque
+# fonction d'étape, qui le rend modifié. Les erreurs sont accumulées
+# dans errs (format ast.diag) sans interrompre l'analyse ; la reprise
+# suit lexer.c (sauter le caractère fautif, ligne d'indentation
+# fautive traitée au niveau courant). Les jetons ERROR de lexer.c ne
+# sont pas émis ici (ast.Token ne les prévoit pas), mais les chemins
+# d'erreur correspondants (LEX-001/004/006) positionnent has_token
+# comme le fait emit(ERROR) en C, pour que les NEWLINE soient émis
+# aux mêmes endroits.
+
+import ast
+
+pub struct LexRes:
+    toks: Array[ast.Token]
+    errs: Array[String]
+
+# État interne du lexer (privé au module).
+struct Lx:
+    src: String
+    path: String
+    n: Int
+    pos: Int
+    line: Int
+    col: Int
+    depth: Int
+    at_start: Bool
+    has_token: Bool
+    toks: Array[ast.Token]
+    errs: Array[String]
+    indents: Array[Int]
+
+# ---------------------------------------------------------------------------
+# Petits utilitaires sur l'état
+# ---------------------------------------------------------------------------
+
+def peek_at(st: Lx, k: Int) -> Int:
+    if st.pos + k < st.n:
+        return byte_at(st.src, st.pos + k)
+    return -1
+
+def lx_emit(st: Lx, kind: String, text: String, line: Int, col: Int) -> Lx:
+    let mut r = st
+    r.toks = array_push[ast.Token](r.toks, ast.tok(kind, text, line, col))
+    if kind != "newline" and kind != "indent" and kind != "dedent" and kind != "eof":
+        r.has_token = true
+    return r
+
+def lx_err(st: Lx, line: Int, col: Int, code: String, message: String) -> Lx:
+    let mut r = st
+    r.errs = array_push[String](r.errs, ast.diag(r.path, line, col, code, message))
+    return r
+
+# Avance d'un octet : LF incrémente la ligne, tout autre octet la colonne
+# (miroir de adv() dans lexer.c pour les octets ASCII).
+def lx_adv1(st: Lx) -> Lx:
+    let mut r = st
+    if r.pos < r.n:
+        if byte_at(r.src, r.pos) == 10:
+            r.line += 1
+            r.col = 1
+        else:
+            r.col += 1
+        r.pos += 1
+    return r
+
+# Avance de count octets ASCII (jamais de LF parmi eux).
+def lx_adv_ascii(st: Lx, count: Int) -> Lx:
+    let mut r = st
+    r.pos += count
+    r.col += count
+    return r
+
+def scalar_len(b: Int) -> Int:
+    if b >= 240:
+        return 4
+    if b >= 224:
+        return 3
+    if b >= 192:
+        return 2
+    return 1
+
+# Décode le point de code du scalaire commençant à pos (entrée déjà
+# validée UTF-8 ; bornes revérifiées par prudence).
+def scalar_cp(st: Lx, pos: Int) -> Int:
+    let b0 = byte_at(st.src, pos)
+    if b0 < 128:
+        return b0
+    let len = scalar_len(b0)
+    let mut cp = 0
+    if len == 2:
+        cp = b0 - 192
+    if len == 3:
+        cp = b0 - 224
+    if len == 4:
+        cp = b0 - 240
+    let mut i = 1
+    while i < len:
+        if pos + i < st.n:
+            cp = cp * 64 + (byte_at(st.src, pos + i) - 128)
+        i += 1
+    return cp
+
+# Contrôles Unicode (catégorie Cc) autres que TAB, LF, CR.
+def forbidden_cp(cp: Int) -> Bool:
+    if cp == 9 or cp == 10 or cp == 13:
+        return false
+    return cp < 32 or cp == 127 or (cp >= 128 and cp <= 159)
+
+# Avance d'un scalaire complet : une seule colonne, comme adv() de lexer.c.
+def lx_adv_scalar(st: Lx) -> Lx:
+    let mut r = st
+    if r.pos < r.n:
+        r.pos += scalar_len(byte_at(r.src, r.pos))
+        r.col += 1
+    return r
+
+def lx_op(st: Lx, text: String, count: Int) -> Lx:
+    let r = lx_emit(st, text, text, st.line, st.col)
+    return lx_adv_ascii(r, count)
+
+def pop_int(a: Array[Int]) -> Array[Int]:
+    let mut r = ast.empty_ints()
+    let mut i = 0
+    while i < array_len[Int](a) - 1:
+        r = array_push[Int](r, a[i])
+        i += 1
+    return r
+
+# Mots-clés actifs et réservés de spec/keywords.txt : tous émis avec
+# kind = leur texte (les réservés seront rejetés par le parser).
+def is_keyword(word: String) -> Bool:
+    return word == "def" or word == "pub" or word == "pure" or word == "let" or word == "mut" or word == "return" or word == "if" or word == "elif" or word == "else" or word == "while" or word == "break" or word == "continue" or word == "for" or word == "in" or word == "and" or word == "or" or word == "not" or word == "true" or word == "false" or word == "match" or word == "enum" or word == "struct" or word == "requires" or word == "ensures" or word == "import" or word == "trait" or word == "impl" or word == "fn" or word == "Self" or word == "unsafe" or word == "extern" or word == "function" or word == "type" or word == "class" or word == "interface" or word == "module" or word == "export" or word == "const" or word == "case" or word == "do" or word == "try" or word == "catch" or word == "finally" or word == "throw" or word == "is" or word == "as" or word == "extends" or word == "override" or word == "final" or word == "abstract" or word == "sealed" or word == "private" or word == "public" or word == "protected" or word == "require" or word == "ensure" or word == "self"
+
+# ---------------------------------------------------------------------------
+# Validation de suites de chiffres (OD-020/021) : digit { ["_"] digit }
+# ---------------------------------------------------------------------------
+
+def dec_digits_ok(src: String, a: Int, b: Int) -> Bool:
+    if a >= b:
+        return false
+    if not ast.is_digit_b(byte_at(src, a)):
+        return false
+    if not ast.is_digit_b(byte_at(src, b - 1)):
+        return false
+    let mut p = a
+    let mut ok = true
+    while p < b:
+        let c = byte_at(src, p)
+        if c == 95:
+            if p + 1 >= b:
+                ok = false
+            elif not ast.is_digit_b(byte_at(src, p + 1)):
+                ok = false
+        elif not ast.is_digit_b(c):
+            ok = false
+        p += 1
+    return ok
+
+def base_digit_b(b: Int, base: Int) -> Bool:
+    if base == 16:
+        if ast.is_digit_b(b):
+            return true
+        if b >= 97 and b <= 102:
+            return true
+        if b >= 65 and b <= 70:
+            return true
+        return false
+    return b == 48 or b == 49
+
+def base_digits_ok(src: String, a: Int, b: Int, base: Int) -> Bool:
+    if a >= b:
+        return false
+    if not base_digit_b(byte_at(src, a), base):
+        return false
+    if not base_digit_b(byte_at(src, b - 1), base):
+        return false
+    let mut p = a
+    let mut ok = true
+    while p < b:
+        let c = byte_at(src, p)
+        if c == 95:
+            if p + 1 >= b:
+                ok = false
+            elif not base_digit_b(byte_at(src, p + 1), base):
+                ok = false
+        elif not base_digit_b(c, base):
+            ok = false
+        p += 1
+    return ok
+
+# ---------------------------------------------------------------------------
+# Indentation (OD-018) : appelée au début d'une ligne physique, hors
+# délimiteurs. Consomme le préfixe d'espaces. Les lignes vides ou de
+# commentaire seul n'affectent pas la pile. En cas d'erreur, la ligne
+# est traitée au niveau courant (ni INDENT ni DEDENT).
+# ---------------------------------------------------------------------------
+
+def process_indentation(st: Lx) -> Lx:
+    let mut r = st
+    let mut p = r.pos
+    let mut width = 0
+    let mut has_tab = false
+    while p < r.n and (byte_at(r.src, p) == 32 or byte_at(r.src, p) == 9):
+        if byte_at(r.src, p) == 9:
+            has_tab = true
+        width += 1
+        p += 1
+    let mut c = -1
+    if p < r.n:
+        c = byte_at(r.src, p)
+    let mut blank = false
+    if c == -1 or c == 10 or c == 35:
+        blank = true
+    if c == 13 and p + 1 < r.n and byte_at(r.src, p + 1) == 10:
+        blank = true
+    r.col += p - r.pos
+    r.pos = p
+    if blank:
+        return r
+    let top = r.indents[array_len[Int](r.indents) - 1]
+    let eline = r.line
+    let ecol = r.col
+    if has_tab:
+        return lx_err(r, eline, ecol, "TOM-LEX-002", "tabulation dans l'indentation")
+    if width % 4 != 0:
+        return lx_err(r, eline, ecol, "TOM-LEX-002", concat("largeur d'indentation de ", concat(to_string(width), " espaces, non multiple de 4")))
+    if width > top + 4:
+        return lx_err(r, eline, ecol, "TOM-LEX-002", concat("saut de plus d'un niveau d'indentation (", concat(to_string(top), concat(" puis ", concat(to_string(width), " espaces)")))))
+    if width > top:
+        r.indents = array_push[Int](r.indents, width)
+        return lx_emit(r, "indent", "", eline, ecol)
+    while array_len[Int](r.indents) > 1 and r.indents[array_len[Int](r.indents) - 1] > width:
+        r.indents = pop_int(r.indents)
+        r = lx_emit(r, "dedent", "", eline, ecol)
+    if r.indents[array_len[Int](r.indents) - 1] != width:
+        r = lx_err(r, eline, ecol, "TOM-LEX-002", concat("retour à une largeur d'indentation inconnue (", concat(to_string(width), " espaces)")))
+    return r
+
+# ---------------------------------------------------------------------------
+# Commentaires : « # » jusqu'à fin de ligne. Jamais de jeton, jamais
+# d'effet sur has_token.
+# ---------------------------------------------------------------------------
+
+def skip_comment(st: Lx) -> Lx:
+    let mut r = st
+    while r.pos < r.n:
+        let c = byte_at(r.src, r.pos)
+        if c == 10 or c == 13:
+            break
+        if c == 9 or (c >= 32 and c < 127):
+            r = lx_adv1(r)
+        else:
+            let cp = scalar_cp(r, r.pos)
+            if forbidden_cp(cp):
+                r = lx_err(r, r.line, r.col, "TOM-LEX-007", "caractère de contrôle interdit dans un commentaire")
+            r = lx_adv_scalar(r)
+    return r
+
+# ---------------------------------------------------------------------------
+# Chaînes (OD-022) : une seule ligne ; échappements \\, \", \n, \r, \t
+# uniquement. Le text du jeton est la valeur décodée, construite par
+# octets puis convertie par ast.bytes_to_str.
+# ---------------------------------------------------------------------------
+
+def escape_rep(e: Int) -> Int:
+    if e == 92:
+        return 92
+    if e == 34:
+        return 34
+    if e == 110:
+        return 10
+    if e == 114:
+        return 13
+    if e == 116:
+        return 9
+    return -1
+
+def lex_string(st: Lx) -> Lx:
+    let mut r = st
+    let sl = r.line
+    let sc = r.col
+    let mut buf = ast.empty_uints()
+    r = lx_adv1(r)
+    while true:
+        let c = peek_at(r, 0)
+        if c == -1 or c == 10 or c == 13:
+            r = lx_err(r, sl, sc, "TOM-LEX-004", "chaîne non terminée")
+            r.has_token = true
+            return r
+        if c == 34:
+            r = lx_adv1(r)
+            return lx_emit(r, "string", ast.bytes_to_str(buf), sl, sc)
+        if c == 92:
+            let el = r.line
+            let ec = r.col
+            let e = peek_at(r, 1)
+            let rep = escape_rep(e)
+            if rep >= 0:
+                buf = array_push[UInt](buf, int_to_uint(rep))
+                r = lx_adv1(r)
+                r = lx_adv1(r)
+            elif e == -1 or e == 10 or e == 13:
+                # Le caractère suivant déclenchera TOM-LEX-004.
+                r = lx_adv1(r)
+            else:
+                r = lx_adv1(r)
+                let cp = scalar_cp(r, r.pos)
+                if forbidden_cp(cp) or cp == 9:
+                    # Non consommé : il sera signalé à son tour (lexer.c).
+                    r = lx_err(r, el, ec, "TOM-LEX-005", "séquence d'échappement invalide")
+                else:
+                    let start = r.pos
+                    r = lx_adv_scalar(r)
+                    let ch = ast.sub_str(r.src, start, r.pos)
+                    r = lx_err(r, el, ec, "TOM-LEX-005", concat("séquence d'échappement invalide « \\", concat(ch, " »")))
+        elif c == 9:
+            let el = r.line
+            let ec = r.col
+            r = lx_adv1(r)
+            r = lx_err(r, el, ec, "TOM-LEX-007", "tabulation brute U+0009 interdite dans une chaîne")
+        elif c >= 32 and c < 127:
+            buf = array_push[UInt](buf, int_to_uint(c))
+            r = lx_adv1(r)
+        else:
+            let cp = scalar_cp(r, r.pos)
+            if forbidden_cp(cp):
+                let el = r.line
+                let ec = r.col
+                r = lx_err(r, el, ec, "TOM-LEX-007", "caractère de contrôle interdit dans une chaîne")
+                r = lx_adv_scalar(r)
+            else:
+                let start = r.pos
+                let ln = scalar_len(c)
+                let mut j = 0
+                while j < ln:
+                    buf = array_push[UInt](buf, int_to_uint(byte_at(r.src, start + j)))
+                    j += 1
+                r = lx_adv_scalar(r)
+    return r
+
+# ---------------------------------------------------------------------------
+# Nombres (OD-020, OD-021)
+# ---------------------------------------------------------------------------
+
+def lex_based(st: Lx, base: Int) -> Lx:
+    let mut r = st
+    let sl = r.line
+    let sc = r.col
+    let start = r.pos
+    let mut p = start + 2
+    while p < r.n and (base_digit_b(byte_at(r.src, p), base) or byte_at(r.src, p) == 95):
+        p += 1
+    let digits_end = p
+    while p < r.n and ast.is_alnum_b(byte_at(r.src, p)):
+        p += 1
+    let has_junk = p > digits_end
+    let ok = has_junk == false and base_digits_ok(r.src, start + 2, digits_end, base)
+    let lexeme = ast.sub_str(r.src, start, p)
+    r = lx_adv_ascii(r, p - start)
+    if not ok:
+        r = lx_err(r, sl, sc, "TOM-LEX-006", concat("littéral numérique mal formé « ", concat(lexeme, " »")))
+        r.has_token = true
+        return r
+    return lx_emit(r, "int", lexeme, sl, sc)
+
+def lex_number(st: Lx) -> Lx:
+    let mut r = st
+    let sl = r.line
+    let sc = r.col
+    let start = r.pos
+    if start + 1 < r.n and byte_at(r.src, start) == 48:
+        let b1 = byte_at(r.src, start + 1)
+        if b1 == 120 or b1 == 88:
+            return lex_based(r, 16)
+        if b1 == 98 or b1 == 66:
+            return lex_based(r, 2)
+    let mut p = start
+    while p < r.n and (ast.is_digit_b(byte_at(r.src, p)) or byte_at(r.src, p) == 95):
+        p += 1
+    let int_end = p
+    let mut is_float = false
+    let mut frac_start = 0
+    let mut frac_end = 0
+    if p + 1 < r.n and byte_at(r.src, p) == 46 and ast.is_digit_b(byte_at(r.src, p + 1)):
+        is_float = true
+        p += 1
+        frac_start = p
+        while p < r.n and (ast.is_digit_b(byte_at(r.src, p)) or byte_at(r.src, p) == 95):
+            p += 1
+        frac_end = p
+    let mut has_exp = false
+    let mut exp_start = 0
+    let mut exp_end = 0
+    if is_float and p < r.n and (byte_at(r.src, p) == 101 or byte_at(r.src, p) == 69):
+        has_exp = true
+        p += 1
+        if p < r.n and (byte_at(r.src, p) == 43 or byte_at(r.src, p) == 45):
+            p += 1
+        exp_start = p
+        while p < r.n and (ast.is_digit_b(byte_at(r.src, p)) or byte_at(r.src, p) == 95):
+            p += 1
+        exp_end = p
+    let junk_start = p
+    while p < r.n and ast.is_alnum_b(byte_at(r.src, p)):
+        p += 1
+    let has_junk = p > junk_start
+    let mut ok = has_junk == false and dec_digits_ok(r.src, start, int_end)
+    if is_float and not dec_digits_ok(r.src, frac_start, frac_end):
+        ok = false
+    if has_exp and not dec_digits_ok(r.src, exp_start, exp_end):
+        ok = false
+    let lexeme = ast.sub_str(r.src, start, p)
+    r = lx_adv_ascii(r, p - start)
+    if not ok:
+        r = lx_err(r, sl, sc, "TOM-LEX-006", concat("littéral numérique mal formé « ", concat(lexeme, " »")))
+        r.has_token = true
+        return r
+    if is_float:
+        return lx_emit(r, "float", lexeme, sl, sc)
+    return lx_emit(r, "int", lexeme, sl, sc)
+
+# ---------------------------------------------------------------------------
+# Identifiants et mots-clés
+# ---------------------------------------------------------------------------
+
+def lex_ident(st: Lx) -> Lx:
+    let mut r = st
+    let sl = r.line
+    let sc = r.col
+    let start = r.pos
+    let mut p = start
+    while p < r.n and ast.is_alnum_b(byte_at(r.src, p)):
+        p += 1
+    let word = ast.sub_str(r.src, start, p)
+    let mut kind = "ident"
+    if is_keyword(word):
+        kind = word
+    r = lx_adv_ascii(r, p - start)
+    return lx_emit(r, kind, word, sl, sc)
+
+# ---------------------------------------------------------------------------
+# Caractères ASCII inattendus (TOM-LEX-001) : reprise en sautant le
+# caractère fautif (« && » et « || » / « |> » comptent pour un, comme
+# lexer.c).
+# ---------------------------------------------------------------------------
+
+def invalid_ascii(st: Lx) -> Lx:
+    let mut r = st
+    let sl = r.line
+    let sc = r.col
+    let start = r.pos
+    let c = byte_at(r.src, r.pos)
+    let mut count = 1
+    if c == 38 and peek_at(r, 1) == 38:
+        count = 2
+    if c == 124 and (peek_at(r, 1) == 124 or peek_at(r, 1) == 62):
+        count = 2
+    let txt = ast.sub_str(r.src, start, start + count)
+    r = lx_adv_ascii(r, count)
+    r = lx_err(r, sl, sc, "TOM-LEX-001", concat("caractère inattendu « ", concat(txt, " »")))
+    r.has_token = true
+    return r
+
+# ---------------------------------------------------------------------------
+# Fin de ligne et boucle principale
+# ---------------------------------------------------------------------------
+
+def end_of_line(st: Lx) -> Lx:
+    let mut r = st
+    if r.depth == 0 and r.has_token:
+        r.has_token = false
+        r = lx_emit(r, "newline", "\n", r.line, r.col)
+    r = lx_adv1(r)
+    r.at_start = true
+    return r
+
+# Une itération de la boucle principale, hors début de ligne.
+def step(st: Lx) -> Lx:
+    let mut r = st
+    let c = byte_at(r.src, r.pos)
+    if c == 32 or c == 9:
+        return lx_adv1(r)
+    if c == 10:
+        return end_of_line(r)
+    if c == 13:
+        if peek_at(r, 1) == 10:
+            r.pos += 1
+            return r
+        let el = r.line
+        let ec = r.col
+        r = lx_adv1(r)
+        return lx_err(r, el, ec, "TOM-LEX-007", "CR isolé interdit")
+    if c == 35:
+        return skip_comment(r)
+    if c == 34:
+        return lex_string(r)
+    if c == 40:
+        r.depth += 1
+        return lx_op(r, "(", 1)
+    if c == 91:
+        r.depth += 1
+        return lx_op(r, "[", 1)
+    if c == 41:
+        if r.depth > 0:
+            r.depth -= 1
+        return lx_op(r, ")", 1)
+    if c == 93:
+        if r.depth > 0:
+            r.depth -= 1
+        return lx_op(r, "]", 1)
+    if c == 44:
+        return lx_op(r, ",", 1)
+    if c == 58:
+        return lx_op(r, ":", 1)
+    if c == 46:
+        return lx_op(r, ".", 1)
+    if c == 63:
+        return lx_op(r, "?", 1)
+    if c == 37:
+        if peek_at(r, 1) == 61:
+            return lx_op(r, "%=", 2)
+        return lx_op(r, "%", 1)
+    if c == 43:
+        if peek_at(r, 1) == 61:
+            return lx_op(r, "+=", 2)
+        return lx_op(r, "+", 1)
+    if c == 45:
+        if peek_at(r, 1) == 62:
+            return lx_op(r, "->", 2)
+        if peek_at(r, 1) == 61:
+            return lx_op(r, "-=", 2)
+        return lx_op(r, "-", 1)
+    if c == 42:
+        if peek_at(r, 1) == 61:
+            return lx_op(r, "*=", 2)
+        return lx_op(r, "*", 1)
+    if c == 47:
+        if peek_at(r, 1) == 61:
+            return lx_op(r, "/=", 2)
+        return lx_op(r, "/", 1)
+    if c == 61:
+        if peek_at(r, 1) == 61:
+            return lx_op(r, "==", 2)
+        if peek_at(r, 1) == 62:
+            return lx_op(r, "=>", 2)
+        return lx_op(r, "=", 1)
+    if c == 33:
+        if peek_at(r, 1) == 61:
+            return lx_op(r, "!=", 2)
+        return invalid_ascii(r)
+    if c == 60:
+        if peek_at(r, 1) == 61:
+            return lx_op(r, "<=", 2)
+        return lx_op(r, "<", 1)
+    if c == 62:
+        if peek_at(r, 1) == 61:
+            return lx_op(r, ">=", 2)
+        return lx_op(r, ">", 1)
+    if ast.is_digit_b(c):
+        return lex_number(r)
+    if ast.is_alpha_b(c):
+        return lex_ident(r)
+    if c >= 128 or c < 32 or c == 127:
+        let cp = scalar_cp(r, r.pos)
+        let el = r.line
+        let ec = r.col
+        if forbidden_cp(cp):
+            r = lx_err(r, el, ec, "TOM-LEX-007", "caractère de contrôle interdit dans le code")
+        elif c >= 128:
+            r = lx_err(r, el, ec, "TOM-LEX-001", "caractère non ASCII hors chaîne ou commentaire")
+            r.has_token = true
+        else:
+            r = lx_err(r, el, ec, "TOM-LEX-007", "caractère de contrôle interdit dans le code")
+        return lx_adv_scalar(r)
+    return invalid_ascii(r)
+
+pub def lex_source(path: String, source: String) -> LexRes:
+    let mut indents = ast.empty_ints()
+    indents = array_push[Int](indents, 0)
+    let mut st = Lx(source, path, byte_len(source), 0, 1, 1, 0, true, false, ast.empty_tokens(), ast.empty_strs(), indents)
+    if st.n >= 3 and byte_at(source, 0) == 239 and byte_at(source, 1) == 187 and byte_at(source, 2) == 191:
+        st.pos = 3
+    while st.pos < st.n or st.at_start:
+        if st.at_start:
+            st.at_start = false
+            if st.depth == 0:
+                st = process_indentation(st)
+        else:
+            st = step(st)
+    if st.has_token:
+        st = lx_emit(st, "newline", "", st.line, st.col)
+    while array_len[Int](st.indents) > 1:
+        st.indents = pop_int(st.indents)
+        st = lx_emit(st, "dedent", "", st.line, st.col)
+    st = lx_emit(st, "eof", "", st.line, st.col)
+    return LexRes(st.toks, st.errs)
