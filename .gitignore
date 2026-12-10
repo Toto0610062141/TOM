@@ -1,3 +1,5 @@
 build/
+build-clang/
+build-san/
 __pycache__/
 *.pyc
