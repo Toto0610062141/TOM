@@ -1,0 +1,50 @@
+# Corpus auto-hébergement — enums à charges, match imbriqué, égalité.
+enum Forme:
+    Cercle(Int)
+    Rectangle(Int, Int)
+    Point
+
+enum Signal:
+    Rouge
+    Vert
+    Clignotant(Int)
+
+def out(s: String):
+    let _r = stdout_write(s)
+
+def aire(f: Forme) -> Int:
+    match f:
+        Cercle(r):
+            return r * r * 3
+        Rectangle(l, h):
+            return l * h
+        Point:
+            return 0
+    return -1
+
+def decrit(s: Signal) -> String:
+    match s:
+        Rouge:
+            return "stop"
+        Vert:
+            return "go"
+        Clignotant(n):
+            if n > 2:
+                return "clignote-vite"
+            return "clignote"
+    return "?"
+
+def main() -> Int:
+    out(concat(to_string(aire(Cercle(5))), "\n"))
+    out(concat(to_string(aire(Rectangle(3, 4))), "\n"))
+    out(concat(to_string(aire(Point)), "\n"))
+    out(concat(decrit(Clignotant(5)), "\n"))
+    out(concat(decrit(Vert), "\n"))
+    if Cercle(5) == Cercle(5) and Cercle(5) != Rectangle(5, 5) and Rouge != Vert:
+        out("eq-ok\n")
+    let formes = [Cercle(1), Point, Rectangle(2, 3)]
+    let mut total = 0
+    for f in formes:
+        total += aire(f)
+    out(concat(to_string(total), "\n"))
+    return 0

@@ -1,0 +1,59 @@
+# Corpus auto-hébergement — Option/Result, propagation ?, chaînes d'appels.
+def out(s: String):
+    let _r = stdout_write(s)
+
+def cherche(a: Array[Int], cible: Int) -> Option[Int]:
+    let mut i = 0
+    while i < array_len[Int](a):
+        if a[i] == cible:
+            return Some(i)
+        i += 1
+    return None
+
+def double_indice(a: Array[Int], cible: Int) -> Option[Int]:
+    let i = cherche(a, cible)?
+    return Some(i * 2)
+
+def divise(a: Int, b: Int) -> Result[Int, String]:
+    if b == 0:
+        return Err("division par zéro")
+    return Ok(a / b)
+
+def calcul(a: Int, b: Int, c: Int) -> Result[Int, String]:
+    let q = divise(a, b)?
+    let r = divise(q, c)?
+    return Ok(r)
+
+def main() -> Int:
+    let valeurs = [10, 20, 30]
+    match double_indice(valeurs, 30):
+        Some(i):
+            out(concat(to_string(i), "\n"))
+        None:
+            out("absent\n")
+    match double_indice(valeurs, 99):
+        Some(i):
+            out(concat(to_string(i), "\n"))
+        None:
+            out("absent\n")
+    match calcul(100, 5, 2):
+        Ok(v):
+            out(concat(to_string(v), "\n"))
+        Err(m):
+            out(concat("erreur:", concat(m, "\n")))
+    match calcul(100, 0, 2):
+        Ok(v):
+            out(concat(to_string(v), "\n"))
+        Err(m):
+            out(concat("erreur:", concat(m, "\n")))
+    let rien: Option[String] = None
+    match rien:
+        Some(t):
+            out(t)
+        None:
+            out("rien\n")
+    let r_ok: Result[Int, String] = Ok(1)
+    let r_err: Result[Int, String] = Err("a")
+    if Some(3) == Some(3) and r_ok == Ok(1) and r_err == Err("a"):
+        out("eq-ok\n")
+    return 0

@@ -1,0 +1,3 @@
+# Corpus auto-hébergement — erreur : nom non résolu.
+def main() -> Int:
+    return fonction_inconnue(1)

@@ -1,0 +1,14 @@
+# Corpus auto-hébergement — programme multi-modules (fichier principal).
+import geometrie
+import texte
+
+def out(s: String):
+    let _r = stdout_write(s)
+
+def main() -> Int:
+    let p = geometrie.Point(6, 8)
+    out(concat(texte.entre("distance2", to_string(geometrie.norme2(p))), "\n"))
+    let q = geometrie.deplace(p, 1, 1)
+    out(concat(to_string(geometrie.norme2(q)), "\n"))
+    out(concat(texte.repete("ab", 3), "\n"))
+    return 0

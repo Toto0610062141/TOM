@@ -1,0 +1,22 @@
+# Corpus auto-hébergement — UInt et opérations bit à bit (DR-05).
+def out(s: String):
+    let _r = stdout_write(s)
+
+def main() -> Int:
+    let a = int_to_uint(60)
+    let b = int_to_uint(13)
+    out(concat(uint_to_string(bit_and(a, b)), "\n"))
+    out(concat(uint_to_string(bit_or(a, b)), "\n"))
+    out(concat(uint_to_string(bit_xor(a, b)), "\n"))
+    out(concat(uint_to_string(shl(int_to_uint(3), int_to_uint(4))), "\n"))
+    out(concat(uint_to_string(shr(int_to_uint(48), int_to_uint(3))), "\n"))
+    out(concat(to_string(uint_to_int(bit_and(a, b))), "\n"))
+    let grand = int_to_uint(0 - 1 + 1)
+    out(concat(uint_to_string(grand + int_to_uint(41)), "\n"))
+    let h = 0xFF
+    out(concat(to_string(h), "\n"))
+    let bin = 0b1010
+    out(concat(to_string(bin), "\n"))
+    let gros = 1_000_000
+    out(concat(to_string(gros + 1), "\n"))
+    return 0

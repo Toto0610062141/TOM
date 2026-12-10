@@ -1,0 +1,4 @@
+# Corpus auto-hébergement — erreur : lambda, hors TOM-SH.
+def main() -> Int:
+    let f = x => x + 1
+    return 0

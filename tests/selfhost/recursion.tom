@@ -1,0 +1,30 @@
+# Corpus auto-hébergement — récursion simple et mutuelle.
+def out(s: String):
+    let _r = stdout_write(s)
+
+def fib(n: Int) -> Int:
+    if n < 2:
+        return n
+    return fib(n - 1) + fib(n - 2)
+
+def est_pair(n: Int) -> Bool:
+    if n == 0:
+        return true
+    return est_impair(n - 1)
+
+def est_impair(n: Int) -> Bool:
+    if n == 0:
+        return false
+    return est_pair(n - 1)
+
+def somme_profonde(n: Int) -> Int:
+    if n == 0:
+        return 0
+    return n + somme_profonde(n - 1)
+
+def main() -> Int:
+    out(concat(to_string(fib(15)), "\n"))
+    out(concat(bool_to_string(est_pair(10)), "\n"))
+    out(concat(bool_to_string(est_impair(7)), "\n"))
+    out(concat(to_string(somme_profonde(1000)), "\n"))
+    return 0

@@ -1,0 +1,7 @@
+# Corpus auto-hébergement — erreur : un chemin ne retourne pas de valeur.
+def moitie(x: Int) -> Int:
+    if x > 0:
+        return x / 2
+
+def main() -> Int:
+    return moitie(4)

@@ -1,0 +1,4 @@
+# Corpus auto-hébergement — erreur : types incompatibles.
+def main() -> Int:
+    let x = 1 + "deux"
+    return x

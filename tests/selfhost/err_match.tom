@@ -1,0 +1,16 @@
+# Corpus auto-hébergement — erreur : match non exhaustif.
+enum Couleur:
+    Rouge
+    Vert
+    Bleu
+
+def nom(c: Couleur) -> Int:
+    match c:
+        Rouge:
+            return 1
+        Vert:
+            return 2
+    return 0
+
+def main() -> Int:
+    return nom(Rouge)

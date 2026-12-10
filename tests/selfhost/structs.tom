@@ -1,0 +1,32 @@
+# Corpus auto-hébergement — structs : champs, copie, égalité, imbrication.
+struct Point:
+    x: Int
+    y: Int
+
+struct Segment:
+    a: Point
+    b: Point
+    etiquette: String
+
+def out(s: String):
+    let _r = stdout_write(s)
+
+def deplace(p: Point, dx: Int, dy: Int) -> Point:
+    return Point(p.x + dx, p.y + dy)
+
+def main() -> Int:
+    let mut p = Point(3, 4)
+    out(concat(to_string(p.x + p.y), "\n"))
+    p.x = 10
+    out(concat(to_string(p.x + p.y), "\n"))
+    let q = deplace(p, 1, 2)
+    out(concat(to_string(q.x + q.y), "\n"))
+    out(concat(to_string(p.x + p.y), "\n"))
+    let s = Segment(Point(0, 0), Point(3, 4), "diag")
+    out(concat(s.etiquette, concat(":", concat(to_string(s.b.x * s.b.y), "\n"))))
+    if Point(1, 2) == Point(1, 2) and Point(1, 2) != Point(1, 3):
+        out("eq-ok\n")
+    let mut points = [Point(0, 0), Point(5, 5)]
+    points[1].y = 6
+    out(concat(to_string(points[1].x + points[1].y), "\n"))
+    return 0

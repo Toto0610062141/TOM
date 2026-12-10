@@ -1,0 +1,26 @@
+# Corpus auto-hébergement — arithmétique vérifiée, comparaisons, unaires.
+def out(s: String):
+    let _r = stdout_write(s)
+
+def ligne(n: Int):
+    out(concat(to_string(n), "\n"))
+
+def main() -> Int:
+    ligne(7 + 5)
+    ligne(7 - 12)
+    ligne(6 * 7)
+    ligne(17 / 5)
+    ligne(17 % 5)
+    ligne(-(3 - 10))
+    ligne(abs(0 - 42))
+    ligne(min(3, 9) + max(3, 9))
+    if 3 < 4 and 5 >= 5 and 2 != 3 and not false:
+        out("cmp-ok\n")
+    let mut x = 10
+    x += 5
+    x -= 3
+    x *= 4
+    x /= 2
+    x %= 7
+    ligne(x)
+    return 0

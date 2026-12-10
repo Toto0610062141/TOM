@@ -1,0 +1,27 @@
+# Corpus auto-hébergement — boucles while/for, break/continue, for sur tableau.
+def out(s: String):
+    let _r = stdout_write(s)
+
+def main() -> Int:
+    let mut somme = 0
+    let mut i = 0
+    while i < 100:
+        i += 1
+        if i % 2 == 0:
+            continue
+        if i > 21:
+            break
+        somme += i
+    out(concat(to_string(somme), "\n"))
+    let valeurs = [5, 8, 13, 21]
+    let mut total = 0
+    for v in valeurs:
+        total += v
+    out(concat(to_string(total), "\n"))
+    let mut j = 0
+    let mut produit = 1
+    while j < 5:
+        produit *= 3
+        j += 1
+    out(concat(to_string(produit), "\n"))
+    return 0

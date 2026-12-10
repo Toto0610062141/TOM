@@ -1,0 +1,62 @@
+# Corpus auto-hébergement — motifs avancés : littéraux, imbrication, struct.
+struct Point:
+    x: Int
+    y: Int
+
+enum Boite:
+    Vide
+    Pleine(Point)
+    Paire(Int, Int)
+
+def out(s: String):
+    let _r = stdout_write(s)
+
+def classe(n: Int) -> String:
+    match n:
+        0:
+            return "zéro"
+        1:
+            return "un"
+        2:
+            return "deux"
+        _:
+            return "autre"
+    return "?"
+
+def decrit(b: Boite) -> String:
+    match b:
+        Vide:
+            return "vide"
+        Pleine(Point(0, 0)):
+            return "origine"
+        Pleine(Point(x, y)):
+            return concat("point ", to_string(x + y))
+        Paire(a, b):
+            if a == b:
+                return "paire égale"
+            return "paire"
+    return "?"
+
+def signe(p: Point) -> String:
+    match p:
+        Point(0, 0):
+            return "origine"
+        Point(x, 0):
+            return concat("axe x ", to_string(x))
+        Point(0, y):
+            return concat("axe y ", to_string(y))
+        Point(x, y):
+            return concat("plan ", concat(to_string(x), concat(",", to_string(y))))
+    return "?"
+
+def main() -> Int:
+    out(concat(classe(0), concat(" ", concat(classe(1), concat(" ", concat(classe(9), "\n"))))))
+    out(concat(decrit(Vide), "\n"))
+    out(concat(decrit(Pleine(Point(0, 0))), "\n"))
+    out(concat(decrit(Pleine(Point(2, 3))), "\n"))
+    out(concat(decrit(Paire(4, 4)), "\n"))
+    out(concat(signe(Point(0, 0)), "\n"))
+    out(concat(signe(Point(7, 0)), "\n"))
+    out(concat(signe(Point(0, 8)), "\n"))
+    out(concat(signe(Point(1, 2)), "\n"))
+    return 0

@@ -1,0 +1,15 @@
+# Corpus auto-hébergement — lecture de l'entrée standard, ligne par ligne.
+def out(s: String):
+    let _r = stdout_write(s)
+
+def main() -> Int:
+    let mut n = 0
+    let mut continuer = true
+    while continuer:
+        match stdin_read_line():
+            Ok(ligne):
+                n += 1
+                out(concat(to_string(n), concat(": ", concat(ligne, "\n"))))
+            Err(_):
+                continuer = false
+    return 0

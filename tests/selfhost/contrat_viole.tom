@@ -1,0 +1,10 @@
+# Corpus auto-hébergement — contrat violé : TOM-RUN-011, code 101.
+def positif(x: Int) -> Int:
+    requires x > 0
+    return x
+
+def main() -> Int:
+    let _r = stdout_write("avant\n")
+    let v = positif(0 - 3)
+    let _r2 = stdout_write(to_string(v))
+    return 0

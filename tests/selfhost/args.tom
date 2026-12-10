@@ -1,0 +1,20 @@
+# Corpus auto-hébergement — arguments du programme.
+def out(s: String):
+    let _r = stdout_write(s)
+
+def main() -> Int:
+    out(concat(to_string(arg_count()), "\n"))
+    let mut i = 0
+    while i < arg_count():
+        match arg(i):
+            Some(a):
+                out(concat(a, "\n"))
+            None:
+                out("?\n")
+        i += 1
+    match arg(99):
+        Some(a):
+            out(a)
+        None:
+            out("pas-d-arg-99\n")
+    return 0

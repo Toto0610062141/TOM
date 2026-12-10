@@ -1,0 +1,37 @@
+# Corpus auto-hébergement — algorithme : tri par insertion, accumulateur.
+def out(s: String):
+    let _r = stdout_write(s)
+
+def tri_insertion(a: Array[Int]) -> Array[Int]:
+    let mut r = array_new[Int]()
+    for v in a:
+        let mut i = 0
+        let mut place = false
+        let mut nouveau = array_new[Int]()
+        while i < array_len[Int](r):
+            if not place and v < r[i]:
+                nouveau = array_push[Int](nouveau, v)
+                place = true
+            nouveau = array_push[Int](nouveau, r[i])
+            i += 1
+        if not place:
+            nouveau = array_push[Int](nouveau, v)
+        r = nouveau
+    return r
+
+def main() -> Int:
+    let donnees = [42, 7, 13, 7, 99, 0, 25, 63, 3]
+    let triees = tri_insertion(donnees)
+    let mut ligne = ""
+    let mut i = 0
+    while i < array_len[Int](triees):
+        if i > 0:
+            ligne = concat(ligne, " ")
+        ligne = concat(ligne, to_string(triees[i]))
+        i += 1
+    out(concat(ligne, "\n"))
+    let mut somme = 0
+    for v in triees:
+        somme += v
+    out(concat(to_string(somme), "\n"))
+    return 0

@@ -1,0 +1,7 @@
+# Corpus auto-hébergement — indice hors bornes : TOM-RUN-008, code 101.
+def main() -> Int:
+    let a = [1, 2, 3]
+    let _r = stdout_write("avant\n")
+    let v = a[5]
+    let _r2 = stdout_write(to_string(v))
+    return 0

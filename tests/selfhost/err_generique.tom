@@ -1,0 +1,6 @@
+# Corpus auto-hébergement — erreur : générique utilisateur, hors TOM-SH.
+def identite[T](x: T) -> T:
+    return x
+
+def main() -> Int:
+    return identite[Int](3)

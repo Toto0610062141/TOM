@@ -1,0 +1,44 @@
+# Corpus auto-hébergement — chaînes : concat, octets, conversions, analyses.
+def out(s: String):
+    let _r = stdout_write(s)
+
+def inverse(s: String) -> String:
+    return inverse_octets(string_bytes(s))
+
+def inverse_octets(octets: Array[UInt]) -> String:
+    let mut rev = array_new[UInt]()
+    let mut i = array_len[UInt](octets) - 1
+    while i >= 0:
+        rev = array_push[UInt](rev, octets[i])
+        i -= 1
+    match string_from_bytes(rev):
+        Ok(t):
+            return t
+        Err(_):
+            return ""
+
+def main() -> Int:
+    let s = concat("bon", concat("jour", " !"))
+    out(concat(s, "\n"))
+    out(concat(to_string(byte_len(s)), "\n"))
+    out(concat(to_string(byte_at(s, 0)), "\n"))
+    out(concat(inverse("abcdef"), "\n"))
+    match parse_int("  -123 "):
+        Ok(n):
+            out(concat(to_string(n + 1), "\n"))
+        Err(_):
+            out("parse-int-err\n")
+    match parse_int("12x"):
+        Ok(_):
+            out("parse-int-ok?\n")
+        Err(_):
+            out("parse-int-err-ok\n")
+    match parse_float("2.5"):
+        Ok(f):
+            out(concat(float_to_string(f * 2.0), "\n"))
+        Err(_):
+            out("parse-float-err\n")
+    out(concat(bool_to_string(true), concat(" ", concat(bool_to_string(false), "\n"))))
+    if "abc" == concat("ab", "c") and "abc" != "abd":
+        out("eq-ok\n")
+    return 0

@@ -1,0 +1,34 @@
+# Corpus auto-hébergement — tableaux : valeur, COW, imbrication, push/len.
+def out(s: String):
+    let _r = stdout_write(s)
+
+def affiche(a: Array[Int]):
+    let mut i = 0
+    let mut ligne = ""
+    while i < array_len[Int](a):
+        if i > 0:
+            ligne = concat(ligne, ",")
+        ligne = concat(ligne, to_string(a[i]))
+        i += 1
+    out(concat(ligne, "\n"))
+
+def main() -> Int:
+    let mut a = [10, 20, 30]
+    a = array_push[Int](a, 40)
+    affiche(a)
+    a[1] = 99
+    affiche(a)
+    let mut b = a
+    b[1] = 7
+    affiche(a)
+    affiche(b)
+    let mut grille = array_new[Array[Int]]()
+    grille = array_push[Array[Int]](grille, [1, 2])
+    grille = array_push[Array[Int]](grille, [3, 4, 5])
+    grille[1][0] = 33
+    out(concat(to_string(grille[0][1] + grille[1][0] + grille[1][2]), "\n"))
+    let vide = array_new[String]()
+    out(concat(to_string(array_len[String](vide)), "\n"))
+    let mots = ["un", "deux"]
+    out(concat(mots[0], concat("-", concat(mots[1], "\n"))))
+    return 0

@@ -1,0 +1,13 @@
+# Corpus auto-hébergement — module importé : géométrie.
+pub struct Point:
+    x: Int
+    y: Int
+
+pub def norme2(p: Point) -> Int:
+    return p.x * p.x + p.y * p.y
+
+pub def deplace(p: Point, dx: Int, dy: Int) -> Point:
+    return Point(p.x + dx, p.y + dy)
+
+def secret() -> Int:
+    return 1

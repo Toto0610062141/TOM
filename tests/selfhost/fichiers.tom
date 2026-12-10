@@ -1,0 +1,40 @@
+# Corpus auto-hébergement — fichiers : texte et octets, aller-retour.
+def out(s: String):
+    let _r = stdout_write(s)
+
+def main() -> Int:
+    match write_file_text("corpus_tmp.txt", "ligne un\nligne deux\n"):
+        Ok(_):
+            out("ecrit\n")
+        Err(_):
+            out("erreur-ecriture\n")
+            return 1
+    match read_file_text("corpus_tmp.txt"):
+        Ok(texte):
+            out(texte)
+        Err(_):
+            out("erreur-lecture\n")
+            return 1
+    let octets = string_bytes("AéZ")
+    match write_file("corpus_tmp.bin", octets):
+        Ok(_):
+            out(concat(to_string(array_len[UInt](octets)), "\n"))
+        Err(_):
+            out("erreur-ecriture-bin\n")
+            return 1
+    match read_file("corpus_tmp.bin"):
+        Ok(lus):
+            match string_from_bytes(lus):
+                Ok(t):
+                    out(concat(t, "\n"))
+                Err(_):
+                    out("erreur-utf8\n")
+        Err(_):
+            out("erreur-lecture-bin\n")
+            return 1
+    match read_file_text("fichier_absent_zzz.txt"):
+        Ok(_):
+            out("present?\n")
+        Err(_):
+            out("absent-ok\n")
+    return 0

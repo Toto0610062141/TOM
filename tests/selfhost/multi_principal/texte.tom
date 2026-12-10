@@ -1,0 +1,11 @@
+# Corpus auto-hébergement — module importé : aides de texte.
+pub def entre(gauche: String, droite: String) -> String:
+    return concat(gauche, concat("=", droite))
+
+pub def repete(s: String, n: Int) -> String:
+    let mut r = ""
+    let mut i = 0
+    while i < n:
+        r = concat(r, s)
+        i += 1
+    return r

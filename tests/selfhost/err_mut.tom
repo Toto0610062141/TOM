@@ -1,0 +1,5 @@
+# Corpus auto-hébergement — erreur : réaffectation d'une liaison immuable.
+def main() -> Int:
+    let x = 1
+    x = 2
+    return x
