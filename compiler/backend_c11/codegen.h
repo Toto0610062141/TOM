@@ -19,7 +19,10 @@ void tom_codegen_c11(FILE *out, const TomAst *ast, const TomResolution *res,
                      const unsigned char *source, size_t src_len);
 
 /* 0.5 : génération d'un programme multi-modules complet (les types de
- * toutes les unités partagent le même interning). */
-void tom_codegen_program(FILE *out, const TomProgram *prog, const char *runtime_src);
+ * toutes les unités partagent le même interning).
+ * ZÊTA : zeta_trace instrumente les exécutions de zêtas (--zeta-trace,
+ * spec/zeta.md §8) ; sans zêta ni trace, aucun code Zêta n'est émis. */
+void tom_codegen_program(FILE *out, const TomProgram *prog, const char *runtime_src,
+                         bool zeta_trace);
 
 #endif

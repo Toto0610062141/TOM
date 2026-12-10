@@ -1826,16 +1826,16 @@ def gen_match(g: Gen, n: ast.Node) -> Gen:
 # Décomposition d'une cible complexe : chaîne des nœuds de la racine
 # (exclue) vers la cible (incluse), dans l'ordre d'accès.
 def target_chain(n: ast.Node) -> Array[ast.Node]:
-    let mut chain = ast.empty_nodes()
+    let mut chaine = ast.empty_nodes()
     let mut cur = n
     while cur.kind == "member" or cur.kind == "index":
-        chain = array_push[ast.Node](chain, cur)
+        chaine = array_push[ast.Node](chaine, cur)
         cur = cur.kids[0]
     # Inverser : de la racine vers la cible.
     let mut out = ast.empty_nodes()
-    let mut i = array_len[ast.Node](chain) - 1
+    let mut i = array_len[ast.Node](chaine) - 1
     while i >= 0:
-        out = array_push[ast.Node](out, chain[i])
+        out = array_push[ast.Node](out, chaine[i])
         i -= 1
     return out
 
@@ -1904,11 +1904,11 @@ def gen_assign(g: Gen, n: ast.Node) -> Gen:
         return r.g
     let mut q = g
     let mut place = lk.b.cname
-    let chain = target_chain(target)
+    let chaine = target_chain(target)
     let mut had_index = false
     let mut i = 0
-    while i < array_len[ast.Node](chain):
-        let step = chain[i]
+    while i < array_len[ast.Node](chaine):
+        let step = chaine[i]
         if step.kind == "member":
             place = concat(place, concat(".", step.s))
         elif step.kind == "index":

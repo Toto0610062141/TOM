@@ -175,7 +175,7 @@ static void build_diag(TomDiagList *diags, const char *code, const char *msg,
 
 /* Écrit le C du programme puis appelle le compilateur C. */
 static int emit_and_cc(TomProgramLoad *pl, const char *c_path, const char *exe_path, bool json,
-                       const char **links, int nlinks) {
+                       const char **links, int nlinks, bool zeta_trace) {
     TomDiagList *diags = &pl->prog.entry->diags;
     FILE *f = fopen(c_path, "wb");
     if (!f) {
@@ -183,7 +183,7 @@ static int emit_and_cc(TomProgramLoad *pl, const char *c_path, const char *exe_p
         print_diags(pl, json);
         return EXIT_CC;
     }
-    tom_codegen_program(f, &pl->prog, tom_embedded_runtime);
+    tom_codegen_program(f, &pl->prog, tom_embedded_runtime, zeta_trace);
     if (fclose(f) != 0) {
         build_diag(diags, "TOM-BUILD-001", "écriture du fichier C impossible", c_path);
         print_diags(pl, json);
@@ -439,11 +439,171 @@ static void print_report_json(const TomProgramLoad *pl) {
     fputs("]}}\n", stdout);
 }
 
-static int cmd_check(const char *path, bool json, bool contracts) {
+/* ZÊTA : graphe des zêtas et des chaînes (spec/zeta.md §8), émis sur
+ * la sortie standard par « check » et « build » avec --zeta-graph.
+ * Formes figées : JSON versionné, DOT déterministe. */
+static void zeta_graph_steps(FILE *out, const TomModule *m, const TomNode *e, bool json,
+                             bool *first) {
+    if (e->kind == TOM_N_BINARY) {
+        zeta_graph_steps(out, m, e->a, json, first);
+        zeta_graph_steps(out, m, e->b, json, first);
+        return;
+    }
+    const char *nm = NULL;
+    uint32_t nl = 0;
+    if (e->kind == TOM_N_ZETA_REF) {
+        const TomSymbol *s = tom_symbol_of(&m->res, e);
+        if (s) {
+            nm = s->name;
+            nl = s->name_len;
+        }
+    } else if (e->kind == TOM_N_IDENT || e->kind == TOM_N_MEMBER) {
+        nm = e->name;
+        nl = e->name_len;
+    }
+    if (!nm) return;
+    if (json) fprintf(out, "%s\"%.*s\"", *first ? "" : ", ", (int)nl, nm);
+    *first = false;
+}
+
+static void print_zeta_graph(TomProgramLoad *pl, const char *fmt) {
+    bool json = fmt && strcmp(fmt, "json") == 0;
+    TomProgram *prog = &pl->prog;
+    if (json) {
+        fputs("{\"version\": 1, \"zetas\": [", stdout);
+        bool first = true;
+        for (size_t u = 0; u < prog->nmodules; u++) {
+            const TomModule *m = prog->modules[u];
+            const TomNodeList *ds = &m->ast.root->list;
+            for (size_t i = 0; i < ds->count; i++) {
+                const TomNode *d = ds->items[i];
+                if (d->kind != TOM_N_ZETA_DECL) continue;
+                TomType zt = m->types->zeta_type[d->id];
+                TomCtxId ctx = tom_type_zeta_ctx(zt);
+                uint32_t eff = tom_type_zeta_effects(zt);
+                fprintf(stdout, "%s{\"name\": \"%.*s\", \"input\": \"%s\", \"output\": "
+                                "\"%s\", \"context\": [",
+                        first ? "" : ", ", (int)d->name_len, d->name,
+                        tom_type_name(tom_type_arg(zt, 0)),
+                        tom_type_name(tom_type_arg(zt, 1)));
+                first = false;
+                for (size_t k = 0; k < tom_ctx_count(ctx); k++) {
+                    uint32_t nl = 0;
+                    const char *nm = tom_ctx_name(ctx, k, &nl);
+                    fprintf(stdout, "%s{\"name\": \"%.*s\", \"type\": \"%s\"}",
+                            k ? ", " : "", (int)nl, nm,
+                            tom_type_name(tom_ctx_type(ctx, k)));
+                }
+                fputs("], \"effects\": [", stdout);
+                if (eff == 0) fputs("\"Pure\"", stdout);
+                bool ef = true;
+                for (uint32_t b = 1; b <= TOM_EFF_UNSAFE; b <<= 1) {
+                    if (!(eff & b)) continue;
+                    fprintf(stdout, "%s\"%s\"", ef ? "" : ", ", tom_effect_name(b));
+                    ef = false;
+                }
+                fputs("]}", stdout);
+            }
+        }
+        fputs("], \"chains\": [", stdout);
+        first = true;
+        for (size_t u = 0; u < prog->nmodules; u++) {
+            const TomModule *m = prog->modules[u];
+            const TomNodeList *ds = &m->ast.root->list;
+            for (size_t i = 0; i < ds->count; i++) {
+                const TomNode *d = ds->items[i];
+                if (d->kind != TOM_N_CHAIN_DECL) continue;
+                fprintf(stdout, "%s{\"name\": \"%.*s\", \"steps\": [",
+                        first ? "" : ", ", (int)d->name_len, d->name);
+                first = false;
+                bool sf = true;
+                zeta_graph_steps(stdout, m, d->a, true, &sf);
+                fputs("]}", stdout);
+            }
+        }
+        fputs("]}\n", stdout);
+        return;
+    }
+    fputs("digraph zeta {\n", stdout);
+    for (size_t u = 0; u < prog->nmodules; u++) {
+        const TomModule *m = prog->modules[u];
+        const TomNodeList *ds = &m->ast.root->list;
+        for (size_t i = 0; i < ds->count; i++) {
+            const TomNode *d = ds->items[i];
+            if (d->kind == TOM_N_ZETA_DECL)
+                fprintf(stdout, "  \"%.*s\" [shape=box];\n", (int)d->name_len, d->name);
+        }
+    }
+    for (size_t u = 0; u < prog->nmodules; u++) {
+        const TomModule *m = prog->modules[u];
+        const TomNodeList *ds = &m->ast.root->list;
+        for (size_t i = 0; i < ds->count; i++) {
+            const TomNode *d = ds->items[i];
+            if (d->kind != TOM_N_CHAIN_DECL) continue;
+            /* Étapes aplaties, arêtes entre étapes consécutives. */
+            const char *names[128];
+            uint32_t lens[128];
+            size_t nn = 0;
+            /* Réutilise le collecteur JSON en mémoire : parcours direct. */
+            const TomNode *stack[256];
+            size_t sp = 0;
+            stack[sp++] = d->a;
+            const TomNode *seq[256];
+            size_t ns = 0;
+            while (sp) {
+                const TomNode *e = stack[--sp];
+                if (e->kind == TOM_N_BINARY) {
+                    stack[sp++] = e->b;
+                    stack[sp++] = e->a;
+                } else if (ns < 256) {
+                    seq[ns++] = e;
+                }
+            }
+            for (size_t k = 0; k < ns && nn < 128; k++) {
+                const TomNode *e = seq[k];
+                const char *nm = NULL;
+                uint32_t nl = 0;
+                if (e->kind == TOM_N_ZETA_REF) {
+                    const TomSymbol *s = tom_symbol_of(&m->res, e);
+                    if (s) {
+                        nm = s->name;
+                        nl = s->name_len;
+                    }
+                } else if (e->kind == TOM_N_IDENT || e->kind == TOM_N_MEMBER) {
+                    nm = e->name;
+                    nl = e->name_len;
+                }
+                if (nm) {
+                    names[nn] = nm;
+                    lens[nn] = nl;
+                    nn++;
+                }
+            }
+            fprintf(stdout, "  \"chain:%.*s\" [shape=ellipse];\n", (int)d->name_len,
+                    d->name);
+            if (nn) {
+                fprintf(stdout, "  \"chain:%.*s\" -> \"%.*s\";\n", (int)d->name_len,
+                        d->name, (int)lens[0], names[0]);
+                for (size_t k = 1; k < nn; k++)
+                    fprintf(stdout, "  \"%.*s\" -> \"%.*s\";\n", (int)lens[k - 1],
+                            names[k - 1], (int)lens[k], names[k]);
+            }
+        }
+    }
+    fputs("}\n", stdout);
+}
+
+static int cmd_check(const char *path, bool json, bool contracts, const char *zeta_graph) {
     TomProgramLoad pl;
     bool ok = false;
     int rc = load_prog(&pl, path, &ok);
     if (rc) return rc;
+    if (zeta_graph && ok) {
+        print_zeta_graph(&pl, zeta_graph);
+        rc = EXIT_OK;
+        tom_program_free(&pl);
+        return rc;
+    }
     if (contracts) {
         tom_program_print_diags(&pl, false);
         if (ok) {
@@ -542,7 +702,7 @@ enum { BACKEND_C11 = 0, BACKEND_LLVM = 1 };
 
 static int cmd_build(const char *path, const char *out, const char *emit_c, const char *emit_llvm,
                      const char *manifest, bool json, int backend, const char **links,
-                     int nlinks) {
+                     int nlinks, bool zeta_trace, const char *zeta_graph) {
     TomProgramLoad pl;
     bool ok = false;
     int rc = load_prog(&pl, path, &ok);
@@ -552,6 +712,8 @@ static int cmd_build(const char *path, const char *out, const char *emit_c, cons
         tom_program_free(&pl);
         return EXIT_COMPILE;
     }
+    /* ZÊTA : --zeta-graph sur build émet le graphe puis construit. */
+    if (zeta_graph) print_zeta_graph(&pl, zeta_graph);
     char exe[4096], cpath[4096 + 64];
     if (out) {
         snprintf(exe, sizeof exe, "%s", out);
@@ -632,7 +794,7 @@ static int cmd_build(const char *path, const char *out, const char *emit_c, cons
         tom_program_free(&pl);
         return rc;
     }
-    rc = emit_and_cc(&pl, cpath, exe, json, links, nlinks);
+    rc = emit_and_cc(&pl, cpath, exe, json, links, nlinks, zeta_trace);
     if (emit_c && (rc == EXIT_OK || rc == EXIT_CC) && !copy_file(cpath, emit_c)) {
         build_diag(ediags, "TOM-BUILD-001", "écriture du fichier C impossible", emit_c);
         print_diags(&pl, json);
@@ -670,7 +832,7 @@ static int cmd_build(const char *path, const char *out, const char *emit_c, cons
 }
 
 static int cmd_run(const char *path, int nargs, char **args, int backend,
-                   const char **links, int nlinks) {
+                   const char **links, int nlinks, bool zeta_trace) {
     const char *tmp = getenv("TMPDIR");
     char exe[4096];
     snprintf(exe, sizeof exe, "%s/tomc-run-XXXXXX", tmp && *tmp ? tmp : "/tmp");
@@ -680,7 +842,8 @@ static int cmd_run(const char *path, int nargs, char **args, int backend,
         return EXIT_USAGE;
     }
     close(fd);
-    int rc = cmd_build(path, exe, NULL, NULL, NULL, false, backend, links, nlinks);
+    int rc = cmd_build(path, exe, NULL, NULL, NULL, false, backend, links, nlinks,
+                       zeta_trace, NULL);
     if (rc != EXIT_OK) {
         remove(exe);
         return rc;
@@ -879,7 +1042,7 @@ static int cmd_test(const char *root_arg) {
                                 close(fd);
                                 char cpath[PATH_MAX];
                                 snprintf(cpath, sizeof cpath, "%.*s.c", (int)sizeof cpath - 3, exe);
-                                if (emit_and_cc(&hp, cpath, exe, false, NULL, 0) == EXIT_OK) {
+                                if (emit_and_cc(&hp, cpath, exe, false, NULL, 0, false) == EXIT_OK) {
                                     char *pargv[] = {exe, NULL};
                                     int st = spawn_wait(pargv);
                                     passed = st != -1 && WIFEXITED(st) &&
@@ -1062,10 +1225,11 @@ int main(int argc, char **argv) {
     }
     const char *path = NULL, *out = NULL, *emit_c = NULL, *manifest = NULL;
     const char *emit_llvm = NULL;
+    const char *zeta_graph = NULL;
     const char *links[32];
     int nlinks = 0;
     int backend = BACKEND_C11;
-    bool json = false, contracts = false;
+    bool json = false, contracts = false, zeta_trace = false;
     int prog_argc = 0;
     char **prog_argv = NULL;
     for (int i = 2; i < argc; i++) {
@@ -1093,6 +1257,26 @@ int main(int argc, char **argv) {
                 return EXIT_USAGE;
             }
             contracts = true;
+        } else if (!strcmp(a, "--zeta-trace")) {
+            /* ZÊTA : --zeta-trace n'est admis que pour build et run,
+             * backend C11 (spec/cli.toml, spec/zeta.md §8). */
+            if (strcmp(cmd, "build") && strcmp(cmd, "run")) {
+                usage();
+                return EXIT_USAGE;
+            }
+            zeta_trace = true;
+        } else if (!strcmp(a, "--zeta-graph") && v) {
+            /* ZÊTA : --zeta-graph dot|json, pour check et build. */
+            if (strcmp(cmd, "check") && strcmp(cmd, "build")) {
+                usage();
+                return EXIT_USAGE;
+            }
+            if (strcmp(v, "dot") && strcmp(v, "json")) {
+                usage();
+                return EXIT_USAGE;
+            }
+            zeta_graph = v;
+            i++;
         } else if (!strcmp(a, "--format") && v) {
             if (!strcmp(v, "json")) json = true;
             else if (strcmp(v, "human")) { usage(); return EXIT_USAGE; }
@@ -1115,11 +1299,18 @@ int main(int argc, char **argv) {
         }
     }
     if (!path) { usage(); return EXIT_USAGE; }
-    if (!strcmp(cmd, "check")) return cmd_check(path, json, contracts);
+    if (!strcmp(cmd, "check")) return cmd_check(path, json, contracts, zeta_graph);
     if (!strcmp(cmd, "lint")) return cmd_lint(path, json);
     if (emit_c && backend == BACKEND_LLVM) { usage(); return EXIT_USAGE; }
     if (emit_llvm && backend != BACKEND_LLVM) { usage(); return EXIT_USAGE; }
+    if (zeta_trace && backend == BACKEND_LLVM) {
+        /* ZÊTA : la trace n'est instrumentée que par le backend C11 ;
+         * refus explicite plutôt qu'une option silencieusement ignorée. */
+        fprintf(stderr, "tomc: --zeta-trace exige le backend C11\n");
+        return EXIT_USAGE;
+    }
     if (!strcmp(cmd, "build"))
-        return cmd_build(path, out, emit_c, emit_llvm, manifest, json, backend, links, nlinks);
-    return cmd_run(path, prog_argc, prog_argv, backend, links, nlinks);
+        return cmd_build(path, out, emit_c, emit_llvm, manifest, json, backend, links,
+                         nlinks, zeta_trace, zeta_graph);
+    return cmd_run(path, prog_argc, prog_argv, backend, links, nlinks, zeta_trace);
 }

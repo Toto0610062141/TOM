@@ -234,6 +234,25 @@ struct Gen {
     /* 0.6 : spécialisations des opérations fonctionnelles à émettre. */
     OpSpec *opspecs;
     size_t nopspecs, capopspecs;
+    /* ZÊTA : trace demandée (--zeta-trace) ; sites « run » collectés
+     * (un helper statique d'exécution par site) ; contexte du helper
+     * en cours d'émission et temporaires d'étapes (propriété suivie
+     * comme dans les corps : un temporaire passé à une étape est
+     * transféré, les autres sont libérés en fin de helper). */
+    bool zeta_trace;
+    unsigned zeta_seq;
+    struct {
+        const TomNode *call;
+        const TomModule *mod;
+    } *runsites;
+    size_t nrunsites, caprunsites;
+    TomCtxId zeta_ctx;
+    struct {
+        unsigned tmp;
+        TomType type;
+        bool done;
+    } ztmps[512];
+    size_t nztmps;
     /* Types déjà émis en typedef (indexés par identifiant de type). */
     bool *type_emitted;
     size_t type_emitted_cap;
@@ -906,6 +925,23 @@ static void walk_expr(Gen *g, const TomNode *e) {
             s = tom_symbol_of(g->res, callee);
             smod = g->module;
         }
+        if (s && s->kind == TOM_SYM_ZETA_RUN) {
+            /* ZÊTA : un helper d'exécution par site « run ». */
+            bool seen = false;
+            for (size_t i = 0; i < g->nrunsites; i++)
+                if (g->runsites[i].call == e) seen = true;
+            if (!seen) {
+                if (g->nrunsites == g->caprunsites) {
+                    g->caprunsites = g->caprunsites ? g->caprunsites * 2 : 16;
+                    g->runsites = realloc(g->runsites,
+                                          g->caprunsites * sizeof *g->runsites);
+                    if (!g->runsites) exit(70);
+                }
+                g->runsites[g->nrunsites].call = e;
+                g->runsites[g->nrunsites].mod = g->module;
+                g->nrunsites++;
+            }
+        }
         if (s && s->kind == TOM_SYM_FUNC && s->decl->list3.count > 0) {
             TomType targs[16];
             size_t n = e->list3.count < 16 ? e->list3.count : 16;
@@ -974,6 +1010,10 @@ static void walk_expr(Gen *g, const TomNode *e) {
     }
     case TOM_N_ARRAY_LIT:
         for (size_t i = 0; i < e->list.count; i++) walk_expr(g, e->list.items[i]);
+        break;
+    case TOM_N_INJECT:
+        /* ZÊTA : la valeur injectée peut contenir des appels. */
+        walk_expr(g, e->a);
         break;
     default:
         break;
@@ -1069,6 +1109,9 @@ static void collect_unit(Gen *g, const TomModule *m) {
     for (size_t i = 0; i < fns->count; i++) {
         const TomNode *f = fns->items[i];
         if (f->kind == TOM_N_FUNC && f->list3.count == 0) walk_body(g, f, NULL, 0);
+        /* ZÊTA : les corps de zêtas sont parcourus comme les corps de
+         * fonctions (spécialisations, lambdas, sites « run »). */
+        if (f->kind == TOM_N_ZETA_DECL) walk_body(g, f, NULL, 0);
         if (f->kind == TOM_N_IMPL) {
             /* Les méthodes non génériques sont parcourues aussi (leurs
              * types et appels doivent être collectés). */
@@ -1085,6 +1128,10 @@ static void collect(Gen *g) {
         const TomNodeList *fns = &g->ast->root->list;
         for (size_t i = 0; i < fns->count; i++) {
             const TomNode *f = fns->items[i];
+            if (f->kind == TOM_N_ZETA_DECL) {
+                walk_body(g, f, NULL, 0);
+                continue;
+            }
             if (f->kind != TOM_N_FUNC || f->list3.count > 0) continue;
             walk_body(g, f, NULL, 0);
         }
@@ -1935,6 +1982,219 @@ static bool builtin_is_op_helper(TomBuiltinId b) {
     }
 }
 
+/* ------------------------------------------------------------------ */
+/* ZÊTA : abaissement des chaînes et de l'exécution « run »            */
+/* (spec/zeta.md §9). Aucune valeur Zeta n'existe à l'exécution :     */
+/* chaque site « run » devient un helper statique qui enchaîne les    */
+/* appels directs aux fonctions des zêtas, dans l'ordre du source.    */
+
+static void open_block(Gen *g);
+static void close_block(Gen *g);
+
+/* Nom du helper d'exécution d'un site « run ». */
+static void run_helper_name(const Gen *g, const TomModule *m, const TomNode *call,
+                            char *buf, size_t cap) {
+    if (g->prog)
+        snprintf(buf, cap, "tom_zeta_run_u%d_%u", gen_unit_index(g, m),
+                 (unsigned)call->id);
+    else
+        snprintf(buf, cap, "tom_zeta_run_%u", (unsigned)call->id);
+}
+
+static void ztmp_record(Gen *g, unsigned tmp, TomType t) {
+    if (g->nztmps >= 512) return;
+    g->ztmps[g->nztmps].tmp = tmp;
+    g->ztmps[g->nztmps].type = t;
+    g->ztmps[g->nztmps].done = false;
+    g->nztmps++;
+}
+
+static void ztmp_consume(Gen *g, unsigned tmp) {
+    for (size_t i = 0; i < g->nztmps; i++)
+        if (g->ztmps[i].tmp == tmp) g->ztmps[i].done = true;
+}
+
+/* Étape feuille : appel direct à la fonction C de la zêta « decl »
+ * (unité fm). « inval » est la valeur d'entrée : si « owned_tmp » est
+ * un numéro de temporaire, ce temporaire possédé est transféré à
+ * l'appel ; sinon « inval » est une lvalue, d'abord copiée avec
+ * retain dans un temporaire transféré. Les arguments de contexte
+ * sont les paramètres tom_zc<i> du helper, retrouvés par nom dans la
+ * signature du contexte de l'étape. */
+static unsigned zeta_leaf(Gen *g, const TomModule *fm, const TomNode *decl,
+                          const char *inval, TomType inty, unsigned owned_tmp) {
+    const TomTypes *dt = fm ? fm->types : g->ty;
+    TomType zt = dt->zeta_type[decl->id];
+    TomCtxId dctx = tom_type_zeta_ctx(zt);
+    TomType out = tom_type_arg(zt, 1);
+    char argbuf[32];
+    if (owned_tmp == (unsigned)-1) {
+        unsigned k0 = new_tmp(g, inty);
+        fprintf(g->out, "%s;\n", inval);
+        char tb[16];
+        snprintf(tb, sizeof tb, "t%u", k0);
+        emit_retain_lv(g, inty, tb);
+        ztmp_record(g, k0, inty);
+        snprintf(argbuf, sizeof argbuf, "t%u", k0);
+        inval = argbuf;
+        ztmp_consume(g, k0); /* transféré à l'appel ci-dessous */
+    } else {
+        ztmp_consume(g, owned_tmp); /* transféré à l'appel ci-dessous */
+    }
+    unsigned seq = g->zeta_seq++;
+    if (g->zeta_trace) {
+        line(g);
+        fprintf(g->out, "fprintf(stderr, \"zeta-trace: début %.*s\\n\");\n",
+                (int)decl->name_len, decl->name);
+        line(g);
+        fprintf(g->out, "int64_t tom_zt%u = tom_b_monotonic_ns();\n", seq);
+    }
+    char fname[640];
+    unit_func_name(g, fm, decl, NULL, 0, fname, sizeof fname);
+    unsigned k = new_tmp(g, out);
+    fprintf(g->out, "%s(%s", fname, inval);
+    for (size_t i = 0; i < tom_ctx_count(dctx); i++) {
+        uint32_t nl = 0;
+        const char *nm = tom_ctx_name(dctx, i, &nl);
+        int idx = tom_ctx_find(g->zeta_ctx, nm, nl);
+        fprintf(g->out, ", tom_zc%d", idx);
+    }
+    fputs(");\n", g->out);
+    if (g->zeta_trace) {
+        line(g);
+        fprintf(g->out,
+                "fprintf(stderr, \"zeta-trace: fin %.*s statut=ok duree_ns=%%lld\\n\", "
+                "(long long)(tom_b_monotonic_ns() - tom_zt%u));\n",
+                (int)decl->name_len, decl->name, seq);
+    }
+    ztmp_record(g, k, out);
+    return k;
+}
+
+/* Émet les étapes de l'expression de chaîne « e » (unité courante du
+ * générateur = unité propriétaire de « e ») ; rend le temporaire du
+ * résultat. « inval »/« inty »/« owned_tmp » : voir zeta_leaf. */
+static unsigned zeta_steps(Gen *g, const TomNode *e, const char *inval, TomType inty,
+                           unsigned owned_tmp) {
+    switch (e->kind) {
+    case TOM_N_ZETA_REF: {
+        const TomModule *fm = NULL;
+        const TomSymbol *s = tom_symbol_of_x(g->res, e, &fm);
+        if (!s) return 0;
+        return zeta_leaf(g, fm, s->decl, inval, inty, owned_tmp);
+    }
+    case TOM_N_IDENT: {
+        const TomSymbol *s = tom_symbol_of(g->res, e);
+        if (s && s->kind == TOM_SYM_CHAIN)
+            return zeta_steps(g, s->decl->a, inval, inty, owned_tmp);
+        if (s && s->kind == TOM_SYM_LOCAL)
+            /* « let » local liant une chaîne : son membre droit. */
+            return zeta_steps(g, s->decl->b, inval, inty, owned_tmp);
+        return 0;
+    }
+    case TOM_N_MEMBER: {
+        const TomModule *fm = NULL;
+        const TomSymbol *s = tom_symbol_of_x(g->res, e, &fm);
+        if (s && s->kind == TOM_SYM_CHAIN) {
+            const TomModule *save_mod = g->module;
+            gen_use_unit(g, (TomModule *)fm);
+            unsigned r = zeta_steps(g, s->decl->a, inval, inty, owned_tmp);
+            gen_use_unit(g, (TomModule *)save_mod);
+            return r;
+        }
+        return 0;
+    }
+    case TOM_N_BINARY: {
+        TomType lt = type_of(g, e->a); /* type Zeta de l'étape de gauche */
+        if (e->op == TOM_TK_CHAIN) {
+            unsigned l = zeta_steps(g, e->a, inval, inty, owned_tmp);
+            char buf[24];
+            snprintf(buf, sizeof buf, "t%u", l);
+            return zeta_steps(g, e->b, buf, tom_type_arg(lt, 1), l);
+        }
+        /* « >>? » : court-circuit sur None / Err (spec/zeta.md §6). */
+        unsigned l = zeta_steps(g, e->a, inval, inty, owned_tmp);
+        TomType lout = tom_type_arg(lt, 1);
+        TomType out = tom_type_arg(type_of(g, e), 1);
+        bool is_opt = tom_type_kind(lout) == TOM_TYK_OPTION;
+        unsigned r = g->tmp++;
+        line(g);
+        fprintf(g->out, "%s t%u;\n", ctype(out), r);
+        line(g);
+        fprintf(g->out, "if (t%u.%s) ", l, is_opt ? "some" : "ok");
+        open_block(g);
+        size_t mark = g->nztmps;
+        char vbuf[32];
+        snprintf(vbuf, sizeof vbuf, "t%u.value", l);
+        unsigned w = zeta_steps(g, e->b, vbuf, tom_type_arg(lout, 0), (unsigned)-1);
+        line(g);
+        if (is_opt)
+            fprintf(g->out, "t%u = (%s){ .some = true, .value = t%u };\n", r,
+                    ctype(out), w);
+        else
+            fprintf(g->out, "t%u = (%s){ .ok = true, .value = t%u };\n", r, ctype(out),
+                    w);
+        {
+            char rb[24];
+            snprintf(rb, sizeof rb, "t%u", r);
+            emit_retain_lv(g, out, rb);
+        }
+        release_tmp(g, tom_type_arg(type_of(g, e->b), 1), w);
+        ztmp_consume(g, w);
+        /* Temporaires nés dans la branche et non consommés (par
+         * exemple le côté gauche d'un « >>? » imbriqué) : ils sont
+         * libérés ici, avant la fin de leur portée C. */
+        for (size_t i = mark; i < g->nztmps; i++) {
+            if (g->ztmps[i].done || g->ztmps[i].tmp == r) continue;
+            release_tmp(g, g->ztmps[i].type, g->ztmps[i].tmp);
+            g->ztmps[i].done = true;
+        }
+        close_block(g);
+        fputs(" else ", g->out);
+        open_block(g);
+        line(g);
+        if (is_opt) {
+            fprintf(g->out, "t%u = (%s){ .some = false };\n", r, ctype(out));
+        } else {
+            fprintf(g->out, "t%u = (%s){ .ok = false, .error = t%u.error };\n", r,
+                    ctype(out), l);
+            char rb[24];
+            snprintf(rb, sizeof rb, "t%u", r);
+            emit_retain_lv(g, out, rb);
+        }
+        close_block(g);
+        fputc('\n', g->out);
+        ztmp_record(g, r, out);
+        return r;
+    }
+    default:
+        return 0;
+    }
+}
+
+/* Appel « run(chaine, entrée, injections…) » : les arguments sont
+ * évalués dans l'ordre du source, puis transférés au helper. */
+static unsigned gen_run_call(Gen *g, const TomNode *e) {
+    TomType ct = type_of(g, e->list.items[0]);
+    TomCtxId ctx = tom_type_zeta_ctx(ct);
+    unsigned in_tmp = expr(g, e->list.items[1]);
+    unsigned inj[64];
+    for (size_t i = 0; i < 64; i++) inj[i] = 0;
+    for (size_t i = 2; i < e->list.count; i++) {
+        const TomNode *a = e->list.items[i];
+        if (a->kind != TOM_N_INJECT) continue;
+        int idx = tom_ctx_find(ctx, a->name, a->name_len);
+        if (idx >= 0 && idx < 64) inj[idx] = expr(g, a->a);
+    }
+    char name[640];
+    run_helper_name(g, g->module, e, name, sizeof name);
+    unsigned k = new_tmp(g, type_of(g, e));
+    fprintf(g->out, "%s(t%u", name, in_tmp);
+    for (size_t i = 0; i < tom_ctx_count(ctx); i++) fprintf(g->out, ", t%u", inj[i]);
+    fputs(");\n", g->out);
+    return k;
+}
+
 static unsigned call(Gen *g, const TomNode *e) {
     const TomNode *callee = e->a;
     const TomModule *smod = NULL;
@@ -1945,6 +2205,8 @@ static unsigned call(Gen *g, const TomNode *e) {
         s = tom_symbol_of(g->res, callee);
         smod = g->module;
     }
+    /* ZÊTA : la forme « run » appelle le helper du site. */
+    if (s && s->kind == TOM_SYM_ZETA_RUN) return gen_run_call(g, e);
     if (!s || (s->kind != TOM_SYM_CTOR && s->kind != TOM_SYM_USER_CTOR &&
                s->kind != TOM_SYM_BUILTIN && s->kind != TOM_SYM_FUNC))
         return call_method_or_value(g, e);
@@ -2208,6 +2470,15 @@ static unsigned expr(Gen *g, const TomNode *e) {
         return k;
     case TOM_N_IDENT: {
         const TomSymbol *s = tom_symbol_of(g->res, e);
+        if (s && (s->kind == TOM_SYM_ZETA || s->kind == TOM_SYM_CHAIN ||
+                  s->kind == TOM_SYM_ZETA_RUN)) {
+            /* ZÊTA : ni zêta, ni chaîne, ni « run » n'ont de valeur
+             * d'exécution (résolus statiquement par les helpers) ;
+             * avant new_tmp, dont le type C n'existe pas. */
+            k = new_tmp(g, TOM_TY_INT);
+            fputs("0; /* référence zeta : aucune valeur */\n", g->out);
+            return k;
+        }
         k = new_tmp(g, t);
         if (s && s->kind == TOM_SYM_RESULT) {
             /* 0.4 : `result` désigne la variable C tom_result, liée à la
@@ -2254,6 +2525,13 @@ static unsigned expr(Gen *g, const TomNode *e) {
          * constructeur nu d'une autre unité). */
         const TomModule *fm = NULL;
         const TomSymbol *xs = tom_symbol_of_x(g->res, e, &fm);
+        if (xs && xs->kind == TOM_SYM_CHAIN) {
+            /* ZÊTA : une chaîne étrangère n'a pas de valeur
+             * d'exécution (résolue par les helpers « run »). */
+            k = new_tmp(g, TOM_TY_INT);
+            fputs("0; /* référence zeta : aucune valeur */\n", g->out);
+            return k;
+        }
         if (xs && xs->kind == TOM_SYM_FUNC) {
             k = new_tmp(g, t);
             char wn[640];
@@ -2431,8 +2709,22 @@ static unsigned expr(Gen *g, const TomNode *e) {
         else fprintf(g->out, "tom_neg_i64(t%u, %d, %d);\n", a, POS(e));
         return k;
     }
+    case TOM_N_ZETA_REF:
+        /* ZÊTA : une référence de zêta n'a pas de valeur d'exécution ;
+         * elle n'apparaît ici que dans les positions déjà résolues
+         * statiquement (le typage interdit tout autre usage). */
+        k = new_tmp(g, TOM_TY_INT);
+        fputs("0; /* référence zeta : aucune valeur */\n", g->out);
+        return k;
     case TOM_N_BINARY: {
         TomTokenKind op = e->op;
+        if (op == TOM_TK_CHAIN || op == TOM_TK_CHAINQ) {
+            /* ZÊTA : composition hors « run »/« let » (instruction
+             * expression) : sans effet, aucune étape n'est exécutée. */
+            k = new_tmp(g, TOM_TY_INT);
+            fputs("0; /* composition zeta : aucune valeur */\n", g->out);
+            return k;
+        }
         if (op == TOM_TK_KW_AND || op == TOM_TK_KW_OR) {
             unsigned a = expr(g, e->a);
             k = new_tmp(g, TOM_TY_BOOL);
@@ -2979,6 +3271,9 @@ static void stmt(Gen *g, const TomNode *n) {
     fprintf(g->out, "/* %u:%u */\n", (unsigned)n->span.line, (unsigned)n->span.column);
     switch (n->kind) {
     case TOM_N_LET: {
+        /* ZÊTA : une liaison de chaîne n'a aucune valeur d'exécution —
+         * elle est résolue statiquement par les helpers « run ». */
+        if (tom_type_kind(type_of(g, n)) == TOM_TYK_ZETA) break;
         unsigned v = expr(g, n->b);
         TomType t = type_of(g, n);
         const TomSymbol *s = tom_symbol_of(g->res, n);
@@ -3204,6 +3499,150 @@ static void emit_function(Gen *g, const TomNode *f, const TomType *args, size_t 
     g->cur_tparams = NULL;
     g->spec_args = NULL;
     g->nspec_args = 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* ZÊTA : fonctions des zêtas et helpers d'exécution                   */
+
+/* Ressource de contexte déclarée par la zêta « f » sous ce nom. */
+static const TomNode *zeta_ctx_node(const TomNode *f, const char *name, uint32_t len) {
+    for (size_t j = 0; j < f->list2.count; j++) {
+        const TomNode *cl = f->list2.items[j];
+        if (cl->kind != TOM_N_ZETA_CLAUSE || cl->op != TOM_TK_KW_CONTEXT) continue;
+        for (size_t k = 0; k < cl->list.count; k++)
+            if (cl->list.items[k]->name_len == len &&
+                memcmp(cl->list.items[k]->name, name, len) == 0)
+                return cl->list.items[k];
+    }
+    return NULL;
+}
+
+/* Signature C d'une zêta : le paramètre d'entrée, puis les ressources
+ * de son contexte dans l'ordre de la signature internée (triée par
+ * nom) — l'ordre d'appel des helpers suit la même signature. */
+static void zeta_signature(Gen *g, const TomNode *f, const char *name) {
+    fprintf(g->out, "static %s %s(", ctype(g->ret), name);
+    const TomNode *p = f->list.count ? f->list.items[0] : NULL;
+    if (p) {
+        fprintf(g->out, "%s ", ctype(type_of(g, p)));
+        var_name(g, tom_symbol_of(g->res, p));
+    } else {
+        fputs("void", g->out);
+    }
+    TomCtxId ctx = tom_type_zeta_ctx(g->ty->zeta_type[f->id]);
+    for (size_t i = 0; i < tom_ctx_count(ctx); i++) {
+        uint32_t nl = 0;
+        const char *nm = tom_ctx_name(ctx, i, &nl);
+        const TomNode *rn = zeta_ctx_node(f, nm, nl);
+        fprintf(g->out, ", %s ", ctype(tom_ctx_type(ctx, i)));
+        if (rn) var_name(g, tom_symbol_of(g->res, rn));
+        else fprintf(g->out, "tom_zr%zu", i);
+    }
+    fputc(')', g->out);
+}
+
+/* Émission du corps d'une zêta : comme une fonction (contrats
+ * compris), avec le paramètre et les ressources en portée. */
+static void emit_zeta_function(Gen *g, const TomNode *f, const char *name,
+                               const char *source_name) {
+    g->cur_fn = f;
+    g->cur_tparams = &f->list3;
+    g->spec_args = NULL;
+    g->nspec_args = 0;
+    g->tmp = 0;
+    g->ret = g->ty->fn_ret[f->id];
+    g->nscopes = 0;
+    fprintf(g->out, "\n/* zeta %.*s — %s:%u */\n", (int)f->name_len, f->name,
+            source_name, (unsigned)f->span.line);
+    zeta_signature(g, f, name);
+    fputc(' ', g->out);
+    open_block(g);
+    scope_push(g);
+    if (f->list.count) {
+        const TomNode *p = f->list.items[0];
+        scope_register(g, tom_symbol_of(g->res, p), type_of(g, p));
+    }
+    TomCtxId ctx = tom_type_zeta_ctx(g->ty->zeta_type[f->id]);
+    for (size_t i = 0; i < tom_ctx_count(ctx); i++) {
+        uint32_t nl = 0;
+        const char *nm = tom_ctx_name(ctx, i, &nl);
+        const TomNode *rn = zeta_ctx_node(f, nm, nl);
+        if (rn) scope_register(g, tom_symbol_of(g->res, rn), type_of(g, rn));
+    }
+    bool has_ens = fn_has_ensures(f);
+    if (has_ens) {
+        line(g);
+        fprintf(g->out, "%s tom_result;\n", ctype(g->ret));
+    }
+    if (fn_has_requires(f)) emit_requires(g, f);
+    stmts(g, &f->list2);
+    if (g->ret == TOM_TY_UNIT && has_ens) {
+        if (fn_ensures_use_result(g, f)) {
+            line(g);
+            fputs("tom_result = TOM_UNIT;\n", g->out);
+        }
+        emit_ensures(g, f);
+    }
+    scope_pop(g);
+    line(g);
+    if (g->ret == TOM_TY_UNIT) fputs("return TOM_UNIT;\n", g->out);
+    else fprintf(g->out, "tom_rt_unreachable(%d, %d);\n", POS(f));
+    close_block(g);
+    fputc('\n', g->out);
+    g->cur_fn = NULL;
+    g->cur_tparams = NULL;
+}
+
+/* Prototype ou définition du helper d'un site « run » (definition :
+ * émet aussi le corps). Le helper reçoit l'entrée puis les ressources
+ * du contexte fusionné de la chaîne, dans l'ordre trié. */
+static void emit_run_helper(Gen *g, size_t ri, bool prototype_only) {
+    const TomNode *call = g->runsites[ri].call;
+    const TomModule *m = g->runsites[ri].mod;
+    gen_use_unit(g, (TomModule *)m);
+    TomType ct = type_of(g, call->list.items[0]);
+    TomType in = tom_type_arg(ct, 0), out = tom_type_arg(ct, 1);
+    TomCtxId ctx = tom_type_zeta_ctx(ct);
+    char name[640];
+    run_helper_name(g, m, call, name, sizeof name);
+    fprintf(g->out, "static %s %s(%s tom_zin", ctype(out), name, ctype(in));
+    for (size_t i = 0; i < tom_ctx_count(ctx); i++)
+        fprintf(g->out, ", %s tom_zc%zu", ctype(tom_ctx_type(ctx, i)), i);
+    fputc(')', g->out);
+    if (prototype_only) {
+        fputs(";\n", g->out);
+        return;
+    }
+    g->tmp = 0;
+    g->nztmps = 0;
+    g->zeta_ctx = ctx;
+    g->ret = out;
+    g->cur_fn = NULL;
+    g->cur_tparams = NULL;
+    g->spec_args = NULL;
+    g->nspec_args = 0;
+    g->nscopes = 0;
+    fputc(' ', g->out);
+    open_block(g);
+    unsigned res = zeta_steps(g, call->list.items[0], "tom_zin", in, (unsigned)-1);
+    /* Libération des temporaires restants (côtés gauches de « >>? »,
+     * notamment), puis des paramètres du helper — le résultat est
+     * transféré à l'appelant. */
+    for (size_t i = g->nztmps; i-- > 0;) {
+        if (g->ztmps[i].done || g->ztmps[i].tmp == res) continue;
+        release_tmp(g, g->ztmps[i].type, g->ztmps[i].tmp);
+        g->ztmps[i].done = true;
+    }
+    emit_release_lv(g, in, "tom_zin");
+    for (size_t i = 0; i < tom_ctx_count(ctx); i++) {
+        char cb[32];
+        snprintf(cb, sizeof cb, "tom_zc%zu", i);
+        emit_release_lv(g, tom_ctx_type(ctx, i), cb);
+    }
+    line(g);
+    fprintf(g->out, "return t%u;\n", res);
+    close_block(g);
+    fputc('\n', g->out);
 }
 
 /* ------------------------------------------------------------------ */
@@ -3469,6 +3908,16 @@ static void gen_emit_all(Gen *g, const char *runtime_src, const TomModule *entry
                 signature(g, f, name);
                 fputs(";\n", g->out);
             }
+            if (f->kind == TOM_N_ZETA_DECL) {
+                /* ZÊTA : prototype de la fonction de la zêta. */
+                g->cur_fn = f;
+                g->cur_tparams = &f->list3;
+                g->ret = g->ty->fn_ret[f->id];
+                char name[640];
+                unit_func_name(g, m, f, NULL, 0, name, sizeof name);
+                zeta_signature(g, f, name);
+                fputs(";\n", g->out);
+            }
             if (f->kind == TOM_N_IMPL && f->list3.count == 0) {
                 for (size_t j = 0; j < f->list.count; j++) {
                     const TomNode *f2 = f->list.items[j];
@@ -3525,6 +3974,9 @@ static void gen_emit_all(Gen *g, const char *runtime_src, const TomModule *entry
         wrapper_signature(g, i, name, sizeof name);
         fputs(";\n", g->out);
     }
+    /* ZÊTA : prototypes puis définitions des helpers « run ». */
+    for (size_t i = 0; i < g->nrunsites; i++) emit_run_helper(g, i, true);
+    for (size_t i = 0; i < g->nrunsites; i++) emit_run_helper(g, i, false);
     /* Définitions. */
     for (size_t u = 0; u < nunits; u++) {
         const TomModule *m = g->prog ? g->prog->modules[u] : g->module;
@@ -3536,6 +3988,11 @@ static void gen_emit_all(Gen *g, const char *runtime_src, const TomModule *entry
                 char name[640];
                 unit_func_name(g, m, f, NULL, 0, name, sizeof name);
                 emit_function(g, f, NULL, 0, name, m->path);
+            }
+            if (f->kind == TOM_N_ZETA_DECL) {
+                char name[640];
+                unit_func_name(g, m, f, NULL, 0, name, sizeof name);
+                emit_zeta_function(g, f, name, m->path);
             }
             if (f->kind == TOM_N_IMPL && f->list3.count == 0) {
                 for (size_t j = 0; j < f->list.count; j++) {
@@ -3571,9 +4028,11 @@ static void gen_emit_all(Gen *g, const char *runtime_src, const TomModule *entry
     free(g->type_emitted);
 }
 
-void tom_codegen_program(FILE *out, const TomProgram *prog, const char *runtime_src) {
+void tom_codegen_program(FILE *out, const TomProgram *prog, const char *runtime_src,
+                         bool zeta_trace) {
     Gen g;
     gen_init(&g, out, prog);
+    g.zeta_trace = zeta_trace;
     gen_emit_all(&g, runtime_src, prog->entry, prog->entry->path);
 }
 
