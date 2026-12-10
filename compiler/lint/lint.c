@@ -41,6 +41,7 @@ static bool stmt_contains_break(const TomNode *n) {
     case TOM_N_BREAK: return true;
     case TOM_N_WHILE:
     case TOM_N_FOR: return false;
+    case TOM_N_UNSAFE: return list_contains_break(&n->list);
     case TOM_N_IF:
         for (size_t i = 0; i < n->list.count; i++)
             if (list_contains_break(&n->list.items[i]->list)) return true;
@@ -75,6 +76,7 @@ static bool stmt_exits(const TomNode *n) {
         for (size_t i = 0; i < n->list.count; i++)
             if (!list_exits(&n->list.items[i]->list)) return false;
         return true;
+    case TOM_N_UNSAFE: return list_exits(&n->list);
     default: return false;
     }
 }

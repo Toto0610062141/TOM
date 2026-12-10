@@ -884,6 +884,7 @@ static bool stmt_contains_break(const TomNode *n) {
     case TOM_N_BREAK: return true;
     case TOM_N_WHILE:
     case TOM_N_FOR: return false;
+    case TOM_N_UNSAFE: return list_contains_break(&n->list);
     case TOM_N_IF:
         for (size_t i = 0; i < n->list.count; i++)
             if (list_contains_break(&n->list.items[i]->list)) return true;
@@ -919,6 +920,7 @@ static bool stmt_returns(const TomNode *n) {
             if (!list_returns(&n->list.items[i]->list)) return false;
         return true;
     }
+    case TOM_N_UNSAFE: return list_returns(&n->list);
     default: return false;
     }
 }
@@ -1009,6 +1011,17 @@ static void walk_list(Ctx *ctx, const TomNodeList *l, const TomResolution *res, 
                 walk_list(&actx, &arm->list, res, ex);
                 merge_assigned(&cur, &actx);
             }
+            if (stmt_returns(n)) {
+                *ctx = cur;
+                return;
+            }
+            break;
+        }
+        case TOM_N_UNSAFE: {
+            /* 0.6 (OD-079) : bloc transparent pour le vérificateur. */
+            Ctx bctx = cur;
+            walk_list(&bctx, &n->list, res, ex);
+            merge_assigned(&cur, &bctx);
             if (stmt_returns(n)) {
                 *ctx = cur;
                 return;

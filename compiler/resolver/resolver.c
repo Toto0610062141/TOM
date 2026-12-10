@@ -638,6 +638,11 @@ static void stmt(Resolver *r, const TomNode *n) {
         expr(r, n->a);
         block(r, &n->list);
         break;
+    case TOM_N_UNSAFE:
+        /* 0.6 (OD-079) : bloc transparent pour la résolution (portée
+         * propre, comme tout bloc). */
+        block(r, &n->list);
+        break;
     case TOM_N_MATCH:
         expr(r, n->a);
         for (size_t i = 0; i < n->list.count; i++) {
@@ -937,17 +942,28 @@ static void resolve_decls_b(Resolver *r) {
         }
         r->in_self_ctx = false;
     }
-    /* Fonctions de niveau fichier, toutes déclarées d'abord (OD-045). */
+    /* Fonctions de niveau fichier, toutes déclarées d'abord (OD-045).
+     * 0.6 (OD-079) : les déclarations « extern def » (TOM_N_EXTERN)
+     * sont des symboles de fonction comme les autres (impures, sans
+     * corps) ; decl pointe le nœud EXTERN, ce qui les distingue dans
+     * les passes aval. Leurs types de signature sont contrôlés ici,
+     * comme ceux des signatures de trait. */
     const TomNodeList *fns = &r->ast->root->list;
     for (size_t i = 0; i < fns->count; i++) {
         const TomNode *f = fns->items[i];
-        if (f->kind != TOM_N_FUNC) continue;
+        if (f->kind != TOM_N_FUNC && f->kind != TOM_N_EXTERN) continue;
+        if (f->kind == TOM_N_EXTERN) {
+            for (size_t k = 0; k < f->list.count; k++) check_type(r, f->list.items[k]->a);
+            check_type(r, f->a);
+        }
         uint32_t s = new_symbol(r, TOM_SYM_FUNC, f->name, f->name_len, f);
         size_t before = diags->count;
         declare(r, s, f->span);
         bool redeclared = diags->count > before &&
                           strcmp(diags->items[diags->count - 1].code, "TOM-NAME-002") == 0;
-        if (!redeclared && f->name_len == 4 && memcmp(f->name, "main", 4) == 0) res->main_fn = f;
+        if (!redeclared && f->kind == TOM_N_FUNC && f->name_len == 4 &&
+            memcmp(f->name, "main", 4) == 0)
+            res->main_fn = f;
     }
     /* 0.5 : alias en collision avec une déclaration du fichier
      * (TOM-NAME-009, résumé du registre). */

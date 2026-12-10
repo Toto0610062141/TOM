@@ -17,6 +17,8 @@ typedef struct {
     bool bad_annotation;    /* annotation refusée : pas de TOM-TYPE-009 en cascade */
     bool in_pure;           /* la fonction courante est déclarée pure (DR-01) */
     const TomNode *cur_fn;  /* fonction courante, pour les messages */
+    int unsafe_depth;       /* 0.6 (OD-079) : profondeur d'imbrication des
+                               * blocs « unsafe: » dans le corps courant */
     bool in_clause;         /* 0.4 : vérification d'une clause de contrat */
     bool in_requires;       /* 0.4 : la clause courante est un `requires` */
     const TomNodeList *tparams; /* paramètres de type de la déclaration courante
@@ -730,6 +732,26 @@ static TomType named_call(Checker *c, const TomNode *e, const TomSymbol *s,
         err(c, "TOM-TYPE-006", callee->span, "seules les fonctions peuvent être appelées",
             "« %.*s » n'est pas une fonction", (int)s->name_len, s->name);
         return set(c, e, TOM_TY_ERROR);
+    }
+    /* 0.6 (OD-079) : confinement des appels extern — même module
+     * déclarant, et bloc « unsafe: » englobant (TOM-TYPE-021). Un
+     * extern déclaré dans un module importé n'est donc jamais
+     * appelable depuis un autre module, même non sûr : la frontière
+     * s'applique dans le module qui déclare l'extern. La pureté
+     * (TOM-TYPE-013) est contrôlée juste après, indépendamment. */
+    if (s->kind == TOM_SYM_FUNC && s->decl->kind == TOM_N_EXTERN) {
+        if (smod != c->module)
+            err(c, "TOM-TYPE-021", callee->span,
+                "déclarer l'extern dans ce module et l'appeler dans un bloc « unsafe: »",
+                "appel de la fonction « extern » « %.*s » déclarée dans un autre module : "
+                "les appels externes sont confinés au module déclarant",
+                (int)s->name_len, s->name);
+        else if (c->unsafe_depth == 0)
+            err(c, "TOM-TYPE-021", callee->span,
+                "placer l'appel dans un bloc « unsafe: » du même module, lui-même "
+                "déclaré « unsafe module »",
+                "appel de la fonction « extern » « %.*s » hors d'un bloc « unsafe: »",
+                (int)s->name_len, s->name);
     }
     set(c, callee, TOM_TY_ERROR); /* le nom appelé n'a pas de type valeur */
     if (c->in_pure && !callee_pure && c->cur_fn)
@@ -1932,6 +1954,20 @@ static void stmt(Checker *c, const TomNode *n) {
         condition(c, n->a);
         stmts(c, &n->list);
         break;
+    case TOM_N_UNSAFE:
+        /* 0.6 (OD-079) : TOM-TYPE-022 si le module n'est pas déclaré
+         * non sûr ; sinon le bloc est transparent, seule la profondeur
+         * compte pour TOM-TYPE-021 (et il ne blanchit pas la pureté :
+         * TOM-TYPE-013 s'applique aux appels dans le bloc). */
+        if (!c->ast->root->is_unsafe_module)
+            err(c, "TOM-TYPE-022", n->span,
+                "ajouter la ligne « unsafe module » en première ligne du fichier, "
+                "ou retirer le bloc unsafe",
+                "bloc « unsafe: » dans un module non déclaré non sûr");
+        c->unsafe_depth++;
+        stmts(c, &n->list);
+        c->unsafe_depth--;
+        break;
     case TOM_N_MATCH: check_match(c, n); break;
     case TOM_N_FOR: {
         TomType it = expr(c, n->a, NONE);
@@ -1971,6 +2007,7 @@ static bool stmt_contains_break(const TomNode *n) {
     case TOM_N_BREAK: return true;
     case TOM_N_WHILE:
     case TOM_N_FOR: return false;
+    case TOM_N_UNSAFE: return list_contains_break(&n->list);
     case TOM_N_IF:
         for (size_t i = 0; i < n->list.count; i++)
             if (list_contains_break(&n->list.items[i]->list)) return true;
@@ -2007,6 +2044,7 @@ static bool stmt_returns(const TomNode *n) {
         for (size_t i = 0; i < n->list.count; i++)
             if (!list_returns(&n->list.items[i]->list)) return false;
         return true;
+    case TOM_N_UNSAFE: return list_returns(&n->list);
     default: return false;
     }
 }
@@ -2130,6 +2168,48 @@ static void signatures_phase(Checker *c) {
                 c->ty->node_type[prm->id] = annotation(c, prm->a);
             }
             c->tparams = NULL;
+        } else if (d->kind == TOM_N_EXTERN) {
+            /* 0.6 (OD-079) : signature FFI — TOM-TYPE-022 si le module
+             * n'est pas déclaré non sûr, TOM-TYPE-023 pour tout type
+             * sans représentation C directe (paramètre ou retour). */
+            c->tparams = NULL;
+            c->ty->fn_ret[d->id] = d->a ? annotation(c, d->a) : TOM_TY_UNIT;
+            for (size_t j = 0; j < d->list.count; j++) {
+                const TomNode *prm = d->list.items[j];
+                c->ty->node_type[prm->id] = annotation(c, prm->a);
+            }
+            if (!c->ast->root->is_unsafe_module)
+                err(c, "TOM-TYPE-022", d->span,
+                    "ajouter la ligne « unsafe module » en première ligne du "
+                    "fichier, ou retirer la déclaration externe",
+                    "déclaration « extern » dans un module non déclaré non sûr");
+            for (size_t j = 0; j < d->list.count; j++) {
+                const TomNode *prm = d->list.items[j];
+                TomType t = c->ty->node_type[prm->id];
+                if (t != TOM_TY_INT && t != TOM_TY_UINT && t != TOM_TY_FLOAT &&
+                    t != TOM_TY_BOOL && t != TOM_TY_UNIT && t != TOM_TY_ERROR)
+                    err(c, "TOM-TYPE-023", prm->a->span,
+                        "faire passer les valeurs par des scalaires (Int, UInt, "
+                        "Float, Bool), ou traiter la conversion dans le module "
+                        "non sûr",
+                        "type %s non admis dans une signature « extern » : seuls "
+                        "Int, UInt, Float, Bool et Unit ont une représentation C "
+                        "directe",
+                        tom_type_name(t));
+            }
+            if (d->a) {
+                TomType t = c->ty->fn_ret[d->id];
+                if (t != TOM_TY_INT && t != TOM_TY_UINT && t != TOM_TY_FLOAT &&
+                    t != TOM_TY_BOOL && t != TOM_TY_UNIT && t != TOM_TY_ERROR)
+                    err(c, "TOM-TYPE-023", d->a->span,
+                        "faire passer les valeurs par des scalaires (Int, UInt, "
+                        "Float, Bool), ou traiter la conversion dans le module "
+                        "non sûr",
+                        "type %s non admis dans une signature « extern » : seuls "
+                        "Int, UInt, Float, Bool et Unit ont une représentation C "
+                        "directe",
+                        tom_type_name(t));
+            }
         }
     }
 }
