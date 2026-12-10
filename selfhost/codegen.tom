@@ -293,6 +293,31 @@ def retain_stmt(g: Gen, ty: ast.Ty, lv: String) -> Gen:
         return g
     return emit(g, l)
 
+# Miroirs de libération (1.0) : la discipline « retenir à chaque
+# stockage, ne jamais libérer » rendait tout programme produit par
+# tomc-sh quadratique en mémoire (stage2 mourait en compilant
+# tomc-sh). Les libérations suivent exactement les mêmes conditions
+# que les retenues (types contenant un tableau).
+def release_elem_name(g: Gen, elem: ast.Ty) -> String:
+    if contains_arr(g, elem):
+        return concat("tom_release_elem_", mangle(g, elem))
+    return "NULL"
+
+def release_line(g: Gen, ty: ast.Ty, lv: String) -> String:
+    if not contains_arr(g, ty):
+        return ""
+    if ty.kind == "array":
+        return concat("tom_arr_release(", concat(lv, ");"))
+    if is_composite(ty):
+        return concat("tom_release_", concat(mangle(g, ty), concat("(&(", concat(lv, "));"))))
+    return ""
+
+def release_stmt(g: Gen, ty: ast.Ty, lv: String) -> Gen:
+    let l = release_line(g, ty, lv)
+    if l == "":
+        return g
+    return emit(g, l)
+
 # ---------------------------------------------------------------------------
 # Littéraux : décodage, échappement, valeur zéro
 # ---------------------------------------------------------------------------
@@ -392,7 +417,7 @@ def zero_expr(g: Gen, t: ast.Ty) -> String:
     if t.kind == "array":
         if array_len[ast.Ty](t.args) >= 1:
             let e = t.args[0]
-            return concat("tom_arr_new(0, sizeof(", concat(ctype(g, e), concat("), ", concat(retain_elem_name(g, e), ", NULL)"))))
+            return concat("tom_arr_new(0, sizeof(", concat(ctype(g, e), concat("), ", concat(retain_elem_name(g, e), concat(", ", concat(release_elem_name(g, e), ")"))))))
         return "tom_arr_new(0, sizeof(int64_t), NULL, NULL)"
     return concat("(", concat(ctype(g, t), "){ 0 }"))
 
@@ -405,8 +430,33 @@ def push_scope(g: Gen) -> Gen:
     q.scopes = array_push[Array[Binding]](q.scopes, empty_bindings())
     return q
 
+# Libère les liaisons d'une portée (ordre inverse de déclaration),
+# sauf « tom_result » dont la référence appartient à l'appelant.
+# Émis en sortie de portée, avant chaque retour et en fin de fonction
+# (1.0) : sans ces libérations, chaque version des états enfilés
+# (Gen, Ctx, Lx…) restait retenue par la précédente.
+def release_bindings(g: Gen, sc: Array[Binding]) -> Gen:
+    let mut q = g
+    let mut i = array_len[Binding](sc) - 1
+    while i >= 0:
+        let b = sc[i]
+        if b.cname != "tom_result":
+            q = release_stmt(q, b.ty, b.cname)
+        i -= 1
+    return q
+
+def release_all_bindings(g: Gen) -> Gen:
+    let mut q = g
+    let mut si = array_len[Array[Binding]](q.scopes) - 1
+    while si >= 0:
+        q = release_bindings(q, q.scopes[si])
+        si -= 1
+    return q
+
 def pop_scope(g: Gen) -> Gen:
     let mut q = g
+    if array_len[Array[Binding]](q.scopes) > 0:
+        q = release_bindings(q, q.scopes[array_len[Array[Binding]](q.scopes) - 1])
     let mut ns = empty_scopes()
     let mut i = 0
     while i + 1 < array_len[Array[Binding]](q.scopes):
@@ -751,6 +801,100 @@ def emit_retain_defs(g: Gen) -> Gen:
             q = emit(q, "    tom_arr_retain(*(tom_arr *)p);")
         else:
             q = emit(q, concat("    tom_retain_", concat(mangle(q, e), concat("((", concat(ctype(q, e), " *)p);")))))
+        q = emit(q, "}")
+        i += 1
+    return q
+
+# ---------------------------------------------------------------------------
+# Libérations tom_release_<mangle> et tom_release_elem_<mangle> (1.0) :
+# miroirs exacts des retenues ci-dessus, avec release_line.
+# ---------------------------------------------------------------------------
+
+def emit_release_fwd(g: Gen) -> Gen:
+    let mut q = g
+    let rts = retain_types(q)
+    let mut i = 0
+    while i < array_len[ast.Ty](rts):
+        let t = rts[i]
+        q = emit(q, concat("static void tom_release_", concat(mangle(q, t), concat("(", concat(ctype(q, t), " *v);")))))
+        i += 1
+    let cbs = elem_cb_types(q)
+    i = 0
+    while i < array_len[ast.Ty](cbs):
+        q = emit(q, concat("static void tom_release_elem_", concat(mangle(q, cbs[i]), "(void *p);")))
+        i += 1
+    return q
+
+def emit_release_def(g: Gen, t: ast.Ty) -> Gen:
+    let mut q = g
+    let ct = ctype(q, t)
+    q = emit(q, concat("static void tom_release_", concat(mangle(q, t), concat("(", concat(ct, " *v) {")))))
+    if t.kind == "option":
+        if array_len[ast.Ty](t.args) >= 1:
+            let l = release_line(q, t.args[0], "v->value")
+            if l != "":
+                q = emit(q, concat("    if (v->some) ", l))
+    elif t.kind == "result":
+        if array_len[ast.Ty](t.args) >= 2:
+            let lv = release_line(q, t.args[0], "v->value")
+            if lv != "":
+                q = emit(q, concat("    if (v->ok) ", lv))
+            let le = release_line(q, t.args[1], "v->error")
+            if le != "":
+                q = emit(q, concat("    if (!v->ok) ", le))
+    elif t.kind == "named":
+        let di = find_decl(q, t)
+        if di >= 0:
+            let d = q.decls[di]
+            if d.is_enum:
+                q = emit(q, "    switch (v->tag) {")
+                let mut v = 0
+                while v < array_len[Array[ast.Ty]](d.vtypes):
+                    let charges = d.vtypes[v]
+                    let mut any = false
+                    let mut j = 0
+                    while j < array_len[ast.Ty](charges):
+                        if contains_arr(q, charges[j]):
+                            any = true
+                        j += 1
+                    if any:
+                        q = emit(q, concat("    case ", concat(to_string(v), ":")))
+                        j = 0
+                        while j < array_len[ast.Ty](charges):
+                            let l = release_line(q, charges[j], concat("v->v", concat(to_string(v), concat("._", to_string(j)))))
+                            if l != "":
+                                q = emit(q, concat("        ", l))
+                            j += 1
+                        q = emit(q, "        break;")
+                    v += 1
+                q = emit(q, "    default: break;")
+                q = emit(q, "    }")
+            else:
+                let mut j = 0
+                while j < array_len[ast.Ty](d.ftypes):
+                    let l = release_line(q, d.ftypes[j], concat("v->", d.fnames[j]))
+                    if l != "":
+                        q = emit(q, concat("    ", l))
+                    j += 1
+    q = emit(q, "}")
+    return q
+
+def emit_release_defs(g: Gen) -> Gen:
+    let mut q = g
+    let rts = retain_types(q)
+    let mut i = 0
+    while i < array_len[ast.Ty](rts):
+        q = emit_release_def(q, rts[i])
+        i += 1
+    let cbs = elem_cb_types(q)
+    i = 0
+    while i < array_len[ast.Ty](cbs):
+        let e = cbs[i]
+        q = emit(q, concat("static void tom_release_elem_", concat(mangle(q, e), "(void *p) {")))
+        if e.kind == "array":
+            q = emit(q, "    tom_arr_release(*(tom_arr *)p);")
+        else:
+            q = emit(q, concat("    tom_release_", concat(mangle(q, e), concat("((", concat(ctype(q, e), " *)p);")))))
         q = emit(q, "}")
         i += 1
     return q
@@ -1117,7 +1261,7 @@ def builtin_expr(g: Gen, id: Int, ats: Array[String], n: ast.Node, rt: ast.Ty) -
     if id == 32:
         if array_len[ast.Ty](rt.args) >= 1:
             let e = rt.args[0]
-            return concat("tom_arr_new(0, sizeof(", concat(ctype(g, e), concat("), ", concat(retain_elem_name(g, e), ", NULL)"))))
+            return concat("tom_arr_new(0, sizeof(", concat(ctype(g, e), concat("), ", concat(retain_elem_name(g, e), concat(", ", concat(release_elem_name(g, e), ")"))))))
         return "tom_arr_new(0, sizeof(int64_t), NULL, NULL)"
     if id == 33:
         return concat("tom_arr_len(", concat(a0, ")"))
@@ -1282,13 +1426,13 @@ def expr(g: Gen, n: ast.Node) -> ER:
         let mut ligne = concat(ctype(r0.g, t), concat(" ", r0.t))
         ligne = concat(ligne, " = tom_arr_new(0, sizeof(")
         ligne = concat(ligne, concat(ctype(r0.g, elem), "), "))
-        ligne = concat(ligne, concat(retain_elem_name(r0.g, elem), ", NULL);"))
+        ligne = concat(ligne, concat(retain_elem_name(r0.g, elem), concat(", ", concat(release_elem_name(r0.g, elem), ");"))))
         let mut q = emit(r0.g, ligne)
         let mut i = 0
         while i < array_len[ast.Node](n.kids):
             let r = expr(q, n.kids[i])
             q = r.g
-            q = emit(q, concat(r0.t, concat(" = tom_arr_push(", concat(r0.t, concat(", &", concat(r.t, ");"))))))
+            q = emit(q, concat(r0.t, concat(" = tom_arr_push_owned(", concat(r0.t, concat(", &", concat(r.t, ");"))))))
             i += 1
         return ER(q, r0.t)
     if n.kind == "name":
@@ -1659,6 +1803,34 @@ def target_root(n: ast.Node) -> ast.Node:
         cur = cur.kids[0]
     return cur
 
+# Égalité structurelle de deux places (nom racine et chaîne de
+# membres) — sert au cas accumulateur de gen_assign.
+def same_place(a: ast.Node, b: ast.Node) -> Bool:
+    if a.kind != b.kind:
+        return false
+    if a.kind == "name":
+        return a.s == b.s
+    if a.kind == "member":
+        if a.s != b.s:
+            return false
+        if array_len[ast.Node](a.kids) < 1 or array_len[ast.Node](b.kids) < 1:
+            return false
+        return same_place(a.kids[0], b.kids[0])
+    return false
+
+# La valeur est-elle « array_push(place, e) » appliqué à la cible
+# elle-même ? (builtin 34, appel résolu par la passe 3.)
+def push_on_place(g: Gen, value: ast.Node, target: ast.Node) -> Bool:
+    if value.kind != "call":
+        return false
+    if array_len[ast.Node](value.kids) != 3:
+        return false
+    if value.sym < 0 or value.sym >= array_len[ast.FuncSig](g.funcs):
+        return false
+    if g.funcs[value.sym].builtin != 34:
+        return false
+    return same_place(target, value.kids[1])
+
 def gen_assign(g: Gen, n: ast.Node) -> Gen:
     let target = n.kids[0]
     let value = n.kids[1]
@@ -1669,8 +1841,13 @@ def gen_assign(g: Gen, n: ast.Node) -> Gen:
             let r = expr(g, value)
             return r.g
         if n.s == "=":
+            if push_on_place(g, value, target):
+                let re = expr(g, value.kids[2])
+                let mut qp = re.g
+                return emit(qp, concat(lk.b.cname, concat(" = tom_arr_push_owned(", concat(lk.b.cname, concat(", &", concat(re.t, ");"))))))
             let r = expr(g, value)
             let mut q = retain_stmt(r.g, tty, r.t)
+            q = release_stmt(q, tty, lk.b.cname)
             q = emit(q, concat(lk.b.cname, concat(" = ", concat(r.t, ";"))))
             return q
         let rc = decl_tmp(g, tty, lk.b.cname)
@@ -1687,12 +1864,14 @@ def gen_assign(g: Gen, n: ast.Node) -> Gen:
     let mut q = g
     let mut place = lk.b.cname
     let chain = target_chain(target)
+    let mut had_index = false
     let mut i = 0
     while i < array_len[ast.Node](chain):
         let step = chain[i]
         if step.kind == "member":
             place = concat(place, concat(".", step.s))
         elif step.kind == "index":
+            had_index = true
             let ri = expr(q, step.kids[1])
             q = ri.g
             let ety = node_ty(q, step)
@@ -1707,8 +1886,13 @@ def gen_assign(g: Gen, n: ast.Node) -> Gen:
             place = concat("(*", concat(rp.t, ")"))
         i += 1
     if n.s == "=":
+        if not had_index and push_on_place(q, value, target):
+            let re = expr(q, value.kids[2])
+            q = re.g
+            return emit(q, concat(place, concat(" = tom_arr_push_owned(", concat(place, concat(", &", concat(re.t, ");"))))))
         let r = expr(q, value)
         q = retain_stmt(r.g, tty, r.t)
+        q = release_stmt(q, tty, place)
         return emit(q, concat(place, concat(" = ", concat(r.t, ";"))))
     let rc = decl_tmp(q, tty, place)
     let rv = expr(rc.g, value)
@@ -1721,14 +1905,18 @@ def gen_return(g: Gen, n: ast.Node) -> Gen:
         if q.has_ensures:
             q = emit(q, "tom_result = TOM_UNIT;")
             q = emit_ensures(q)
+            q = release_all_bindings(q)
             return emit(q, "return tom_result;")
+        q = release_all_bindings(q)
         return emit(q, "return TOM_UNIT;")
     let r = expr(g, n.kids[0])
     let mut q = retain_stmt(r.g, r.g.cur_ret, r.t)
     if q.has_ensures:
         q = emit(q, concat("tom_result = ", concat(r.t, ";")))
         q = emit_ensures(q)
+        q = release_all_bindings(q)
         return emit(q, "return tom_result;")
+    q = release_all_bindings(q)
     return emit(q, concat("return ", concat(r.t, ";")))
 
 def stmt(g: Gen, n: ast.Node) -> Gen:
@@ -1911,8 +2099,10 @@ def gen_function(g0: Gen, sig: ast.FuncSig) -> Gen:
         if q.has_ensures:
             q = emit(q, "    tom_result = TOM_UNIT;")
             q = emit_ensures(q)
+            q = release_all_bindings(q)
             q = emit(q, "    return tom_result;")
         else:
+            q = release_all_bindings(q)
             q = emit(q, "    return TOM_UNIT;")
     else:
         q = emit(q, concat("    tom_rt_unreachable(", concat(to_string(fnd.line), concat(", ", concat(to_string(fnd.col), ");")))))
@@ -1957,9 +2147,11 @@ pub def gen_program(prog: resolver.Prog, chk: typecheck.CheckRes) -> GenRes:
     g = emit(g, "/* ---- types du programme ---- */")
     g = emit_all_typedefs(g)
     g = emit(g, "")
-    g = emit(g, "/* ---- retenue (copie à l'écriture des tableaux) ---- */")
+    g = emit(g, "/* ---- retenue et libération (copie à l'écriture des tableaux) ---- */")
     g = emit_retain_fwd(g)
+    g = emit_release_fwd(g)
     g = emit_retain_defs(g)
+    g = emit_release_defs(g)
     g = emit(g, "")
     g = emit(g, "/* ---- égalité structurelle ---- */")
     g = emit_eq_fwd(g)
