@@ -4,6 +4,7 @@
  * lecture, 3 échec du compilateur C. « tomc run » rend le code du programme.
  * Plateforme : POSIX (mkdtemp, mkstemp, fork/execvp, sys/wait.h) ; aucun shell. */
 #define _POSIX_C_SOURCE 200809L
+#include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
 #include <limits.h>
@@ -31,7 +32,7 @@
 #include "manifest.h"
 #include "program.h"
 
-#define TOMC_VERSION "1.2.0"
+#define TOMC_VERSION "1.3.0"
 
 enum { EXIT_OK = 0, EXIT_COMPILE = 1, EXIT_USAGE = 2, EXIT_CC = 3 };
 
@@ -44,6 +45,7 @@ static void usage(void) {
           "             [--emit-llvm <fichier.ll>] [--backend c11|llvm]\n"
           "             [--target native] [--format human|json]\n"
           "             [--manifest <fichier.json>] [--link <fichier>]...\n"
+          "             [--header <fichier.h>] [--shared]\n"
           "             [--zeta-trace] [--zeta-graph dot|json] [--no-pgo]\n"
           "  tomc run <source.tom> [--backend c11|llvm] [--link <fichier>]...\n"
           "             [--zeta-trace] [--no-pgo] [-- arguments du programme...]\n"
@@ -92,7 +94,7 @@ static unsigned char *read_file(const char *path, size_t *len) {
  * d'entrée est celui du champ entry de son tom.toml. Si path est un
  * fichier et qu'un tom.toml existe dans son répertoire, il est validé
  * (TOM-BUILD-003 s'il est mal formé). Renvoie un code de sortie. */
-static int load_prog(TomProgramLoad *pl, const char *path, bool *compiled) {
+static int load_prog(TomProgramLoad *pl, const char *path, bool *compiled, bool no_main) {
     char root[PATH_MAX];
     char entry_path[PATH_MAX];
     struct stat st;
@@ -128,6 +130,9 @@ static int load_prog(TomProgramLoad *pl, const char *path, bool *compiled) {
     }
     tom_diag_free(&diags);
     if (!tom_program_load(pl, entry_path, root)) return EXIT_USAGE;
+    /* 1.3 niveau C (FFI-G-12) : en mode --shared, « main » n'est ni
+     * exigé ni exporté — l'exigence est levée avant compilation. */
+    if (no_main) pl->prog.require_main = false;
     *compiled = tom_program_compile(pl);
     return EXIT_OK;
 }
@@ -184,7 +189,7 @@ static void build_diag(TomDiagList *diags, const char *code, const char *msg,
 
 /* Écrit le C du programme puis appelle le compilateur C. */
 static int emit_and_cc(TomProgramLoad *pl, const char *c_path, const char *exe_path, bool json,
-                       const char **links, int nlinks, bool zeta_trace, bool pgo) {
+                       const char **links, int nlinks, bool zeta_trace, bool pgo, bool shared) {
     TomDiagList *diags = &pl->prog.entry->diags;
     FILE *f = fopen(c_path, "wb");
     if (!f) {
@@ -192,7 +197,7 @@ static int emit_and_cc(TomProgramLoad *pl, const char *c_path, const char *exe_p
         print_diags(pl, json);
         return EXIT_CC;
     }
-    tom_codegen_program(f, &pl->prog, tom_embedded_runtime, zeta_trace, pgo, false);
+    tom_codegen_program(f, &pl->prog, tom_embedded_runtime, zeta_trace, pgo, shared);
     if (fclose(f) != 0) {
         build_diag(diags, "TOM-BUILD-001", "écriture du fichier C impossible", c_path);
         print_diags(pl, json);
@@ -209,6 +214,12 @@ static int emit_and_cc(TomProgramLoad *pl, const char *c_path, const char *exe_p
     for (char *t = strtok(ccbuf, " \t"); t && na < 64; t = strtok(NULL, " \t")) argv[na++] = t;
     if (na == 0) argv[na++] = "cc";
     char *fixed[] = {"-std=c11", "-O2", "-w", "-o", (char *)exe_path, (char *)c_path};
+    /* 1.3 niveau C (FFI-G-11) : --shared — objet partagé, code
+     * produit compilé en position indépendante (-fPIC). */
+    if (shared) {
+        argv[na++] = "-shared";
+        argv[na++] = "-fPIC";
+    }
     for (size_t i = 0; i < sizeof fixed / sizeof *fixed; i++) argv[na++] = fixed[i];
     for (int i = 0; i < nlinks && na < 76; i++) argv[na++] = (char *)links[i];
     argv[na++] = "-lm";
@@ -259,7 +270,7 @@ static int llvm_step(TomProgramLoad *pl, char *const *argv, bool json) {
 }
 
 static int emit_and_llvm(TomProgramLoad *pl, const char *tmpdir, const char *exe_path,
-                         const char **links, int nlinks, bool json, bool pgo) {
+                         const char **links, int nlinks, bool json, bool pgo, bool shared) {
     TomDiagList *diags = &pl->prog.entry->diags;
     char llpath[8192], rtbc[8192], prbc[8192], lkbc[8192], rtc[8192], rth[8192];
     snprintf(llpath, sizeof llpath, "%s/programme.ll", tmpdir);
@@ -281,7 +292,7 @@ static int emit_and_llvm(TomProgramLoad *pl, const char *tmpdir, const char *exe
     const TomNode *main_fn = pl->prog.entry->res.main_fn;
     int mline = main_fn ? (int)main_fn->span.line : 1;
     int mcol = main_fn ? (int)main_fn->span.column : 1;
-    bool gen_ok = tom_llvmgen(f, irm, pl->prog.entry->path, mline, mcol, false);
+    bool gen_ok = tom_llvmgen(f, irm, pl->prog.entry->path, mline, mcol, shared);
     tom_ir_free(irm);
     if (fclose(f) != 0) gen_ok = false;
     if (!gen_ok) {
@@ -320,10 +331,35 @@ static int emit_and_llvm(TomProgramLoad *pl, const char *tmpdir, const char *exe
          * interdisait leur inlining même après llvm-link, d'où l'écart
          * ×4–×7 du backend LLVM sur les boucles chaudes. -Dstatic= et
          * -Dinline= sont conservés (symboles externes liables). */
-        char *a1[] = {"clang-18", "-O2", "-emit-llvm", "-c", "-Dstatic=", "-Dinline=", "-w",
-                      rtc, "-o", rtbc, NULL};
+        /* 1.3 niveau C (FFI-G-11) : en mode --shared, le bitcode du
+         * runtime et du programme est produit en position
+         * indépendante (-fPIC), faute de quoi l'assemblage final en
+         * objet partagé échoue sur les relocations. */
+        char *a1[16];
+        int n1 = 0;
+        a1[n1++] = "clang-18";
+        a1[n1++] = "-O2";
+        if (shared) a1[n1++] = "-fPIC";
+        a1[n1++] = "-emit-llvm";
+        a1[n1++] = "-c";
+        a1[n1++] = "-Dstatic=";
+        a1[n1++] = "-Dinline=";
+        a1[n1++] = "-w";
+        a1[n1++] = rtc;
+        a1[n1++] = "-o";
+        a1[n1++] = rtbc;
+        a1[n1] = NULL;
         if (llvm_step(pl, a1, json) != EXIT_OK) return EXIT_CC;
-        char *a2[] = {"clang-18", "-emit-llvm", "-c", llpath, "-o", prbc, NULL};
+        char *a2[12];
+        int n2 = 0;
+        a2[n2++] = "clang-18";
+        if (shared) a2[n2++] = "-fPIC";
+        a2[n2++] = "-emit-llvm";
+        a2[n2++] = "-c";
+        a2[n2++] = llpath;
+        a2[n2++] = "-o";
+        a2[n2++] = prbc;
+        a2[n2] = NULL;
         if (llvm_step(pl, a2, json) != EXIT_OK) return EXIT_CC;
         char *a3[] = {"llvm-link-18", rtbc, prbc, "-o", lkbc, NULL};
         if (llvm_step(pl, a3, json) != EXIT_OK) return EXIT_CC;
@@ -331,6 +367,10 @@ static int emit_and_llvm(TomProgramLoad *pl, const char *tmpdir, const char *exe
         int na = 0;
         a4[na++] = "clang-18";
         a4[na++] = "-O2";
+        /* 1.3 niveau C (FFI-G-11) : --shared — le bitcode lié (produit
+         * en -fPIC ci-dessus) est assemblé en objet partagé par
+         * « clang-18 -shared », même maillon final que l'exécutable. */
+        if (shared) a4[na++] = "-shared";
         a4[na++] = "-o";
         a4[na++] = (char *)exe_path;
         a4[na++] = lkbc;
@@ -625,7 +665,7 @@ static void print_zeta_graph(TomProgramLoad *pl, const char *fmt) {
 static int cmd_check(const char *path, bool json, bool contracts, const char *zeta_graph) {
     TomProgramLoad pl;
     bool ok = false;
-    int rc = load_prog(&pl, path, &ok);
+    int rc = load_prog(&pl, path, &ok, false);
     if (rc) return rc;
     if (zeta_graph && ok) {
         print_zeta_graph(&pl, zeta_graph);
@@ -655,7 +695,7 @@ static int cmd_check(const char *path, bool json, bool contracts, const char *ze
 static int cmd_ir(const char *path, bool pgo) {
     TomProgramLoad pl;
     bool ok = false;
-    int rc = load_prog(&pl, path, &ok);
+    int rc = load_prog(&pl, path, &ok, false);
     if (rc) return rc;
     print_diags(&pl, false);
     if (ok) tom_ir_program(stdout, &pl.prog, base_name(pl.prog.entry->path), pgo);
@@ -677,7 +717,7 @@ static int by_position(const void *pa, const void *pb) {
 static int cmd_lint(const char *path, bool json) {
     TomProgramLoad pl;
     bool ok = false;
-    int rc = load_prog(&pl, path, &ok);
+    int rc = load_prog(&pl, path, &ok, false);
     if (rc) return rc;
     if (ok) {
         for (size_t u = 0; u < pl.prog.nmodules; u++) {
@@ -727,14 +767,244 @@ static void build_cc_command(char *cmd, size_t cap, const char *exe) {
     cmd_append(cmd, cap, &k, " programme.c -lm");
 }
 
+/* ------------------------------------------------------------------ */
+/* 1.3 niveau C (FFI-G-08 à G-10) : en-tête C généré par --header.   */
+/* L'en-tête est autonome (C11, stdint/stdbool/stddef seuls) : garde */
+/* d'inclusion dérivée du nom de fichier, version d'ABI et sa garde */
+/* de compatibilité, typedefs des types opaques et des structures   */
+/* miroirs référencés par les signatures, prototypes dérivés des    */
+/* exports du module principal et déclarations des aides publiques  */
+/* du runtime. Les correspondances de types sont celles du §3 de     */
+/* spec/ffi.md — mêmes règles que le backend C11.                    */
+
+static const TomTypeInfo *hdr_decl_of(const TomProgramLoad *pl, TomType t) {
+    size_t mlen = 0, nlen = 0;
+    const char *mod = tom_type_user_module(t, &mlen);
+    const char *name = tom_type_user_name(t, &nlen);
+    if (!name) return NULL;
+    return tom_type_decl_of_mod(&pl->prog, mod, (uint32_t)mlen, name, (uint32_t)nlen);
+}
+
+/* Type C d'un type TOM dans l'en-tête (position valeur ; is_ret pour
+ * Unit → « void » et Option[opaque] → pointeur). */
+static void hdr_ctype(const TomProgramLoad *pl, TomType t, bool is_ret, char *buf,
+                      size_t cap) {
+    switch (t) {
+    case TOM_TY_INT: snprintf(buf, cap, "int64_t"); return;
+    case TOM_TY_UINT: snprintf(buf, cap, "uint64_t"); return;
+    case TOM_TY_FLOAT: snprintf(buf, cap, "double"); return;
+    case TOM_TY_BOOL: snprintf(buf, cap, "bool"); return;
+    case TOM_TY_BYTE: snprintf(buf, cap, "uint8_t"); return;
+    case TOM_TY_UNIT: snprintf(buf, cap, "%s", is_ret ? "void" : "uint8_t"); return;
+    case TOM_TY_CSTRING: snprintf(buf, cap, "const char *"); return;
+    default: break;
+    }
+    if (tom_type_kind(t) == TOM_TYK_OPTION) {
+        hdr_ctype(pl, tom_type_arg(t, 0), false, buf, cap);
+        return;
+    }
+    if (tom_type_kind(t) == TOM_TYK_USER) {
+        const TomTypeInfo *info = hdr_decl_of(pl, t);
+        if (info && info->is_opaque) {
+            snprintf(buf, cap, "%.*s", (int)info->name_len, info->name);
+            return;
+        }
+        if (info && info->is_extern_struct) {
+            snprintf(buf, cap, "tom_mirror_%s *", tom_type_mangle(t));
+            return;
+        }
+    }
+    snprintf(buf, cap, "tom_%s", tom_type_mangle(t));
+}
+
+/* Collecte, dans l'ordre de première rencontre, les types opaques et
+ * « extern struct » référencés par un type (signature d'export, puis
+ * champs des structures miroirs, récursivement). */
+typedef struct {
+    TomType items[128];
+    size_t n;
+} HdrTypes;
+
+static void hdr_collect(const TomProgramLoad *pl, TomType t, HdrTypes *c) {
+    if (tom_type_kind(t) == TOM_TYK_OPTION || tom_type_kind(t) == TOM_TYK_ARRAY) {
+        hdr_collect(pl, tom_type_arg(t, 0), c);
+        return;
+    }
+    if (tom_type_kind(t) == TOM_TYK_FUNC) {
+        for (size_t i = 0; i < tom_type_nparams(t); i++)
+            hdr_collect(pl, tom_type_arg(t, (int)i), c);
+        hdr_collect(pl, tom_type_func_ret(t), c);
+        return;
+    }
+    if (tom_type_kind(t) != TOM_TYK_USER) return;
+    const TomTypeInfo *info = hdr_decl_of(pl, t);
+    if (!info || (!info->is_opaque && !info->is_extern_struct)) return;
+    for (size_t i = 0; i < c->n; i++)
+        if (c->items[i] == t) return;
+    if (c->n < 128) c->items[c->n++] = t;
+    if (info->is_extern_struct && info->module) {
+        const TomNode *d = info->decl;
+        for (size_t i = 0; i < d->list.count; i++)
+            hdr_collect(pl, info->module->types->node_type[d->list.items[i]->a->id], c);
+    }
+}
+
+/* Paramètre dérivé nommé « p<i> » d'un prototype d'export (§4, §6). */
+static void hdr_param(FILE *out, const TomProgramLoad *pl, TomType t, int mode, size_t idx) {
+    char b[512];
+    if (tom_type_kind(t) == TOM_TYK_FUNC) {
+        hdr_ctype(pl, tom_type_func_ret(t), true, b, sizeof b);
+        fprintf(out, "%s (*p%zu)( ", b, idx);
+        size_t np = tom_type_nparams(t);
+        if (np == 0) fputs("void", out);
+        for (size_t i = 0; i < np; i++) {
+            hdr_ctype(pl, tom_type_arg(t, (int)i), false, b, sizeof b);
+            fprintf(out, "%s%s", i ? ", " : "", b);
+        }
+        fputs(" )", out);
+        return;
+    }
+    if (mode == TOM_FFI_OUT) {
+        if (tom_type_kind(t) == TOM_TYK_OPTION)
+            hdr_ctype(pl, tom_type_arg(t, 0), false, b, sizeof b);
+        else
+            hdr_ctype(pl, t, false, b, sizeof b);
+        fprintf(out, "%s *p%zu", b, idx);
+        return;
+    }
+    if (tom_type_kind(t) == TOM_TYK_ARRAY) {
+        hdr_ctype(pl, tom_type_arg(t, 0), false, b, sizeof b);
+        fprintf(out, "%s%s *p%zu, int64_t p%zu_len", mode == TOM_FFI_MUT ? "" : "const ",
+                b, idx, idx);
+        return;
+    }
+    if (t == TOM_TY_STRING) {
+        fprintf(out, "%schar *p%zu, int64_t p%zu_len", mode == TOM_FFI_MUT ? "" : "const ",
+                idx, idx);
+        return;
+    }
+    hdr_ctype(pl, t, false, b, sizeof b);
+    if (mode == TOM_FFI_BORROW && tom_type_kind(t) == TOM_TYK_USER) {
+        const TomTypeInfo *info = hdr_decl_of(pl, t);
+        if (info && info->is_extern_struct) {
+            fprintf(out, "const %s p%zu", b, idx);
+            return;
+        }
+    }
+    fprintf(out, "%s p%zu", b, idx);
+}
+
+static bool tom_write_header(const TomProgramLoad *pl, const char *path) {
+    FILE *out = fopen(path, "wb");
+    if (!out) return false;
+    /* Garde d'inclusion : nom de base du fichier, en capitales,
+     * tout caractère non alphanumérique devenant « _ ». */
+    char guard[512];
+    const char *base = base_name(path);
+    size_t gi = 0;
+    for (const char *p = base; *p && gi + 8 < sizeof guard; p++) {
+        unsigned char c = (unsigned char)*p;
+        guard[gi++] = (char)(isalnum(c) ? toupper(c) : '_');
+    }
+    if (gi == 0 || isdigit((unsigned char)guard[0])) {
+        memmove(guard + 1, guard, gi);
+        guard[0] = '_';
+        gi++;
+    }
+    guard[gi] = '\0';
+    const TomModule *entry = pl->prog.entry;
+    fprintf(out,
+            "/* En-tête généré par tomc --header (1.3, FFI-G-08) — ne pas éditer. */\n"
+            "#ifndef TOM_GEN_%s\n"
+            "#define TOM_GEN_%s\n\n"
+            "#include <stdbool.h>\n"
+            "#include <stddef.h>\n"
+            "#include <stdint.h>\n\n",
+            guard, guard);
+    fputs("/* Version de l'ABI FFI (FFI-B-01, FFI-G-09) : une version\n"
+          " * majeure différente déjà définie est une erreur. */\n"
+          "#ifdef TOM_FFI_ABI_VERSION\n"
+          "#if TOM_FFI_ABI_VERSION != 1\n"
+          "#error \"TOM_FFI_ABI_VERSION incompatible : ABI FFI TOM version 1 requise\"\n"
+          "#endif\n"
+          "#else\n"
+          "#define TOM_FFI_ABI_VERSION 1\n"
+          "#endif\n\n",
+          out);
+    fputs("#ifdef __cplusplus\nextern \"C\" {\n#endif\n\n", out);
+    /* Typedefs des types référencés par les signatures d'export. */
+    HdrTypes coll;
+    coll.n = 0;
+    const TomNodeList *decls = &entry->ast.root->list;
+    for (size_t i = 0; i < decls->count; i++) {
+        const TomNode *f = decls->items[i];
+        if (f->kind != TOM_N_FUNC || !f->is_export) continue;
+        for (size_t j = 0; j < f->list.count; j++)
+            hdr_collect(pl, entry->types->node_type[f->list.items[j]->id], &coll);
+        hdr_collect(pl, entry->types->fn_ret[f->id], &coll);
+    }
+    for (size_t i = 0; i < coll.n; i++) {
+        TomType t = coll.items[i];
+        const TomTypeInfo *info = hdr_decl_of(pl, t);
+        if (!info) continue;
+        if (info->is_opaque) {
+            fprintf(out, "typedef struct tom_opaque_%.*s *%.*s;\n",
+                    (int)info->name_len, info->name, (int)info->name_len, info->name);
+        } else {
+            const TomNode *d = info->decl;
+            fprintf(out, "typedef struct { ");
+            for (size_t j = 0; j < d->list.count; j++) {
+                const TomNode *fld = d->list.items[j];
+                TomType ft = info->module->types->node_type[fld->a->id];
+                const TomTypeInfo *fi = hdr_decl_of(pl, ft);
+                if (fi && fi->is_extern_struct)
+                    fprintf(out, "tom_mirror_%s %.*s; ", tom_type_mangle(ft),
+                            (int)fld->name_len, fld->name);
+                else {
+                    char b[512];
+                    hdr_ctype(pl, ft, false, b, sizeof b);
+                    fprintf(out, "%s %.*s; ", b, (int)fld->name_len, fld->name);
+                }
+            }
+            fprintf(out, "} tom_mirror_%s;\n", tom_type_mangle(t));
+        }
+    }
+    if (coll.n) fputc('\n', out);
+    fputs("/* Aides publiques du runtime (FFI-B-05). */\n"
+          "void *tom_ffi_alloc(int64_t size);\n"
+          "void tom_ffi_free(void *p);\n"
+          "void *tom_ffi_retain(void *p);\n"
+          "int64_t tom_ffi_abi_version(void);\n\n",
+          out);
+    fputs("/* Exports du module principal (prototypes dérivés, §4). */\n", out);
+    for (size_t i = 0; i < decls->count; i++) {
+        const TomNode *f = decls->items[i];
+        if (f->kind != TOM_N_FUNC || !f->is_export) continue;
+        char rb[512];
+        hdr_ctype(pl, entry->types->fn_ret[f->id], true, rb, sizeof rb);
+        fprintf(out, "%s %.*s(", rb, (int)f->name_len, f->name);
+        if (f->list.count == 0) fputs("void", out);
+        for (size_t j = 0; j < f->list.count; j++) {
+            if (j) fputs(", ", out);
+            hdr_param(out, pl, entry->types->node_type[f->list.items[j]->id],
+                      f->list.items[j]->ffi_mode, j);
+        }
+        fputs(");\n", out);
+    }
+    fprintf(out, "\n#ifdef __cplusplus\n}\n#endif\n\n#endif /* TOM_GEN_%s */\n", guard);
+    bool ok = fclose(out) == 0;
+    return ok;
+}
+
 enum { BACKEND_C11 = 0, BACKEND_LLVM = 1 };
 
 static int cmd_build(const char *path, const char *out, const char *emit_c, const char *emit_llvm,
                      const char *manifest, bool json, int backend, const char **links,
-                     int nlinks, bool zeta_trace, const char *zeta_graph, bool pgo) {
+                     int nlinks, bool zeta_trace, const char *zeta_graph, bool pgo,
+                     const char *header, bool shared) {
     TomProgramLoad pl;
     bool ok = false;
-    int rc = load_prog(&pl, path, &ok);
+    int rc = load_prog(&pl, path, &ok, shared);
     if (rc) return rc;
     if (!ok) {
         print_diags(&pl, json);
@@ -743,6 +1013,16 @@ static int cmd_build(const char *path, const char *out, const char *emit_c, cons
     }
     /* ZÊTA : --zeta-graph sur build émet le graphe puis construit. */
     if (zeta_graph) print_zeta_graph(&pl, zeta_graph);
+    /* 1.3 niveau C (FFI-G-08) : l'en-tête des exports est écrit dès
+     * que le programme compile (comme --emit-c, il survit à un échec
+     * ultérieur de l'édition de liens). */
+    if (header && !tom_write_header(&pl, header)) {
+        TomDiagList *hdiags = &pl.prog.entry->diags;
+        build_diag(hdiags, "TOM-BUILD-001", "écriture de l'en-tête impossible", header);
+        print_diags(&pl, json);
+        tom_program_free(&pl);
+        return EXIT_CC;
+    }
     char exe[4096], cpath[4096 + 64];
     if (out) {
         snprintf(exe, sizeof exe, "%s", out);
@@ -775,7 +1055,7 @@ static int cmd_build(const char *path, const char *out, const char *emit_c, cons
     if (backend == BACKEND_LLVM) {
         char llpath[8192];
         snprintf(llpath, sizeof llpath, "%s/programme.ll", tmpdir);
-        rc = emit_and_llvm(&pl, tmpdir, exe, links, nlinks, json, pgo);
+        rc = emit_and_llvm(&pl, tmpdir, exe, links, nlinks, json, pgo, shared);
         if (emit_llvm && (rc == EXIT_OK || rc == EXIT_CC) &&
             !copy_file(llpath, emit_llvm)) {
             build_diag(ediags, "TOM-BUILD-004", "écriture du fichier LLVM IR impossible",
@@ -823,7 +1103,7 @@ static int cmd_build(const char *path, const char *out, const char *emit_c, cons
         tom_program_free(&pl);
         return rc;
     }
-    rc = emit_and_cc(&pl, cpath, exe, json, links, nlinks, zeta_trace, pgo);
+    rc = emit_and_cc(&pl, cpath, exe, json, links, nlinks, zeta_trace, pgo, shared);
     if (emit_c && (rc == EXIT_OK || rc == EXIT_CC) && !copy_file(cpath, emit_c)) {
         build_diag(ediags, "TOM-BUILD-001", "écriture du fichier C impossible", emit_c);
         print_diags(&pl, json);
@@ -872,7 +1152,7 @@ static int cmd_run(const char *path, int nargs, char **args, int backend,
     }
     close(fd);
     int rc = cmd_build(path, exe, NULL, NULL, NULL, false, backend, links, nlinks,
-                       zeta_trace, NULL, pgo);
+                       zeta_trace, NULL, pgo, NULL, false);
     if (rc != EXIT_OK) {
         remove(exe);
         return rc;
@@ -1071,7 +1351,7 @@ static int cmd_test(const char *root_arg) {
                                 close(fd);
                                 char cpath[PATH_MAX];
                                 snprintf(cpath, sizeof cpath, "%.*s.c", (int)sizeof cpath - 3, exe);
-                                if (emit_and_cc(&hp, cpath, exe, false, NULL, 0, false, true) == EXIT_OK) {
+                                if (emit_and_cc(&hp, cpath, exe, false, NULL, 0, false, true, false) == EXIT_OK) {
                                     char *pargv[] = {exe, NULL};
                                     int st = spawn_wait(pargv);
                                     passed = st != -1 && WIFEXITED(st) &&
@@ -1262,6 +1542,8 @@ int main(int argc, char **argv) {
     }
     const char *path = NULL, *out = NULL, *emit_c = NULL, *manifest = NULL;
     const char *emit_llvm = NULL;
+    const char *header = NULL;
+    bool shared = false;
     const char *zeta_graph = NULL;
     const char *links[32];
     int nlinks = 0;
@@ -1287,6 +1569,19 @@ int main(int argc, char **argv) {
             i++;
         }
         else if (!strcmp(a, "--manifest") && v && !strcmp(cmd, "build")) { manifest = v; i++; }
+        else if (!strcmp(a, "--header") && v) {
+            /* 1.3 niveau C (spec/cli.toml) : --header n'est admis que
+             * pour build ; sur une autre commande, erreur d'usage. */
+            if (strcmp(cmd, "build")) { usage(); return EXIT_USAGE; }
+            header = v;
+            i++;
+        }
+        else if (!strcmp(a, "--shared")) {
+            /* 1.3 niveau C (spec/cli.toml) : --shared n'est admis que
+             * pour build (avec run, erreur d'usage, code 2). */
+            if (strcmp(cmd, "build")) { usage(); return EXIT_USAGE; }
+            shared = true;
+        }
         else if (!strcmp(a, "--contracts")) {
             /* --contracts n'est admis que pour check (spec/cli.toml) ;
              * sur une autre commande, c'est une erreur d'usage (code 2). */
@@ -1356,8 +1651,14 @@ int main(int argc, char **argv) {
         fprintf(stderr, "tomc: --zeta-trace exige le backend C11\n");
         return EXIT_USAGE;
     }
+    if (shared && manifest) {
+        /* 1.3 niveau C : le manifeste décrit un exécutable lié ; il
+         * est incompatible avec une bibliothèque partagée. */
+        fprintf(stderr, "tomc: --shared est incompatible avec --manifest\n");
+        return EXIT_USAGE;
+    }
     if (!strcmp(cmd, "build"))
         return cmd_build(path, out, emit_c, emit_llvm, manifest, json, backend, links,
-                         nlinks, zeta_trace, zeta_graph, pgo);
+                         nlinks, zeta_trace, zeta_graph, pgo, header, shared);
     return cmd_run(path, prog_argc, prog_argv, backend, links, nlinks, zeta_trace, pgo);
 }
