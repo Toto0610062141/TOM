@@ -1507,7 +1507,7 @@ int main(int argc, char **argv) {
     }
     const char *cmd = argv[1];
     if (!strcmp(cmd, "--version")) {
-        puts("tomc " TOMC_VERSION " (TOM 1.2, backends C11 et LLVM)");
+        puts("tomc " TOMC_VERSION " (TOM 1.3, backends C11 et LLVM)");
         return EXIT_OK;
     }
     if (!strcmp(cmd, "--help") || !strcmp(cmd, "help")) {
