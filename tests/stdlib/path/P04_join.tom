@@ -1,0 +1,15 @@
+import std.path
+
+def p(s: String):
+    let _r = stdout_write(concat(concat("[", s), "]\n"))
+
+def main() -> Int:
+    p(path.join("a", "/b"))
+    p(path.join("", "b"))
+    p(path.join("a", ""))
+    p(path.join("a/", "b"))
+    p(path.join("a", "b"))
+    p(path.join("", ""))
+    p(path.join("/", "b"))
+    p(path.join("a/b", "c/d"))
+    return 0

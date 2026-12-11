@@ -1,0 +1,16 @@
+import std.path
+
+def p(s: String):
+    let _r = stdout_write(concat(concat("[", s), "]\n"))
+
+def main() -> Int:
+    p(path.extension("a/b.txt"))
+    p(path.extension("archive.tar.gz"))
+    p(path.extension(".bashrc"))
+    p(path.extension("a."))
+    p(path.extension("sans"))
+    p(path.stem("a/b.txt"))
+    p(path.stem("archive.tar.gz"))
+    p(path.stem(".bashrc"))
+    p(path.stem("a."))
+    return 0

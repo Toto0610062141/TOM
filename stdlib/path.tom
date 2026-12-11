@@ -1,4 +1,127 @@
 # Module std.path : manipulation lexicale de chemins POSIX
-# (jalon 1.4, OD-098). Aucun accès au système de fichiers : fonctions
-# pures sur les chaînes, séparateur « / ». Voir spec/stdlib-api.toml
-# [stdlib_1_4].
+# (jalon 1.4, OD-098 point 6). Aucun accès au système de fichiers :
+# fonctions pures sur les chaînes, séparateur « / » ; le caractère
+# « \ » est un caractère ordinaire. Sémantique figée par les tables
+# d'exemples de spec/stdlib-api.toml [stdlib_1_4].
+#
+# Comme dans std.text, les découpes travaillent au niveau octet
+# (byte_at, byte_len, string_bytes, string_from_bytes) ; les coupes
+# ont toujours lieu sur des octets « / » ou « . » (ASCII), donc jamais
+# au milieu d'un caractère UTF-8.
+
+pure def extrait(s: String, debut: Int, fin: Int) -> String:
+    # s[debut .. fin) ; les bornes sont supposées dans la chaîne et
+    # sur des frontières de caractères.
+    let octets = string_bytes(s)
+    let mut sel = array_new[UInt]()
+    let mut i = debut
+    while i < fin:
+        sel = array_push[UInt](sel, octets[i])
+        i += 1
+    match string_from_bytes(sel):
+        Ok(t):
+            return t
+        Err(_):
+            return ""
+
+pure def commence_par_slash(s: String) -> Bool:
+    return byte_len(s) > 0 and byte_at(s, 0) == 47
+
+pub pure def join(a: String, b: String) -> String:
+    if commence_par_slash(b):
+        return b
+    if byte_len(a) == 0:
+        return b
+    if byte_len(b) == 0:
+        return a
+    if byte_at(a, byte_len(a) - 1) == 47:
+        return concat(a, b)
+    return concat(concat(a, "/"), b)
+
+pure def retirer_dernier(a: Array[String]) -> Array[String]:
+    let mut r = array_new[String]()
+    let mut i = 0
+    while i < array_len[String](a) - 1:
+        r = array_push[String](r, a[i])
+        i += 1
+    return r
+
+pub pure def normalize(p: String) -> String:
+    let absolu = commence_par_slash(p)
+    let n = byte_len(p)
+    let mut pile = array_new[String]()
+    let mut i = 0
+    while i <= n:
+        # Composant courant : p[i .. j), j = prochain « / » ou la fin.
+        let mut j = i
+        while j < n and byte_at(p, j) != 47:
+            j += 1
+        let comp = extrait(p, i, j)
+        if comp == "..":
+            let m = array_len[String](pile)
+            if m > 0 and pile[m - 1] != "..":
+                pile = retirer_dernier(pile)
+            elif not absolu:
+                pile = array_push[String](pile, "..")
+        elif comp != "" and comp != ".":
+            pile = array_push[String](pile, comp)
+        i = j + 1
+    let mut r = ""
+    if absolu:
+        r = "/"
+    let mut k = 0
+    for comp in pile:
+        if k > 0:
+            r = concat(r, "/")
+        r = concat(r, comp)
+        k += 1
+    if array_len[String](pile) == 0 and not absolu:
+        return "."
+    return r
+
+pub pure def filename(p: String) -> String:
+    let n = byte_len(p)
+    let mut f = n
+    while f > 0 and byte_at(p, f - 1) == 47:
+        f -= 1
+    if f == 0:
+        return ""
+    let mut i = f - 1
+    while i >= 0 and byte_at(p, i) != 47:
+        i -= 1
+    return extrait(p, i + 1, f)
+
+pub pure def dirname(p: String) -> String:
+    let n = byte_len(p)
+    let mut f = n
+    while f > 0 and byte_at(p, f - 1) == 47:
+        f -= 1
+    if f == 0:
+        if n > 0:
+            return "/"
+        return ""
+    let mut i = f - 1
+    while i >= 0 and byte_at(p, i) != 47:
+        i -= 1
+    if i < 0:
+        return ""
+    if i == 0:
+        return "/"
+    return extrait(p, 0, i)
+
+pub pure def extension(p: String) -> String:
+    let nom = filename(p)
+    let n = byte_len(nom)
+    let mut i = n - 1
+    while i >= 0 and byte_at(nom, i) != 46:
+        i -= 1
+    if i <= 0 or i == n - 1:
+        return ""
+    return extrait(nom, i + 1, n)
+
+pub pure def stem(p: String) -> String:
+    let nom = filename(p)
+    let ext = extension(p)
+    if byte_len(ext) == 0:
+        return nom
+    return extrait(nom, 0, byte_len(nom) - byte_len(ext) - 1)

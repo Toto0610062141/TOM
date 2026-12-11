@@ -1,0 +1,39 @@
+# Corpus std.path (bibliothèque standard 1.4) : chaque cas est compilé
+# et exécuté sous les deux backends (c11 et llvm) par
+# scripts/run_stdlib_tests.sh ; stdout comparé octet pour octet.
+version = "1.4.0"
+
+[[case]]
+id = "P01"
+file = "P01_normalize_spec.tom"
+mode = "RUN"
+object = "normalize : les exemples de la table de la spécification"
+rule = "OD-098 point 6 / stdlib-api.toml [stdlib_1_4] std.path normalize"
+
+[[case]]
+id = "P02"
+file = "P02_filename_dirname.tom"
+mode = "RUN"
+object = "filename et dirname : les exemples des tables de la spécification"
+rule = "OD-098 point 6 / stdlib-api.toml [stdlib_1_4] std.path filename, dirname"
+
+[[case]]
+id = "P03"
+file = "P03_extension_stem.tom"
+mode = "RUN"
+object = "extension et stem : les exemples des tables de la spécification"
+rule = "OD-098 point 6 / stdlib-api.toml [stdlib_1_4] std.path extension, stem"
+
+[[case]]
+id = "P04"
+file = "P04_join.tom"
+mode = "RUN"
+object = "join : les quatre règles (b absolu, a vide, b vide, a terminé par /) et le cas général"
+rule = "OD-098 point 6 / stdlib-api.toml [stdlib_1_4] std.path join"
+
+[[case]]
+id = "P05"
+file = "P05_composes.tom"
+mode = "RUN"
+object = "Cas composés : normalize(join(...)), slashs multiples, « .. » multiples en relatif et en absolu, nom seul, racine seule, chaîne vide"
+rule = "OD-098 point 6 / stdlib-api.toml [stdlib_1_4] std.path"

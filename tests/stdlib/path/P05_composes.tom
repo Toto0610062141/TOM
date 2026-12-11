@@ -1,0 +1,26 @@
+import std.path
+
+def p(s: String):
+    let _r = stdout_write(concat(concat("[", s), "]\n"))
+
+def main() -> Int:
+    p(path.normalize(path.join("a//", "./b/../c")))
+    p(path.normalize("a///b////c"))
+    p(path.normalize("a/b/../../.."))
+    p(path.normalize("/a/../../b"))
+    p(path.normalize("../../x"))
+    p(path.normalize("/../../.."))
+    p(path.normalize("a/"))
+    p(path.normalize("."))
+    p(path.normalize(".."))
+    p(path.filename("seul"))
+    p(path.dirname("seul"))
+    p(path.filename("/"))
+    p(path.dirname("/"))
+    p(path.filename("//"))
+    p(path.normalize("//"))
+    p(path.extension("a/b.c/d"))
+    p(path.stem("a/b.c/d"))
+    p(path.dirname("a//b"))
+    p(path.join(path.dirname("a/b/c.txt"), path.filename("a/b/c.txt")))
+    return 0

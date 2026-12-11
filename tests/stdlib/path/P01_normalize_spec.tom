@@ -1,0 +1,15 @@
+import std.path
+
+def p(s: String):
+    let _r = stdout_write(concat(concat("[", s), "]\n"))
+
+def main() -> Int:
+    p(path.normalize("a//b/./c"))
+    p(path.normalize("a/b/../c"))
+    p(path.normalize("/../a"))
+    p(path.normalize("../a"))
+    p(path.normalize("a/../../b"))
+    p(path.normalize(""))
+    p(path.normalize("/"))
+    p(path.normalize("./"))
+    return 0

@@ -1,0 +1,18 @@
+import std.path
+
+def p(s: String):
+    let _r = stdout_write(concat(concat("[", s), "]\n"))
+
+def main() -> Int:
+    p(path.filename("a/b/c.txt"))
+    p(path.filename("a/b/"))
+    p(path.filename("c.txt"))
+    p(path.filename("/"))
+    p(path.filename(""))
+    p(path.dirname("a/b/c.txt"))
+    p(path.dirname("c.txt"))
+    p(path.dirname("/c.txt"))
+    p(path.dirname("/"))
+    p(path.dirname("a/b/"))
+    p(path.dirname(""))
+    return 0
