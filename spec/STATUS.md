@@ -531,6 +531,54 @@ compilateur : **1.0.0**. Critère central atteint et prouvé :
   stage2.c ≡ stage3.c maintenu ; 7 PDF du kit régénérés.
   Rapport : `docs/milestones/1.1.2.md`. Statut : Testée (Linux).
 
+## Version 1.2.0 livrée le 2026-12-11 — Performance (feuille de route, chantier 1.2)
+
+- **Proof-Guided Optimization (OD-096, `spec/pgo.md`)** : le
+  prouveur de contrats gagne la multiplication par une constante
+  dans les formes linéaires R2 (§6.3) et la règle **R4**
+  (§6.8, intervalles compositionnels) ; la passe 5 produit en
+  outre une analyse par intervalles du corps (point fixe de
+  boucle, élargissement, marquage au passage final) qui marque
+  les opérations entières prouvées sans débordement. Les
+  backends émettent alors l'opération native (C parenthésé,
+  formes IR `…n` §4, abaissement LLVM natif). Évolution bornée
+  d'OD-069 : les contrôles de contrats restent toujours
+  exécutés ; seuls les contrôles arithmétiques internes
+  redondants avec une preuve sont allégés ; `--no-pgo`
+  désactive tout. Un statut préexistant change, par l'amendement
+  §6.3 lui-même : C031 passe PROVED (R2).
+- **Sûreté du prouveur renforcée** : resserrement des faits
+  divisé par le coefficient avec arrondi sûr (avant : borne non
+  sûre constructible pour les coefficients de module > 1, déjà
+  atteignables par `x + x`). Le fuzzing différentiel a attrapé
+  deux défauts du nouveau code, corrigés : faux prouvé sur le
+  couple `neg_literal` (l'intervalle plein du littéral brut,
+  composé par la négation, perdait `INT64_MIN` ; §3.2 amendée —
+  singleton exact obligatoire) et débordement `__int128` non
+  gardé dans les produits de constantes R2 (abandon de forme).
+  Corpus différentiel `tests/pgo/` : 22 cas × 4 configurations ;
+  mutations du prouveur : 4/4 détectées.
+- **Audit runtime et chemin IR/LLVM** : dépassement de tas
+  corrigé dans `tom_arr_detach` (capacité déclarée supérieure à
+  l'allocation sur la copie COW ; corruption malloc fatale en
+  1.1.2, reproductible depuis un programme TOM) ; fuite IR/LLVM
+  de la réserve 1.1.2 résorbée à la cause (`ir_call` : release
+  des temporaires d'arguments des builtins) ; llvmgen : alloca
+  hoistés hors des boucles (épuisement de pile), patron
+  accumulateur restauré, `get.charge` sur `Result` dynamique ;
+  pilote : bitcode runtime LLVM en -O2. Gains : boucle dense
+  C11 ×1,8 (PGO), boucles chaudes LLVM ×2,4 à ×15 (surtout -O2
+  et correctifs) ; SYBIL : perft identique, recherche +4 % à
+  +13 %, NNUE −2 % à +20 % — la boucle NNUE multiplie des
+  éléments de tableaux, pleins pour l'analyse (limite
+  documentée). Fuites résiduelles documentées au rapport.
+- **Portes** : `make test` gcc et clang-18 verts, `make
+  sanitize` vert, `make fuzz` vert (500 programmes, graine
+  20261209 ; passe étendue 1 500, 0 échec), `make conformance`
+  5 PASS (section PGO ajoutée), point fixe stage2.c ≡ stage3.c
+  maintenu. Rapport : `docs/milestones/1.2.md`. Statut :
+  Testée (Linux).
+
 ## Baseline vérifiée le 2026-12-09 (étape 0 de la mission 0.1 → 1.0)
 
 - `make CC=gcc test` : lexer 47, parser 55, compilateur 59, lint 10, outillage 48 = **219 PASS**, exit 0.

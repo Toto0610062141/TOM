@@ -34,7 +34,7 @@ Compilateur C : variable `TOM_CC` (par défaut `cc`), appelé avec `-std=c11 -O2
 | 2 Parser | `compiler/parser/` | AST avec positions (`docs/PARSER.md`) |
 | 3 Resolver | `compiler/resolver/` | portées, masquage, références anticipées (OD-044, OD-045), prélude (OD-058), `main` |
 | 4 Type checker | `compiler/typecheck/` | types, littéraux, mutabilité, chemins de retour, constructions refusées en 0.1 |
-| 5 Contract verifier | `compiler/verifier/` | obligations (une par clause) et prouveur sûr R1/R2/R3 depuis la 0.4 : statuts PROVED / RUNTIME_CHECKED / FAILED (UNKNOWN jamais produit), niveaux P0–P5, rapport `tomc check --contracts` (humain et JSON) ; FAILED = avertissement TOM-VERIFY-002 non bloquant ; PROVED ne supprime pas le contrôle à l'exécution |
+| 5 Contract verifier | `compiler/verifier/` | obligations (une par clause) et prouveur sûr R1/R2/R3 depuis la 0.4, R4 et multiplication par constante (R2) depuis la 1.2 : statuts PROVED / RUNTIME_CHECKED / FAILED (UNKNOWN jamais produit), niveaux P0–P5, rapport `tomc check --contracts` (humain et JSON) ; FAILED = avertissement TOM-VERIFY-002 non bloquant ; PROVED ne supprime pas le contrôle de contrat à l'exécution. La passe produit aussi l'analyse PGO (1.2, `spec/pgo.md`) : par opération entière du corps, preuve ou non de l'absence de débordement, consommée par les backends (OD-096) |
 | 5 (suite) Production de l'IR | `compiler/ir/` | depuis la 0.6 (DR-09, OD-077) : émission de la TOM-IR du programme entier en fin de passe 5 (format : `spec/ir.md`) ; pas de septième passe |
 | 6 Backend C11 | `compiler/backend_c11/` + `runtime/tom_runtime.h` | lowering en temporaires (ordre gauche-droite garanti), arithmétique vérifiée |
 | 6 Backend LLVM | `compiler/backend_llvm/` | depuis la 0.6 (OD-078) : traduit la TOM-IR en LLVM IR, lié au runtime C compilé en bitcode |
@@ -310,7 +310,14 @@ RUN-137) avec `scripts/run_contract_tests.sh`.
   contradictoires = sortie inatteignable = PROVED par vacuité),
   R3 (conditions d'un `if` englobant, par sortie, sans
   réaffectation ni masquage entre condition et sortie ; ni `while`
-  ni `match`) ; composition `and` / `or` / `not`. Règle invariante :
+  ni `match`) ; composition `and` / `or` / `not`. Depuis la 1.2 :
+  R2 admet la multiplication par une constante dans les formes
+  linéaires (§6.3) et R4 (§6.8) décide des comparaisons Int par
+  intervalles compositionnels. Le resserrement des faits divise
+  désormais par le coefficient avec arrondi sûr : avant la 1.2, un
+  coefficient de module > 1 (possible dès `x + x`) pouvait produire
+  une borne non sûre — faux PROVED constructible, corrigé et couvert
+  par la suite. Règle invariante :
   UNKNOWN n'est jamais PROVED. Protocole de mutation (plan §8,
   re-joué en clôture) : 13/15 détectées ; R3(c) non détectée mais
   justifiée (clés = identifiants de symboles) ; R3(e) sans cible.
@@ -545,6 +552,49 @@ Preuves : parité P19 (repro SYBIL), P20 (copie à l'écriture
 imbriquée), P21 (idiome d'écriture TT) ; snapshot IR I018 ;
 SYBIL TOM validé de bout en bout sous backend LLVM
 (`docs/milestones/1.1.1.md`).
+
+## Performance 1.2 — implémenté (OD-096)
+
+- **Proof-Guided Optimization** (`spec/pgo.md`) : la passe 5
+  analyse le corps de chaque fonction, zêta et lambda par
+  intervalles (amorçage par les faits des `requires`, point fixe de
+  boucle avec élargissement, marquage au seul passage final) et
+  marque les opérations entières dont l'absence de débordement —
+  et, pour `/` et `%`, de division par zéro — est démontrée. Les
+  backends émettent alors l'opération native (opérateur C
+  parenthésé ; formes IR `iaddn`…`inegn`, `spec/ir.md` §4 ;
+  abaissement LLVM `add`/`sdiv`/`srem`…). Évolution d'OD-069
+  strictement bornée : les contrôles de **contrats** restent
+  toujours exécutés ; seuls les contrôles arithmétiques internes
+  redondants avec une preuve sont allégés. `--no-pgo` (build, run,
+  ir) désactive tout. Le couple `neg_literal` (OD-020) est traité
+  comme le singleton exact de sa valeur — en particulier
+  `-9223372036854775808` vaut `[INT64_MIN, INT64_MIN]` ; composer
+  l'intervalle plein du littéral brut par la négation perdait
+  `INT64_MIN` et a produit un faux prouvé, détecté par le fuzzing
+  différentiel et corrigé (cas permanents T11/T12/A6 du corpus
+  `tests/pgo/`, 22 cas × 4 configurations ; protocole de mutation
+  du prouveur `scripts/mutate_prover.py`, 4/4 détectées).
+- **Audit du runtime et du chemin IR/LLVM** (`benches/`) : défaut
+  de correction corrigé dans `tom_arr_detach` (la copie COW
+  déclarait la capacité de la source pour une allocation
+  dimensionnée à la longueur : dépassement de tas reproductible
+  depuis un programme TOM ordinaire, corruption malloc fatale en
+  1.1.2) ; fuite du chemin IR/LLVM résorbée à sa cause racine
+  (`ir_call` ne libérait pas les temporaires d'arguments des
+  builtins du runtime, dont la convention diffère des fonctions
+  TOM) ; côté llvmgen, alloca de temporaires hoistés dans le bloc
+  d'entrée (épuisement de pile LLVM au-delà de ~600 000 poussées),
+  patron accumulateur restauré après le correctif `ir_call`, et
+  sélection dynamique sur le tag pour `get.charge` sur `Result`
+  (repli statique fautif pour les charges de même type) ; pilote :
+  bitcode runtime LLVM compilé en `-O2` (les aides ne sont plus
+  `optnone`, l'inlining redevient possible). Gains mesurés et
+  limites : `docs/milestones/1.2.md` et `benches/RESULTATS.md`.
+  Fuites résiduelles documentées (littéraux de tableaux côté IR,
+  résidu de `std.text.slice`, temporaires de corps de boucle
+  communs aux deux backends) : hors périmètre, consignées au
+  rapport de jalon.
 
 ## Limites annoncées (0.3 et 0.4)
 

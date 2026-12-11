@@ -11,7 +11,7 @@ source.tom
   2. Parser         compiler/parser/      AST avec positions et identifiants de nœuds
   3. Resolver       compiler/resolver/    portées, symboles, prélude, main
   4. Type checker   compiler/typecheck/   types, mutabilité, chemins de retour
-  5. Verifier       compiler/verifier/    contrats (R1/R2/R3 ; rapport check --contracts)
+  5. Verifier       compiler/verifier/    contrats (R1-R4 ; check --contracts ; PGO 1.2)
   6. Backend C11    compiler/backend_c11/ lowering + C11 + runtime intégré
         -> compilateur C (TOM_CC ou cc, -std=c11 -O2 -lm) -> exécutable
 ```

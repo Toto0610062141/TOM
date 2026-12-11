@@ -183,12 +183,13 @@ def main() -> Int:
 
 | Statut | Signification |
 |---|---|
-| PROVED | démontré par le prouveur sûr et limité (R1 évaluation constante, R2 intervalles sur `Int`, R3 conditions d'un `if` englobant) |
+| PROVED | démontré par le prouveur sûr et limité (R1 évaluation constante, R2 intervalles sur `Int` — multiplication par une constante admise depuis la 1.2 —, R3 conditions d'un `if` englobant, R4 intervalles compositionnels depuis la 1.2) |
 | RUNTIME_CHECKED | vérifié à l'exécution (statut par défaut en 0.4) |
 | UNKNOWN | le vérificateur ne peut conclure — **jamais présenté comme PROVED** ; non produit en 0.4 |
 | FAILED | le prouveur a établi que la clause est fausse sur une sortie atteignable (avertissement TOM-VERIFY-002) |
 
 - Le rapport `tomc check --contracts` donne le statut de chaque obligation, avec son niveau P0 à P5 (présentation seulement).
+- Depuis la 1.2 (OD-096, `spec/pgo.md`), les preuves alimentent aussi le Proof-Guided Optimization : une opération entière du corps *prouvée* sans débordement est émise en natif, sans aide vérifiée — les contrôles de contrats, eux, restent toujours exécutés, et `--no-pgo` désactive l'allègement.
 - Le prouveur ne prouve jamais rien qui touche aux flottants/NaN, aux chaînes, aux tableaux, aux appels de fonctions, aux effets de bord, à l'aliasing, aux conditions de `while` ou aux motifs de `match`.
 
 # 7. Limites explicites
