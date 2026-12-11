@@ -1,0 +1,47 @@
+# Régression (audit TOM-LAB, point 6, critique) : un contexte de chaîne
+# porteur d'un champ Array[Float], partagé par DEUX étapes et réutilisé
+# en boucle. Avant le correctif, le backend C11 libérait le champ tableau
+# une fois de trop (la zêta libère son contexte à son retour, le helper
+# « run » libérait ensuite le même tom_zc<i>) : heap-use-after-free dès
+# la 2e itération sous ASan. Le cas est exécuté par run_zeta_tests.sh,
+# y compris en build ASan quand l'outillage le permet.
+# Sortie attendue : 5 × (14 + 2 + 1) = 85.
+
+pub struct Cfg:
+    poids: Array[Float]
+    actif: Bool
+
+pub struct Demande:
+    x: Int
+
+zeta etape1(d: Demande) -> Int:
+    context cfg: Cfg
+    return d.x + array_len[Float](cfg.poids)
+
+zeta etape2(d: Int) -> Int:
+    context cfg: Cfg
+    return d + array_len[Float](cfg.poids)
+
+chain tuyau = zeta etape1 >> zeta etape2
+
+pub def lancer(d: Demande, c: Cfg) -> Int:
+    return run(tuyau, d, cfg = c)
+
+def main() -> Int:
+    let mut total = 0
+    let mut i = 0
+    while i < 5:
+        let mut p = array_new[Float]()
+        p = array_push[Float](p, 1.5)
+        p = array_push[Float](p, 2.5)
+        let cfg = Cfg(p, true)
+        total = total + lancer(Demande(10), cfg)
+        # Le contexte reste vivant chez l'appelant après le « run ».
+        total = total + array_len[Float](cfg.poids)
+        # Allocations ultérieures : réutiliseraient un bloc libéré à tort.
+        let mut q = array_new[Float]()
+        q = array_push[Float](q, 3.5)
+        total = total + array_len[Float](q)
+        i = i + 1
+    let _r = stdout_write(concat(to_string(total), "\n"))
+    return 0

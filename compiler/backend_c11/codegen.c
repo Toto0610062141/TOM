@@ -2020,7 +2020,10 @@ static void ztmp_consume(Gen *g, unsigned tmp) {
  * l'appel ; sinon « inval » est une lvalue, d'abord copiée avec
  * retain dans un temporaire transféré. Les arguments de contexte
  * sont les paramètres tom_zc<i> du helper, retrouvés par nom dans la
- * signature du contexte de l'étape. */
+ * signature du contexte de l'étape : chacun est retenu avant l'appel,
+ * car la zêta libère ses ressources de contexte à son retour — elle
+ * consomme donc cette référence retenue, et le helper libère ensuite
+ * sa propre référence une seule fois (audit TOM-LAB, point 6). */
 static unsigned zeta_leaf(Gen *g, const TomModule *fm, const TomNode *decl,
                           const char *inval, TomType inty, unsigned owned_tmp) {
     const TomTypes *dt = fm ? fm->types : g->ty;
@@ -2048,6 +2051,19 @@ static unsigned zeta_leaf(Gen *g, const TomModule *fm, const TomNode *decl,
                 (int)decl->name_len, decl->name);
         line(g);
         fprintf(g->out, "int64_t tom_zt%u = tom_b_monotonic_ns();\n", seq);
+    }
+    /* Contexte : transfert explicite, symétrique de la valeur
+     * d'entrée. Sans ce retain, la zêta (qui libère son contexte à
+     * son retour) et le helper (qui libère tom_zc<i> après les
+     * étapes) libéraient deux fois la même référence. */
+    for (size_t i = 0; i < tom_ctx_count(dctx); i++) {
+        uint32_t nl = 0;
+        const char *nm = tom_ctx_name(dctx, i, &nl);
+        int idx = tom_ctx_find(g->zeta_ctx, nm, nl);
+        if (idx < 0) continue;
+        char cb[32];
+        snprintf(cb, sizeof cb, "tom_zc%d", idx);
+        emit_retain_lv(g, tom_ctx_type(dctx, i), cb);
     }
     char fname[640];
     unit_func_name(g, fm, decl, NULL, 0, fname, sizeof fname);
