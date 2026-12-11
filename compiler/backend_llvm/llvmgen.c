@@ -4270,7 +4270,10 @@ bool tom_llvmgen(FILE *out, const TomIrModule *m, const char *rt_file, int main_
     free(g_funcs);
     g_funcs = NULL;
     g_nfuncs = 0;
-    for (size_t i = 0; i < g_next; i++) free(g_ext_names[i]);
+    for (size_t i = 0; i < g_next; i++) {
+        free(g_ext_names[i]);
+        if (g_ext_params) free(g_ext_params[i]);
+    }
     free(g_ext_names);
     free(g_ext_unitret);
     free(g_ext_params);
