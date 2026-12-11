@@ -1006,6 +1006,28 @@ static TomType named_call(Checker *c, const TomNode *e, const TomSymbol *s,
         TomType t = expr(c, arg, params[i]);
         if (t != params[i]) mismatch(c, arg->span, params[i], t);
     }
+    /* 1.3 niveau B (FFI-F-07) : l'argument d'un paramètre « out »
+     * d'un appel « extern » doit être le nom d'une variable locale
+     * déclarée « let mut » — le code produit passe l'adresse de la
+     * variable à C, qui y écrit la valeur. Toute autre forme
+     * (littéral, expression, champ, élément de tableau, variable
+     * immuable, paramètre) : TOM-TYPE-032. */
+    if (s->kind == TOM_SYM_FUNC && s->decl->kind == TOM_N_EXTERN) {
+        for (int i = 0; i < np; i++) {
+            const TomNode *prm = s->decl->list.items[i];
+            if (prm->ffi_mode != TOM_FFI_OUT) continue;
+            const TomNode *arg = e->list.items[i];
+            const TomSymbol *as =
+                arg->kind == TOM_N_IDENT ? tom_symbol_of(c->res, arg) : NULL;
+            if (!as || as->kind != TOM_SYM_LOCAL || !as->is_mut)
+                err(c, "TOM-TYPE-032", arg->span,
+                    "déclarer une variable locale « let mut nom: Type = … », "
+                    "puis passer son seul nom en argument du paramètre « out »",
+                    "argument du paramètre « out » « %.*s » non conforme : "
+                    "le nom d'une variable locale « let mut » est attendu",
+                    (int)prm->name_len, prm->name);
+        }
+    }
     return set(c, e, ret);
 }
 
@@ -2820,6 +2842,39 @@ static void signatures_phase(Checker *c) {
                         "paramètre, types opaques, « extern struct », Option[opaque]",
                         "type %s non admis dans une signature « extern »",
                         tom_type_name(t));
+                /* 1.3 niveau B (FFI-F-08) : matrice mode × type. Le
+                 * contrôle ne s'applique qu'aux types admis (sinon
+                 * TOM-TYPE-023 ci-dessus porte déjà le refus). */
+                if (ok && prm->ffi_mode != TOM_FFI_BORROW) {
+                    bool mok;
+                    bool is_scalar = t == TOM_TY_INT || t == TOM_TY_UINT ||
+                                     t == TOM_TY_FLOAT || t == TOM_TY_BOOL ||
+                                     t == TOM_TY_BYTE;
+                    switch (prm->ffi_mode) {
+                    case TOM_FFI_MUT:
+                        mok = tom_type_kind(t) == TOM_TYK_ARRAY || t == TOM_TY_STRING ||
+                              type_is_extern_struct(c, t);
+                        break;
+                    case TOM_FFI_OWNED:
+                        mok = type_is_opaque(c, t) || type_is_extern_struct(c, t);
+                        break;
+                    case TOM_FFI_OUT:
+                        mok = is_scalar || type_is_opaque(c, t) ||
+                              type_is_option_opaque(c, t) || type_is_extern_struct(c, t);
+                        break;
+                    default:
+                        mok = true;
+                        break;
+                    }
+                    if (!mok)
+                        err(c, "TOM-TYPE-031", prm->a->span,
+                            "choisir un mode admis pour ce type par la matrice de "
+                            "spec/ffi.md §6.5, ou retirer le mode (emprunt en "
+                            "lecture par défaut)",
+                            "mode « %s » incompatible avec le type %s d'un "
+                            "paramètre « extern »",
+                            tom_ffi_mode_name(prm->ffi_mode), tom_type_name(t));
+                }
             }
             if (d->a) {
                 TomType t = c->ty->fn_ret[d->id];

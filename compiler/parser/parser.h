@@ -107,6 +107,26 @@ typedef enum {
                        * name, a : expression valeur */
 } TomNodeKind;
 
+/* 1.3 (OD-097, spec/ffi.md §6) : modes de propriété des paramètres
+ * des déclarations « extern def » (et, au niveau C, « export def »).
+ * Le défaut (TOM_FFI_BORROW) est l'emprunt en lecture. Le mode est
+ * porté par le nœud TOM_N_PARAM (champ ffi_mode). */
+typedef enum {
+    TOM_FFI_BORROW = 0, /* (défaut) emprunt en lecture, durée de l'appel */
+    TOM_FFI_MUT = 1,    /* emprunt mutable, durée de l'appel */
+    TOM_FFI_OWNED = 2,  /* transfert de propriété à C */
+    TOM_FFI_OUT = 3     /* paramètre écrit par C */
+} TomFfiMode;
+
+static inline const char *tom_ffi_mode_name(int mode) {
+    switch (mode) {
+    case TOM_FFI_MUT: return "mut";
+    case TOM_FFI_OWNED: return "owned";
+    case TOM_FFI_OUT: return "out";
+    default: return "";
+    }
+}
+
 typedef struct TomNode TomNode;
 
 typedef struct {
@@ -135,6 +155,9 @@ struct TomNode {
                                * « extern struct » (boîte tas, disposition C) */
     bool is_abstract;       /* 0.5 : vrai pour une signature de trait (FUNC
                                * sans corps) */
+    uint8_t ffi_mode;       /* 1.3 (OD-097) : PARAM d'une déclaration
+                               * « extern » seulement — TomFfiMode ;
+                               * TOM_FFI_BORROW (0) partout ailleurs */
     uint32_t parens;        /* nombre de paires de parenthèses autour de l'expression */
     TomNode *a, *b;
     TomNodeList list, list2, list3;

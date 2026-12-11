@@ -2341,19 +2341,45 @@ static unsigned gen_run_call(Gen *g, const TomNode *e) {
     return k;
 }
 
+/* Nom C de la variable désignée par un nœud IDENT (arguments
+ * « out » et détachements « mut » : le code produit travaille alors
+ * directement sur l'emplacement de la variable). */
+static void ffi_var_name(Gen *g, const TomNode *arg, char *buf, size_t cap) {
+    const TomSymbol *s = tom_symbol_of(g->res, arg);
+    if (s)
+        snprintf(buf, cap, "v_%.*s_%u", (int)s->name_len, s->name, (unsigned)s->id);
+    else
+        snprintf(buf, cap, "/* identifiant inconnu */ v0");
+}
+
 /* 1.3 (FFI-D-02, FFI-D-03, FFI-E-05) : arguments C d'un appel
  * « extern », expansés selon le prototype dérivé de la déclaration.
  * Array[T] : (const T *)données, longueur — le tableau TOM garantit
  * des données contiguës, aucune copie. String : données + longueur
  * en octets. Option[opaque] : pointeur ou NULL. « extern struct » :
- * le pointeur de boîte, tel quel. */
-static void emit_extern_call_args(Gen *g, const TomNode *decl, const unsigned *args,
+ * le pointeur de boîte, tel quel.
+ * 1.3 niveau B (§6) : « mut » prête le pointeur non const ; « out »
+ * passe l'adresse de la variable (pour Option[opaque], l'adresse du
+ * temporaire pointeur préparé par l'appelant — voir call) ; « owned »
+ * ne change pas l'argument (l'effet est l'absence de relâche). */
+static void emit_extern_call_args(Gen *g, const TomNode *e, const TomNode *decl,
+                                  const unsigned *args, const unsigned *holders,
                                   size_t n) {
     for (size_t i = 0; i < n; i++) {
-        TomType pt = type_of(g, decl->list.items[i]);
+        const TomNode *prm = decl->list.items[i];
+        TomType pt = type_of(g, prm);
         if (i) fputs(", ", g->out);
-        if (tom_type_kind(pt) == TOM_TYK_ARRAY) {
-            fprintf(g->out, "(const %s *)t%u->data, t%u->len",
+        if (prm->ffi_mode == TOM_FFI_OUT) {
+            if (tom_type_kind(pt) == TOM_TYK_OPTION) {
+                fprintf(g->out, "&t%u", holders[i]);
+            } else {
+                char vn[192];
+                ffi_var_name(g, e->list.items[i], vn, sizeof vn);
+                fprintf(g->out, "&%s", vn);
+            }
+        } else if (tom_type_kind(pt) == TOM_TYK_ARRAY) {
+            fprintf(g->out, "(%s%s *)t%u->data, t%u->len",
+                    prm->ffi_mode == TOM_FFI_MUT ? "" : "const ",
                     ctype(tom_type_arg(pt, 0)), args[i], args[i]);
         } else if (pt == TOM_TY_STRING) {
             fprintf(g->out, "t%u->data, t%u->len", args[i], args[i]);
@@ -2362,6 +2388,26 @@ static void emit_extern_call_args(Gen *g, const TomNode *decl, const unsigned *a
         } else {
             fprintf(g->out, "t%u", args[i]);
         }
+    }
+}
+
+/* 1.3 niveau B (FFI-F-06) : après un appel « extern », répercute les
+ * paramètres « out » de type Option[opaque] : le pointeur écrit par C
+ * dans le temporaire devient None (NULL) ou Some(pointeur) dans la
+ * variable TOM. Les autres types « out » sont écrits par C
+ * directement dans la variable (adresse passée à l'appel). */
+static void emit_extern_out_writebacks(Gen *g, const TomNode *e, const TomNode *decl,
+                                       const unsigned *holders, size_t n) {
+    for (size_t i = 0; i < n; i++) {
+        const TomNode *prm = decl->list.items[i];
+        if (prm->ffi_mode != TOM_FFI_OUT) continue;
+        TomType pt = type_of(g, prm);
+        if (tom_type_kind(pt) != TOM_TYK_OPTION) continue;
+        char vn[192];
+        ffi_var_name(g, e->list.items[i], vn, sizeof vn);
+        line(g);
+        fprintf(g->out, "%s = (%s){ .some = t%u != NULL, .value = t%u };\n", vn,
+                ctype(pt), holders[i], holders[i]);
     }
 }
 
@@ -2382,9 +2428,78 @@ static unsigned call(Gen *g, const TomNode *e) {
         return call_method_or_value(g, e);
     unsigned args[64];
     size_t n = e->list.count < 64 ? e->list.count : 64;
-    for (size_t i = 0; i < n; i++) args[i] = expr(g, e->list.items[i]);
+    /* 1.3 niveau B (§6) : préparation des appels « extern » à modes.
+     * « mut » sur Array[T] : détachement (copie à l'écriture) du
+     * tampon prêté AVANT l'évaluation des arguments — si l'argument
+     * est une variable, on détache la variable elle-même (la mutation
+     * de C sera visible par elle, et seulement par elle : une autre
+     * référence au même tableau garde l'ancien tampon) ; si c'est une
+     * expression, on détache le temporaire évalué. « out » : les
+     * arguments ne sont pas évalués comme des valeurs (le typage a
+     * exigé le nom d'une variable « let mut », FFI-F-07). */
+    const bool is_extern = s->kind == TOM_SYM_FUNC && s->decl->kind == TOM_N_EXTERN;
+    const TomNode *xdecl = is_extern ? s->decl : NULL;
+    unsigned holders[64];
+    for (size_t i = 0; i < 64; i++) holders[i] = 0;
+    if (is_extern) {
+        for (size_t i = 0; i < n; i++) {
+            const TomNode *prm = xdecl->list.items[i];
+            if (prm->ffi_mode == TOM_FFI_MUT &&
+                tom_type_kind(type_of(g, prm)) == TOM_TYK_ARRAY &&
+                e->list.items[i]->kind == TOM_N_IDENT) {
+                char vn[192];
+                ffi_var_name(g, e->list.items[i], vn, sizeof vn);
+                line(g);
+                fprintf(g->out, "tom_arr_detach(&%s);\n", vn);
+            }
+        }
+    }
+    for (size_t i = 0; i < n; i++) {
+        if (is_extern && xdecl->list.items[i]->ffi_mode == TOM_FFI_OUT) {
+            args[i] = 0;
+            continue;
+        }
+        args[i] = expr(g, e->list.items[i]);
+    }
+    if (is_extern) {
+        for (size_t i = 0; i < n; i++) {
+            const TomNode *prm = xdecl->list.items[i];
+            TomType pt = type_of(g, prm);
+            if (prm->ffi_mode == TOM_FFI_MUT && tom_type_kind(pt) == TOM_TYK_ARRAY &&
+                e->list.items[i]->kind != TOM_N_IDENT) {
+                line(g);
+                fprintf(g->out, "tom_arr_detach(&t%u);\n", args[i]);
+            }
+            if (prm->ffi_mode == TOM_FFI_OUT) {
+                char vn[192];
+                ffi_var_name(g, e->list.items[i], vn, sizeof vn);
+                const TomTypeInfo *info =
+                    tom_type_kind(pt) == TOM_TYK_USER ? user_decl_of(g, pt) : NULL;
+                if (info && info->is_extern_struct) {
+                    /* FFI-F-06 : boîte fraîche allouée avant l'appel
+                     * et liée à la variable (l'ancienne valeur est
+                     * relâchée) ; C écrit les champs par le pointeur
+                     * ou remplace la boîte via « &variable ». */
+                    char mn[512];
+                    mirror_name(pt, mn, sizeof mn);
+                    emit_release_lv(g, pt, vn);
+                    line(g);
+                    fprintf(g->out, "%s = (%s *)tom_ffi_alloc(sizeof(%s));\n", vn, mn,
+                            mn);
+                } else if (tom_type_kind(pt) == TOM_TYK_OPTION) {
+                    /* Option[opaque] : la variable TOM est une
+                     * structure { some, value } ; C attend l'adresse
+                     * d'un pointeur nu — temporaire pointeur préparé
+                     * ici, répercuté dans la variable après l'appel
+                     * (emit_extern_out_writebacks). */
+                    holders[i] = new_tmp(g, tom_type_arg(pt, 0));
+                    fprintf(g->out, "%s.some ? %s.value : NULL;\n", vn, vn);
+                }
+            }
+        }
+    }
     TomType rt = type_of(g, e);
-    if (s->kind == TOM_SYM_FUNC && s->decl->kind == TOM_N_EXTERN) {
+    if (is_extern) {
         /* 0.6 (OD-079) : appel FFI — le symbole C est le nom TOM
          * exact, sans mangling ni préfixe d'unité ; la déclaration
          * « extern » est émise avec les prototypes (emit_extern_decl).
@@ -2397,8 +2512,9 @@ static unsigned call(Gen *g, const TomNode *e) {
         if (rt == TOM_TY_UNIT) {
             line(g);
             fprintf(g->out, "%.*s(", (int)s->name_len, s->name);
-            emit_extern_call_args(g, s->decl, args, n);
+            emit_extern_call_args(g, e, s->decl, args, holders, n);
             fputs(");\n", g->out);
+            emit_extern_out_writebacks(g, e, s->decl, holders, n);
             unsigned ku = new_tmp(g, TOM_TY_UNIT);
             fputs("TOM_UNIT;\n", g->out);
             return ku;
@@ -2406,8 +2522,9 @@ static unsigned call(Gen *g, const TomNode *e) {
         if (tom_type_kind(rt) == TOM_TYK_OPTION) {
             unsigned kr = new_tmp(g, tom_type_arg(rt, 0));
             fprintf(g->out, "%.*s(", (int)s->name_len, s->name);
-            emit_extern_call_args(g, s->decl, args, n);
+            emit_extern_call_args(g, e, s->decl, args, holders, n);
             fputs(");\n", g->out);
+            emit_extern_out_writebacks(g, e, s->decl, holders, n);
             unsigned ke = new_tmp(g, rt);
             fprintf(g->out, "(%s){ .some = t%u != NULL, .value = t%u };\n", ctype(rt), kr,
                     kr);
@@ -2415,8 +2532,9 @@ static unsigned call(Gen *g, const TomNode *e) {
         }
         unsigned ke = new_tmp(g, rt);
         fprintf(g->out, "%.*s(", (int)s->name_len, s->name);
-        emit_extern_call_args(g, s->decl, args, n);
+        emit_extern_call_args(g, e, s->decl, args, holders, n);
         fputs(");\n", g->out);
+        emit_extern_out_writebacks(g, e, s->decl, holders, n);
         return ke;
     }
     unsigned k = new_tmp(g, rt);
@@ -3724,19 +3842,45 @@ static const char *ffi_ret_ctype(TomType t) {
 /* 1.3 (FFI-D) : émet le ou les types C dérivés d'un paramètre
  * « extern » : Array[T] et String contribuent deux paramètres
  * (pointeur const + longueur) ; Option[opaque] vaut le pointeur ;
- * un « extern struct » passe par pointeur (ctype le donne déjà). */
-static void emit_extern_param_ctype(Gen *g, TomType t) {
+ * un « extern struct » passe par pointeur (ctype le donne déjà).
+ * 1.3 niveau B (FFI-F-02 à FFI-F-06, matrice §6.5) : le mode ajuste
+ * le prototype — emprunt lecture : pointeur « const » (Array, String
+ * et, désormais, « extern struct » : « const Nom * ») ; « mut » :
+ * pointeur non const ; « owned » : prototype inchangé (l'effet est
+ * au site d'appel : pas de relâche de la boîte) ; « out » : un niveau
+ * de pointeur de plus (scalaire « T * », opaque « Nom * » soit « T ** »
+ * au niveau ABI, Option[opaque] « Nom * », « extern struct »
+ * « Nom ** »). */
+static void emit_extern_param_ctype(Gen *g, TomType t, int mode) {
+    if (mode == TOM_FFI_OUT) {
+        if (tom_type_kind(t) == TOM_TYK_OPTION) {
+            fprintf(g->out, "%s *", ctype(tom_type_arg(t, 0)));
+            return;
+        }
+        fprintf(g->out, "%s *", ffi_ctype(t, false));
+        return;
+    }
     if (tom_type_kind(t) == TOM_TYK_ARRAY) {
-        fprintf(g->out, "const %s *, int64_t", ctype(tom_type_arg(t, 0)));
+        fprintf(g->out, "%s%s *, int64_t", mode == TOM_FFI_MUT ? "" : "const ",
+                ctype(tom_type_arg(t, 0)));
         return;
     }
     if (t == TOM_TY_STRING) {
-        fputs("const char *, int64_t", g->out);
+        fputs(mode == TOM_FFI_MUT ? "char *, int64_t" : "const char *, int64_t",
+              g->out);
         return;
     }
     if (tom_type_kind(t) == TOM_TYK_OPTION) {
         fputs(ctype(tom_type_arg(t, 0)), g->out);
         return;
+    }
+    if (mode == TOM_FFI_BORROW) {
+        const TomTypeInfo *info =
+            tom_type_kind(t) == TOM_TYK_USER ? user_decl_of(g, t) : NULL;
+        if (info && info->is_extern_struct) {
+            fprintf(g->out, "const %s", ffi_ctype(t, false));
+            return;
+        }
     }
     fputs(ffi_ctype(t, false), g->out);
 }
@@ -3750,7 +3894,7 @@ static void emit_extern_decl(Gen *g, const TomNode *f) {
     for (size_t i = 0; i < f->list.count; i++) {
         const TomNode *prm = f->list.items[i];
         if (i) fputs(", ", g->out);
-        emit_extern_param_ctype(g, type_of(g, prm));
+        emit_extern_param_ctype(g, type_of(g, prm), prm->ffi_mode);
     }
     fputs(");\n", g->out);
 }

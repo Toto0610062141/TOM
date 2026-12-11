@@ -60,6 +60,32 @@ static const TomToken *advance(Parser *p) {
     return t;
 }
 
+static const TomToken *peek_at(const Parser *p, size_t off) {
+    size_t i = p->pos + off;
+    if (i >= p->toks->count) i = p->toks->count - 1;
+    return &p->toks->items[i];
+}
+
+/* 1.3 (OD-097, spec/ffi.md §6, FFI-F-01 et FFI-I-02) : un mode de
+ * propriété (« mut », « owned », « out ») n'est reconnu comme préfixe
+ * que devant le nom d'un paramètre d'une déclaration FFI. « mut » est
+ * un mot-clé : il ne peut jamais être un nom de paramètre. « owned »
+ * et « out » sont des identifiants ordinaires : ils ne forment un
+ * préfixe de mode que s'ils sont immédiatement suivis d'un autre
+ * identifiant (le vrai nom du paramètre) ; sinon, ce sont des noms
+ * ordinaires (« def f(owned: Int) » déclare un paramètre « owned »).
+ * Renvoie le TomFfiMode détecté au point courant, sans consommer. */
+static int ffi_mode_peek(const Parser *p) {
+    const TomToken *t = peek(p);
+    if (t->kind == TOM_TK_KW_MUT) return TOM_FFI_MUT;
+    if (t->kind == TOM_TK_IDENT &&
+        ((t->text_len == 5 && memcmp(t->text, "owned", 5) == 0) ||
+         (t->text_len == 3 && memcmp(t->text, "out", 3) == 0)) &&
+        peek_at(p, 1)->kind == TOM_TK_IDENT)
+        return t->text_len == 5 ? TOM_FFI_OWNED : TOM_FFI_OUT;
+    return TOM_FFI_BORROW;
+}
+
 static TomNode *node_new(Parser *p, TomNodeKind kind, const TomToken *first) {
     TomNode *n = calloc(1, sizeof *n);
     if (!n) {
@@ -128,6 +154,46 @@ static void error_at(Parser *p, const TomToken *t, const char *code, const char 
     vsnprintf(msg, sizeof msg, fmt, ap);
     va_end(ap);
     tom_diag_add(p->diags, code, TOM_SEV_ERROR, t->span, help, "%s", msg);
+}
+
+/* 1.3 (FFI-F-01, FFI-F-09, FFI-I-02) : un mode de propriété écrit
+ * ailleurs qu'en préfixe d'un paramètre de déclaration « extern » /
+ * « export » (paramètre de « def » ordinaire, de trait, de zêta ou de
+ * lambda, champ, type de retour) est une forme fautive :
+ * TOM-PARSE-013. Renvoie vrai (et signale) si un préfixe de mode est
+ * présent au point courant. */
+static bool reject_mode_prefix(Parser *p, const char *place) {
+    int m = ffi_mode_peek(p);
+    if (m == TOM_FFI_BORROW) return false;
+    error_at(p, peek(p), "TOM-PARSE-013",
+             "les modes « mut », « owned » et « out » ne s'écrivent qu'en préfixe "
+             "d'un paramètre d'une déclaration « extern def » ou « export def »",
+             "mode de propriété « %s » écrit %s", tom_ffi_mode_name(m), place);
+    return true;
+}
+
+/* Mode écrit sur un type de retour (après « -> ») : même refus. Le
+ * jeton courant doit être le premier du type de retour. « owned » /
+ * « out » ne sont jamais des noms de type, « mut » est un mot-clé :
+ * leur présence ici est donc toujours un mode mal placé. */
+static bool reject_mode_return(Parser *p) {
+    const TomToken *t = peek(p);
+    int m = TOM_FFI_BORROW;
+    if (t->kind == TOM_TK_KW_MUT) m = TOM_FFI_MUT;
+    else if (t->kind == TOM_TK_IDENT && t->text_len == 5 &&
+             memcmp(t->text, "owned", 5) == 0)
+        m = TOM_FFI_OWNED;
+    else if (t->kind == TOM_TK_IDENT && t->text_len == 3 &&
+             memcmp(t->text, "out", 3) == 0)
+        m = TOM_FFI_OUT;
+    if (m == TOM_FFI_BORROW) return false;
+    error_at(p, t, "TOM-PARSE-013",
+             "les modes « mut », « owned » et « out » ne s'appliquent qu'aux "
+             "paramètres d'une déclaration « extern def » ou « export def », "
+             "jamais au type de retour",
+             "mode de propriété « %s » écrit sur le type de retour",
+             tom_ffi_mode_name(m));
+    return true;
 }
 
 static void error_expected(Parser *p, const char *what) {
@@ -379,6 +445,7 @@ static TomNode *parse_lambda_paren(Parser *p) {
     if (!at(p, TOM_TK_RPAREN)) {
         for (;;) {
             const TomToken *pn = peek(p);
+            if (reject_mode_prefix(p, "sur un paramètre de lambda")) return NULL;
             if (!at(p, TOM_TK_IDENT)) {
                 error_at(p, pn, "TOM-PARSE-001",
                          "écrire des paramètres de lambda : identifiants, "
@@ -1318,6 +1385,8 @@ static TomNode *parse_function(Parser *p) {
     if (!expect(p, TOM_TK_LPAREN, "« ( »")) goto fail;
     if (!at(p, TOM_TK_RPAREN)) {
         do {
+            if (reject_mode_prefix(p, "sur un paramètre d'une fonction ordinaire"))
+                goto fail;
             const TomToken *pn = peek(p);
             if (!expect(p, TOM_TK_IDENT, "un nom de paramètre")) goto fail;
             TomNode *param = node_new(p, TOM_N_PARAM, pn);
@@ -1331,6 +1400,7 @@ static TomNode *parse_function(Parser *p) {
     if (!expect(p, TOM_TK_RPAREN, "« , » ou « ) »")) goto fail;
     if (at(p, TOM_TK_ARROW)) {
         advance(p);
+        if (reject_mode_return(p)) goto fail;
         f->a = parse_type(p);
         if (!f->a) goto fail;
     }
@@ -1364,6 +1434,7 @@ static TomNode *parse_zeta_decl(Parser *p) {
     if (!expect(p, TOM_TK_LPAREN, "« ( »")) goto fail;
     if (!at(p, TOM_TK_RPAREN)) {
         do {
+            if (reject_mode_prefix(p, "sur un paramètre d'une zêta")) goto fail;
             const TomToken *pn = peek(p);
             if (!expect(p, TOM_TK_IDENT, "un nom de paramètre")) goto fail;
             TomNode *param = node_new(p, TOM_N_PARAM, pn);
@@ -1377,6 +1448,7 @@ static TomNode *parse_zeta_decl(Parser *p) {
     if (!expect(p, TOM_TK_RPAREN, "« , » ou « ) »")) goto fail;
     if (at(p, TOM_TK_ARROW)) {
         advance(p);
+        if (reject_mode_return(p)) goto fail;
         f->a = parse_type(p);
         if (!f->a) goto fail;
     }
@@ -1495,6 +1567,10 @@ static TomNode *parse_extern_struct(Parser *p, const TomToken *first, bool is_pu
     while (!at(p, TOM_TK_DEDENT) && !at(p, TOM_TK_EOF)) {
         p->panic = false;
         const TomToken *ft = peek(p);
+        if (reject_mode_prefix(p, "sur un champ d'« extern struct »")) {
+            sync_line(p);
+            return NULL;
+        }
         if (!at(p, TOM_TK_IDENT)) {
             error_at(p, ft, "TOM-PARSE-013",
                      "écrire nom: Type, un champ par ligne",
@@ -1571,9 +1647,14 @@ static TomNode *parse_extern_decl(Parser *p) {
     if (!expect(p, TOM_TK_LPAREN, "« ( »")) goto fail;
     if (!at(p, TOM_TK_RPAREN)) {
         do {
+            /* 1.3 (FFI-F-01) : préfixe de mode éventuel (« mut »,
+             * « owned », « out »), propre aux paramètres FFI. */
+            int mode = ffi_mode_peek(p);
+            if (mode != TOM_FFI_BORROW) advance(p);
             const TomToken *pn = peek(p);
             if (!expect(p, TOM_TK_IDENT, "un nom de paramètre")) goto fail;
             TomNode *param = node_new(p, TOM_N_PARAM, pn);
+            param->ffi_mode = (uint8_t)mode;
             set_name(param, pn);
             if (!expect(p, TOM_TK_COLON, "« : » et le type du paramètre")) goto fail;
             param->a = parse_type(p);
@@ -1584,6 +1665,7 @@ static TomNode *parse_extern_decl(Parser *p) {
     if (!expect(p, TOM_TK_RPAREN, "« , » ou « ) »")) goto fail;
     if (at(p, TOM_TK_ARROW)) {
         advance(p);
+        if (reject_mode_return(p)) goto fail;
         f->a = parse_type(p);
         if (!f->a) goto fail;
     }
@@ -1646,6 +1728,8 @@ static TomNode *parse_trait_method(Parser *p) {
     if (!expect(p, TOM_TK_LPAREN, "« ( »")) return NULL;
     if (!at(p, TOM_TK_RPAREN)) {
         do {
+            if (reject_mode_prefix(p, "sur un paramètre d'une signature de trait"))
+                return NULL;
             const TomToken *pn = peek(p);
             if (!expect(p, TOM_TK_IDENT, "un nom de paramètre")) return NULL;
             TomNode *param = node_new(p, TOM_N_PARAM, pn);
@@ -1659,6 +1743,7 @@ static TomNode *parse_trait_method(Parser *p) {
     if (!expect(p, TOM_TK_RPAREN, "« , » ou « ) »")) return NULL;
     if (at(p, TOM_TK_ARROW)) {
         advance(p);
+        if (reject_mode_return(p)) return NULL;
         f->a = parse_type(p);
         if (!f->a) return NULL;
     }
@@ -1928,6 +2013,10 @@ static TomNode *parse_type_decl(Parser *p) {
             list_push(&d->list, finish(p, v));
         } else {
             const TomToken *ft = peek(p);
+            if (reject_mode_prefix(p, "sur un champ")) {
+                sync_type_decl(p, true);
+                return NULL;
+            }
             if (!at(p, TOM_TK_IDENT)) {
                 error_008_expected(p, "un nom de champ",
                                    "écrire nom: Type, un champ par ligne");
@@ -2620,7 +2709,10 @@ static void dump_extern_decl(FILE *out, const TomNode *d) {
     fputs("(params", out);
     for (size_t j = 0; j < d->list.count; j++) {
         const TomNode *prm = d->list.items[j];
-        fprintf(out, " (%.*s : ", (int)prm->name_len, prm->name);
+        fprintf(out, " (");
+        if (prm->ffi_mode != TOM_FFI_BORROW)
+            fprintf(out, "%s ", tom_ffi_mode_name(prm->ffi_mode));
+        fprintf(out, "%.*s : ", (int)prm->name_len, prm->name);
         dump_type(out, prm->a);
         fputc(' ', out);
         dump_pos(out, prm);

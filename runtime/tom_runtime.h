@@ -711,7 +711,15 @@ typedef union {
 
 static inline int64_t tom_ffi_abi_version(void) { return 1; } /* FFI-B-04 */
 
-static void *tom_ffi_alloc(int64_t size) {
+/* 1.3 niveau B (FFI-E-09) : les trois aides de boîtes sont PUBLIQUES
+ * (non « static ») : un code C lié, compilé dans une unité de
+ * traduction séparée, doit pouvoir les déclarer et les appeler —
+ * c'est par « tom_ffi_free » qu'il libère une boîte reçue en mode
+ * « owned ». Le runtime n'est inclus qu'une fois dans le code produit
+ * (une seule unité de traduction par programme, aux deux backends :
+ * le bitcode du runtime est lié, pas inclus), donc l'unicité des
+ * définitions est préservée. */
+void *tom_ffi_alloc(int64_t size) {
     if (size < 0) size = 0;
     tom_ffi_hdr *h = calloc(1, sizeof(tom_ffi_hdr) + (size_t)size);
     if (!h) tom_rt_oom();
@@ -721,12 +729,12 @@ static void *tom_ffi_alloc(int64_t size) {
 
 static inline tom_ffi_hdr *tom_ffi_hdr_of(void *ptr) { return ((tom_ffi_hdr *)ptr) - 1; }
 
-static inline void *tom_ffi_retain(void *ptr) {
+void *tom_ffi_retain(void *ptr) {
     if (ptr) tom_ffi_hdr_of(ptr)->ref++;
     return ptr;
 }
 
-static void tom_ffi_free(void *ptr) {
+void tom_ffi_free(void *ptr) {
     if (!ptr) return;
     tom_ffi_hdr *h = tom_ffi_hdr_of(ptr);
     if (--h->ref == 0) free(h);

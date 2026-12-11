@@ -699,6 +699,10 @@ static void emit_extern(Fmt *f, const TomNode *d, bool first) {
     for (size_t i = 0; i < d->list.count; i++) {
         const TomNode *prm = d->list.items[i];
         if (i > 0) sb_puts(&f->line, ", ");
+        if (prm->ffi_mode != TOM_FFI_BORROW) {
+            sb_puts(&f->line, tom_ffi_mode_name(prm->ffi_mode));
+            sb_putc(&f->line, ' ');
+        }
         print_name(f, prm);
         sb_puts(&f->line, ": ");
         print_type(f, prm->a);
