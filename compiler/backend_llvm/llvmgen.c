@@ -4889,6 +4889,9 @@ bool tom_llvmgen(FILE *out, const TomIrModule *m, const char *rt_file, int main_
     free(g_clo_fnty);
     free(g_clo_caps);
     free(g_clo_ncaps);
+    /* 1.3 niveau C : registre des cibles callbacks. */
+    for (size_t i = 0; i < g.ncb; i++) free(g.cb_targets[i]);
+    free(g.cb_targets);
     g_clo_fnty = NULL;
     g_clo_caps = NULL;
     g_clo_ncaps = NULL;
