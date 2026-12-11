@@ -33,6 +33,14 @@
 #      tous les blocs des chapitres avec le tomc courant (189 blocs
 #      à la 1.1.2). Saut propre si le livre n'est pas présent à côté
 #      du dépôt (le kit reste utilisable seul).
+#   5. PGO (1.2, OD-096, spec/pgo.md §6) : sous-ensemble rapide et
+#      représentatif du corpus différentiel tests/pgo/ (deux cas de
+#      preuve réussie — boucle array_len et division/modulo à
+#      diviseur littéral — et deux pièges : débordement effectif
+#      TOM-RUN-001 et diviseur borné contenant 0, TOM-RUN-002),
+#      exécuté dans les 4 configurations C11/LLVM × PGO/--no-pgo
+#      par scripts/run_pgo_tests.sh. Le corpus complet reste
+#      invocable séparément (il dure ~1 min).
 #
 # Ce qui n'est PAS encore couvert (à compléter, cf. feuille de
 # route 1.5 « TOM Conformance complet ») : validation automatique
@@ -154,6 +162,16 @@ if [ -f "$BOOK_VERIFY" ]; then
     fi
 else
     skip "livre (verify.py absent à côté du dépôt)"
+fi
+
+# --- 5. PGO : sous-ensemble du corpus différentiel ------------------
+if sh scripts/run_pgo_tests.sh "$TOMC" \
+        A1_boucle_array_len A4_div_mod_litteral \
+        T1_debordement_parametre T7_diviseur_borne_zero \
+        > "$TMP/pgo.log" 2>&1; then
+    ok "PGO (spec/pgo.md §6) : $(tail -1 "$TMP/pgo.log") — 4 cas × 4 configurations"
+else
+    ko "PGO : corpus différentiel en échec"; grep '^FAIL' "$TMP/pgo.log" | head -5
 fi
 
 echo "conformance : $pass PASS, $fail FAIL"

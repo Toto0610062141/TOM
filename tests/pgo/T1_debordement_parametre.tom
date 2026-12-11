@@ -1,0 +1,9 @@
+# PGO (c) PIÈGE — débordement effectif via paramètre non borné :
+# INT64_MAX + 1 doit lever TOM-RUN-001 (code 101) dans les 4
+# configurations ; aucune preuve ne doit alléger x + 1.
+def plus_un(x: Int) -> Int:
+    return x + 1
+
+def main() -> Int:
+    let _x = plus_un(9223372036854775807)
+    return 0

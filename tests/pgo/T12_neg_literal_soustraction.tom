@@ -1,0 +1,8 @@
+# PGO (c) PIÈGE — 0 - -9223372036854775808 : le second opérande est
+# le couple neg_literal, qui vaut exactement INT64_MIN ; la
+# soustraction doit rester VÉRIFIÉE et lever TOM-RUN-001 (code 101)
+# dans les 4 configurations. Même régression que T11 (fuzzing
+# différentiel 1.2, graine 20261209).
+def main() -> Int:
+    let _x = 0 - -9223372036854775808
+    return 0

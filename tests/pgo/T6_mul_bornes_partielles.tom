@@ -1,0 +1,11 @@
+# PGO (c) PIÈGE — multiplication débordante malgré une borne
+# partielle : requires x <= 5000000000 ne borne ni le signe ni le
+# produit ; x * x doit rester vérifié et lever TOM-RUN-001
+# (code 101) pour x = 5000000000, dans les 4 configurations.
+def carre(x: Int) -> Int:
+    requires x <= 5000000000
+    return x * x
+
+def main() -> Int:
+    let _x = carre(5000000000)
+    return 0

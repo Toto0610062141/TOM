@@ -1,0 +1,19 @@
+# PGO (a) — affectations composées sur variables à intervalle connu
+# (Int et UInt) : +=, *=, -=, /=, %= toutes prouvées.
+def p(n: Int):
+    let _r = stdout_write(concat(to_string(n), "\n"))
+
+def main() -> Int:
+    let mut v = 10
+    v += 5
+    v *= 3
+    v -= 7
+    v /= 2
+    v %= 6
+    p(v)
+    let mut u: UInt = 100
+    u += 23
+    u *= 2
+    u -= 40
+    p(uint_to_int(u))
+    return 0

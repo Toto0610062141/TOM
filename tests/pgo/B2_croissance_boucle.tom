@@ -1,0 +1,15 @@
+# PGO (b) — croissance en boucle non bornée par la condition sur la
+# variable elle-même : s *= 2 s'élargit au point fixe, forme vérifiée
+# imul attendue pour s *= 2 (l'incrément du compteur i += 1, borné
+# par la condition i < 30, est en revanche légitimement prouvé).
+def p(n: Int):
+    let _r = stdout_write(concat(to_string(n), "\n"))
+
+def main() -> Int:
+    let mut s = 1
+    let mut i = 0
+    while i < 30:
+        s *= 2
+        i += 1
+    p(s)
+    return 0

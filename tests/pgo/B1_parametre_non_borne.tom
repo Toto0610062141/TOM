@@ -1,0 +1,11 @@
+# PGO (b) — paramètre non borné : x + 1 ne peut pas être prouvé
+# (intervalle plein) ; forme vérifiée iadd attendue dans l'IR PGO.
+def p(n: Int):
+    let _r = stdout_write(concat(to_string(n), "\n"))
+
+def plus_un(x: Int) -> Int:
+    return x + 1
+
+def main() -> Int:
+    p(plus_un(41))
+    return 0

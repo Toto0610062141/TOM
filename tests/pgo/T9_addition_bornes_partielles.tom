@@ -1,0 +1,13 @@
+# PGO (c) PIÈGE — addition débordante malgré des bornes partielles
+# (x ∈ [0, 6·10^18], x + x peut atteindre 1,2·10^19 > INT64_MAX) :
+# l'addition doit rester vérifiée et lever TOM-RUN-001 (code 101).
+# C'est aussi le détecteur principal de la mutation M2 (inversion
+# lo/hi dans l'addition d'intervalles).
+def double(x: Int) -> Int:
+    requires x >= 0
+    requires x <= 6000000000000000000
+    return x + x
+
+def main() -> Int:
+    let _x = double(6000000000000000000)
+    return 0

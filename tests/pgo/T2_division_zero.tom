@@ -1,0 +1,8 @@
+# PGO (c) PIÈGE — division par zéro effective via paramètre :
+# TOM-RUN-002 (code 101) dans les 4 configurations.
+def divise(a: Int, b: Int) -> Int:
+    return a / b
+
+def main() -> Int:
+    let _x = divise(10, 0)
+    return 0

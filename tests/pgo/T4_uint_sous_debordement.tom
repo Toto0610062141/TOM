@@ -1,0 +1,8 @@
+# PGO (c) PIÈGE — sous-débordement UInt effectif : 0 - 1 sur UInt
+# doit lever TOM-RUN-001 (code 101) dans les 4 configurations ;
+# l'intervalle résultat [-1, -1] n'est pas dans la plage UInt, donc
+# aucune preuve n'est possible malgré les opérandes littéraux.
+def main() -> Int:
+    let z: UInt = 0
+    let _x = z - 1
+    return 0

@@ -1,0 +1,11 @@
+# PGO (c) PIÈGE — -(-9223372036854775808) : le couple neg_literal
+# (moins unaire, littéral) vaut exactement INT64_MIN ; la négation
+# externe doit rester VÉRIFIÉE et lever TOM-RUN-001 (code 101) dans
+# les 4 configurations. Régression 1.2 : l'intervalle plein du
+# littéral brut, composé par la négation, donnait [-INT64_MAX, 2^63]
+# qui perdait INT64_MIN et laissait « prouver » l'opération native —
+# détecté par le fuzzing différentiel (graine 20261209) ; correctif :
+# singleton exact du couple neg_literal (spec/pgo.md §3.2).
+def main() -> Int:
+    let _x = -(-9223372036854775808)
+    return 0

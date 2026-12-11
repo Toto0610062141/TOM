@@ -1,0 +1,17 @@
+# PGO (a) — division/modulo à diviseur littéral non nul (7, 10) sur
+# opérandes bornés : idivn/imodn attendus ; la soustraction initiale
+# 0 - 100 est elle-même prouvée (isubn).
+def p(n: Int):
+    let _r = stdout_write(concat(to_string(n), "\n"))
+
+def main() -> Int:
+    let x = 100
+    let y = 0 - 100
+    p(x / 7)
+    p(x % 7)
+    p(y / 7)
+    p(y % 7)
+    let mut q = 999
+    q /= 10
+    p(q)
+    return 0

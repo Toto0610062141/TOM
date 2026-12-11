@@ -1,0 +1,15 @@
+# PGO (a) — fonction sous requires bornant le paramètre :
+# x ∈ [-100, 100] ⇒ x * x, 3 * x, leur somme et la soustraction
+# finale sont prouvés (formes natives attendues dans l'IR PGO).
+def p(n: Int):
+    let _r = stdout_write(concat(to_string(n), "\n"))
+
+def poly(x: Int) -> Int:
+    requires x >= -100
+    requires x <= 100
+    return x * x + 3 * x - 5
+
+def main() -> Int:
+    p(poly(7))
+    p(poly(-12))
+    return 0

@@ -1,0 +1,17 @@
+# PGO (a) — boucle bornée par array_len (patron NNUE) : l'indice est
+# resserré par la condition de boucle (borne explicite 16 en plus de
+# array_len, dont l'intervalle propre est [0, INT64_MAX]) ; le produit
+# i * i et l'incrément i += 1 sont prouvés, l'accumulation acc += …
+# ne l'est pas (acc s'élargit au point fixe) et reste vérifiée.
+def p(n: Int):
+    let _r = stdout_write(concat(to_string(n), "\n"))
+
+def main() -> Int:
+    let a = [3, 1, 4, 1, 5, 9, 2, 6]
+    let mut acc = 0
+    let mut i = 0
+    while i < array_len[Int](a) and i < 16:
+        acc += i * i
+        i += 1
+    p(acc)
+    return 0

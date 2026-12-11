@@ -1,0 +1,11 @@
+# PGO (b) — produit de deux paramètres non bornés : x * y reste
+# vérifié (imul attendu dans l'IR PGO).
+def p(n: Int):
+    let _r = stdout_write(concat(to_string(n), "\n"))
+
+def prod(x: Int, y: Int) -> Int:
+    return x * y
+
+def main() -> Int:
+    p(prod(6, 7))
+    return 0

@@ -1,0 +1,10 @@
+# PGO (c) PIÈGE — INT64_MIN / -1 atteignable via paramètres :
+# TOM-RUN-001 (code 101) dans les 4 configurations. La construction
+# de INT64_MIN (-9223372036854775807 - 1) est, elle, prouvée.
+def divise(a: Int, b: Int) -> Int:
+    return a / b
+
+def main() -> Int:
+    let mini = -9223372036854775807 - 1
+    let _x = divise(mini, -1)
+    return 0

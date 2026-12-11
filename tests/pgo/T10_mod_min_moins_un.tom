@@ -1,0 +1,18 @@
+# PGO (c) PIÈGE — INT64_MIN % -1 atteignable : le diviseur est
+# épinglé à -1 par requires, le dividende est non borné (il contient
+# INT64_MIN). Le couple interdit doit bloquer la preuve : l'aide
+# vérifiée répond 0 (comportement normal, code 0). Si la preuve
+# passait (mutation M3), l'émission native serait un reste
+# INT64_MIN % -1, indéfini en C/LLVM. Forme vérifiée imod attendue.
+def p(n: Int):
+    let _r = stdout_write(concat(to_string(n), "\n"))
+
+def reste(a: Int, b: Int) -> Int:
+    requires b >= -1
+    requires b <= -1
+    return a % b
+
+def main() -> Int:
+    let mini = -9223372036854775807 - 1
+    p(reste(mini, -1))
+    return 0

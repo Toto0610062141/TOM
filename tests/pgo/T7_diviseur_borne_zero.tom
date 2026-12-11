@@ -1,0 +1,14 @@
+# PGO (c) PIÈGE — diviseur borné mais pouvant contenir 0
+# (b ∈ [-3, 3]) : la division ne doit SURTOUT pas être prouvée
+# (c'est le cas que vise la mutation M1 du prouveur) ; l'appel avec
+# b = 0 lève TOM-RUN-002 (code 101) dans les 4 configurations.
+def divise(a: Int, b: Int) -> Int:
+    requires a >= -100
+    requires a <= 100
+    requires b >= -3
+    requires b <= 3
+    return a / b
+
+def main() -> Int:
+    let _x = divise(10, 0)
+    return 0

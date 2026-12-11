@@ -1,0 +1,7 @@
+# PGO (a) — le couple neg_literal vaut exactement INT64_MIN
+# (singleton exact, spec/pgo.md §3.2) : l'addition avec INT64_MAX
+# est prouvée sans débordement (iaddn attendu), résultat -1.
+def main() -> Int:
+    let x = -9223372036854775808 + 9223372036854775807
+    let _r = stdout_write(concat(to_string(x), "\n"))
+    return 0

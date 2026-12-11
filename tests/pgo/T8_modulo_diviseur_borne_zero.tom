@@ -1,0 +1,12 @@
+# PGO (c) PIÈGE — même piège que T7 pour le modulo : diviseur borné
+# contenant 0, reste avec b = 0 ⇒ TOM-RUN-002 (code 101) partout.
+def reste(a: Int, b: Int) -> Int:
+    requires a >= -100
+    requires a <= 100
+    requires b >= -3
+    requires b <= 3
+    return a % b
+
+def main() -> Int:
+    let _x = reste(10, 0)
+    return 0

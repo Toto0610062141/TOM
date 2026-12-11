@@ -1,0 +1,16 @@
+# PGO (a) — moins unaire sur opérande borné (requires [-1000, 1000]
+# et littéral local) : inegn attendu, INT64_MIN est exclu.
+def p(n: Int):
+    let _r = stdout_write(concat(to_string(n), "\n"))
+
+def oppose(x: Int) -> Int:
+    requires x >= -1000
+    requires x <= 1000
+    return -x
+
+def main() -> Int:
+    p(oppose(42))
+    p(oppose(-7))
+    let v = 123
+    p(-v)
+    return 0

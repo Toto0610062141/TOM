@@ -1,0 +1,9 @@
+# PGO (c) PIÈGE — moins unaire de INT64_MIN via paramètre :
+# TOM-RUN-001 (code 101) dans les 4 configurations.
+def oppose(x: Int) -> Int:
+    return -x
+
+def main() -> Int:
+    let mini = -9223372036854775807 - 1
+    let _x = oppose(mini)
+    return 0
