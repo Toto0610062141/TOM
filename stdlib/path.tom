@@ -1,0 +1,4 @@
+# Module std.path : manipulation lexicale de chemins POSIX
+# (jalon 1.4, OD-098). Aucun accès au système de fichiers : fonctions
+# pures sur les chaînes, séparateur « / ». Voir spec/stdlib-api.toml
+# [stdlib_1_4].

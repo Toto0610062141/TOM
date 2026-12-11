@@ -1,0 +1,4 @@
+# Module std.json : analyse et génération JSON (jalon 1.4, OD-098).
+# Voir spec/stdlib-api.toml [stdlib_1_4] : enum JsonValue en liste
+# ordonnée de paires, deux variants nombres, erreurs JsonError
+# positionnées. Module écrit en TOM, fonctions pures.

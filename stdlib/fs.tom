@@ -1,0 +1,4 @@
+# Module std.fs : système de fichiers (jalon 1.4, OD-098).
+# Enveloppes TOM des primitives du prélude (contenu : 0.5 ;
+# existence et répertoires : [prelude_1_4]). Voir spec/stdlib-api.toml
+# [stdlib_1_4]. Fonctions impures ; échecs en Err(IoError).

@@ -165,6 +165,15 @@ static TomModule *load_import(Loader *ld, TomModule *importer, const TomNode *in
         } else if (!strcmp(dbuf, "std.time")) {
             text = (const char *)tom_embedded_std_time_bytes;
             tlen = (size_t)tom_embedded_std_time_len;
+        } else if (!strcmp(dbuf, "std.json")) {
+            text = (const char *)tom_embedded_std_json_bytes;
+            tlen = (size_t)tom_embedded_std_json_len;
+        } else if (!strcmp(dbuf, "std.path")) {
+            text = (const char *)tom_embedded_std_path_bytes;
+            tlen = (size_t)tom_embedded_std_path_len;
+        } else if (!strcmp(dbuf, "std.fs")) {
+            text = (const char *)tom_embedded_std_fs_bytes;
+            tlen = (size_t)tom_embedded_std_fs_len;
         }
         if (!text) {
             tom_diag_add(&importer->diags, "TOM-NAME-007", TOM_SEV_ERROR, inode->span, NULL,
