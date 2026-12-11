@@ -447,6 +447,7 @@ static const char *ctype(TomType t) {
     case TOM_TY_UNIT: return "tom_unit";
     case TOM_TY_IOERROR: return "tom_ioerror";
     case TOM_TY_PARSEERROR: return "tom_parseerror";
+    case TOM_TY_BYTE: return "uint8_t"; /* 1.3 (FFI-C-08) */
     case TOM_TY_ERROR: return "int /* type invalide */";
     default: break;
     }
@@ -1302,7 +1303,7 @@ static bool cg_comparable(Gen *g, TomType t, TomType *vis, size_t nvis) {
     switch (k) {
     case TOM_TYK_BASE:
         return t == TOM_TY_INT || t == TOM_TY_UINT || t == TOM_TY_FLOAT || t == TOM_TY_BOOL ||
-               t == TOM_TY_STRING || t == TOM_TY_ERROR;
+               t == TOM_TY_STRING || t == TOM_TY_BYTE || t == TOM_TY_ERROR;
     case TOM_TYK_OPTION:
     case TOM_TYK_ARRAY:
         return cg_comparable(g, tom_type_arg(t, 0), vis, nvis);
@@ -2360,6 +2361,10 @@ static unsigned call(Gen *g, const TomNode *e) {
         case TOM_B_UINT_TO_INT:
             fprintf(g->out, "tom_b_uint_to_int(t%u, %d, %d);\n", args[0], POS(e));
             break;
+        case TOM_B_INT_TO_BYTE:
+            fprintf(g->out, "tom_b_int_to_byte(t%u, %d, %d);\n", args[0], POS(e));
+            break;
+        case TOM_B_BYTE_TO_INT: fprintf(g->out, "tom_b_byte_to_int(t%u);\n", args[0]); break;
         case TOM_B_FLOAT_TO_STRING: fprintf(g->out, "tom_b_float_to_string(t%u);\n", args[0]); break;
         case TOM_B_UINT_TO_STRING: fprintf(g->out, "tom_b_uint_to_string(t%u);\n", args[0]); break;
         case TOM_B_BOOL_TO_STRING: fprintf(g->out, "tom_b_bool_to_string(t%u);\n", args[0]); break;
@@ -3813,6 +3818,8 @@ static bool builtin_expr(TomBuiltinId b, Str *out) {
     case TOM_B_FLOAT_TO_INT: str_add(out, "tom_b_float_to_int(a0, 0, 0)"); return true;
     case TOM_B_INT_TO_UINT: str_add(out, "tom_b_int_to_uint(a0, 0, 0)"); return true;
     case TOM_B_UINT_TO_INT: str_add(out, "tom_b_uint_to_int(a0, 0, 0)"); return true;
+    case TOM_B_INT_TO_BYTE: str_add(out, "tom_b_int_to_byte(a0, 0, 0)"); return true;
+    case TOM_B_BYTE_TO_INT: str_add(out, "tom_b_byte_to_int(a0)"); return true;
     case TOM_B_FLOAT_TO_STRING: str_add(out, "tom_b_float_to_string(a0)"); return true;
     case TOM_B_UINT_TO_STRING: str_add(out, "tom_b_uint_to_string(a0)"); return true;
     case TOM_B_BOOL_TO_STRING: str_add(out, "tom_b_bool_to_string(a0)"); return true;

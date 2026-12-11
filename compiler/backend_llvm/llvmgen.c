@@ -103,7 +103,7 @@ static char *xstrdup(const char *p) { return xstrndup(p, strlen(p)); }
 /* Types TOM (analysés depuis leur forme textuelle canonique)          */
 
 typedef enum {
-    TK_INT, TK_UINT, TK_FLOAT, TK_BOOL, TK_STRING, TK_UNIT,
+    TK_INT, TK_UINT, TK_FLOAT, TK_BOOL, TK_STRING, TK_UNIT, TK_BYTE,
     TK_IOERR, TK_PARSEERR, TK_OPTION, TK_RESULT, TK_ARRAY, TK_FUNC, TK_USER
 } TKind;
 
@@ -318,6 +318,7 @@ static TType *tp_type(TParse *t) {
         else if (!strcmp(ident, "UInt")) base = TK_UINT;
         else if (!strcmp(ident, "Float")) base = TK_FLOAT;
         else if (!strcmp(ident, "Bool")) base = TK_BOOL;
+        else if (!strcmp(ident, "Byte")) base = TK_BYTE;
         else if (!strcmp(ident, "String")) base = TK_STRING;
         else if (!strcmp(ident, "Unit")) base = TK_UNIT;
         else if (!strcmp(ident, "IoError")) base = TK_IOERR;
@@ -395,6 +396,7 @@ static void mangle_into(TType *t, Str *out) {
     case TK_UINT: str_add(out, "uint"); break;
     case TK_FLOAT: str_add(out, "float"); break;
     case TK_BOOL: str_add(out, "bool"); break;
+    case TK_BYTE: str_add(out, "byte"); break;
     case TK_STRING: str_add(out, "str"); break;
     case TK_UNIT: str_add(out, "unit"); break;
     case TK_IOERR: str_add(out, "ioerror"); break;
@@ -580,7 +582,7 @@ static void llvm_type_into(Gen *g, TType *t, Str *out) {
     switch (t->kind) {
     case TK_INT: case TK_UINT: str_add(out, "i64"); break;
     case TK_FLOAT: str_add(out, "double"); break;
-    case TK_BOOL: case TK_UNIT: str_add(out, "i8"); break;
+    case TK_BOOL: case TK_UNIT: case TK_BYTE: str_add(out, "i8"); break; /* Byte : i8 (FFI-C-08) */
     case TK_STRING: case TK_ARRAY: str_add(out, "ptr"); break;
     case TK_IOERR: case TK_PARSEERR: str_add(out, "i32"); break;
     case TK_OPTION:
@@ -639,7 +641,7 @@ static void size_align(Gen *g, TType *t, long *sz, long *al) {
     switch (t->kind) {
     case TK_INT: case TK_UINT: case TK_FLOAT: case TK_STRING: case TK_ARRAY:
         *sz = 8; *al = 8; return;
-    case TK_BOOL: case TK_UNIT: *sz = 1; *al = 1; return;
+    case TK_BOOL: case TK_UNIT: case TK_BYTE: *sz = 1; *al = 1; return;
     case TK_IOERR: case TK_PARSEERR: *sz = 4; *al = 4; return;
     case TK_OPTION: {
         TType *fs[2] = {NULL, t->a};
@@ -920,7 +922,7 @@ static char *emit_eq_value(Fn *f, const char *a, const char *b, TType *t, char *
     case TK_FLOAT:
         emitf(f, "%s = fcmp oeq double %s, %s", fn_tmp(f, tb, sizeof tb), a, b);
         break;
-    case TK_BOOL: case TK_UNIT:
+    case TK_BOOL: case TK_UNIT: case TK_BYTE:
         emitf(f, "%s = icmp eq i8 %s, %s", fn_tmp(f, tb, sizeof tb), a, b);
         break;
     case TK_STRING:
@@ -1971,6 +1973,11 @@ static void translate_builtin(Fn *f, const char *name, char **args, TType **argt
     else if (!strcmp(name, "uint_to_int"))
         emitf(f, "%s = call i64 @tom_b_uint_to_int(i64 %s, i32 %ld, i32 %ld)", resreg, args[0],
               line, col);
+    else if (!strcmp(name, "int_to_byte"))
+        emitf(f, "%s = call i8 @tom_b_int_to_byte(i64 %s, i32 %ld, i32 %ld)", resreg, args[0],
+              line, col);
+    else if (!strcmp(name, "byte_to_int"))
+        emitf(f, "%s = zext i8 %s to i64", resreg, args[0]);
     else if (!strcmp(name, "float_to_string"))
         emitf(f, "%s = call ptr @tom_b_float_to_string(double %s)", resreg, args[0]);
     else if (!strcmp(name, "uint_to_string"))
@@ -2780,6 +2787,9 @@ static void translate_func(Gen *g, const TomIrFunc *src, FuncInfo *fi) {
                         uint64_t bits;
                         memcpy(&bits, &dv, 8);
                         emitf(&f, "%s = bitcast i64 %" PRIu64 " to double", lhs, bits);
+                    } else if (t && t->kind == TK_BYTE) {
+                        emitf(&f, "%s = add i8 %lld, 0", lhs,
+                              (long long)strtoll(lit, NULL, 10));
                     } else if (t && (t->kind == TK_BOOL || t->kind == TK_UNIT)) {
                         emitf(&f, "%s = add i8 %d, 0", lhs,
                               t->kind == TK_BOOL && !strcmp(lit, "true") ? 1 : 0);
@@ -2928,7 +2938,7 @@ static void translate_func(Gen *g, const TomIrFunc *src, FuncInfo *fi) {
                     if (nr == 2 && ot) {
                         const char *pred = NULL;
                         bool flt = ot->kind == TK_FLOAT;
-                        bool uns = ot->kind == TK_UINT;
+                        bool uns = ot->kind == TK_UINT || ot->kind == TK_BYTE;
                         if (!strcmp(cop, "lt")) pred = flt ? "olt" : uns ? "ult" : "slt";
                         else if (!strcmp(cop, "le")) pred = flt ? "ole" : uns ? "ule" : "sle";
                         else if (!strcmp(cop, "gt")) pred = flt ? "ogt" : uns ? "ugt" : "sgt";
@@ -3708,6 +3718,7 @@ static const char RT_DECLS[] =
     "declare i64 @tom_b_float_to_int(double, i32, i32)\n"
     "declare i64 @tom_b_int_to_uint(i64, i32, i32)\n"
     "declare i64 @tom_b_uint_to_int(i64, i32, i32)\n"
+    "declare i8 @tom_b_int_to_byte(i64, i32, i32)\n"
     "declare ptr @tom_b_float_to_string(double)\n"
     "declare ptr @tom_b_uint_to_string(i64)\n"
     "declare ptr @tom_b_bool_to_string(i1)\n"

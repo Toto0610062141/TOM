@@ -436,6 +436,7 @@ static void type_str(TomType t, Str *s) {
     case TOM_TY_UNIT: str_add(s, "Unit"); return;
     case TOM_TY_IOERROR: str_add(s, "IoError"); return;
     case TOM_TY_PARSEERROR: str_add(s, "ParseError"); return;
+    case TOM_TY_BYTE: str_add(s, "Byte"); return; /* 1.3 (FFI-C-03) */
     case TOM_TY_ERROR: str_add(s, "?"); return;
     default: break;
     }
