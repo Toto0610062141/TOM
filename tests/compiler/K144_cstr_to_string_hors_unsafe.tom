@@ -1,0 +1,7 @@
+unsafe module
+
+extern def version() -> CString
+
+def main() -> Int:
+    let s = cstr_to_string(version())
+    return 0

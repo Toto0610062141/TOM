@@ -1,0 +1,26 @@
+unsafe module
+
+extern def sum_ints(xs: Array[Int]) -> Int
+extern def sum_bytes(bs: Array[Byte]) -> Int
+extern def sum_floats(fs: Array[Float]) -> Float
+extern def count_ints(xs: Array[Int]) -> Int
+
+def main() -> Int:
+    unsafe:
+        let s1 = sum_ints([10, 20, 12])
+        let s2 = sum_bytes([int_to_byte(1), int_to_byte(2), int_to_byte(3)])
+        let s3 = sum_floats([0.5, 0.25])
+        let vide: Array[Int] = []
+        let n0 = count_ints(vide)
+        let s0 = sum_ints(vide)
+        stdout_write(to_string(s1))
+        stdout_write(" ")
+        stdout_write(to_string(s2))
+        stdout_write(" ")
+        stdout_write(float_to_string(s3))
+        stdout_write(" ")
+        stdout_write(to_string(n0))
+        stdout_write(" ")
+        stdout_write(to_string(s0))
+        stdout_write("\n")
+    return 0

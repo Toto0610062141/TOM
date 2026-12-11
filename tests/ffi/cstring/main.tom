@@ -1,0 +1,14 @@
+unsafe module
+
+extern def version() -> CString
+extern def c_strlen(s: CString) -> Int
+
+def main() -> Int:
+    unsafe:
+        let v = cstr_to_string(version())
+        let n = c_strlen(str_as_cstr("hello"))
+        stdout_write(v)
+        stdout_write(" ")
+        stdout_write(to_string(n))
+        stdout_write("\n")
+    return 0

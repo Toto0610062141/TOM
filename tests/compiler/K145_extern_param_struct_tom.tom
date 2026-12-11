@@ -1,0 +1,9 @@
+unsafe module
+
+struct Point:
+    x: Int
+
+extern def c_affiche(p: Point) -> Int
+
+def main() -> Int:
+    return 0

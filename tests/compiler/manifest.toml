@@ -1858,20 +1858,12 @@ object = "0.6 : bloc « unsafe: » dans un module non déclaré non sûr : TOM-T
 rule = "OD-079 / TOM-TYPE-022"
 
 [[case]]
-id = "K114"
-alias = "TYPE-112"
-file = "K114_extern_param_string.tom"
-mode = "REJECT"
-object = "0.6 : paramètre String dans une signature extern : TOM-TYPE-023"
-rule = "OD-079 / TOM-TYPE-023"
-
-[[case]]
 id = "K115"
 alias = "TYPE-113"
 file = "K115_extern_retour_tableau.tom"
 mode = "REJECT"
-object = "0.6 : retour Array[Int] dans une signature extern : TOM-TYPE-023"
-rule = "OD-079 / TOM-TYPE-023"
+object = "retour Array[Int] dans une signature extern : TOM-TYPE-023 (0.6, liste étendue en 1.3)"
+rule = "OD-079 et OD-097 / TOM-TYPE-023"
 
 [[case]]
 id = "K116"
@@ -2164,3 +2156,52 @@ file = "K138_byte_affectation_composee.tom"
 mode = "REJECT"
 object = "affectation composée (+=) sur Byte refusée"
 rule = "FFI-C-04 / TOM-TYPE-001"
+
+[[case]]
+id = "K139"
+file = "K139_extern_struct_champ_interdit.tom"
+mode = "REJECT"
+object = "1.3 : champ String dans un « extern struct » : TOM-TYPE-030"
+rule = "FFI-E-07 / TOM-TYPE-030 (OD-097)"
+
+[[case]]
+id = "K140"
+file = "K140_extern_retour_string.tom"
+mode = "REJECT"
+object = "1.3 : retour String dans une signature extern : TOM-TYPE-023"
+rule = "FFI-D-04 / TOM-TYPE-023 (OD-097)"
+
+[[case]]
+id = "K141"
+file = "K141_extern_struct_acces_hors_unsafe.tom"
+mode = "REJECT"
+object = "1.3 : accès à un champ d'« extern struct » hors bloc « unsafe: » : TOM-TYPE-021"
+rule = "FFI-E-12 / TOM-TYPE-021 (OD-097)"
+
+[[case]]
+id = "K142"
+file = "K142_extern_type_module_sur.tom"
+mode = "REJECT"
+object = "1.3 : « extern type » dans un module non déclaré non sûr : TOM-TYPE-022"
+rule = "FFI-E-01 / TOM-TYPE-022 (OD-097)"
+
+[[case]]
+id = "K143"
+file = "K143_extern_struct_module_sur.tom"
+mode = "REJECT"
+object = "1.3 : « extern struct » dans un module non déclaré non sûr : TOM-TYPE-022"
+rule = "FFI-E-06 / TOM-TYPE-022 (OD-097)"
+
+[[case]]
+id = "K144"
+file = "K144_cstr_to_string_hors_unsafe.tom"
+mode = "REJECT"
+object = "1.3 : cstr_to_string hors bloc « unsafe: » : TOM-TYPE-021"
+rule = "FFI-E-16 / TOM-TYPE-021 (OD-097)"
+
+[[case]]
+id = "K145"
+file = "K145_extern_param_struct_tom.tom"
+mode = "REJECT"
+object = "1.3 : paramètre de type struct TOM dans une signature extern : TOM-TYPE-023"
+rule = "FFI-D-01 / TOM-TYPE-023 (OD-097)"

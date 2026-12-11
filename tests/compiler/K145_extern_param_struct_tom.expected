@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+K145_extern_param_struct_tom.tom:6:25: erreur[TOM-TYPE-023]: type Point non admis dans une signature « extern »
+  aide : utiliser un type de l'ensemble admis 1.3 (spec/ffi.md §3.1) : scalaires, Byte, CString, String et Array[T] en paramètre, types opaques, « extern struct », Option[opaque]
+--- exit 1

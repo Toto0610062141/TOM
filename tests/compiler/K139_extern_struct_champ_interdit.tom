@@ -1,0 +1,7 @@
+unsafe module
+
+extern struct Mauvais:
+    nom: String
+
+def main() -> Int:
+    return 0

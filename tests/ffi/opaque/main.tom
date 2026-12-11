@@ -1,0 +1,15 @@
+unsafe module
+
+extern type Handle
+extern def make_handle(x: Int) -> Handle
+extern def handle_value(h: Handle) -> Int
+extern def free_handle(h: Handle)
+
+def main() -> Int:
+    unsafe:
+        let h = make_handle(41)
+        let v = handle_value(h)
+        free_handle(h)
+        stdout_write(to_string(v + 1))
+        stdout_write("\n")
+    return 0

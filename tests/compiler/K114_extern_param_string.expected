@@ -1,5 +1,0 @@
---- stdout
---- stderr
-K114_extern_param_string.tom:3:21: erreur[TOM-TYPE-023]: type String non admis dans une signature « extern » : seuls Int, UInt, Float, Bool et Unit ont une représentation C directe
-  aide : faire passer les valeurs par des scalaires (Int, UInt, Float, Bool), ou traiter la conversion dans le module non sûr
---- exit 1

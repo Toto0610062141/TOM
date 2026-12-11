@@ -1,0 +1,8 @@
+unsafe module
+
+extern struct PointC:
+    x: Int
+
+def main() -> Int:
+    let p = PointC(1)
+    return p.x

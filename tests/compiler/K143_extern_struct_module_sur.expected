@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+K143_extern_struct_module_sur.tom:1:1: erreur[TOM-TYPE-022]: déclaration « extern struct » dans un module non déclaré non sûr
+  aide : ajouter la ligne « unsafe module » en première ligne du fichier, ou retirer la déclaration externe
+--- exit 1

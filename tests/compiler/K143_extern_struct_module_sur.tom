@@ -1,0 +1,5 @@
+extern struct PointC:
+    x: Int
+
+def main() -> Int:
+    return 0

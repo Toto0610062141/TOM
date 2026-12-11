@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+K139_extern_struct_champ_interdit.tom:4:10: erreur[TOM-TYPE-030]: type String non admis comme champ d'un « extern struct »
+  aide : n'utiliser que Int, UInt, Float, Bool, Byte, un type opaque ou un « extern struct » comme champ d'un « extern struct »
+--- exit 1

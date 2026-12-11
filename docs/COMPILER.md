@@ -597,6 +597,64 @@ SYBIL TOM validé de bout en bout sous backend LLVM
   communs aux deux backends) : hors périmètre, consignées au
   rapport de jalon.
 
+## FFI 1.3 niveau A — implémenté (OD-097)
+
+- **Types** : `CString` est un type de base du prélude (nom
+  `CString`, mangling `cstr`), réservé aux signatures extern et aux
+  deux builtins de conversion. Les `extern type` et `extern struct`
+  réutilisent le genre USER de la table internée, distingués par les
+  drapeaux `is_opaque` / `is_extern_struct` de `TomTypeInfo` (le
+  resolver les enregistre dans l'espace de noms de types partagé,
+  phase A comme les struct). Le parser produit un nœud
+  `TOM_N_EXTERN_TYPE` et réutilise `TOM_N_TYPE_DECL` (drapeau de nœud
+  `is_extern_struct`) ; formes fautives : TOM-PARSE-013.
+- **Représentation IR des FFI (choix figé)** : l'IR reste exprimé en
+  **types TOM** — aucune forme d'instruction nouvelle. Les
+  déclarations de types gagnent deux formes : `type @<mangle> =
+  opaque` et `type @<mangle> = extern struct { champ: Type, … }`
+  (même syntaxe de champs qu'un struct). Les en-têtes `extern def
+  @nom(params) -> R` portent la signature TOM complète. La valeur
+  d'un opaque et celle d'un `extern struct` sont des pointeurs ;
+  `make.struct`, `get.field`, `set.field`, `retain`/`release` et
+  `eq` gardent leurs formes et sont interprétés selon la
+  déclaration du type. **Chaque backend dérive le prototype C** de
+  la signature TOM (FFI-D) : le backend C11 à l'émission de l'appel,
+  le backend LLVM depuis le registre des extern de l'en-tête IR
+  (`declare_header_externs` conserve params et retour TOM) — c'est
+  là que vivent l'expansion `Array`/`String` en deux arguments
+  (`tom_ffi_arr_data`/`tom_arr_len`, `tom_ffi_str_data`/
+  `tom_b_byte_len`) et le marshalling `Option[opaque]`
+  (sélection pointeur/NULL en paramètre, reconstruction
+  `{ i8, ptr }` en retour).
+- **Backend C11** : opaque = le nom TOM lui-même
+  (`typedef struct tom_opaque_Nom *Nom`) ; `extern struct` = pointeur
+  sur la struct C miroir `tom_mirror_<mangle>` (champ imbriqué par
+  valeur dans le miroir) ; retain/release = compteur de l'en-tête de
+  boîte (`tom_ffi_retain`/`tom_ffi_free`).
+- **Backend LLVM** : opaque et `extern struct` valent `ptr` ; le
+  type nommé `%ty.<mangle>` d'un `extern struct` est le **miroir**
+  (disposition des champs, champ imbriqué = type miroir nommé par
+  valeur) et ne sert qu'aux GEP et au calcul de taille (patron GEP
+  sur pointeur nul → `tom_ffi_alloc`). Retain/release d'une boîte =
+  `tom_ffi_retain`/`tom_ffi_free` sur le pointeur valeur.
+- **Lecture d'un champ imbriqué** (`p.inner`) : les deux backends
+  matérialisent une **boîte copie** du champ (instantané) ; l'accès
+  chaîné `p.inner.x` passe par le chemin d'lvalue direct et écrit
+  dans la boîte parente. Conséquence assumée : écrire dans une copie
+  extraite (`let i = p.inner; i.x = …`) ne se répercute pas dans le
+  parent — cohérent avec la lecture, à documenter côté utilisateur.
+- **Runtime** : aides boîte publiques figées (spec/ffi.md FFI-E-09) :
+  `void *tom_ffi_alloc(int64_t size)`, `void tom_ffi_free(void
+  *ptr)`, `void *tom_ffi_retain(void *ptr)` ; en-tête `tom_ffi_hdr`
+  (compteur `size_t` uni à `max_align_t`) immédiatement avant les
+  données. Aides de marshalling : `tom_ffi_arr_data`,
+  `tom_ffi_str_data`, `tom_b_cstr_to_string`, `tom_b_str_as_cstr`,
+  `tom_ffi_abi_version()` (rend 1, FFI-B-04).
+- **PGO** : aucune interaction — les appels extern sont impurs et
+  opaques pour l'analyse d'intervalles ; un programme FFI niveau A
+  produit le même exécutable avec et sans `--no-pgo` (vérifié sur
+  le corpus FFI).
+
 ## Limites annoncées (0.3 et 0.4)
 
 - **1.0 / tomc-sh** : périmètre TOM-SH seulement (voir ci-dessus) —

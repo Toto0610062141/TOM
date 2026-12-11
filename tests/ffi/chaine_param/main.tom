@@ -1,0 +1,17 @@
+unsafe module
+
+extern def byte_sum(s: String) -> Int
+extern def byte_len(s: String) -> Int
+
+def main() -> Int:
+    unsafe:
+        let a = byte_sum("ABC")
+        let b = byte_len("ABC")
+        let c = byte_sum("")
+        stdout_write(to_string(a))
+        stdout_write(" ")
+        stdout_write(to_string(b))
+        stdout_write(" ")
+        stdout_write(to_string(c))
+        stdout_write("\n")
+    return 0

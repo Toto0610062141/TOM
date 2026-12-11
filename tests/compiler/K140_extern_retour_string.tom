@@ -1,6 +1,6 @@
 unsafe module
 
-extern def c_len(s: String) -> Int
+extern def c_nom() -> String
 
 def main() -> Int:
     return 0

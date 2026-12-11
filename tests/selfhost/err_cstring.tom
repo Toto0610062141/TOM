@@ -1,0 +1,5 @@
+def f(s: CString) -> Int:
+    return 0
+
+def main() -> Int:
+    return 0

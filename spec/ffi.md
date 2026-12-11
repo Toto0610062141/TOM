@@ -395,10 +395,18 @@ extern def point_norme(p: PointC) -> Float
   void  tom_ffi_free(void *ptr);       /* libération d'une boîte */
   ```
 
-  (les signatures exactes — type de retour et de paramètre de la
-  boîte typée par structure — sont fixées par l'implémentation
-  dans l'en-tête généré ; la propriété normative est l'existence
-  de ces deux aides publiques, stables dans l'ABI v1.)
+  **Signatures figées par l'implémentation (niveau A, 2026-12-11)**
+  — exactement celles ci-dessus, réalisées dans
+  `runtime/tom_runtime.h` : `tom_ffi_alloc(size)` rend le pointeur
+  sur les **données** (l'en-tête, un `tom_ffi_hdr` — compteur
+  `size_t` uni à un `max_align_t`, donc données à alignement
+  maximal — le précède immédiatement), zéro-initialisées, compteur
+  à 1 ; échec d'allocation = TOM-RUN (OOM du runtime), jamais NULL.
+  `tom_ffi_free(ptr)` prend le même pointeur de données, décrémente
+  le compteur et libère à zéro ; NULL est un no-op. Aide associée :
+  `void *tom_ffi_retain(void *ptr)` (incrémente, rend `ptr`). Ces
+  trois aides sont publiques et stables dans l'ABI v1 ; l'en-tête
+  généré du niveau C les reprendra telles quelles.
 - **FFI-E-10.** Copie : affecter, passer ou rendre une valeur
   d'`extern struct` entre variables TOM **partage le stockage**
   (sémantique de référence) : les deux noms désignent la même
@@ -520,6 +528,16 @@ extern def traite(mut buf: Array[Byte], owned h: Handle, out n: Int) -> Int
   copie ; l'adresse prêtée est stable pendant l'appel (FFI-F-05) ;
   C ne doit ni écrire par ce pointeur, ni le conserver après le
   retour, ni le libérer (obligations du programmeur, §8).
+  *Note d'implémentation (niveau A, 2026-12-11) : au niveau A — où
+  les modes n'existent pas encore — le prototype dérivé d'un
+  paramètre `extern struct` est le pointeur **non const** sur la
+  struct miroir : FFI-E-13 et le remplissage d'une boîte par le C
+  (construction `Nom()` puis écriture des champs par le callee)
+  l'exigent. La constance du pointeur relève du niveau B : elle
+  arrivera avec les modes, qui distingueront l'emprunt lecture de
+  l'emprunt mutable ; au niveau A, la discipline « ne pas écrire
+  hors intention » est une obligation documentée du programmeur
+  (§8), pas une propriété du prototype.*
 - **FFI-F-03. `mut` — emprunt mutable.** Durée = l'appel, comme
   l'emprunt lecture, mais le pointeur C n'est pas `const` : C peut
   écrire dans les données prêtées (`Array[T]`, `String` — les

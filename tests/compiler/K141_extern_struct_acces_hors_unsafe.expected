@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+K141_extern_struct_acces_hors_unsafe.tom:8:12: erreur[TOM-TYPE-021]: accès au champ « x » d'un « extern struct » hors d'un bloc « unsafe: »
+  aide : placer l'accès dans un bloc « unsafe: » du même module, lui-même déclaré « unsafe module »
+--- exit 1

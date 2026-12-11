@@ -430,6 +430,8 @@ def type_of_light(aliases: Array[String], decls: Array[ast.TypeDecl], modidx: In
         return TyRes(ast.ty_named(tname, target), "", "")
     if nom == "Byte":
         return TyRes(ast.t_error(), "TOM-BUILD-005", "type « Byte » hors sous-ensemble TOM-SH 1.0 (1.3, FFI-C-09)")
+    if nom == "CString":
+        return TyRes(ast.t_error(), "TOM-BUILD-005", "type « CString » hors sous-ensemble TOM-SH 1.0 (1.3, FFI-E-16)")
     if nom == "fn":
         return TyRes(ast.t_error(), "TOM-BUILD-005", "type fonction « fn(...) -> ... » hors sous-ensemble TOM-SH 1.0")
     if is_base_ty(nom):

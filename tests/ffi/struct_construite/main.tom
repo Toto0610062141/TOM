@@ -1,0 +1,23 @@
+unsafe module
+
+extern struct Inner:
+    a: Int
+    b: Byte
+extern struct PointC:
+    x: Float
+    y: Float
+    inner: Inner
+    tag: Byte
+
+extern def check_point(p: PointC) -> Int
+extern def check_zero(p: PointC) -> Int
+
+def main() -> Int:
+    let q = PointC(1.5, 2.5, Inner(7, int_to_byte(9)), int_to_byte(3))
+    let z = PointC()
+    unsafe:
+        stdout_write(to_string(check_point(q)))
+        stdout_write(" ")
+        stdout_write(to_string(check_zero(z)))
+        stdout_write("\n")
+    return 0

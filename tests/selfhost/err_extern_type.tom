@@ -1,0 +1,6 @@
+unsafe module
+
+extern type Handle
+
+def main() -> Int:
+    return 0

@@ -650,11 +650,37 @@ compilateur : **1.0.0**. Critère central atteint et prouvé :
   parité P23 et selfhost `err_byte`. Le reste de la FFI 1.3
   (opaques, extern struct, modes, callbacks, exports) reste spécifié,
   non implémenté.
-- **Reste à faire (chantier 1.3, étapes suivantes)** : tests de
-  conformité (un par règle FFI), implémentation (mot-clé `export`
-  actif — `spec/keywords.txt` à mettre à jour à ce moment-là ;
-  parser,
-  typechecker, deux backends, en-tête généré), documentation et
+- **Niveau A implémenté (1.3, 2026-12-11)** : `extern type`
+  (opaques, C11 `typedef struct tom_opaque_Nom *Nom`, LLVM `ptr`,
+  `==`/`!=` de pointeurs, aucun retain/release), `Option[opaque]`
+  (NULL ↔ None dans les deux sens, marshalling généré sur les deux
+  backends), `extern struct` (boîte tas du runtime — aides publiques
+  figées `tom_ffi_alloc(int64_t)` / `tom_ffi_free(void *)`, en-tête
+  à compteur avant les données à alignement maximal ; copie =
+  partage de la boîte ; construction `Nom()` / `Nom(v1, ..., vn)` ;
+  accès aux champs en bloc `unsafe:` seulement, TOM-TYPE-021 ;
+  champs admis FFI-E-08, sinon TOM-TYPE-030 ; passage par pointeur,
+  retour par valeur refusé), prototypes dérivés FFI-D (`Array[T]` et
+  `String` en paramètres → `ptr + int64_t len`, sans copie ; retours
+  Array/String/`extern struct` refusés par TOM-TYPE-023, liste 1.3),
+  `CString` et les builtins FFI `cstr_to_string` / `str_as_cstr`
+  (bloc `unsafe:` seulement). Chemin IR → LLVM complet : l'IR déclare
+  `type @… = opaque` et `type @… = extern struct {…}`, les appels
+  extern restent en types TOM et chaque backend dérive le prototype
+  (docs/COMPILER.md). TOM-SH : refus TOM-BUILD-005 (`CString`,
+  déclarations extern), point fixe maintenu. Tests : FFI bout en bout
+  `opaque`, `option_opaque`, `struct_remplie`, `struct_construite`,
+  `tableau_lecture`, `chaine_param`, `cstring` (× 2 backends) ;
+  rejets K139–K145 et K115 (message 1.3) ; K114 supprimé (paramètre
+  String désormais admis) ; parseur P175 ; selfhost `err_cstring`,
+  `err_extern_type`. Restent spécifiés, non implémentés : niveau B
+  (modes `mut`/`owned`/`out`) et niveau C (callbacks, `export`,
+  `--header`, `--shared`).
+- **Reste à faire (chantier 1.3, étapes suivantes)** : niveau B
+  (modes), niveau C (callbacks, mot-clé `export` actif —
+  `spec/keywords.txt` à mettre à jour à ce moment-là ; en-tête
+  généré), tests de conformité restants (un par règle FFI),
+  documentation et
   rapport de jalon `docs/milestones/1.3.md`. Horizons nommés, non
   livrés : Syzygy/Fathom pour SYBIL-TOM, pont Rust de TOM UI
   (spec/ffi.md §11).

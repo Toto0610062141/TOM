@@ -1,0 +1,24 @@
+unsafe module
+
+extern type Handle
+extern def maybe(flag: Int) -> Option[Handle]
+extern def is_null(h: Option[Handle]) -> Int
+
+def main() -> Int:
+    unsafe:
+        match maybe(0):
+            None:
+                stdout_write("none\n")
+            Some(h):
+                stdout_write("some\n")
+        match maybe(1):
+            None:
+                stdout_write("none\n")
+            Some(h):
+                stdout_write("some\n")
+        stdout_write(to_string(is_null(None)))
+        stdout_write(" ")
+        let h2 = maybe(1)
+        stdout_write(to_string(is_null(h2)))
+        stdout_write("\n")
+    return 0

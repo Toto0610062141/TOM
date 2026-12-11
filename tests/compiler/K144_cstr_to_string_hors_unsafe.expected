@@ -1,0 +1,7 @@
+--- stdout
+--- stderr
+K144_cstr_to_string_hors_unsafe.tom:6:13: erreur[TOM-TYPE-021]: appel de la fonction FFI « cstr_to_string » hors d'un bloc « unsafe: »
+  aide : placer l'appel dans un bloc « unsafe: » du même module, lui-même déclaré « unsafe module »
+K144_cstr_to_string_hors_unsafe.tom:6:28: erreur[TOM-TYPE-021]: appel de la fonction « extern » « version » hors d'un bloc « unsafe: »
+  aide : placer l'appel dans un bloc « unsafe: » du même module, lui-même déclaré « unsafe module »
+--- exit 1

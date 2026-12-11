@@ -1,0 +1,28 @@
+unsafe module
+
+extern struct Inner:
+    a: Int
+    b: Byte
+extern struct PointC:
+    x: Float
+    y: Float
+    inner: Inner
+    tag: Byte
+
+extern def fill_point(p: PointC)
+
+def main() -> Int:
+    let p = PointC()
+    unsafe:
+        fill_point(p)
+        stdout_write(float_to_string(p.x))
+        stdout_write(" ")
+        stdout_write(float_to_string(p.y))
+        stdout_write(" ")
+        stdout_write(to_string(p.inner.a))
+        stdout_write(" ")
+        stdout_write(to_string(byte_to_int(p.inner.b)))
+        stdout_write(" ")
+        stdout_write(to_string(byte_to_int(p.tag)))
+        stdout_write("\n")
+    return 0

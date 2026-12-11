@@ -1,0 +1,11 @@
+unsafe module
+
+extern type Handle
+extern struct PointC:
+    x: Int
+    tag: Byte
+
+extern def make() -> Handle
+
+def main() -> Int:
+    return 0
