@@ -1,4 +1,4 @@
-version = "1.2.0"
+version = "1.4.0"
 revision = "2026-12-09"
 status = "catalogue-proposed"
 # 0.6 : [functional_ops_0_6] (opérations fonctionnelles du prélude, DR-13).
@@ -175,4 +175,67 @@ semantics = [
   "between(a, b) : b - a, en nanosecondes",
   "duration_ms(d) : nanosecondes / 1_000_000, tronqué vers zéro",
   "add/sub : somme et différence de durées, arithmétique vérifiée de TOM",
+]
+
+[prelude_1_4]
+status = "decided-2026-12-12"   # jalon 1.4 (OD-098) : primitives système de fichiers minimales
+note = "Primitives ajoutées en 1.4, disponibles sans import (prélude). Elles étendent la couche runtime minimale de 0.5 (fichiers : contenu) au système de fichiers lui-même (existence, répertoires). Le module std.fs écrit en TOM s'appuie dessus. Pas de surcharge. Toutes impures (DR-01) : elles interrogent ou modifient l'état du système de fichiers. Elles entrent dans le sous-ensemble TOM-SH (précédent 0.5 ; OD-098 point 8)."
+apis = ["path_exists(String) -> Bool", "path_is_dir(String) -> Bool", "list_dir(String) -> Result[Array[String], IoError]", "create_dir(String) -> Result[Unit, IoError]", "remove_file(String) -> Result[Unit, IoError]", "remove_dir(String) -> Result[Unit, IoError]"]
+semantics = [
+  "path_exists(chemin) : true si un élément (fichier, répertoire ou autre) existe à ce chemin ; false si absent, et false sur toute erreur d'interrogation (les deux cas sont indistinguables, documenté OD-098 point 7)",
+  "path_is_dir(chemin) : true si le chemin existe et désigne un répertoire ; false sinon (absent, fichier ordinaire, ou erreur d'interrogation)",
+  "list_dir(chemin) : noms des entrées du répertoire, SANS préfixe de chemin ; « . » et « .. » exclus ; tri par ordre d'octets croissant (déterministe, identique sur les deux backends) ; chemin absent, non-répertoire ou illisible : Err(IoError)",
+  "create_dir(chemin) : crée UN répertoire (un seul niveau) ; la cible existe déjà, le parent manque ou l'accès est refusé : Err(IoError) ; pas de création récursive des parents en 1.4",
+  "remove_file(chemin) : supprime un fichier (unlink) ; absent, répertoire ou accès refusé : Err(IoError)",
+  "remove_dir(chemin) : supprime un répertoire VIDE (rmdir) ; absent, non-répertoire, non vide ou accès refusé : Err(IoError)",
+  "pureté (DR-01) : les six primitives sont impures",
+]
+
+[stdlib_1_4]
+status = "decided-2026-12-12"   # jalon 1.4 (OD-098) : std.json, std.path, std.fs
+note = "Modules écrits en TOM (répertoire stdlib/ du kit), embarqués dans tomc et importables par « import std.<nom> ». Tous leurs noms publics sont « pub ». Les signatures ci-dessous sont celles des sources stdlib/*.tom, qui font foi avec elles. Aucun de ces modules n'entre dans le sous-ensemble TOM-SH : tomc-sh refuse tout « import std.* » (TOM-BUILD-005), comme pour les modules 0.5."
+
+[[stdlib_module]]
+name = "std.json"
+apis = ["enum JsonValue (Null, Boolean(Bool), Integer(Int), Floating(Float), Text(String), List(Array[JsonValue]), Object(Array[JsonEntry]))", "struct JsonEntry (key: String, value: JsonValue)", "struct JsonError (offset: Int, message: String)", "parse(String) -> Result[JsonValue, JsonError]", "stringify(JsonValue) -> String", "pretty(JsonValue) -> String", "get(JsonValue, String) -> Option[JsonValue]", "has(JsonValue, String) -> Bool", "as_int(JsonValue) -> Option[Int]", "as_float(JsonValue) -> Option[Float]", "as_string(JsonValue) -> Option[String]", "as_bool(JsonValue) -> Option[Bool]"]
+semantics = [
+  "représentation (OD-098 point 1) : un objet JSON est un Array[JsonEntry] dans l'ordre du texte source ; les clés dupliquées sont conservées ; get et has portent sur la PREMIÈRE occurrence ; la recherche est linéaire (documenté)",
+  "parse : grammaire JSON stricte (RFC 8259) — espaces : espace, tabulation, LF, CR ; nombres : pas de zéro initial superflu, pas de signe +, fraction et exposant exigent au moins un chiffre ; chaînes : caractères de contrôle < 0x20 non échappés interdits, échappements admis : guillemet, antislash, barre oblique, \b \f \n \r \t et les échappements unicode (antislash-u suivi de quatre chiffres hexadécimaux) ; un surrégat haut (D800 à DBFF) suivi d'un surrégat bas (DC00 à DFFF) est combiné en un point de code ; un surrégat isolé est une erreur",
+  "parse : littéral entier (ni fraction ni exposant) tenant dans Int -> Integer ; littéral entier hors plage de Int -> Floating par conversion (approximation documentée) ; littéral avec fraction ou exposant -> Floating ; magnitude dépassant Float (débordement vers l'infini) -> Err ; dépassement inférieur (sous-flux) -> Floating 0.0 signé (comportement hérité de parse_float)",
+  "parse : profondeur d'imbrication (List et Object confondus) limitée à 128 niveaux ; au-delà : Err(JsonError) ; tout contenu après la valeur de tête (hors espaces) est une erreur ; l'entrée vide ou réduite aux espaces est une erreur",
+  "parse : tout échec est un Err(JsonError) dont offset est l'indice d'octet (base 0) du point de détection dans le texte source et message un texte français stable par catégorie ; aucune entrée ne provoque de crash ni d'erreur d'exécution TOM",
+  "stringify : forme compacte, sans espaces ; paires d'objet dans l'ordre de la représentation ; Integer en décimal exact ; Floating par float_to_string (plus courte représentation relisible) ; Floating non fini (NaN, +inf, -inf) émis comme null (JSON n'a pas de littéral pour ces valeurs) ; chaînes : guillemet et antislash échappés, contrôles < 0x20 échappés (\b \f \n \r \t nommés, autres sous forme antislash-u00XX en hexadécimal minuscule) ; les octets >= 0x20, UTF-8 multi-octets compris, sont émis tels quels",
+  "aller-retour : pour toute valeur v produite par parse, parse(stringify(v)) == v ; sur le corpus de conformité, stringify(parse(x)) est un point fixe de parse puis stringify",
+  "pretty : indentation de deux espaces par niveau ; objet : « { », une paire par ligne « \"cle\" : valeur », virgules en fin de ligne, « } » au niveau parent ; tableau : même disposition, un élément par ligne ; conteneurs vides : « {} » et « [] » sans retour à la ligne ; scalaires comme stringify ; pas de retour à la ligne final",
+  "get(v, cle) : si v est un Object, la valeur de la première entrée de clé égale à cle, sinon None ; si v n'est pas un Object : None",
+  "has(v, cle) : true si et seulement si get(v, cle) est un Some",
+  "as_int(v) : Integer(x) -> Some(x) ; Floating(f) -> Some(troncature) si f est exactement entier et dans la plage de Int, sinon None ; autres variants : None",
+  "as_float(v) : Integer(x) -> Some(int_to_float(x)) ; Floating(f) -> Some(f) ; autres variants : None",
+  "as_string(v) : Text(s) -> Some(s) ; autres variants : None",
+  "as_bool(v) : Boolean(b) -> Some(b) ; autres variants : None",
+  "pureté : toutes les fonctions de std.json sont pures",
+]
+
+[[stdlib_module]]
+name = "std.path"
+apis = ["join(String, String) -> String", "normalize(String) -> String", "filename(String) -> String", "dirname(String) -> String", "extension(String) -> String", "stem(String) -> String"]
+semantics = [
+  "module PUREMENT lexical (POSIX) : aucune fonction n'accède au système de fichiers ; séparateur « / » ; le caractère « \\ » est un caractère ordinaire ; sémantique Windows non promise (OD-098 point 6). Toutes les fonctions sont pures",
+  "join(a, b) : si b commence par « / » : b ; si a est vide : b ; si b est vide : a ; si a se termine par « / » : a concaténé à b ; sinon a + « / » + b",
+  "normalize(p) : découpe p en composants séparés par « / » ; les composants vides (slashs répétés) et « . » sont éliminés ; « .. » élimine le composant normal précédent s'il en existe un, sinon : pour un chemin absolu il est éliminé, pour un chemin relatif il est conservé en tête ; le résultat n'a pas de slash final (sauf la racine « / ») ; un chemin relatif qui se réduit à rien donne « . » ; exemples : normalize(\"a//b/./c\") = \"a/b/c\" ; normalize(\"a/b/../c\") = \"a/c\" ; normalize(\"/../a\") = \"/a\" ; normalize(\"../a\") = \"../a\" ; normalize(\"a/../../b\") = \"../b\" ; normalize(\"\") = \".\" ; normalize(\"/\") = \"/\" ; normalize(\"./\") = \".\"",
+  "filename(p) : les slashs finaux sont ignorés (un chemin réduit à des slashs donne « ») ; le dernier composant après le dernier « / » ; exemples : filename(\"a/b/c.txt\") = \"c.txt\" ; filename(\"a/b/\") = \"b\" ; filename(\"c.txt\") = \"c.txt\" ; filename(\"/\") = \"\" ; filename(\"\") = \"\"",
+  "dirname(p) : les slashs finaux sont ignorés ; tout ce qui précède le dernier « / » du reste ; sans « / » : « » ; si le dernier « / » est le premier caractère : « / » ; exemples : dirname(\"a/b/c.txt\") = \"a/b\" ; dirname(\"c.txt\") = \"\" ; dirname(\"/c.txt\") = \"/\" ; dirname(\"/\") = \"/\" ; dirname(\"a/b/\") = \"a\" ; dirname(\"\") = \"\"",
+  "extension(p) : porte sur filename(p) ; le texte après le dernier « . » du nom, sans le point ; « » si le nom n'a pas de point, si le dernier point est le premier caractère du nom (fichier caché) ou le dernier caractère ; exemples : extension(\"a/b.txt\") = \"txt\" ; extension(\"archive.tar.gz\") = \"gz\" ; extension(\".bashrc\") = \"\" ; extension(\"a.\") = \"\" ; extension(\"sans\") = \"\"",
+  "stem(p) : filename(p) privé de son extension et du point qui la précède, quand extension(p) est non vide ; sinon filename(p) ; exemples : stem(\"a/b.txt\") = \"b\" ; stem(\"archive.tar.gz\") = \"archive.tar\" ; stem(\".bashrc\") = \".bashrc\" ; stem(\"a.\") = \"a.\"",
+]
+
+[[stdlib_module]]
+name = "std.fs"
+apis = ["exists(String) -> Bool", "is_dir(String) -> Bool", "read_text(String) -> Result[String, IoError]", "write_text(String, String) -> Result[Unit, IoError]", "read_bytes(String) -> Result[Array[UInt], IoError]", "write_bytes(String, Array[UInt]) -> Result[Unit, IoError]", "list_dir(String) -> Result[Array[String], IoError]", "create_dir(String) -> Result[Unit, IoError]", "remove_file(String) -> Result[Unit, IoError]", "remove_dir(String) -> Result[Unit, IoError]"]
+semantics = [
+  "module du système de fichiers (OD-098 point 7) : enveloppes TOM des primitives du prélude (0.5 pour le contenu, [prelude_1_4] pour l'existence et les répertoires) ; toutes les fonctions sont impures ; aucun échec ne provoque de crash : les erreurs sont des Err(IoError), les interrogations des Bool",
+  "exists(chemin) = path_exists(chemin) ; is_dir(chemin) = path_is_dir(chemin)",
+  "read_text, write_text, read_bytes, write_bytes : mêmes sémantiques que les fonctions de même nom de std.io (enveloppes de read_file_text, write_file_text, read_file, write_file) ; std.io reste inchangé et équivalent",
+  "list_dir(chemin) = list_dir du prélude : noms seuls, « . » et « .. » exclus, tri par ordre d'octets",
+  "create_dir(chemin) : un seul niveau ; remove_file(chemin) : fichier seulement ; remove_dir(chemin) : répertoire vide seulement ; sémantiques des primitives [prelude_1_4]",
 ]
