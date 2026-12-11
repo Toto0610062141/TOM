@@ -1,0 +1,11 @@
+def main() -> Int:
+    let base = [1, 2, 3, 4, 5]
+    let mut total = 0
+    let mut i = 0
+    while i < 10000:
+        let m = map_array[Int, Int](base, x => x * 2)
+        let f = filter_array[Int](m, x => x > 4)
+        total = total + array_len[Int](f)
+        i = i + 1
+    let _r = stdout_write(concat(to_string(total), "\n"))
+    return 0

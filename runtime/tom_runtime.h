@@ -137,8 +137,8 @@ static inline void tom_arr_release(tom_arr a) {
 static inline void tom_arr_detach(tom_arr *slot) {
     tom_arr a = *slot;
     if (!a || a->ref <= 1) return;
-    tom_arr n = tom_arr_new(a->len, a->elem_size, a->retain_elem, a->release_elem);
-    n->cap = a->cap;
+    tom_arr n = tom_arr_new(a->cap, a->elem_size, a->retain_elem, a->release_elem);
+    n->len = a->len;
     if (a->len > 0) memcpy(n->data, a->data, (size_t)a->len * a->elem_size);
     if (n->retain_elem)
         for (int64_t i = 0; i < n->len; i++)

@@ -1,0 +1,13 @@
+zeta za(s: String) -> String:
+    return concat(s, "!")
+zeta zb(s: String) -> String:
+    return concat(s, "?")
+def main() -> Int:
+    let mut total = 0
+    let mut i = 0
+    while i < 10000:
+        let r = run(zeta za >> zeta zb, "abc")
+        total = total + byte_len(r)
+        i = i + 1
+    let _r = stdout_write(concat(to_string(total), "\n"))
+    return 0

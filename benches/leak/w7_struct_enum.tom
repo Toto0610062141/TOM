@@ -1,0 +1,21 @@
+struct Boite:
+    nom: String
+    v: Int
+enum Forme:
+    Rond(Int)
+    Nomme(String)
+def main() -> Int:
+    let mut total = 0
+    let mut i = 0
+    while i < 10000:
+        let b = Boite("abc", i)
+        total = total + b.v % 10
+        let f = Nomme("xyz")
+        match f:
+            Rond(n):
+                total = total + n % 10
+            Nomme(s):
+                total = total + byte_len(s)
+        i = i + 1
+    let _r = stdout_write(concat(to_string(total), "\n"))
+    return 0

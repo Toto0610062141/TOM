@@ -1,0 +1,15 @@
+def main() -> Int:
+    let mut src = array_new[Int]()
+    let mut i = 0
+    while i < 1000:
+        src = array_push[Int](src, i)
+        i = i + 1
+    let mut total = 0
+    let mut k = 0
+    while k < 10000:
+        let mut copie = src
+        copie[0] = k
+        total = total + copie[999]
+        k = k + 1
+    let _r = stdout_write(concat(to_string(total), "\n"))
+    return 0

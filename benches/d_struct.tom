@@ -1,0 +1,19 @@
+struct S8:
+    a: Int
+    b: Int
+    c: Int
+    d: Int
+    e: Int
+    f: Int
+    g: Int
+    h: Int
+def main() -> Int:
+    let src = S8(1, 2, 3, 4, 5, 6, 7, 8)
+    let mut total = 0
+    let mut i = 0
+    while i < 1000000:
+        let copie = src
+        total = total + copie.a + copie.h
+        i = i + 1
+    let _r = stdout_write(concat(to_string(total), "\n"))
+    return 0

@@ -1,0 +1,19 @@
+def p(n: Int):
+    let _r = stdout_write(concat(to_string(n), "\n"))
+def main() -> Int:
+    let mut a = array_new[Int]()
+    let mut i = 0
+    while i < 5:
+        a = array_push[Int](a, i * 10)
+        i = i + 1
+    let mut b = a
+    b[0] = 99
+    i = 0
+    while i < 3:
+        b = array_push[Int](b, 100 + i)
+        i = i + 1
+    p(array_len[Int](b))
+    p(b[5])
+    p(b[7])
+    p(array_len[Int](a))
+    return 0

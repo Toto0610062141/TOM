@@ -1,0 +1,39 @@
+zeta z1(a: Array[Int]) -> Array[Int]:
+    let mut r = array_new[Int]()
+    let mut i = 0
+    while i < array_len[Int](a):
+        r = array_push[Int](r, a[i] + 1)
+        i = i + 1
+    return r
+zeta z2(a: Array[Int]) -> Array[Int]:
+    let mut r = array_new[Int]()
+    let mut i = 0
+    while i < array_len[Int](a):
+        r = array_push[Int](r, a[i] * 2)
+        i = i + 1
+    return r
+zeta z3(a: Array[Int]) -> Array[Int]:
+    let mut r = array_new[Int]()
+    let mut i = 0
+    while i < array_len[Int](a):
+        r = array_push[Int](r, a[i] + 3)
+        i = i + 1
+    return r
+zeta z4(a: Array[Int]) -> Array[Int]:
+    let mut r = array_new[Int]()
+    let mut i = 0
+    while i < array_len[Int](a):
+        if a[i] >= 0:
+            r = array_push[Int](r, a[i])
+        i = i + 1
+    return r
+def main() -> Int:
+    let base = [1, 2, 3, 4, 5, 6, 7, 8]
+    let mut total = 0
+    let mut i = 0
+    while i < 200000:
+        let r = run(zeta z1 >> zeta z2 >> zeta z3 >> zeta z4, base)
+        total = total + r[0]
+        i = i + 1
+    let _r = stdout_write(concat(to_string(total), "\n"))
+    return 0
