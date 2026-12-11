@@ -20,6 +20,7 @@ octet pour octet.
 ; source : <nom du fichier d'entrée>
 
 <déclarations extern>
+<déclarations export>
 <déclarations de types>
 entry @<fonction main>
 
@@ -202,6 +203,19 @@ Contrats et contrôle :
   backend recalcule le prototype dérivé (constance, pointeur
   supplémentaire des `out`) depuis cette signature, comme au
   niveau A.
+- Exports FFI (1.3 niveau C, OD-097, spec/ffi.md §7.2) : après les
+  déclarations `extern`, une ligne par `export def` du module
+  principal, dans l'ordre des déclarations :
+  `export def @<nom exact> = @<nom interne manglé>(<types, modes
+  en préfixe comme pour les extern>) -> <R>`. Le backend
+  consommateur émet l'enveloppe C du symbole exact (conversions
+  des paramètres et du retour, répercussions `mut` / `out`) qui
+  appelle la fonction interne. Un paramètre `fn(...) -> ...` d'un
+  `extern` ou d'un `export` reste un type fonction ordinaire dans
+  les signatures ; aux sites d'appel `extern`, l'argument est la
+  fermeture produite par l'instruction `closure` (def nommée ou
+  lambda sans capture), dont le backend extrait le trampoline C
+  sans environnement.
 
 ## 6. Conformité du format
 

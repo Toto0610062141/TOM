@@ -159,7 +159,24 @@ typedef struct {
     /* Adaptateurs de fermetures : nom IR de la fonction cible. */
     char **clo_targets;
     size_t nclo, capclo;
+    /* 1.3 niveau C (FFI-G-02) : cibles de fermetures utilisées comme
+     * callbacks C — un trampoline « @tom_cb_<cible> » est émis par
+     * cible (registre rempli par les sites d'appel « extern »). */
+    char **cb_targets;
+    size_t ncb, capcb;
+    bool shared; /* 1.3 niveau C (FFI-G-11) : aucun « main » émis */
 } Gen;
+
+static void gen_cb_add(Gen *g, const char *target) {
+    for (size_t i = 0; i < g->ncb; i++)
+        if (!strcmp(g->cb_targets[i], target)) return;
+    if (g->ncb == g->capcb) {
+        g->capcb = g->capcb ? g->capcb * 2 : 8;
+        g->cb_targets = realloc(g->cb_targets, g->capcb * sizeof *g->cb_targets);
+        if (!g->cb_targets) exit(70);
+    }
+    g->cb_targets[g->ncb++] = xstrdup(target);
+}
 
 static bool gen_key_seen(Gen *g, const char *key) {
     for (size_t i = 0; i < g->nkeys; i++)
@@ -882,6 +899,10 @@ typedef struct {
     int tmp; /* compteur des temporaires %xN propres au backend */
     char **regnames;
     TType **regtypes;
+    char **regclos; /* 1.3 niveau C : cible de la fermeture construite
+                     * dans ce registre (« closure @cible »), ou NULL —
+                     * sert à résoudre le trampoline d'un argument
+                     * callback d'appel « extern » (FFI-G-02) */
     size_t nregs, capregs;
 } Fn;
 
@@ -891,9 +912,13 @@ static void fn_init(Fn *f, Gen *g, Str *out) {
     f->out = out;
 }
 static void fn_free(Fn *f) {
-    for (size_t i = 0; i < f->nregs; i++) free(f->regnames[i]);
+    for (size_t i = 0; i < f->nregs; i++) {
+        free(f->regnames[i]);
+        free(f->regclos[i]);
+    }
     free(f->regnames);
     free(f->regtypes);
+    free(f->regclos);
 }
 static void fn_reg(Fn *f, const char *name, TType *t) {
     for (size_t i = 0; i < f->nregs; i++)
@@ -905,11 +930,27 @@ static void fn_reg(Fn *f, const char *name, TType *t) {
         f->capregs = f->capregs ? f->capregs * 2 : 32;
         f->regnames = realloc(f->regnames, f->capregs * sizeof *f->regnames);
         f->regtypes = realloc(f->regtypes, f->capregs * sizeof *f->regtypes);
-        if (!f->regnames || !f->regtypes) exit(70);
+        f->regclos = realloc(f->regclos, f->capregs * sizeof *f->regclos);
+        if (!f->regnames || !f->regtypes || !f->regclos) exit(70);
     }
     f->regnames[f->nregs] = xstrdup(name);
     f->regtypes[f->nregs] = t;
+    f->regclos[f->nregs] = NULL;
     f->nregs++;
+}
+/* 1.3 niveau C : associe un registre à la cible de sa fermeture. */
+static void fn_reg_clo(Fn *f, const char *name, const char *target) {
+    for (size_t i = 0; i < f->nregs; i++)
+        if (!strcmp(f->regnames[i], name)) {
+            free(f->regclos[i]);
+            f->regclos[i] = xstrdup(target);
+            return;
+        }
+}
+static const char *fn_clo(Fn *f, const char *name) {
+    for (size_t i = 0; i < f->nregs; i++)
+        if (!strcmp(f->regnames[i], name)) return f->regclos[i];
+    return NULL;
 }
 static TType *fn_type(Fn *f, const char *name) {
     for (size_t i = 0; i < f->nregs; i++)
@@ -3153,7 +3194,22 @@ static void translate_func(Gen *g, const TomIrFunc *src, FuncInfo *fi) {
                                     int mode = g_ext_modes[ei] ? g_ext_modes[ei][q]
                                                                : TOM_FFI_BORROW;
                                     if (q) str_add(&args, ", ");
-                                    if (mode == TOM_FFI_OUT) {
+                                    if (pt->kind == TK_FUNC) {
+                                        /* 1.3 niveau C (FFI-G-02) :
+                                         * l'argument C est le pointeur
+                                         * du trampoline sans
+                                         * environnement de la fermeture
+                                         * construite dans ce registre
+                                         * (def nommée ou lambda sans
+                                         * capture — TOM-TYPE-033). */
+                                        const char *ct = fn_clo(&f, regs[q]);
+                                        if (!ct) {
+                                            g->failed = true;
+                                        } else {
+                                            gen_cb_add(g, ct);
+                                            str_addf(&args, "ptr @tom_cb_%s", ct);
+                                        }
+                                    } else if (mode == TOM_FFI_OUT) {
                                         if (pt->kind == TK_OPTION) {
                                             /* L'emplacement contient la
                                              * valeur Option { i8, ptr } ;
@@ -3346,6 +3402,7 @@ static void translate_func(Gen *g, const TomIrFunc *src, FuncInfo *fi) {
                     TType *fnty = parse_type_str(rb + 3, &ok);
                     if (!ok || !fnty) { g->failed = true; free(lhs); free(line); continue; }
                     fn_reg(&f, lhs, fnty);
+                    fn_reg_clo(&f, lhs, target);
                     TType **caps = calloc(nr ? nr : 1, sizeof *caps);
                     if (!caps) exit(70);
                     for (size_t q = 0; q < nr; q++) caps[q] = fn_type(&f, regs[q]);
@@ -3936,6 +3993,11 @@ static void translate_func(Gen *g, const TomIrFunc *src, FuncInfo *fi) {
 /* ------------------------------------------------------------------ */
 /* Adaptateurs de fermetures                                           */
 
+/* 1.3 niveau C : trampolines de callbacks et enveloppes d'export
+ * (définitions après gen_adapters). */
+static void gen_cb_trampolines(Gen *g);
+static void gen_ffi_adapters(Gen *g);
+
 static void gen_adapters(Gen *g) {
     Str *out = &g->helpers;
     for (size_t i = 0; i < g->nclo; i++) {
@@ -4010,6 +4072,416 @@ static void gen_adapters(Gen *g) {
         str_free(&call);
         fn_free(&f);
     }
+    /* 1.3 niveau C : trampolines des cibles utilisées comme
+     * callbacks et enveloppes des exports de l'en-tête IR. */
+    gen_cb_trampolines(g);
+    gen_ffi_adapters(g);
+}
+
+/* ------------------------------------------------------------------ */
+/* 1.3 niveau C : trampolines de callbacks, adaptateurs d'entrée et  */
+/* enveloppes d'export (FFI-G-02, FFI-G-06)                          */
+
+/* Type LLVM d'un type TOM dans un prototype C dérivé : comme
+ * llvm_ty_str, sauf Unit en retour qui devient « void ». */
+static void ffi_ty_str(Gen *g, TType *t, bool is_ret, char *buf, size_t cap) {
+    if (is_ret && t->kind == TK_UNIT) {
+        snprintf(buf, cap, "void");
+        return;
+    }
+    llvm_ty_str(g, t, buf, cap);
+}
+
+/* Trampolines « @tom_cb_<cible> » : fonctions C ordinaires, sans
+ * environnement, qui appellent l'adaptateur de fermeture
+ * « @tom_clo_<cible> » avec un environnement nul (la cible est une
+ * def nommée ou une lambda sans capture, TOM-TYPE-033). */
+static void gen_cb_trampolines(Gen *g) {
+    Str *out = &g->helpers;
+    for (size_t i = 0; i < g->ncb; i++) {
+        const char *target = g->cb_targets[i];
+        TType *fnty = NULL;
+        for (size_t j = 0; j < g->nclo; j++)
+            if (!strcmp(g->clo_targets[j], target)) fnty = g_clo_fnty[j];
+        if (!fnty) {
+            g->failed = true;
+            continue;
+        }
+        char frt[1024];
+        ffi_ty_str(g, fnty->ret, true, frt, sizeof frt);
+        Str hdr;
+        str_init(&hdr);
+        str_addf(&hdr, "define private %s @tom_cb_%s(", frt, target);
+        for (size_t q = 0; q < fnty->nparams; q++) {
+            char lt[1024];
+            llvm_ty_str(g, fnty->params[q], lt, sizeof lt);
+            str_addf(&hdr, "%s%s %%a%zu", q ? ", " : "", lt, q);
+        }
+        str_add(&hdr, ") {\nentry:\n");
+        str_add(out, hdr.buf);
+        str_free(&hdr);
+        Fn f;
+        fn_init(&f, g, out);
+        char clt[1024];
+        llvm_ty_str(g, fnty->ret, clt, sizeof clt);
+        Str call;
+        str_init(&call);
+        str_addf(&call, "call %s @tom_clo_%s(ptr null", clt, target);
+        for (size_t q = 0; q < fnty->nparams; q++) {
+            char lt[1024];
+            llvm_ty_str(g, fnty->params[q], lt, sizeof lt);
+            str_addf(&call, ", %s %%a%zu", lt, q);
+        }
+        str_add(&call, ")");
+        if (fnty->ret->kind == TK_UNIT) {
+            emitf(&f, "%s", call.buf);
+            str_add(out, "  ret void\n}\n\n");
+        } else {
+            char tr[32];
+            emitf(&f, "%s = %s", fn_tmp(&f, tr, sizeof tr), call.buf);
+            str_addf(out, "  ret %s %s\n}\n\n", frt, tr);
+        }
+        str_free(&call);
+        fn_free(&f);
+    }
+}
+
+/* Analyse d'une ligne d'en-tête « export def @nom = @interne(sig) ->
+ * R » : mêmes conventions que declare_header_externs (préfixes de
+ * mode compris). Rend faux si la ligne est illisible. */
+static bool parse_export_line(Gen *g, const char *line, char **name, char **internal,
+                              TType ***pts, int **modes, size_t *npts, TType **rt) {
+    const char *at = strchr(line, '@');
+    const char *eq = at ? strstr(at, " = @") : NULL;
+    const char *lp = eq ? strchr(eq, '(') : NULL;
+    const char *rp = lp ? match_paren(lp) : NULL;
+    const char *ar = rp ? strstr(rp, "->") : NULL;
+    if (!at || !eq || !lp || !rp || !ar) return false;
+    *name = xstrndup(at + 1, (size_t)(eq - at - 1));
+    *internal = xstrndup(eq + 4, (size_t)(lp - eq - 4));
+    char *retstr = xstrdup(ar + 2);
+    while (*retstr == ' ') memmove(retstr, retstr + 1, strlen(retstr));
+    bool ok = true;
+    *rt = parse_type_str(retstr, &ok);
+    free(retstr);
+    if (!ok || !*rt) return false;
+    *pts = NULL;
+    *modes = NULL;
+    *npts = 0;
+    if (rp > lp + 1) {
+        const char *p = lp + 1;
+        while (p < rp) {
+            while (p < rp && (*p == ' ' || *p == ',')) p++;
+            if (p >= rp) break;
+            const char *start = p;
+            int depth = 0;
+            while (p < rp && (depth > 0 || *p != ',')) {
+                if (*p == '[' || *p == '(') depth++;
+                else if (*p == ']' || *p == ')') depth--;
+                p++;
+            }
+            char *tok = xstrndup(start, (size_t)(p - start));
+            int mode = TOM_FFI_BORROW;
+            if (!strncmp(tok, "mut ", 4)) {
+                mode = TOM_FFI_MUT;
+                memmove(tok, tok + 4, strlen(tok + 4) + 1);
+            } else if (!strncmp(tok, "owned ", 6)) {
+                mode = TOM_FFI_OWNED;
+                memmove(tok, tok + 6, strlen(tok + 6) + 1);
+            } else if (!strncmp(tok, "out ", 4)) {
+                mode = TOM_FFI_OUT;
+                memmove(tok, tok + 4, strlen(tok + 4) + 1);
+            }
+            bool pok = true;
+            TType *pt = parse_type_str(tok, &pok);
+            free(tok);
+            if (!pok || !pt) return false;
+            *pts = realloc(*pts, (*npts + 1) * sizeof **pts);
+            *modes = realloc(*modes, (*npts + 1) * sizeof **modes);
+            if (!*pts || !*modes) exit(70);
+            (*pts)[*npts] = pt;
+            (*modes)[*npts] = mode;
+            (*npts)++;
+        }
+    }
+    (void)g;
+    return true;
+}
+
+/* Adaptateurs d'entrée « @tom_cbin_<k> » (un par type fonction
+ * distinct rencontré dans les exports) et enveloppes d'export :
+ * fonction de nom EXACTEMENT le nom TOM, au prototype dérivé, qui
+ * convertit les arguments C en valeurs TOM, appelle la fonction
+ * interne et convertit le retour — miroir du backend C11. */
+static void gen_ffi_adapters(Gen *g) {
+    const TomIrModule *m = g->m;
+    Str *out = &g->helpers;
+    char **cbin_texts = NULL;
+    size_t ncbin = 0, capcbin = 0;
+    for (size_t e = 0; e < m->nexports; e++) {
+        char *name = NULL, *internal = NULL;
+        TType **pts = NULL, *rt = NULL;
+        int *modes = NULL;
+        size_t npts = 0;
+        if (!parse_export_line(g, m->exports[e], &name, &internal, &pts, &modes, &npts,
+                               &rt)) {
+            g->failed = true;
+            free(name);
+            free(internal);
+            continue;
+        }
+        /* Adaptateurs d'entrée des paramètres callbacks. */
+        int *cbin_idx = calloc(npts ? npts : 1, sizeof *cbin_idx);
+        if (!cbin_idx) exit(70);
+        for (size_t q = 0; q < npts; q++) {
+            cbin_idx[q] = -1;
+            if (pts[q]->kind != TK_FUNC) continue;
+            int found = -1;
+            for (size_t k = 0; k < ncbin; k++)
+                if (!strcmp(cbin_texts[k], pts[q]->text)) found = (int)k;
+            if (found < 0) {
+                if (ncbin == capcbin) {
+                    capcbin = capcbin ? capcbin * 2 : 8;
+                    cbin_texts = realloc(cbin_texts, capcbin * sizeof *cbin_texts);
+                    if (!cbin_texts) exit(70);
+                }
+                found = (int)ncbin;
+                cbin_texts[ncbin++] = xstrdup(pts[q]->text);
+                /* Émission de l'adaptateur : signature interne des
+                 * fermetures (env = pointeur C), appel du pointeur. */
+                TType *ft = pts[q];
+                char irt[1024], frt[1024];
+                llvm_ty_str(g, ft->ret, irt, sizeof irt);
+                ffi_ty_str(g, ft->ret, true, frt, sizeof frt);
+                Str hdr;
+                str_init(&hdr);
+                str_addf(&hdr, "define private %s @tom_cbin_%d(ptr %%env", irt, found);
+                for (size_t j = 0; j < ft->nparams; j++) {
+                    char lt[1024];
+                    llvm_ty_str(g, ft->params[j], lt, sizeof lt);
+                    str_addf(&hdr, ", %s %%a%zu", lt, j);
+                }
+                str_add(&hdr, ") {\nentry:\n");
+                str_add(out, hdr.buf);
+                str_free(&hdr);
+                Fn fa;
+                fn_init(&fa, g, out);
+                Str call;
+                str_init(&call);
+                str_addf(&call, "call %s %%env(", frt);
+                for (size_t j = 0; j < ft->nparams; j++) {
+                    char lt[1024];
+                    ffi_ty_str(g, ft->params[j], false, lt, sizeof lt);
+                    str_addf(&call, "%s%s %%a%zu", j ? ", " : "", lt, j);
+                }
+                str_add(&call, ")");
+                if (ft->ret->kind == TK_UNIT) {
+                    emitf(&fa, "%s", call.buf);
+                    str_add(out, "  ret i8 0\n}\n\n");
+                } else {
+                    char tr[32];
+                    emitf(&fa, "%s = %s", fn_tmp(&fa, tr, sizeof tr), call.buf);
+                    str_addf(out, "  ret %s %s\n}\n\n", irt, tr);
+                }
+                str_free(&call);
+                fn_free(&fa);
+            }
+            cbin_idx[q] = found;
+        }
+        /* Enveloppe. */
+        char frt[1024];
+        ffi_ty_str(g, rt, true, frt, sizeof frt);
+        Str hdr;
+        str_init(&hdr);
+        str_addf(&hdr, "define %s @%s(", frt, name);
+        for (size_t q = 0; q < npts; q++) {
+            TType *pt = pts[q];
+            if (q) str_add(&hdr, ", ");
+            if (modes[q] == TOM_FFI_OUT) {
+                str_addf(&hdr, "ptr %%p%zu", q);
+            } else if (pt->kind == TK_ARRAY || pt->kind == TK_STRING) {
+                str_addf(&hdr, "ptr %%p%zu, i64 %%p%zu_len", q, q);
+            } else if (pt->kind == TK_FUNC) {
+                str_addf(&hdr, "ptr %%p%zu", q);
+            } else {
+                char ft2[1024];
+                ffi_ty_str(g, pt, false, ft2, sizeof ft2);
+                str_addf(&hdr, "%s %%p%zu", ft2, q);
+            }
+        }
+        str_add(&hdr, ") {\nentry:\n");
+        str_add(out, hdr.buf);
+        str_free(&hdr);
+        Fn f;
+        fn_init(&f, g, out);
+        char vreg[64][32];
+        char rbuf[32] = "";
+        char curblk[32] = "entry"; /* bloc courant (phi des « out ») */
+        for (size_t q = 0; q < npts; q++) {
+            TType *pt = pts[q];
+            int mode = modes[q];
+            snprintf(vreg[q], sizeof vreg[q], "%%p%zu", q);
+            if (pt->kind == TK_FUNC) {
+                char t1[32], t2[32];
+                emitf(&f, "%s = insertvalue { ptr, ptr } undef, ptr @tom_cbin_%d, 0",
+                      fn_tmp(&f, t1, sizeof t1), cbin_idx[q]);
+                emitf(&f, "%s = insertvalue { ptr, ptr } %s, ptr %%p%zu, 1",
+                      fn_tmp(&f, t2, sizeof t2), t1, q);
+                snprintf(vreg[q], sizeof vreg[q], "%s", t2);
+            } else if (mode == TOM_FFI_OUT && pt->kind == TK_OPTION) {
+                char pv[32], t1[32], t2[32], ne[32], tg[32];
+                emitf(&f, "%s = load ptr, ptr %%p%zu", fn_tmp(&f, pv, sizeof pv), q);
+                emitf(&f, "%s = icmp ne ptr %s, null", fn_tmp(&f, ne, sizeof ne), pv);
+                emitf(&f, "%s = zext i1 %s to i8", fn_tmp(&f, tg, sizeof tg), ne);
+                emitf(&f, "%s = insertvalue { i8, ptr } undef, i8 %s, 0",
+                      fn_tmp(&f, t1, sizeof t1), tg);
+                emitf(&f, "%s = insertvalue { i8, ptr } %s, ptr %s, 1",
+                      fn_tmp(&f, t2, sizeof t2), t1, pv);
+                snprintf(vreg[q], sizeof vreg[q], "%s", t2);
+            } else if (mode == TOM_FFI_OUT && type_is_extern_struct(g, pt)) {
+                /* Boîte fraîche si *p est NULL (phi sur les deux
+                 * chemins), retenue équilibrant la libération du
+                 * paramètre par l'appelé. */
+                char v0[32], isn[32], szp[32], sz[32], nv[32], v2[32];
+                char mt[1024];
+                mirror_ty_str(g, pt, mt, sizeof mt);
+                emitf(&f, "%s = load ptr, ptr %%p%zu", fn_tmp(&f, v0, sizeof v0), q);
+                emitf(&f, "%s = icmp eq ptr %s, null", fn_tmp(&f, isn, sizeof isn), v0);
+                str_addf(out, "  br i1 %s, label %%alloc%zu, label %%cont%zu\n", isn, q,
+                         q);
+                str_addf(out, "alloc%zu:\n", q);
+                emitf(&f, "%s = getelementptr %s, ptr null, i32 1",
+                      fn_tmp(&f, szp, sizeof szp), mt);
+                emitf(&f, "%s = ptrtoint ptr %s to i64", fn_tmp(&f, sz, sizeof sz), szp);
+                emitf(&f, "%s = call ptr @tom_ffi_alloc(i64 %s)",
+                      fn_tmp(&f, nv, sizeof nv), sz);
+                str_addf(out, "  br label %%cont%zu\n", q);
+                str_addf(out, "cont%zu:\n", q);
+                emitf(&f, "%s = phi ptr [ %s, %%%s ], [ %s, %%alloc%zu ]",
+                      fn_tmp(&f, v2, sizeof v2), v0, curblk, nv, q);
+                emitf(&f, "call ptr @tom_ffi_retain(ptr %s)", v2);
+                snprintf(vreg[q], sizeof vreg[q], "%s", v2);
+                snprintf(curblk, sizeof curblk, "cont%zu", q);
+            } else if (mode == TOM_FFI_OUT) {
+                char lt[1024], vv[32];
+                llvm_ty_str(g, pt, lt, sizeof lt);
+                emitf(&f, "%s = load %s, ptr %%p%zu", fn_tmp(&f, vv, sizeof vv), lt, q);
+                snprintf(vreg[q], sizeof vreg[q], "%s", vv);
+            } else if (pt->kind == TK_ARRAY) {
+                long esz = 0, eal = 0;
+                size_align(g, pt->a, &esz, &eal);
+                char vv[32];
+                emitf(&f, "%s = call ptr @tom_ffi_arr_from(ptr %%p%zu, i64 %%p%zu_len, "
+                          "i64 %ld)",
+                      fn_tmp(&f, vv, sizeof vv), q, q, esz);
+                if (mode == TOM_FFI_MUT) emitf(&f, "call ptr @tom_arr_retain(ptr %s)", vv);
+                snprintf(vreg[q], sizeof vreg[q], "%s", vv);
+            } else if (pt->kind == TK_STRING) {
+                char vv[32];
+                emitf(&f, "%s = call ptr @tom_ffi_str_from(ptr %%p%zu, i64 %%p%zu_len)",
+                      fn_tmp(&f, vv, sizeof vv), q, q);
+                if (mode == TOM_FFI_MUT) emitf(&f, "call ptr @tom_str_retain(ptr %s)", vv);
+                snprintf(vreg[q], sizeof vreg[q], "%s", vv);
+            } else if (pt->kind == TK_OPTION) {
+                char t1[32], t2[32], ne[32], tg[32];
+                emitf(&f, "%s = icmp ne ptr %%p%zu, null", fn_tmp(&f, ne, sizeof ne), q);
+                emitf(&f, "%s = zext i1 %s to i8", fn_tmp(&f, tg, sizeof tg), ne);
+                emitf(&f, "%s = insertvalue { i8, ptr } undef, i8 %s, 0",
+                      fn_tmp(&f, t1, sizeof t1), tg);
+                emitf(&f, "%s = insertvalue { i8, ptr } %s, ptr %%p%zu, 1",
+                      fn_tmp(&f, t2, sizeof t2), t1, q);
+                snprintf(vreg[q], sizeof vreg[q], "%s", t2);
+            } else if (type_is_extern_struct(g, pt) && mode != TOM_FFI_OWNED) {
+                emitf(&f, "call ptr @tom_ffi_retain(ptr %%p%zu)", q);
+            }
+        }
+        /* Appel de la fonction interne. */
+        {
+            char irt[1024];
+            llvm_ty_str(g, rt, irt, sizeof irt);
+            Str call;
+            str_init(&call);
+            str_addf(&call, "call %s @%s(", irt, internal);
+            for (size_t q = 0; q < npts; q++) {
+                char lt[1024];
+                llvm_ty_str(g, pts[q], lt, sizeof lt);
+                str_addf(&call, "%s%s %s", q ? ", " : "", lt, vreg[q]);
+            }
+            str_add(&call, ")");
+            if (rt->kind == TK_UNIT) {
+                emitf(&f, "%s", call.buf);
+            } else {
+                emitf(&f, "%s = %s", fn_tmp(&f, rbuf, sizeof rbuf), call.buf);
+            }
+            str_free(&call);
+        }
+        /* Répercussions « mut » / « out ». */
+        for (size_t q = 0; q < npts; q++) {
+            TType *pt = pts[q];
+            int mode = modes[q];
+            if (mode == TOM_FFI_OUT) {
+                if (pt->kind == TK_OPTION) {
+                    char tg[32], vv[32], ne[32], sel[32];
+                    emitf(&f, "%s = extractvalue { i8, ptr } %s, 0",
+                          fn_tmp(&f, tg, sizeof tg), vreg[q]);
+                    emitf(&f, "%s = extractvalue { i8, ptr } %s, 1",
+                          fn_tmp(&f, vv, sizeof vv), vreg[q]);
+                    emitf(&f, "%s = icmp ne i8 %s, 0", fn_tmp(&f, ne, sizeof ne), tg);
+                    emitf(&f, "%s = select i1 %s, ptr %s, ptr null",
+                          fn_tmp(&f, sel, sizeof sel), ne, vv);
+                    emitf(&f, "store ptr %s, ptr %%p%zu", sel, q);
+                } else {
+                    char lt[1024];
+                    llvm_ty_str(g, pt, lt, sizeof lt);
+                    emitf(&f, "store %s %s, ptr %%p%zu", lt, vreg[q], q);
+                }
+            } else if (mode == TOM_FFI_MUT && pt->kind == TK_ARRAY) {
+                long esz = 0, eal = 0;
+                size_align(g, pt->a, &esz, &eal);
+                char dp[32], nb[32];
+                emitf(&f, "%s = call ptr @tom_ffi_arr_data(ptr %s)",
+                      fn_tmp(&f, dp, sizeof dp), vreg[q]);
+                emitf(&f, "%s = mul i64 %%p%zu_len, %ld", fn_tmp(&f, nb, sizeof nb), q,
+                      esz);
+                emitf(&f, "call void @llvm.memcpy.p0.p0.i64(ptr %%p%zu, ptr %s, i64 %s, "
+                          "i1 false)",
+                      q, dp, nb);
+                emitf(&f, "call void @tom_arr_release(ptr %s)", vreg[q]);
+            } else if (mode == TOM_FFI_MUT && pt->kind == TK_STRING) {
+                char dp[32];
+                emitf(&f, "%s = call ptr @tom_ffi_str_data(ptr %s)",
+                      fn_tmp(&f, dp, sizeof dp), vreg[q]);
+                emitf(&f, "call void @llvm.memcpy.p0.p0.i64(ptr %%p%zu, ptr %s, i64 "
+                          "%%p%zu_len, i1 false)",
+                      q, dp, q);
+                emitf(&f, "call void @tom_str_release(ptr %s)", vreg[q]);
+            }
+        }
+        if (rt->kind == TK_UNIT) {
+            str_add(out, "  ret void\n}\n\n");
+        } else if (rt->kind == TK_OPTION) {
+            char tg[32], vv[32], ne[32], sel[32];
+            Fn *fp = &f;
+            emitf(fp, "%s = extractvalue { i8, ptr } %s, 0", fn_tmp(fp, tg, sizeof tg),
+                  rbuf);
+            emitf(fp, "%s = extractvalue { i8, ptr } %s, 1", fn_tmp(fp, vv, sizeof vv),
+                  rbuf);
+            emitf(fp, "%s = icmp ne i8 %s, 0", fn_tmp(fp, ne, sizeof ne), tg);
+            emitf(fp, "%s = select i1 %s, ptr %s, ptr null", fn_tmp(fp, sel, sizeof sel),
+                  ne, vv);
+            str_addf(out, "  ret ptr %s\n}\n\n", sel);
+        } else {
+            str_addf(out, "  ret %s %s\n}\n\n", frt, rbuf);
+        }
+        fn_free(&f);
+        free(cbin_idx);
+        free(name);
+        free(internal);
+        free(pts);
+        free(modes);
+    }
+    for (size_t k = 0; k < ncbin; k++) free(cbin_texts[k]);
+    free(cbin_texts);
 }
 
 /* ------------------------------------------------------------------ */
@@ -4051,6 +4523,10 @@ static const char RT_DECLS[] =
     "declare ptr @tom_ffi_retain(ptr)\n"
     "declare ptr @tom_ffi_arr_data(ptr)\n"
     "declare ptr @tom_ffi_str_data(ptr)\n"
+    /* 1.3 niveau C : conversions d'entrée des enveloppes d'export. */
+    "declare ptr @tom_ffi_arr_from(ptr, i64, i64)\n"
+    "declare ptr @tom_ffi_str_from(ptr, i64)\n"
+    "declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1 immarg)\n"
     "declare ptr @tom_b_cstr_to_string(ptr)\n"
     "declare ptr @tom_b_str_as_cstr(ptr)\n"
     "declare i8 @tom_b_assert(i1, ptr, i32, i32)\n"
@@ -4131,7 +4607,11 @@ static long ext_find(const char *name) {
  * pas sur les pointeurs opaques ; « owned » est un effet de
  * discipline, sans effet de code ici comme en C11). */
 static void ext_param_proto(Gen *g, TType *pt, int mode, Str *dc, bool *first) {
-    if (mode == TOM_FFI_OUT) {
+    if (pt->kind == TK_FUNC) {
+        /* 1.3 niveau C (FFI-G-01) : callback — pointeur de fonction,
+         * jamais la paire de fermeture interne. */
+        str_addf(dc, "%sptr", *first ? "" : ", ");
+    } else if (mode == TOM_FFI_OUT) {
         str_addf(dc, "%sptr", *first ? "" : ", ");
     } else if (pt->kind == TK_ARRAY || pt->kind == TK_STRING) {
         str_addf(dc, "%sptr, i64", *first ? "" : ", ");
@@ -4239,10 +4719,11 @@ static void declare_header_externs(Gen *g) {
 }
 
 bool tom_llvmgen(FILE *out, const TomIrModule *m, const char *rt_file, int main_line,
-                 int main_col) {
+                 int main_col, bool shared) {
     Gen g;
     memset(&g, 0, sizeof g);
     g.m = m;
+    g.shared = shared;
     str_init(&g.types);
     str_init(&g.globals);
     str_init(&g.decls_rt);
@@ -4323,8 +4804,10 @@ bool tom_llvmgen(FILE *out, const TomIrModule *m, const char *rt_file, int main_
     for (size_t i = 0; i < m->nfuncs; i++) translate_func(&g, &m->funcs[i], &g_funcs[i]);
     gen_adapters(&g);
 
-    /* Point d'entrée C. */
-    if (m->entry) {
+    /* Point d'entrée C — absent en mode --shared (FFI-G-11). */
+    if (g.shared) {
+        /* Rien : la bibliothèque n'a pas de « main ». */
+    } else if (m->entry) {
         char gn[64];
         str_global(&g, (const unsigned char *)rt_file, strlen(rt_file), gn, sizeof gn);
         str_addf(&g.funcs,

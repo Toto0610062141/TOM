@@ -3259,6 +3259,38 @@ TomIrModule *tom_ir_build(const TomProgram *prog, const char *source_name, bool 
             m->externs[m->nexterns++] = str.buf;
         }
     }
+    /* 1.3 niveau C (FFI-G-06) : en-tête export — une ligne par
+     * « export def » du module principal (le typage les refuse
+     * ailleurs, TOM-TYPE-034) : « export def @<nom exact> =
+     * @<nom interne manglé>(<types, modes en préfixe>) -> <R> ».
+     * Le backend consommateur en dérive l'enveloppe C du symbole
+     * exact, comme il dérive les prototypes des « extern ». */
+    {
+        const TomModule *mod = prog->entry;
+        gen_use_unit(&g, (TomModule *)mod);
+        const TomNodeList *decls = &mod->ast.root->list;
+        for (size_t i = 0; i < decls->count; i++) {
+            const TomNode *d = decls->items[i];
+            if (d->kind != TOM_N_FUNC || !d->is_export) continue;
+            char inm[768];
+            unit_func_name(&g, mod, d, NULL, 0, inm, sizeof inm);
+            Str str;
+            str_init(&str);
+            str_addf(&str, "export def @%.*s = @%s(", (int)d->name_len, d->name, inm);
+            for (size_t j = 0; j < d->list.count; j++) {
+                if (j) str_add(&str, ", ");
+                if (d->list.items[j]->ffi_mode != TOM_FFI_BORROW)
+                    str_addf(&str, "%s ", tom_ffi_mode_name(d->list.items[j]->ffi_mode));
+                type_str(mod->types->node_type[d->list.items[j]->id], &str);
+            }
+            str_add(&str, ") -> ");
+            type_str(mod->types->fn_ret[d->id], &str);
+            char **ne = realloc(m->exports, (m->nexports + 1) * sizeof *ne);
+            if (!ne) exit(70);
+            m->exports = ne;
+            m->exports[m->nexports++] = str.buf;
+        }
+    }
     gen_use_unit(&g, (TomModule *)prog->entry);
     collect_type_decls(&g);
     const TomNode *main_fn = prog->entry->res.main_fn;
@@ -3321,6 +3353,8 @@ void tom_ir_write(FILE *out, const TomIrModule *m) {
     fprintf(out, "; TOM-IR 0.6\n; source : %s\n\n", m->source_name);
     for (size_t i = 0; i < m->nexterns; i++) fprintf(out, "%s\n", m->externs[i]);
     if (m->nexterns) fputc('\n', out);
+    for (size_t i = 0; i < m->nexports; i++) fprintf(out, "%s\n", m->exports[i]);
+    if (m->nexports) fputc('\n', out);
     for (size_t i = 0; i < m->ntypes; i++) fprintf(out, "%s\n", m->types[i].text);
     if (m->ntypes) fputc('\n', out);
     if (m->entry) fprintf(out, "entry @%s\n\n", m->entry);
@@ -3342,6 +3376,8 @@ void tom_ir_free(TomIrModule *m) {
     free(m->entry);
     for (size_t i = 0; i < m->nexterns; i++) free(m->externs[i]);
     free(m->externs);
+    for (size_t i = 0; i < m->nexports; i++) free(m->exports[i]);
+    free(m->exports);
     for (size_t i = 0; i < m->ntypes; i++) {
         free(m->types[i].name);
         free(m->types[i].text);

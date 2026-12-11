@@ -26,7 +26,9 @@
  * main source, utilisée pour tom_rt_exit_code (comme le C11).
  * Renvoie false si une forme d'instruction est inanalysable ou hors
  * du périmètre OD-078 (le pilote signale alors TOM-BUILD-004). */
+/* 1.3 niveau C (FFI-G-11) : shared vrai pour « build --shared » —
+ * aucun « main » n'est émis. */
 bool tom_llvmgen(FILE *out, const TomIrModule *m, const char *rt_file, int main_line,
-                 int main_col);
+                 int main_col, bool shared);
 
 #endif

@@ -281,7 +281,7 @@ static int emit_and_llvm(TomProgramLoad *pl, const char *tmpdir, const char *exe
     const TomNode *main_fn = pl->prog.entry->res.main_fn;
     int mline = main_fn ? (int)main_fn->span.line : 1;
     int mcol = main_fn ? (int)main_fn->span.column : 1;
-    bool gen_ok = tom_llvmgen(f, irm, pl->prog.entry->path, mline, mcol);
+    bool gen_ok = tom_llvmgen(f, irm, pl->prog.entry->path, mline, mcol, false);
     tom_ir_free(irm);
     if (fclose(f) != 0) gen_ok = false;
     if (!gen_ok) {

@@ -67,6 +67,10 @@ typedef struct {
     char **externs; /* 0.6 (OD-079) : lignes « extern def @nom(...) »
                        * dans l'ordre des modules puis des déclarations */
     size_t nexterns;
+    char **exports; /* 1.3 niveau C (OD-097, FFI-G-06) : lignes
+                       * « export def @nom = @interne(...) » du module
+                       * principal, dans l'ordre des déclarations */
+    size_t nexports;
     TomIrTypeDecl *types; /* triées par nom manglé */
     size_t ntypes;
     TomIrFunc *funcs; /* fonction d'entrée d'abord, puis ordre
