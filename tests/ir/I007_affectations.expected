@@ -18,23 +18,23 @@ entry:
     store %s1, %t1
     %t2 = load %s1 : Int
     %t3 = const 5 : Int
-    %t4 = iadd %t2, %t3 : Int @6:5
+    %t4 = iaddn %t2, %t3 : Int @6:5
     store %s1, %t4
     %t5 = load %s1 : Int
     %t6 = const 2 : Int
-    %t7 = isub %t5, %t6 : Int @7:5
+    %t7 = isubn %t5, %t6 : Int @7:5
     store %s1, %t7
     %t8 = load %s1 : Int
     %t9 = const 3 : Int
-    %t10 = imul %t8, %t9 : Int @8:5
+    %t10 = imuln %t8, %t9 : Int @8:5
     store %s1, %t10
     %t11 = load %s1 : Int
     %t12 = const 2 : Int
-    %t13 = idiv %t11, %t12 : Int @9:5
+    %t13 = idivn %t11, %t12 : Int @9:5
     store %s1, %t13
     %t14 = load %s1 : Int
     %t15 = const 7 : Int
-    %t16 = imod %t14, %t15 : Int @10:5
+    %t16 = imodn %t14, %t15 : Int @10:5
     store %s1, %t16
     %t18 = const 1 : Int
     %t19 = const 2 : Int

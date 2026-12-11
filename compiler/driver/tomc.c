@@ -31,7 +31,7 @@
 #include "manifest.h"
 #include "program.h"
 
-#define TOMC_VERSION "1.1.2"
+#define TOMC_VERSION "1.2.0"
 
 enum { EXIT_OK = 0, EXIT_COMPILE = 1, EXIT_USAGE = 2, EXIT_CC = 3 };
 
@@ -44,11 +44,11 @@ static void usage(void) {
           "             [--emit-llvm <fichier.ll>] [--backend c11|llvm]\n"
           "             [--target native] [--format human|json]\n"
           "             [--manifest <fichier.json>] [--link <fichier>]...\n"
-          "             [--zeta-trace] [--zeta-graph dot|json]\n"
+          "             [--zeta-trace] [--zeta-graph dot|json] [--no-pgo]\n"
           "  tomc run <source.tom> [--backend c11|llvm] [--link <fichier>]...\n"
-          "             [--zeta-trace] [-- arguments du programme...]\n"
+          "             [--zeta-trace] [--no-pgo] [-- arguments du programme...]\n"
           "  tomc lint <source.tom> [--format human|json]\n"
-          "  tomc ir <source.tom>\n"
+          "  tomc ir <source.tom> [--no-pgo]\n"
           "  tomc test [racine-du-projet]\n"
           "  tomc fmt [--check] <fichier.tom>...\n"
           "  tomc explain <code-de-diagnostic>\n"
@@ -56,6 +56,8 @@ static void usage(void) {
           "  tomc --help\n\n"
           "--link est répétable (build et run) ; --emit-c exige le backend\n"
           "c11 et --emit-llvm le backend llvm.\n"
+          "--no-pgo (build, run, ir) désactive le Proof-Guided Optimization\n"
+          "(1.2, OD-096) : émission intégralement vérifiée, comme en 1.1.2.\n"
           "Compilateur C : variable TOM_CC, sinon cc.\n",
           stderr);
 }
@@ -182,7 +184,7 @@ static void build_diag(TomDiagList *diags, const char *code, const char *msg,
 
 /* Écrit le C du programme puis appelle le compilateur C. */
 static int emit_and_cc(TomProgramLoad *pl, const char *c_path, const char *exe_path, bool json,
-                       const char **links, int nlinks, bool zeta_trace) {
+                       const char **links, int nlinks, bool zeta_trace, bool pgo) {
     TomDiagList *diags = &pl->prog.entry->diags;
     FILE *f = fopen(c_path, "wb");
     if (!f) {
@@ -190,7 +192,7 @@ static int emit_and_cc(TomProgramLoad *pl, const char *c_path, const char *exe_p
         print_diags(pl, json);
         return EXIT_CC;
     }
-    tom_codegen_program(f, &pl->prog, tom_embedded_runtime, zeta_trace);
+    tom_codegen_program(f, &pl->prog, tom_embedded_runtime, zeta_trace, pgo);
     if (fclose(f) != 0) {
         build_diag(diags, "TOM-BUILD-001", "écriture du fichier C impossible", c_path);
         print_diags(pl, json);
@@ -257,7 +259,7 @@ static int llvm_step(TomProgramLoad *pl, char *const *argv, bool json) {
 }
 
 static int emit_and_llvm(TomProgramLoad *pl, const char *tmpdir, const char *exe_path,
-                         const char **links, int nlinks, bool json) {
+                         const char **links, int nlinks, bool json, bool pgo) {
     TomDiagList *diags = &pl->prog.entry->diags;
     char llpath[8192], rtbc[8192], prbc[8192], lkbc[8192], rtc[8192], rth[8192];
     snprintf(llpath, sizeof llpath, "%s/programme.ll", tmpdir);
@@ -267,7 +269,7 @@ static int emit_and_llvm(TomProgramLoad *pl, const char *tmpdir, const char *exe
     snprintf(rtc, sizeof rtc, "%s/runtime.c", tmpdir);
     snprintf(rth, sizeof rth, "%s/tom_runtime.h", tmpdir);
     /* 1. LLVM IR depuis la TOM-IR (consommation du format, spec/ir.md). */
-    TomIrModule *irm = tom_ir_build(&pl->prog, base_name(pl->prog.entry->path));
+    TomIrModule *irm = tom_ir_build(&pl->prog, base_name(pl->prog.entry->path), pgo);
     FILE *f = fopen(llpath, "wb");
     if (!f || !irm) {
         if (f) fclose(f);
@@ -313,7 +315,12 @@ static int emit_and_llvm(TomProgramLoad *pl, const char *tmpdir, const char *exe
     }
     /* 3. Chaîne d'outils. */
     {
-        char *a1[] = {"clang-18", "-O0", "-emit-llvm", "-c", "-Dstatic=", "-Dinline=", "-w",
+        /* 1.2 (audit, point 6b) : runtime compilé en -O2 (et non plus
+         * -O0) : -O0 marquait chaque aide « optnone », ce qui
+         * interdisait leur inlining même après llvm-link, d'où l'écart
+         * ×4–×7 du backend LLVM sur les boucles chaudes. -Dstatic= et
+         * -Dinline= sont conservés (symboles externes liables). */
+        char *a1[] = {"clang-18", "-O2", "-emit-llvm", "-c", "-Dstatic=", "-Dinline=", "-w",
                       rtc, "-o", rtbc, NULL};
         if (llvm_step(pl, a1, json) != EXIT_OK) return EXIT_CC;
         char *a2[] = {"clang-18", "-emit-llvm", "-c", llpath, "-o", prbc, NULL};
@@ -342,7 +349,7 @@ static void build_llvm_command(char *cmd, size_t cap, const char *exe, const cha
     size_t k = 0;
     cmd[0] = '\0';
     cmd_append(cmd, cap, &k,
-               "clang-18 -O0 -emit-llvm -c -Dstatic= -Dinline= -w runtime.c -o runtime.bc ; "
+               "clang-18 -O2 -emit-llvm -c -Dstatic= -Dinline= -w runtime.c -o runtime.bc ; "
                "clang-18 -emit-llvm -c programme.ll -o programme.bc ; "
                "llvm-link-18 runtime.bc programme.bc -o programme-lie.bc ; "
                "clang-18 -O2 -o ");
@@ -645,13 +652,13 @@ static int cmd_check(const char *path, bool json, bool contracts, const char *ze
  * check : 0 si le programme compile (les avertissements éventuels
  * vont sur la sortie d'erreur), 1 si erreurs de compilation,
  * 2 si usage ou lecture impossible. */
-static int cmd_ir(const char *path) {
+static int cmd_ir(const char *path, bool pgo) {
     TomProgramLoad pl;
     bool ok = false;
     int rc = load_prog(&pl, path, &ok);
     if (rc) return rc;
     print_diags(&pl, false);
-    if (ok) tom_ir_program(stdout, &pl.prog, base_name(pl.prog.entry->path));
+    if (ok) tom_ir_program(stdout, &pl.prog, base_name(pl.prog.entry->path), pgo);
     rc = ok ? EXIT_OK : EXIT_COMPILE;
     tom_program_free(&pl);
     return rc;
@@ -724,7 +731,7 @@ enum { BACKEND_C11 = 0, BACKEND_LLVM = 1 };
 
 static int cmd_build(const char *path, const char *out, const char *emit_c, const char *emit_llvm,
                      const char *manifest, bool json, int backend, const char **links,
-                     int nlinks, bool zeta_trace, const char *zeta_graph) {
+                     int nlinks, bool zeta_trace, const char *zeta_graph, bool pgo) {
     TomProgramLoad pl;
     bool ok = false;
     int rc = load_prog(&pl, path, &ok);
@@ -768,7 +775,7 @@ static int cmd_build(const char *path, const char *out, const char *emit_c, cons
     if (backend == BACKEND_LLVM) {
         char llpath[8192];
         snprintf(llpath, sizeof llpath, "%s/programme.ll", tmpdir);
-        rc = emit_and_llvm(&pl, tmpdir, exe, links, nlinks, json);
+        rc = emit_and_llvm(&pl, tmpdir, exe, links, nlinks, json, pgo);
         if (emit_llvm && (rc == EXIT_OK || rc == EXIT_CC) &&
             !copy_file(llpath, emit_llvm)) {
             build_diag(ediags, "TOM-BUILD-004", "écriture du fichier LLVM IR impossible",
@@ -816,7 +823,7 @@ static int cmd_build(const char *path, const char *out, const char *emit_c, cons
         tom_program_free(&pl);
         return rc;
     }
-    rc = emit_and_cc(&pl, cpath, exe, json, links, nlinks, zeta_trace);
+    rc = emit_and_cc(&pl, cpath, exe, json, links, nlinks, zeta_trace, pgo);
     if (emit_c && (rc == EXIT_OK || rc == EXIT_CC) && !copy_file(cpath, emit_c)) {
         build_diag(ediags, "TOM-BUILD-001", "écriture du fichier C impossible", emit_c);
         print_diags(&pl, json);
@@ -854,7 +861,7 @@ static int cmd_build(const char *path, const char *out, const char *emit_c, cons
 }
 
 static int cmd_run(const char *path, int nargs, char **args, int backend,
-                   const char **links, int nlinks, bool zeta_trace) {
+                   const char **links, int nlinks, bool zeta_trace, bool pgo) {
     const char *tmp = getenv("TMPDIR");
     char exe[4096];
     snprintf(exe, sizeof exe, "%s/tomc-run-XXXXXX", tmp && *tmp ? tmp : "/tmp");
@@ -865,7 +872,7 @@ static int cmd_run(const char *path, int nargs, char **args, int backend,
     }
     close(fd);
     int rc = cmd_build(path, exe, NULL, NULL, NULL, false, backend, links, nlinks,
-                       zeta_trace, NULL);
+                       zeta_trace, NULL, pgo);
     if (rc != EXIT_OK) {
         remove(exe);
         return rc;
@@ -1064,7 +1071,7 @@ static int cmd_test(const char *root_arg) {
                                 close(fd);
                                 char cpath[PATH_MAX];
                                 snprintf(cpath, sizeof cpath, "%.*s.c", (int)sizeof cpath - 3, exe);
-                                if (emit_and_cc(&hp, cpath, exe, false, NULL, 0, false) == EXIT_OK) {
+                                if (emit_and_cc(&hp, cpath, exe, false, NULL, 0, false, true) == EXIT_OK) {
                                     char *pargv[] = {exe, NULL};
                                     int st = spawn_wait(pargv);
                                     passed = st != -1 && WIFEXITED(st) &&
@@ -1220,7 +1227,7 @@ int main(int argc, char **argv) {
     }
     const char *cmd = argv[1];
     if (!strcmp(cmd, "--version")) {
-        puts("tomc " TOMC_VERSION " (TOM 1.1, backends C11 et LLVM)");
+        puts("tomc " TOMC_VERSION " (TOM 1.2, backends C11 et LLVM)");
         return EXIT_OK;
     }
     if (!strcmp(cmd, "--help") || !strcmp(cmd, "help")) {
@@ -1232,8 +1239,16 @@ int main(int argc, char **argv) {
         return cmd_test(argc == 3 ? argv[2] : NULL);
     }
     if (!strcmp(cmd, "ir")) {
-        if (argc != 3) { usage(); return EXIT_USAGE; }
-        return cmd_ir(argv[2]);
+        /* « tomc ir <source.tom> [--no-pgo] » (1.2, OD-096). */
+        const char *ipath = NULL;
+        bool ipgo = true;
+        for (int i = 2; i < argc; i++) {
+            if (!strcmp(argv[i], "--no-pgo")) ipgo = false;
+            else if (!ipath) ipath = argv[i];
+            else { usage(); return EXIT_USAGE; }
+        }
+        if (!ipath) { usage(); return EXIT_USAGE; }
+        return cmd_ir(ipath, ipgo);
     }
     if (!strcmp(cmd, "fmt")) return cmd_fmt(argc, argv);
     if (!strcmp(cmd, "explain")) {
@@ -1252,6 +1267,7 @@ int main(int argc, char **argv) {
     int nlinks = 0;
     int backend = BACKEND_C11;
     bool json = false, contracts = false, zeta_trace = false;
+    bool pgo = true; /* 1.2 (OD-096) : PGO actif par défaut, --no-pgo le désactive */
     int prog_argc = 0;
     char **prog_argv = NULL;
     for (int i = 2; i < argc; i++) {
@@ -1279,6 +1295,15 @@ int main(int argc, char **argv) {
                 return EXIT_USAGE;
             }
             contracts = true;
+        } else if (!strcmp(a, "--no-pgo")) {
+            /* PGO (1.2, OD-096, spec/cli.toml) : --no-pgo n'est admis
+             * que pour build et run (et ir, traité plus haut) ; sur
+             * une autre commande, c'est une erreur d'usage (code 2). */
+            if (strcmp(cmd, "build") && strcmp(cmd, "run")) {
+                usage();
+                return EXIT_USAGE;
+            }
+            pgo = false;
         } else if (!strcmp(a, "--zeta-trace")) {
             /* ZÊTA : --zeta-trace n'est admis que pour build et run,
              * backend C11 (spec/cli.toml, spec/zeta.md §8). */
@@ -1333,6 +1358,6 @@ int main(int argc, char **argv) {
     }
     if (!strcmp(cmd, "build"))
         return cmd_build(path, out, emit_c, emit_llvm, manifest, json, backend, links,
-                         nlinks, zeta_trace, zeta_graph);
-    return cmd_run(path, prog_argc, prog_argv, backend, links, nlinks, zeta_trace);
+                         nlinks, zeta_trace, zeta_graph, pgo);
+    return cmd_run(path, prog_argc, prog_argv, backend, links, nlinks, zeta_trace, pgo);
 }

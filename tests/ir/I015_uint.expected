@@ -41,7 +41,7 @@ entry:
 bb1:
     %t21 = load %s6 : UInt
     %t22 = const 100 : UInt
-    %t23 = umod %t21, %t22 : UInt @9:28
+    %t23 = umodn %t21, %t22 : UInt @9:28
     %t24 = call @builtin.uint_to_int(%t23) : Int @9:16
     ret %t24
 bb2:

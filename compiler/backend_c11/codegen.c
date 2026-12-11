@@ -21,6 +21,8 @@
  * typedefs C puissent être émis avant les fonctions. */
 #include "codegen.h"
 
+#include "../verifier/verifier.h" /* PGO 1.2 : TomPgoInfo / tom_pgo_proven */
+
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -240,6 +242,7 @@ struct Gen {
      * comme dans les corps : un temporaire passé à une étape est
      * transféré, les autres sont libérés en fin de helper). */
     bool zeta_trace;
+    bool pgo; /* 1.2 (OD-096) : émission native des opérations prouvées */
     unsigned zeta_seq;
     struct {
         const TomNode *call;
@@ -1856,14 +1859,32 @@ static char arith_c(TomTokenKind op) {
     case TOM_TK_PLUS: case TOM_TK_PLUS_ASSIGN: return '+';
     case TOM_TK_MINUS: case TOM_TK_MINUS_ASSIGN: return '-';
     case TOM_TK_STAR: case TOM_TK_STAR_ASSIGN: return '*';
+    /* 1.2 : '%' explicite — le défaut '/' rendait PERCENT fautif dans
+     * la forme native (et, déjà, pour les flottants). */
+    case TOM_TK_PERCENT: case TOM_TK_PERCENT_ASSIGN: return '%';
     default: return '/';
     }
 }
 
-/* Écrit « a OP b » pour une opération arithmétique de type t. */
+/* PGO (1.2, OD-096, spec/pgo.md §4) : l'opération portée par le nœud
+ * `at` est-elle prouvée par la passe 5 de l'unité courante ? Faux si
+ * le PGO est désactivé (--no-pgo) ou si l'unité n'a pas de
+ * vérification (mode une unité historique). */
+static bool pgo_proven(const Gen *g, const TomNode *at) {
+    if (!g->pgo || !g->module || !g->module->ver) return false;
+    return tom_pgo_proven(g->module->ver, at->id);
+}
+
+/* Écrit « a OP b » pour une opération arithmétique de type t.
+ * PGO : si l'opération est prouvée, émission de l'opérateur C natif
+ * parenthésé ; sinon, l'aide vérifiée habituelle, à la même position.
+ * Les contrôles de contrats ne passent pas par ici pour leur propre
+ * compte : ils restent émis comme avant (spec/pgo.md §4). */
 static void arith(Gen *g, TomType t, TomTokenKind op, const char *a, const char *b, const TomNode *at) {
     if (t == TOM_TY_FLOAT)
         fprintf(g->out, "%s %c %s", a, arith_c(op), b);
+    else if (pgo_proven(g, at))
+        fprintf(g->out, "(%s %c %s)", a, arith_c(op), b);
     else
         fprintf(g->out, "tom_%s_%s(%s, %s, %d, %d)", arith_fn(op), t == TOM_TY_INT ? "i64" : "u64",
                 a, b, POS(at));
@@ -2733,6 +2754,8 @@ static unsigned expr(Gen *g, const TomNode *e) {
         k = new_tmp(g, t);
         if (e->op == TOM_TK_KW_NOT) fprintf(g->out, "!t%u;\n", a);
         else if (t == TOM_TY_FLOAT) fprintf(g->out, "-t%u;\n", a);
+        /* PGO (1.2) : moins unaire prouvé -> négation C native. */
+        else if (pgo_proven(g, e)) fprintf(g->out, "(-t%u);\n", a);
         else fprintf(g->out, "tom_neg_i64(t%u, %d, %d);\n", a, POS(e));
         return k;
     }
@@ -4057,10 +4080,11 @@ static void gen_emit_all(Gen *g, const char *runtime_src, const TomModule *entry
 }
 
 void tom_codegen_program(FILE *out, const TomProgram *prog, const char *runtime_src,
-                         bool zeta_trace) {
+                         bool zeta_trace, bool pgo) {
     Gen g;
     gen_init(&g, out, prog);
     g.zeta_trace = zeta_trace;
+    g.pgo = pgo;
     gen_emit_all(&g, runtime_src, prog->entry, prog->entry->path);
 }
 

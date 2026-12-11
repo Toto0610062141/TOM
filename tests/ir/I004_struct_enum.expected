@@ -70,7 +70,7 @@ bb3:
 bb4:
     %t23 = const 0 : Int
     %t24 = const 1 : Int
-    %t25 = isub %t23, %t24 : Int @18:12
+    %t25 = isubn %t23, %t24 : Int @18:12
     ret %t25
 bb5:
     %t19 = get.tag %t1 : Int

@@ -38,6 +38,7 @@ bb1:
     %t21 = load %s4 : String
     retain %t21 : String
     %t22 = call @builtin.byte_len(%t21) : Int @7:16
+    release %t21 : String
     %t23 = load %s4 : String
     release %t23 : String
     ret %t22

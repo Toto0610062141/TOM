@@ -114,6 +114,7 @@ entry:
     store %s1, %a0
     %t1 = const "ok\012" : String
     %t2 = call @builtin.stdout_write(%t1) : Result[Unit, IoError] @19:14
+    release %t1 : String
     store %s3, %t2
     %t3 = load %s1 : Int
     %t4 = const 0 : Int

@@ -21,19 +21,19 @@ entry:
     %t3 = load %s1 : Int
     %t4 = load %s2 : Int
     %t5 = const 3 : Int
-    %t6 = imul %t4, %t5 : Int @4:17
-    %t7 = iadd %t3, %t6 : Int @4:13
+    %t6 = imuln %t4, %t5 : Int @4:17
+    %t7 = iaddn %t3, %t6 : Int @4:13
     %t8 = const 10 : Int
     %t9 = const 2 : Int
-    %t10 = idiv %t8, %t9 : Int @4:25
-    %t11 = isub %t7, %t10 : Int @4:13
+    %t10 = idivn %t8, %t9 : Int @4:25
+    %t11 = isubn %t7, %t10 : Int @4:13
     store %s3, %t11
     %t12 = load %s3 : Int
     %t13 = const 7 : Int
-    %t14 = imod %t12, %t13 : Int @5:13
+    %t14 = imodn %t12, %t13 : Int @5:13
     store %s4, %t14
     %t15 = load %s4 : Int
-    %t16 = ineg %t15 : Int @6:13
+    %t16 = inegn %t15 : Int @6:13
     store %s5, %t16
     %t17 = load %s1 : Int
     %t18 = load %s2 : Int
@@ -54,7 +54,7 @@ bb3:
     %t24 = load %s5 : Int
     %t25 = const 0 : Int
     %t26 = const 5 : Int
-    %t27 = isub %t25, %t26 : Int @7:39
+    %t27 = isubn %t25, %t26 : Int @7:39
     %t28 = eq %t24, %t27 : Int -> Bool
     store %s7, %t28
     br -> bb4

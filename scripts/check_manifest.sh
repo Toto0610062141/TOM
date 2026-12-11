@@ -82,7 +82,7 @@ check_hash() { # $1 : champ, $2 : fichier
 check_hash source_sha256 main.tom
 check_hash c_sha256 prog.c
 check_hash binary_sha256 prog
-[ "$(field manifest.json tomc)" = "1.1.2" ] && ok "champ tomc = 1.1.2" || ko "champ tomc = 1.1.2"
+[ "$(field manifest.json tomc)" = "1.2.0" ] && ok "champ tomc = 1.2.0" || ko "champ tomc = 1.2.0"
 [ "$(field manifest.json target)" = "native" ] && ok "champ target = native" || ko "champ target = native"
 [ "$(field manifest.json source)" = "main.tom" ] && ok "champ source = main.tom" || ko "champ source = main.tom"
 [ "$(field manifest.json command)" = "cc -std=c11 -O2 -w -o prog programme.c -lm" ] \

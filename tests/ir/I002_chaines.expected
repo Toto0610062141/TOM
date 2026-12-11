@@ -17,10 +17,13 @@ entry:
     retain %t2 : String
     %t3 = const "!" : String
     %t4 = call @builtin.concat(%t2, %t3) : String @3:13
+    release %t2 : String
+    release %t3 : String
     store %s2, %t4
     %t5 = load %s2 : String
     retain %t5 : String
     %t6 = call @builtin.byte_len(%t5) : Int @4:13
+    release %t5 : String
     store %s3, %t6
     %t7 = load %s2 : String
     retain %t7 : String
@@ -49,10 +52,13 @@ bb5:
     retain %t15 : String
     %t16 = const "y" : String
     %t17 = call @builtin.concat(%t15, %t16) : String @9:17
+    release %t15 : String
+    release %t16 : String
     store %s5, %t17
     %t18 = load %s5 : String
     retain %t18 : String
     %t19 = call @builtin.stdout_write(%t18) : Result[Unit, IoError] @10:18
+    release %t18 : String
     store %s6, %t19
     %t20 = load %s5 : String
     release %t20 : String

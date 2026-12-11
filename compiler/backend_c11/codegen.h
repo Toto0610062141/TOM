@@ -21,8 +21,11 @@ void tom_codegen_c11(FILE *out, const TomAst *ast, const TomResolution *res,
 /* 0.5 : génération d'un programme multi-modules complet (les types de
  * toutes les unités partagent le même interning).
  * ZÊTA : zeta_trace instrumente les exécutions de zêtas (--zeta-trace,
- * spec/zeta.md §8) ; sans zêta ni trace, aucun code Zêta n'est émis. */
+ * spec/zeta.md §8) ; sans zêta ni trace, aucun code Zêta n'est émis.
+ * PGO (1.2, OD-096, spec/pgo.md) : pgo autorise l'émission native des
+ * opérations prouvées par la passe 5 (TomModule.ver) ; pgo == false
+ * ignore entièrement TomPgoInfo (émission 100 % vérifiée, comme 1.1.2). */
 void tom_codegen_program(FILE *out, const TomProgram *prog, const char *runtime_src,
-                         bool zeta_trace);
+                         bool zeta_trace, bool pgo);
 
 #endif

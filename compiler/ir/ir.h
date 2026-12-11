@@ -76,8 +76,11 @@ typedef struct {
 
 /* Construit l'IR en mémoire. Précondition : programme chargé et
  * compilé sans erreur (tom_program_compile). source_name : nom de
- * base du fichier d'entrée (en-tête seulement, aucun chemin). */
-TomIrModule *tom_ir_build(const TomProgram *prog, const char *source_name);
+ * base du fichier d'entrée (en-tête seulement, aucun chemin).
+ * PGO (1.2, OD-096, spec/pgo.md §4) : pgo autorise les formes natives
+ * suffixées « n » pour les opérations prouvées ; pgo == false n'émet
+ * aucune forme « n » (IR intégralement vérifiée, comme en 1.1.2). */
+TomIrModule *tom_ir_build(const TomProgram *prog, const char *source_name, bool pgo);
 
 /* Sérialise le module IR sur out, exactement selon spec/ir.md §1. */
 void tom_ir_write(FILE *out, const TomIrModule *m);
@@ -86,6 +89,6 @@ void tom_ir_write(FILE *out, const TomIrModule *m);
 void tom_ir_free(TomIrModule *m);
 
 /* Raccourci du pilote : construit puis écrit l'IR du programme. */
-void tom_ir_program(FILE *out, const TomProgram *prog, const char *source_name);
+void tom_ir_program(FILE *out, const TomProgram *prog, const char *source_name, bool pgo);
 
 #endif

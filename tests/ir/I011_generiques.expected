@@ -42,6 +42,7 @@ bb2:
     %t14 = load %s3 : String
     retain %t14 : String
     %t15 = call @builtin.byte_len(%t14) : Int @22:31
+    release %t14 : String
     %t16 = iadd %t13, %t15 : Int @22:20
     %t17 = load %s3 : String
     release %t17 : String

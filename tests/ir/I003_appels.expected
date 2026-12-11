@@ -13,6 +13,7 @@ entry:
     %s6 = alloc : Array[Int]
     %t1 = const "42" : String
     %t2 = call @builtin.parse_int(%t1) : Result[Int, ParseError] @8:13
+    release %t1 : String
     store %s1, %t2
     %t3 = const 0 : Int
     store %s2, %t3
@@ -41,18 +42,22 @@ bb3:
     %t21 = load %s2 : Int
     %t22 = call @tom_u0_tom_f_ident__int(%t21) : Int @16:33
     %t23 = call @builtin.array_push(%t20, %t22) : Array[Int] @16:14
+    release %t20 : Array[Int]
     store %s6, %t23
     %t24 = load %s6 : Array[Int]
     retain %t24 : Array[Int]
     %t25 = call @builtin.array_len(%t24) : Int @17:12
+    release %t24 : Array[Int]
     %t26 = const 1 : Int
     %t27 = eq %t25, %t26 : Int -> Bool
     %t28 = const "un \303\251l\303\251ment" : String
     %t29 = call @builtin.assert(%t27, %t28) : Unit @17:5
+    release %t28 : String
     %t30 = load %s2 : Int
     %t31 = load %s6 : Array[Int]
     retain %t31 : Array[Int]
     %t32 = call @builtin.array_len(%t31) : Int @18:25
+    release %t31 : Array[Int]
     %t33 = call @tom_u0_tom_f_somme(%t30, %t32) : Int @18:12
     %t34 = load %s6 : Array[Int]
     release %t34 : Array[Int]
@@ -67,7 +72,7 @@ bb5:
     %t15 = load %s2 : Int
     %t16 = const 0 : Int
     %t17 = const 1 : Int
-    %t18 = isub %t16, %t17 : Int @14:21
+    %t18 = isubn %t16, %t17 : Int @14:21
     store %s2, %t18
     br -> bb3
 

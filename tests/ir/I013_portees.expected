@@ -15,6 +15,7 @@ entry:
     %t2 = load %s1 : String
     retain %t2 : String
     %t3 = call @builtin.byte_len(%t2) : Int @3:21
+    release %t2 : String
     store %s2, %t3
     %t4 = load %s2 : Int
     %t5 = const 0 : Int
@@ -25,11 +26,14 @@ bb1:
     retain %t7 : String
     %t8 = const "-milieu" : String
     %t9 = call @builtin.concat(%t7, %t8) : String @5:17
+    release %t7 : String
+    release %t8 : String
     store %s3, %t9
     %t10 = load %s2 : Int
     %t11 = load %s3 : String
     retain %t11 : String
     %t12 = call @builtin.byte_len(%t11) : Int @6:18
+    release %t11 : String
     %t13 = iadd %t10, %t12 : Int @6:9
     store %s2, %t13
     %t14 = load %s2 : Int
@@ -43,10 +47,13 @@ bb3:
     retain %t17 : String
     %t18 = const "-fin" : String
     %t19 = call @builtin.concat(%t17, %t18) : String @8:21
+    release %t17 : String
+    release %t18 : String
     store %s4, %t19
     %t20 = load %s4 : String
     retain %t20 : String
     %t21 = call @builtin.byte_len(%t20) : Int @9:20
+    release %t20 : String
     %t22 = load %s4 : String
     release %t22 : String
     %t23 = load %s3 : String
@@ -82,6 +89,7 @@ bb7:
     %t36 = get.index %t34, %t35 : String @12:23
     retain %t36 : String
     %t37 = call @builtin.byte_len(%t36) : Int @12:14
+    release %t36 : String
     %t38 = iadd %t33, %t37 : Int @12:5
     store %s2, %t38
     %t39 = load %s2 : Int

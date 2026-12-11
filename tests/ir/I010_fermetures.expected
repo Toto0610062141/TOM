@@ -45,11 +45,13 @@ entry:
     %t20 = load %s1 : Int
     %t21 = closure @tom_u0_lam_70, [%t20] : fn(Int) -> Int
     %t22 = call @builtin.map_array(%t19, %t21) : Array[Int] @15:16
+    release %t19 : Array[Int]
     store %s8, %t22
     %t23 = load %s8 : Array[Int]
     retain %t23 : Array[Int]
     %t24 = closure @tom_u0_lam_80, [] : fn(Int) -> Bool
     %t25 = call @builtin.filter_array(%t23, %t24) : Array[Int] @16:16
+    release %t23 : Array[Int]
     store %s9, %t25
     %t26 = load %s6 : Option[Int]
     %t27 = get.tag %t26 : Int
@@ -72,6 +74,7 @@ bb2:
     %t36 = load %s9 : Array[Int]
     retain %t36 : Array[Int]
     %t37 = call @builtin.array_len(%t36) : Int @19:32
+    release %t36 : Array[Int]
     %t38 = iadd %t35, %t37 : Int @19:20
     %t39 = load %s9 : Array[Int]
     release %t39 : Array[Int]

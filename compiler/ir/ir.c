@@ -15,6 +15,7 @@
 #include "ir.h"
 
 #include "../typecheck/typecheck.h"
+#include "../verifier/verifier.h" /* PGO 1.2 : TomPgoInfo / tom_pgo_proven */
 
 #include <stdarg.h>
 #include <stdint.h>
@@ -125,6 +126,7 @@ typedef struct IrGen IrGen;
 
 struct IrGen {
     const TomProgram *prog;
+    bool pgo; /* 1.2 (OD-096) : formes natives « n » des opérations prouvées */
     const TomModule *module;
     const TomAst *ast;
     const TomResolution *res;
@@ -272,6 +274,14 @@ static void gen_use_unit(IrGen *g, const TomModule *m) {
     g->ty = m->types;
     g->src = m->src;
     g->src_len = m->len;
+}
+
+/* PGO (1.2, OD-096, spec/pgo.md §4) : l'opération portée par le nœud
+ * `at` est-elle prouvée par la passe 5 de l'unité courante ? Faux si
+ * le PGO est désactivé (--no-pgo). */
+static bool ir_pgo_proven(const IrGen *g, const TomNode *at) {
+    if (!g->pgo || !g->module || !g->module->ver) return false;
+    return tom_pgo_proven(g->module->ver, at->id);
 }
 
 static int gen_unit_index(const IrGen *g, const TomModule *m) {
@@ -1761,6 +1771,20 @@ static unsigned ir_call(IrGen *g, const TomNode *e) {
     type_str(rt, &str);
     str_addf(&str, " @%d:%d", POS(e));
     ir_ins_str(g, &str);
+    /* Audit 1.2 (proposition testee, a valider) : pour un appel a une
+     * fonction TOM, le retain du temporaire d'argument est TRANSFERE a
+     * l'appele, qui libere son parametre (convention du backend C11 :
+     * retain avant l'appel, aucun release chez l'appelant). Pour un
+     * builtin du runtime (@builtin.* abaisse en appel tom_b_* direct),
+     * l'appele C n'a pas de parametre TOM et ne libere rien : la
+     * reference du temporaire reste chez l'appelant et doit etre
+     * liberee apres l'appel, comme le fait le backend C11 pour les
+     * builtins (retain avant / release apres). Sans ce release, chaque
+     * argument a compteur passe a un builtin fuit une reference dans
+     * le backend LLVM (mesure LSan, audit 1.2). */
+    if (s->kind == TOM_SYM_BUILTIN)
+        for (size_t i = 0; i < n; i++)
+            ir_release_val(g, type_of(g, e->list.items[i]), args[i]);
     return k;
 }
 
@@ -1975,6 +1999,8 @@ static unsigned ir_expr(IrGen *g, const TomNode *e) {
         k = ir_new_tmp(g);
         if (e->op == TOM_TK_KW_NOT) ir_ins(g, "%%t%u = not %%t%u : Bool", k, a);
         else if (t == TOM_TY_FLOAT) ir_ins(g, "%%t%u = fneg %%t%u : Float", k, a);
+        /* PGO (1.2) : moins unaire prouvé -> forme native « inegn ». */
+        else if (ir_pgo_proven(g, e)) ir_ins(g, "%%t%u = inegn %%t%u : Int @%d:%d", k, a, POS(e));
         else ir_ins(g, "%%t%u = ineg %%t%u : Int @%d:%d", k, a, POS(e));
         return k;
     }
@@ -2031,6 +2057,7 @@ static unsigned ir_expr(IrGen *g, const TomNode *e) {
             break;
         default: {
             const char *mn = "?";
+            char mnbuf[8];
             bool pos = true;
             if (ot == TOM_TY_INT)
                 mn = op == TOM_TK_PLUS ? "iadd" : op == TOM_TK_MINUS ? "isub"
@@ -2042,6 +2069,11 @@ static unsigned ir_expr(IrGen *g, const TomNode *e) {
                 mn = op == TOM_TK_PLUS ? "fadd" : op == TOM_TK_MINUS ? "fsub"
                      : op == TOM_TK_STAR ? "fmul" : "fdiv";
                 pos = false;
+            }
+            /* PGO (1.2) : opération prouvée -> forme native suffixée « n ». */
+            if (pos && ir_pgo_proven(g, e)) {
+                snprintf(mnbuf, sizeof mnbuf, "%sn", mn);
+                mn = mnbuf;
             }
             char *tn = ir_type_dup(t);
             if (pos) ir_ins(g, "%%t%u = %s %%t%u, %%t%u : %s @%d:%d", k, mn, a, b, tn, POS(e));
@@ -2077,6 +2109,7 @@ static unsigned ir_op_assign_arith(IrGen *g, TomType t, TomTokenKind op, unsigne
     unsigned k = ir_new_tmp(g);
     char *tn = ir_type_dup(t);
     const char *mn = "?";
+    char mnbuf[8];
     bool pos = true;
     if (t == TOM_TY_INT)
         mn = op == TOM_TK_PLUS_ASSIGN ? "iadd" : op == TOM_TK_MINUS_ASSIGN ? "isub"
@@ -2088,6 +2121,11 @@ static unsigned ir_op_assign_arith(IrGen *g, TomType t, TomTokenKind op, unsigne
         mn = op == TOM_TK_PLUS_ASSIGN ? "fadd" : op == TOM_TK_MINUS_ASSIGN ? "fsub"
              : op == TOM_TK_STAR_ASSIGN ? "fmul" : "fdiv";
         pos = false;
+    }
+    /* PGO (1.2) : l'opération est portée par le nœud d'affectation. */
+    if (pos && ir_pgo_proven(g, at)) {
+        snprintf(mnbuf, sizeof mnbuf, "%sn", mn);
+        mn = mnbuf;
     }
     if (pos) ir_ins(g, "%%t%u = %s %%t%u, %%t%u : %s @%d:%d", k, mn, a, b, tn, POS(at));
     else ir_ins(g, "%%t%u = %s %%t%u, %%t%u : %s", k, mn, a, b, tn);
@@ -3040,10 +3078,11 @@ static void collect_type_decls(IrGen *g) {
 /* ------------------------------------------------------------------ */
 /* Construction, sérialisation, libération                             */
 
-TomIrModule *tom_ir_build(const TomProgram *prog, const char *source_name) {
+TomIrModule *tom_ir_build(const TomProgram *prog, const char *source_name, bool pgo) {
     IrGen g;
     memset(&g, 0, sizeof g);
     g.prog = prog;
+    g.pgo = pgo;
     TomIrModule *m = calloc(1, sizeof *m);
     if (!m) exit(70);
     m->source_name = xstrdup(source_name);
@@ -3177,8 +3216,8 @@ void tom_ir_free(TomIrModule *m) {
     free(m);
 }
 
-void tom_ir_program(FILE *out, const TomProgram *prog, const char *source_name) {
-    TomIrModule *m = tom_ir_build(prog, source_name);
+void tom_ir_program(FILE *out, const TomProgram *prog, const char *source_name, bool pgo) {
+    TomIrModule *m = tom_ir_build(prog, source_name, pgo);
     tom_ir_write(out, m);
     tom_ir_free(m);
 }

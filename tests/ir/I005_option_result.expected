@@ -63,7 +63,7 @@ entry:
     store %s1, %a0
     %t1 = load %s1 : Int
     %t2 = const 2 : Int
-    %t3 = imod %t1, %t2 : Int @7:8
+    %t3 = imodn %t1, %t2 : Int @7:8
     %t4 = const 1 : Int
     %t5 = eq %t3, %t4 : Int -> Bool
     cbr %t5 -> bb1, bb2
@@ -79,7 +79,7 @@ bb3:
 bb4:
     %t8 = load %s1 : Int
     %t9 = const 2 : Int
-    %t10 = idiv %t8, %t9 : Int @9:15
+    %t10 = idivn %t8, %t9 : Int @9:15
     %t11 = make.variant <Result[Int, String]>, Ok(%t10) : Result[Int, String]
     retain %t11 : Result[Int, String]
     ret %t11

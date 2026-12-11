@@ -98,7 +98,7 @@ bb16:
     %t39 = load %s2 : Int
     %t40 = const 0 : Int
     %t41 = const 1 : Int
-    %t42 = isub %t40, %t41 : Int @15:17
+    %t42 = isubn %t40, %t41 : Int @15:17
     store %s2, %t42
     br -> bb18
 bb17:

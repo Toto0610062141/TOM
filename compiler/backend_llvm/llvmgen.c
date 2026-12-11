@@ -795,6 +795,12 @@ static const char *decode_ir_string(const char *s, unsigned char *out, size_t *o
 typedef struct {
     Gen *g;
     Str *out;
+    Str *hoist; /* 1.2 (audit, point 6a) : si non NULL, les lignes
+                 * « %x = alloca … » émises par emitf y sont détournées
+                 * pour être réinsérées dans le bloc d'entrée de la
+                 * fonction (un alloca exécuté en boucle consomme la
+                 * pile à chaque itération : TOM-RUN-007 / stack-overflow
+                 * sur a_push au-delà de ~600 000 poussées). */
     bool push_owned; /* prochain array_push : variante avec transfert
                       * de propriété (patron accumulateur reconnu) */
     int tmp; /* compteur des temporaires %xN propres au backend */
@@ -846,19 +852,28 @@ static void emitf(Fn *f, const char *fmt, ...) {
     int w = vsnprintf(tmp, sizeof tmp, fmt, ap);
     va_end(ap);
     if (w < 0) return;
-    str_add(f->out, "  ");
-    if ((size_t)w < sizeof tmp) str_add(f->out, tmp);
-    else {
+    /* 1.2 (point 6a) : détournement des alloca vers le tampon de
+     * hoisting quand la fonction en cours en possède un. Tous les
+     * alloca émis sont à taille statique (type seul, aucun opérande
+     * de comptage) : les placer dans le bloc d'entrée, qui domine
+     * tous les blocs, préserve la sémantique et borne la pile. */
+    Str *dst = f->out;
+    const char *text = tmp;
+    char *big = NULL;
+    if ((size_t)w >= sizeof tmp) {
         size_t n = (size_t)w + 1;
-        char *big = malloc(n);
+        big = malloc(n);
         if (!big) exit(70);
         va_start(ap, fmt);
         vsnprintf(big, n, fmt, ap);
         va_end(ap);
-        str_add(f->out, big);
-        free(big);
+        text = big;
     }
-    str_add(f->out, "\n");
+    if (f->hoist && strstr(text, " = alloca ")) dst = f->hoist;
+    str_add(dst, "  ");
+    str_add(dst, text);
+    str_add(dst, "\n");
+    free(big);
 }
 static void llvm_ty_str(Gen *g, TType *t, char *buf, size_t cap) {
     Str s;
@@ -2076,6 +2091,11 @@ static TType *type_after(const char *close) {
 /*   %a0  = load %sN / get.field …   (même chemin, pour l'appel)       */
 /*   retain %a0 …                    (référence du temporaire)         */
 /*   %r = call @builtin.array_push(%a0, %e)                            */
+/*   release %a0 / release %e        (audit 1.2 : releases des         */
+/*                                    temporaires d'argument builtin,  */
+/*                                    intercalés depuis le correctif   */
+/*                                    de ir_call — voir                */
+/*                                    detect_push_pattern)             */
 /*   store / cascade set.field … %r  (écriture du résultat)            */
 /*   release %old                    (libération de l'ancienne valeur) */
 /*                                                                     */
@@ -2384,7 +2404,38 @@ static void detect_push_pattern(char **lines, size_t n, size_t j, size_t boff, b
     if (!strcmp(a0, elem)) goto done;
     if (!trace_push_chain(lines, j, a0, alinks, &na)) goto done;
     if (strcmp(alinks[na - 1].type, rt->text)) goto done;
-    if (!verify_write_cascade(lines, n, j + 1, alinks, na, lhs, &rel, &oldreg, &wline))
+    /* Audit 1.2 (émetteur IR, ir_call) : un appel builtin est suivi
+     * du release de ses temporaires d'argument. Pour array_push, ces
+     * releases (« release %a0 », puis « release %elem » si l'élément
+     * est à compteur) s'intercalent entre l'appel et la cascade
+     * d'écriture : ils font partie du patron, à condition de ne
+     * porter que sur les deux registres d'argument, et sont
+     * supprimés comme le retain de l'argument — la variante owned
+     * consomme exactement ces références (sans suppression, le
+     * patron n'était plus reconnu et chaque poussée copiait le
+     * tableau entier : régression de performance majeure du backend
+     * LLVM, mesurée sur benches/a_push). */
+    size_t postrel[2];
+    size_t npostrel = 0;
+    size_t postrel_a0 = (size_t)-1;
+    size_t pos = j + 1;
+    while (pos < n && npostrel < 2) {
+        if (strncmp(lines[pos], "release ", 8)) break;
+        const char *p = lines[pos] + 8;
+        const char *sp = strchr(p, ' ');
+        if (!sp || sp == p) break;
+        char *rreg = xstrndup(p, (size_t)(sp - p));
+        bool is_a0 = !strcmp(rreg, a0);
+        bool is_elem = !strcmp(rreg, elem);
+        free(rreg);
+        if (!is_a0 && !is_elem) break;
+        if (is_a0) {
+            if (postrel_a0 != (size_t)-1) break;
+            postrel_a0 = pos;
+        }
+        postrel[npostrel++] = pos++;
+    }
+    if (!verify_write_cascade(lines, n, pos, alinks, na, lhs, &rel, &oldreg, &wline))
         goto done;
     if (!trace_push_chain(lines, j, oldreg, olinks, &no)) goto done;
     if (no != na) goto done;
@@ -2431,9 +2482,13 @@ static void detect_push_pattern(char **lines, size_t n, size_t j, size_t boff, b
      * résultat : toute apparition hors des instructions attendues
      * invalide le patron. */
     for (size_t i = 0; i < na; i++) {
-        size_t allowed[3] = {alinks[i].def, alinks[i].retain,
-                             i + 1 < na ? alinks[i + 1].def : j};
-        if (!reg_only_in(lines, n, alinks[i].reg, allowed, 3)) goto done;
+        size_t allowed[4] = {alinks[i].def, alinks[i].retain,
+                             i + 1 < na ? alinks[i + 1].def : j, (size_t)-1};
+        size_t nallowed = 3;
+        /* Le release post-appel de l'argument (audit 1.2) est un
+         * usage légitime du maillon feuille (a0). */
+        if (i + 1 == na && postrel_a0 != (size_t)-1) allowed[nallowed++] = postrel_a0;
+        if (!reg_only_in(lines, n, alinks[i].reg, allowed, nallowed)) goto done;
     }
     for (size_t i = 0; i < no; i++) {
         size_t allowed[2] = {olinks[i].def, i + 1 < no ? olinks[i + 1].def : rel};
@@ -2447,8 +2502,11 @@ static void detect_push_pattern(char **lines, size_t n, size_t j, size_t boff, b
     if (owned[boff + j] || skip[boff + rel]) goto done;
     for (size_t i = 0; i < na; i++)
         if (skip[boff + alinks[i].retain]) goto done;
+    for (size_t q = 0; q < npostrel; q++)
+        if (skip[boff + postrel[q]]) goto done;
     owned[boff + j] = true;
     for (size_t i = 0; i < na; i++) skip[boff + alinks[i].retain] = true;
+    for (size_t q = 0; q < npostrel; q++) skip[boff + postrel[q]] = true;
     skip[boff + rel] = true;
 done:
     free(oldreg);
@@ -2485,6 +2543,13 @@ static void translate_func(Gen *g, const TomIrFunc *src, FuncInfo *fi) {
     Str *out = &g->funcs;
     Fn f;
     fn_init(&f, g, out);
+    /* 1.2 (point 6a) : hoisting des alloca de temporaires dans le
+     * bloc d'entrée — voir le champ hoist de Fn. entry_pos reçoit
+     * l'offset, dans out, juste après l'étiquette du premier bloc. */
+    Str hoist;
+    str_init(&hoist);
+    f.hoist = &hoist;
+    size_t entry_pos = 0;
     char rlt[1024];
     llvm_ty_str(g, fi->ret, rlt, sizeof rlt);
     /* En-tête LLVM. */
@@ -2659,6 +2724,7 @@ static void translate_func(Gen *g, const TomIrFunc *src, FuncInfo *fi) {
     for (size_t b = 0; b < nb; b++) {
         const TomIrBlock *blk = &src->blocks[b];
         str_addf(out, "%s:\n", blk->label);
+        if (b == 0) entry_pos = out->len;
         FactSet *facts = &entry[b];
         for (size_t j = 0; j < blk->count; j++) {
             char *line = xstrdup(blk->instrs[j].text);
@@ -2727,6 +2793,47 @@ static void translate_func(Gen *g, const TomIrFunc *src, FuncInfo *fi) {
                               (long long)strtoll(lit, NULL, 10));
                     }
                     free(lit);
+                } else if (!strncmp(rhs, "iaddn ", 6) || !strncmp(rhs, "isubn ", 6) ||
+                           !strncmp(rhs, "imuln ", 6) || !strncmp(rhs, "idivn ", 6) ||
+                           !strncmp(rhs, "imodn ", 6) || !strncmp(rhs, "uaddn ", 6) ||
+                           !strncmp(rhs, "usubn ", 6) || !strncmp(rhs, "umuln ", 6) ||
+                           !strncmp(rhs, "udivn ", 6) || !strncmp(rhs, "umodn ", 6)) {
+                    /* PGO (1.2, OD-096, spec/pgo.md §4) : formes natives
+                     * suffixées « n » (5 caractères) — abaissement en
+                     * instruction LLVM native, aucun appel à l'aide
+                     * vérifiée. Les formes vérifiées restent inchangées
+                     * (branche suivante). */
+                    char op[8];
+                    memcpy(op, rhs, 5);
+                    op[5] = '\0';
+                    char *regs[4];
+                    size_t nr = parse_reg_list(rhs + 6, regs, 4);
+                    static const struct {
+                        const char *op, *ll;
+                    } ntab[] = {{"iaddn", "add"}, {"isubn", "sub"}, {"imuln", "mul"},
+                                {"idivn", "sdiv"}, {"imodn", "srem"}, {"uaddn", "add"},
+                                {"usubn", "sub"}, {"umuln", "mul"}, {"udivn", "udiv"},
+                                {"umodn", "urem"}, {NULL, NULL}};
+                    const char *llop = NULL;
+                    for (int q = 0; ntab[q].op; q++)
+                        if (!strcmp(op, ntab[q].op)) llop = ntab[q].ll;
+                    const char *tnm = op[0] == 'i' ? "Int" : "UInt";
+                    TType *t = new_ttype(op[0] == 'i' ? TK_INT : TK_UINT, tnm,
+                                         tnm + strlen(tnm));
+                    fn_reg(&f, lhs, t);
+                    if (nr == 2 && llop)
+                        emitf(&f, "%s = %s i64 %s, %s", lhs, llop, regs[0], regs[1]);
+                    else g->failed = true;
+                    for (size_t q = 0; q < nr; q++) free(regs[q]);
+                } else if (!strncmp(rhs, "inegn ", 6)) {
+                    /* PGO (1.2) : moins unaire natif — « sub i64 0, a ». */
+                    char *regs[2];
+                    size_t nr = parse_reg_list(rhs + 6, regs, 2);
+                    fn_reg(&f, lhs, parse_type_str("Int", NULL));
+                    if (nr == 1)
+                        emitf(&f, "%s = sub i64 0, %s", lhs, regs[0]);
+                    else g->failed = true;
+                    for (size_t q = 0; q < nr; q++) free(regs[q]);
                 } else if (!strncmp(rhs, "iadd ", 5) || !strncmp(rhs, "isub ", 5) ||
                            !strncmp(rhs, "imul ", 5) || !strncmp(rhs, "idiv ", 5) ||
                            !strncmp(rhs, "imod ", 5) || !strncmp(rhs, "uadd ", 5) ||
@@ -3214,18 +3321,48 @@ static void translate_func(Gen *g, const TomIrFunc *src, FuncInfo *fi) {
                         emitf(&f, "%s = extractvalue %s %s, 1", lhs, lt, regs[0]);
                     } else if (vt->kind == TK_RESULT) {
                         long var = factset_get(facts, regs[0]);
-                        int field;
-                        if (var >= 0) field = var == 1 ? 1 : 2;
-                        else if (!strcmp(rt->text, vt->a->text) &&
-                                 strcmp(rt->text, vt->b->text))
-                            field = 1;
-                        else if (!strcmp(rt->text, vt->b->text) &&
-                                 strcmp(rt->text, vt->a->text))
-                            field = 2;
-                        else field = 1;
                         char lt[1024];
                         llvm_ty_str(g, vt, lt, sizeof lt);
-                        emitf(&f, "%s = extractvalue %s %s, %d", lhs, lt, regs[0], field);
+                        if (var >= 0) {
+                            int field = var == 1 ? 1 : 2;
+                            emitf(&f, "%s = extractvalue %s %s, %d", lhs, lt, regs[0], field);
+                        } else if (!strcmp(rt->text, vt->a->text) ||
+                                   !strcmp(rt->text, vt->b->text)) {
+                            /* 1.2 (correctif, révélé par le hoisting
+                             * 6a) : variante inconnue statiquement —
+                             * l'ancien repli « field = 1 » extrayait la
+                             * charge Ok même pour un Err quand les
+                             * deux charges ont le même type (cas
+                             * Result[String, String] des chaînes zêta
+                             * « >>? ») ; le résultat ne tenait que par
+                             * l'aliasing accidentel des alloca entre
+                             * blocs. Sélection dynamique sur le tag :
+                             * champ 1 si Ok (tag 1), champ 2 si Err,
+                             * via un emplacement temporaire (même
+                             * technique que les enum utilisateur). */
+                            char clt[1024];
+                            llvm_ty_str(g, rt, clt, sizeof clt);
+                            char addr[32], tagr[32], isok[32], p1[32], p2[32], ptr[32];
+                            snprintf(addr, sizeof addr, "%s", fn_tmp(&f, tb, sizeof tb));
+                            emitf(&f, "%s = alloca %s", addr, lt);
+                            emitf(&f, "store %s %s, ptr %s", lt, regs[0], addr);
+                            snprintf(tagr, sizeof tagr, "%s", fn_tmp(&f, tb, sizeof tb));
+                            emitf(&f, "%s = extractvalue %s %s, 0", tagr, lt, regs[0]);
+                            snprintf(isok, sizeof isok, "%s", fn_tmp(&f, tb, sizeof tb));
+                            emitf(&f, "%s = icmp eq i8 %s, 1", isok, tagr);
+                            /* Les indices de champ d'un GEP de struct
+                             * doivent être constants : on sélectionne
+                             * le pointeur, pas l'indice. */
+                            snprintf(p1, sizeof p1, "%s", fn_tmp(&f, tb, sizeof tb));
+                            emitf(&f, "%s = getelementptr %s, ptr %s, i32 0, i32 1", p1, lt, addr);
+                            snprintf(p2, sizeof p2, "%s", fn_tmp(&f, tb, sizeof tb));
+                            emitf(&f, "%s = getelementptr %s, ptr %s, i32 0, i32 2", p2, lt, addr);
+                            snprintf(ptr, sizeof ptr, "%s", fn_tmp(&f, tb, sizeof tb));
+                            emitf(&f, "%s = select i1 %s, ptr %s, ptr %s", ptr, isok, p1, p2);
+                            emitf(&f, "%s = load %s, ptr %s", lhs, clt, ptr);
+                        } else {
+                            emitf(&f, "%s = extractvalue %s %s, 1", lhs, lt, regs[0]);
+                        }
                     } else g->failed = true;
                     for (size_t q = 0; q < nr; q++) free(regs[q]);
                     free(lst);
@@ -3413,6 +3550,17 @@ static void translate_func(Gen *g, const TomIrFunc *src, FuncInfo *fi) {
             free(line);
         }
     }
+    /* 1.2 (point 6a) : réinsertion des alloca détournés en tête du
+     * bloc d'entrée (ils dominent alors tous leurs usages, et ne sont
+     * exécutés qu'une fois par appel). */
+    if (hoist.len) {
+        str_reserve(out, hoist.len);
+        memmove(out->buf + entry_pos + hoist.len, out->buf + entry_pos, out->len - entry_pos);
+        memcpy(out->buf + entry_pos, hoist.buf, hoist.len);
+        out->len += hoist.len;
+        out->buf[out->len] = '\0';
+    }
+    str_free(&hoist);
     str_add(out, "}\n\n");
     for (size_t q = 0; q < nb; q++) factset_free(&entry[q]);
     free(entry);
