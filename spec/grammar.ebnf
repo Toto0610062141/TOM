@@ -49,7 +49,8 @@ effects_clause   = "effects" identifier { "," identifier } ;
 chain_decl       = [ "pub" ] "chain" identifier "=" expression NEWLINE ;
 
 (* Module non sûr (OD-079, DR-08 partie B) : la ligne « unsafe module »
-   n'est admise qu'en toute première ligne du fichier, avant les
+   n'est admise qu'en première ligne significative du fichier
+   (commentaires et lignes vides peuvent la précéder), avant les
    imports ; ailleurs, ou en double : TOM-PARSE-011. Seul un module
    déclaré non sûr peut contenir des déclarations extern et des blocs
    unsafe: (TOM-TYPE-022 sinon). *)

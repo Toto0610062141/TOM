@@ -1,4 +1,4 @@
-version = "1.1.1"
+version = "1.1.2"
 revision = "2026-12-09"
 status = "catalogue-proposed"
 # 0.6 : [functional_ops_0_6] (opérations fonctionnelles du prélude, DR-13).
@@ -135,7 +135,7 @@ note = "Modules écrits en TOM (répertoire stdlib/ du kit), embarqués dans tom
 
 [[stdlib_module]]
 name = "std.text"
-apis = ["trait Affichable (affiche(x: Self) -> String) ; implémentations pour Int, UInt, Float, Bool, String", "vers_chaine[T: Affichable](x: T) -> String", "repeat(String, Int) -> String", "is_empty(String) -> Bool", "slice(String, Int, Int) -> String", "starts_with(String, String) -> Bool", "trim_ascii(String) -> String", "to_upper_ascii(String) -> String"]
+apis = ["trait Affichable (affiche(x: Self) -> String) ; implémentations pour Int, UInt, Float, Bool, String", "vers_chaine[T: Affichable](x: T) -> String", "repeat(String, Int) -> String", "is_empty(String) -> Bool", "slice(String, Int, Int) -> String", "starts_with(String, String) -> Bool", "trim_ascii(String) -> String", "to_upper_ascii(String) -> String", "to_lower_ascii(String) -> String"]
 semantics = [
   "affiche : Int/UInt/Float/Bool comme to_string et variantes du prélude ; String : la chaîne elle-même",
   "repeat(s, n) : s répété n fois ; n <= 0 : chaîne vide",
@@ -144,6 +144,7 @@ semantics = [
   "starts_with(s, prefixe) : vrai si les octets de s commencent par ceux de prefixe",
   "trim_ascii(s) : retire en tête et en queue les octets d'espacement ASCII (espace, tabulation, LF, CR)",
   "to_upper_ascii(s) : a-z deviennent A-Z ; les autres octets sont inchangés (les octets UTF-8 >= 0x80 ne sont pas modifiés)",
+  "to_lower_ascii(s) : A-Z deviennent a-z ; les autres octets sont inchangés (les octets UTF-8 >= 0x80 ne sont pas modifiés)",
 ]
 
 [[stdlib_module]]

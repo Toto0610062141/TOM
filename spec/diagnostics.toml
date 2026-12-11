@@ -116,8 +116,8 @@ status = "registered"
 [[diagnostic]]
 code = "TOM-PARSE-011"
 severity = "error"
-summary = "Déclaration « unsafe module » mal placée (OD-079, 0.6) : elle n'est admise qu'en toute première ligne du fichier, avant les imports, et au plus une fois"
-help = "Déplacer la ligne « unsafe module » en première ligne du fichier, ou la retirer"
+summary = "Déclaration « unsafe module » mal placée (OD-079, 0.6) : elle n'est admise qu'en première ligne significative du fichier, avant les imports, et au plus une fois"
+help = "Déplacer la ligne « unsafe module » en première ligne significative du fichier, ou la retirer"
 status = "registered"
 
 # --- Resolver
@@ -337,8 +337,8 @@ status = "registered"
 [[diagnostic]]
 code = "TOM-TYPE-022"
 severity = "error"
-summary = "Déclaration « extern » ou bloc « unsafe: » dans un module non déclaré non sûr (OD-079, 0.6) : seul un module dont la première ligne est « unsafe module » peut en contenir"
-help = "Ajouter la ligne « unsafe module » en première ligne du fichier, ou retirer la déclaration externe / le bloc unsafe"
+summary = "Déclaration « extern » ou bloc « unsafe: » dans un module non déclaré non sûr (OD-079, 0.6) : seul un module dont la première ligne significative est « unsafe module » peut en contenir"
+help = "Ajouter la ligne « unsafe module » en première ligne significative du fichier, ou retirer la déclaration externe / le bloc unsafe"
 status = "registered"
 
 [[diagnostic]]

@@ -1,21 +1,26 @@
 --- stdout
 --- stderr
-tomc 1.1.1 — compilateur TOM
+tomc 1.1.2 — compilateur TOM
 
 usage :
   tomc check <source.tom> [--format human|json] [--contracts]
              [--zeta-graph dot|json]
   tomc build <source.tom> [-o <exécutable>] [--emit-c <fichier.c>]
-             [--backend c11] [--target native] [--format human|json]
-             [--manifest <fichier.json>] [--zeta-trace]
-             [--zeta-graph dot|json]
-  tomc run <source.tom> [--zeta-trace] [-- arguments du programme...]
+             [--emit-llvm <fichier.ll>] [--backend c11|llvm]
+             [--target native] [--format human|json]
+             [--manifest <fichier.json>] [--link <fichier>]...
+             [--zeta-trace] [--zeta-graph dot|json]
+  tomc run <source.tom> [--backend c11|llvm] [--link <fichier>]...
+             [--zeta-trace] [-- arguments du programme...]
   tomc lint <source.tom> [--format human|json]
   tomc ir <source.tom>
   tomc test [racine-du-projet]
   tomc fmt [--check] <fichier.tom>...
   tomc explain <code-de-diagnostic>
   tomc --version
+  tomc --help
 
+--link est répétable (build et run) ; --emit-c exige le backend
+c11 et --emit-llvm le backend llvm.
 Compilateur C : variable TOM_CC, sinon cc.
 --- exit 2

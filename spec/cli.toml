@@ -1,4 +1,4 @@
-version = "1.1.1"
+version = "1.1.2"
 revision = "2026-12-09 (jalon 0.6 : backend llvm, commande ir, --link ; jalon 0.5 : tomc test, tom.toml, programmes multi-modules)"
 status = "proposed"
 
@@ -19,7 +19,7 @@ implemented = ["check", "build", "run", "lint", "explain", "fmt", "test", "ir"]
 not_implemented = []
 build_output = "-o <exécutable> (par défaut : nom du source sans .tom) ; --emit-c <fichier.c> pour conserver le C produit ; --manifest <fichier.json> pour écrire un manifeste de build (SHA-256, DR-10)"
 format = "--format human|json pour check, build et lint"
-lint = "avertissements consultatifs TOM-LINT-001 à 004 ; code 0 même avec avertissements, 1 si erreurs de compilation ; n'affecte ni check ni build (audit 2026-12-09, AUD-TOOL-002)"
+lint = "avertissements consultatifs TOM-LINT-001 à 007 (dont TOM-LINT-006 et 007, propres aux zêtas : spec/zeta.md §12) ; code 0 même avec avertissements, 1 si erreurs de compilation ; n'affecte ni check ni build (audit 2026-12-09, AUD-TOOL-002 ; plage corrigée par l'audit TOM Laboratory 2026-12-11, N4)"
 process = "le compilateur C et le programme (tomc run) sont lancés sans shell (fork/execvp) ; TOM_CC est découpé sur les blancs (AUD-BACK-003)"
 reproducibility = "le C est toujours compilé sous un nom fixe dans un répertoire temporaire : même source et même compilateur C donnent le même binaire (AUD-BACK-004)"
 c_compiler = "variable d'environnement TOM_CC, sinon cc ; options -std=c11 -O2, édition de liens avec -lm"
@@ -36,9 +36,10 @@ backend = "0.6 (OD-078) : --backend c11 (défaut) produit du C11 compilé par TO
 link = "0.6 (OD-079) : --link <fichier> (répétable) ajoute des fichiers sources C ou objets à la compilation / édition de liens, pour les deux backends ; sert à fournir les symboles des fonctions « extern » (FFI)"
 manifest = "tomc build <source.tom> --manifest <fichier.json> : écrit après un build réussi un JSON déterministe {tomc, target, command, source, source_sha256, c_sha256, binary_sha256} ; commande C normalisée (TOM_CC découpé sur les blancs, puis -std=c11 -O2 -w -o <sortie> programme.c -lm ; le C est nommé « programme.c », aucun chemin temporaire) ; aucun manifeste si le build échoue ; un manifeste préexistant n'est pas supprimé en cas d'échec ; vérifié par scripts/check_manifest.sh"
 [commands.run]
-syntax = "tomc run <source.tom> [--backend c11|llvm] [-- arguments du programme...]"
+syntax = "tomc run <source.tom> [--backend c11|llvm] [--link <fichier>]... [--zeta-trace] [-- arguments du programme...]"
 backend = "0.6 : --backend llvm compile le programme par le backend LLVM avant de l'exécuter (mêmes règles que build) ; défaut c11"
-zeta_trace = "jalon ZÊTA (OD-092) : « tomc run <source.tom> --zeta-trace » transmet l'instrumentation de trace au build préalable (voir [commands.build] zeta) ; la syntaxe devient « tomc run <source.tom> [--backend c11|llvm] [--zeta-trace] [-- arguments du programme...] »"
+link = "0.6 (OD-079) : --link <fichier> (répétable) ajoute des fichiers sources C ou objets à la compilation / édition de liens du build préalable à l'exécution, comme pour build ; sert à fournir les symboles des fonctions « extern » (FFI). L'implémentation l'a toujours accepté pour run ; la présente entrée corrige la documentation (audit TOM Laboratory 2026-12-11, point 4)"
+zeta_trace = "jalon ZÊTA (OD-092) : « tomc run <source.tom> --zeta-trace » transmet l'instrumentation de trace au build préalable (voir [commands.build] zeta) ; la syntaxe devient « tomc run <source.tom> [--backend c11|llvm] [--link <fichier>]... [--zeta-trace] [-- arguments du programme...] »"
 [commands.ir]
 syntax = "tomc ir <source.tom>"
 spec = "0.6 (OD-077, DR-09, spec/ir.md) : écrit sur la sortie standard la TOM-IR du programme entier (tous les modules, spécialisations monomorphisées), telle que produite en fin de passe 5. Aucun fichier produit. Codes de sortie : 0 si le programme compile, 1 si erreurs de compilation (diagnostics sur la sortie d'erreur, comme check), 2 si usage ou lecture impossible. La sortie est déterministe : même programme, même IR, octet pour octet"
