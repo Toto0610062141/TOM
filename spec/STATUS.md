@@ -1,6 +1,6 @@
 # État de la spécification TOM
 
-Révision 2026-12-11 (chantier 1.3 « FFI » spécifié : OD-097, `spec/ffi.md` ;
+Révision 2026-12-11 (version 1.3.0 « FFI » livrée : OD-097, `spec/ffi.md`, rapport `docs/milestones/1.3.md` ;
 révision antérieure 2026-12-10, jalon 1.0 livré : édition 1.0.0 figée ; révisions
 antérieures 2026-12-09, audit T0 et ratifications, voir
 `OPEN_DECISIONS.md`).
@@ -580,7 +580,7 @@ compilateur : **1.0.0**. Critère central atteint et prouvé :
   maintenu. Rapport : `docs/milestones/1.2.md`. Statut :
   Testée (Linux).
 
-## Chantier 1.3 spécifié le 2026-12-11 — FFI (feuille de route, chantier 1.3)
+## Chantier 1.3 livré le 2026-12-11 — FFI (feuille de route, chantier 1.3 ; spécifié puis implémenté le même jour, voir la clôture en fin de section)
 
 - **Décision OD-097** (Muse, sur délégation de Thomas — gestion
   déléguée jusqu'à la 1.5, 2026-12-11) : texte normatif
@@ -785,11 +785,25 @@ compilateur : **1.0.0**. Critère central atteint et prouvé :
   ce qui est faux depuis le niveau A (vérifié avec le tomc
   d'avant cette validation, commit `07aee12`) ; la mise à jour du
   livre relève de la phase suivante.
-- **Reste à faire (chantier 1.3, étapes suivantes)** : rapport de
-  jalon `docs/milestones/1.3.md` et mise à jour du livre
-  (phases suivantes, hors implémentation). Horizons nommés, non
-  livrés : Syzygy/Fathom pour SYBIL-TOM, pont Rust de TOM UI
-  (spec/ffi.md §11).
+- **Version 1.3.0 livrée le 2026-12-11 — FFI complète (clôture
+  du chantier 1.3)** : rapport de jalon `docs/milestones/1.3.md`
+  (périmètre par phase, matrice de parité finale C11/LLVM,
+  limites honnêtes : retours C `int` étendus à zéro, pas de type
+  32 bits, pas d'`extern struct` par valeur, pas de callbacks
+  avec captures, `owned` interdit sur Array/String, rappels
+  depuis des fils étrangers non sûrs, FFI hors TOM-SH). Livre
+  « Apprendre TOM » mis à jour : chapitre 13 réécrit pour la FFI
+  complète (les deux blocs `tomerr` devenus faux au niveau A
+  remplacés par des refus réels de la 1.3, vérifiés avec le tomc
+  livré), annexes B et C actualisées, corrigés de l'annexe A
+  (exercices 5 et 6), PDF régénéré (200 pages, livre 208/208
+  blocs). `make conformance` : **7 PASS, 0 FAIL** — intégralement
+  vert, section livre comprise. Archive
+  `~/workspace/your_files/TOM-Developer-Kit-1.3.zip` vérifiée
+  depuis une extraction fraîche (build + `make test` complets
+  depuis l'extraction, `tomc --version` = 1.3.0). Horizons
+  nommés, non livrés : Syzygy/Fathom pour SYBIL-TOM, pont Rust de
+  TOM UI (spec/ffi.md §11).
 
 ## Baseline vérifiée le 2026-12-09 (étape 0 de la mission 0.1 → 1.0)
 
