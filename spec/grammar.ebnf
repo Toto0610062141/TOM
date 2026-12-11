@@ -1,4 +1,12 @@
-(* TOM — grammaire du langage (révision ZÊTA)                            *)
+(* TOM — grammaire du langage (révision 1.3, FFI)                       *)
+(* Révision 2026-12-11 (chantier 1.3 « FFI » ; OD-097, spec/ffi.md) :   *)
+(* « extern def » étendu (modes de paramètres « mut » / « owned » /      *)
+(* « out », types Byte, CString, opaques, extern struct, Array, String,  *)
+(* Option[opaque], fn(...) -> ... en paramètre) ; nouvelles productions  *)
+(* extern_type_decl (« extern type »), extern_struct_decl                 *)
+(* (« extern struct »), export_decl (« export def ») et littéral          *)
+(* d'extern struct « Nom { champ = expr, ... } ». « export » devient un  *)
+(* mot-clé actif (il était réservé). Le reste est la révision ZÊTA.      *)
 (* Révision 2026-12-10 (jalon ZÊTA ; OD-082 à OD-093, spec/zeta.md) :    *)
 (* déclarations « zeta » et « chain », clauses « context » et « effects » *)
 (* en tête de corps de zêta, référence « zeta nom », opérateurs de        *)
@@ -27,7 +35,8 @@
 program          = { NEWLINE } [ unsafe_module ] { import_decl }
                    { top_decl { NEWLINE } } EOF ;
 top_decl         = function_decl | type_decl | trait_decl | impl_decl
-                 | extern_decl | zeta_decl | chain_decl ;
+                 | extern_decl | extern_type_decl | extern_struct_decl
+                 | export_decl | zeta_decl | chain_decl ;
 
 (* Zêtas (jalon ZÊTA, spec/zeta.md) : une déclaration « zeta » a la
    forme d'une fonction (paramètres, retour, contrats) mais ne se
@@ -56,12 +65,53 @@ chain_decl       = [ "pub" ] "chain" identifier "=" expression NEWLINE ;
    unsafe: (TOM-TYPE-022 sinon). *)
 unsafe_module    = "unsafe" "module" NEWLINE ;
 
-(* Déclaration externe (OD-079) : forme signature, sans corps ni « : »
-   final, comme les signatures de trait. Le symbole C appelé est le nom
-   TOM. Types admis : Int, UInt, Float, Bool, Unit (TOM-TYPE-023
-   sinon). Les fonctions extern sont impures. *)
+(* Déclaration externe (OD-079 ; étendue en 1.3, OD-097, spec/ffi.md) :
+   forme signature, sans corps ni « : » final, comme les signatures de
+   trait. Le symbole C appelé est le nom TOM. Types admis en 0.6 :
+   Int, UInt, Float, Bool, Unit ; en 1.3 : en outre Byte, CString,
+   types opaques, extern struct, Array[T] et String en paramètre,
+   Option[opaque], et fn(...) -> ... en paramètre (callback) —
+   TOM-TYPE-023 sinon (liste normative : spec/ffi.md §3.1). Les
+   paramètres peuvent porter un mode de propriété (ffi_parameter).
+   Les fonctions extern sont impures. *)
 extern_decl      = [ "pub" ] "extern" "def" identifier
-                   "(" [ parameters ] ")" [ "->" type_expr ] NEWLINE ;
+                   "(" [ ffi_parameters ] ")" [ "->" type_expr ] NEWLINE ;
+(* Paramètres d'une déclaration « extern » ou « export » (OD-097,
+   spec/ffi.md §6) : le mode est un préfixe contextuel — « mut » est
+   le mot-clé existant, « owned » et « out » sont des identifiants
+   reconnus comme modes à cette seule place (partout ailleurs, ce
+   sont des identifiants ordinaires). Un mode sur un type
+   incompatible : TOM-TYPE-031 ; un mode écrit à une place non
+   analysable comme paramètre FFI : TOM-PARSE-013. *)
+ffi_parameters   = ffi_parameter { "," ffi_parameter } ;
+ffi_parameter    = [ "mut" | "owned" | "out" ] parameter ;
+
+(* Type opaque (OD-097, spec/ffi.md §5.1) : déclaration d'une ligne,
+   sans corps ; la valeur est un pointeur C opaque. Module
+   « unsafe module » seulement (TOM-TYPE-022 sinon) ; forme mal
+   formée : TOM-PARSE-013. *)
+extern_type_decl = [ "pub" ] "extern" "type" identifier NEWLINE ;
+
+(* Structure extern (OD-097, spec/ffi.md §5.2) : champs indentés
+   « nom: Type » (production field_decl, partagée avec struct) ; au
+   moins un champ (sinon TOM-PARSE-013). Types de champs admis :
+   Int, UInt, Float, Bool, Byte, type opaque, extern struct
+   (TOM-TYPE-030 sinon). Module « unsafe module » seulement
+   (TOM-TYPE-022 sinon). *)
+extern_struct_decl
+                 = [ "pub" ] "extern" "struct" identifier ":"
+                   NEWLINE INDENT field_decl { field_decl } DEDENT ;
+
+(* Export (OD-097, spec/ffi.md §7.2) : une « def » ordinaire (corps,
+   contrats admis) dont la signature suit les règles FFI des
+   déclarations extern (ffi_parameters, prototypes dérivés) ; le
+   programme produit expose le symbole C du nom exact. « export »
+   devient un mot-clé actif en 1.3 (il était réservé : TOM-PARSE-004
+   avant la 1.3). Module principal du programme seulement, et
+   signature conforme : TOM-TYPE-034 sinon. *)
+export_decl      = "export" "def" identifier
+                   "(" [ ffi_parameters ] ")"
+                   [ "->" type_expr ] ":" block ;
 
 (* Imports (DR-07, OD-070) : en tête de fichier, avant toute autre
    déclaration ; un import après une déclaration est TOM-PARSE-010.
@@ -120,6 +170,11 @@ parameter        = identifier ":" type_expr ;
    voir import_decl) et un type fonction s'écrit fn(P, ...) -> R
    (OD-071) ; « Self » est un type spécial des signatures de trait et
    des implémentations (OD-072). *)
+(* En 1.3 (OD-097) : « Byte » et « CString » sont des noms de types
+   du prélude FFI, reconnus en passe 3/4 comme Int ou String — ce
+   sont des identifiants capitalisés ordinaires pour la grammaire,
+   pas des mots-clés. Les types opaques et les extern struct se
+   notent par leur nom déclaré, comme les types utilisateur. *)
 type_expr        = [ identifier "." ] identifier [ "[" type_expr { "," type_expr } "]" ]
                  | "fn" "(" [ type_expr { "," type_expr } ] ")" "->" type_expr ;
 
@@ -242,7 +297,22 @@ member_suffix    = "." identifier ;
 index_suffix     = "[" expression "]" ;
 primary          = identifier | integer_literal | float_literal | string_literal
                  | "true" | "false" | "(" expression ")" | array_literal
-                 | lambda | zeta_ref ;
+                 | lambda | zeta_ref | extern_struct_literal ;
+(* Littéral d'extern struct (OD-097, spec/ffi.md FFI-E-11) :
+   « Nom { champ = expr, ... } » alloue une boîte fraîche ; les
+   champs omis valent zéro. C'est la seule construction du langage
+   délimitée par des accolades (voir le lexique ci-dessous : « { »
+   et « } » ne sont reconnus par le lexer que dans cette position,
+   après le nom d'un extern struct déclaré). Forme mal formée :
+   TOM-PARSE-013 ; champ inconnu : TOM-NAME-001 ; type d'un champ
+   différent du type déclaré : TOM-TYPE-001. Le parser tranche par
+   anticipation : un identifiant désignant un extern struct suivi
+   de « { » ouvre un littéral ; tout autre « { » est TOM-PARSE-013. *)
+extern_struct_literal
+                 = identifier "{" [ extern_field_init
+                     { "," extern_field_init } ] "}" ;
+extern_field_init
+                 = identifier "=" expression ;
 (* Référence de zêta (spec/zeta.md §3) : désigne la déclaration sans
    l'exécuter ; le nom peut être qualifié par un alias d'import.
    Un nom qui ne désigne pas une zêta est TOM-NAME-012. *)

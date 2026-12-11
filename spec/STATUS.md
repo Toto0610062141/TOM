@@ -1,6 +1,7 @@
 # État de la spécification TOM
 
-Révision 2026-12-10 (jalon 1.0 livré : édition 1.0.0 figée ; révisions
+Révision 2026-12-11 (chantier 1.3 « FFI » spécifié : OD-097, `spec/ffi.md` ;
+révision antérieure 2026-12-10, jalon 1.0 livré : édition 1.0.0 figée ; révisions
 antérieures 2026-12-09, audit T0 et ratifications, voir
 `OPEN_DECISIONS.md`).
 
@@ -578,6 +579,73 @@ compilateur : **1.0.0**. Critère central atteint et prouvé :
   5 PASS (section PGO ajoutée), point fixe stage2.c ≡ stage3.c
   maintenu. Rapport : `docs/milestones/1.2.md`. Statut :
   Testée (Linux).
+
+## Chantier 1.3 spécifié le 2026-12-11 — FFI (feuille de route, chantier 1.3)
+
+- **Décision OD-097** (Muse, sur délégation de Thomas — gestion
+  déléguée jusqu'à la 1.5, 2026-12-11) : texte normatif
+  **`spec/ffi.md`** (règles numérotées FFI-A-01 à FFI-K-02), qui
+  étend le socle 0.6 (OD-079) sans le contredire. Statut :
+  **spécifié, implémentation à venir** — rien de la présente
+  section n'est implémenté dans tomc 1.2.0, et aucun test ne la
+  couvre encore (l'ordre de la mission est : spec d'abord, puis
+  tests, puis code).
+- **ABI FFI versionnée = version 1** : macro
+  `TOM_FFI_ABI_VERSION 1` et garde d'inclusion dans l'en-tête
+  généré, `tom_ffi_abi_version()` dans le runtime, prototypes
+  dérivés (§4 de spec/ffi.md) partie intégrante de l'ABI ;
+  négociation = vérification par le code C hôte en début
+  d'exécution. Plateforme de référence : Linux x86-64 (System V) ;
+  autres plateformes hors garantie documentée. OD-009 et OD-011
+  (ABI/FFI détaillée, liste « À ratifier » ci-dessous) sont
+  couverts pour le périmètre FFI par OD-097.
+- **Types** : nouveau scalaire `Byte` (8 bits non signé, égalité et
+  comparaisons seulement, aucun littéral ; prélude `int_to_byte`
+  vérifiée — TOM-RUN-012 — et `byte_to_int` ; C `uint8_t`, LLVM
+  `i8` ; hors TOM-SH) ; types opaques `extern type Nom`
+  (représentation C11 `typedef struct tom_opaque_Nom *Nom`,
+  `Option[Nom]` = NULL ↔ None) ; `extern struct` (boîte sur le tas,
+  sémantique de référence documentée, littéral
+  `Nom { champ = expr, ... }`, champs accessibles uniquement en
+  bloc `unsafe:`, passage par pointeur) ; `Array[T]` et `String`
+  en paramètres par prototypes dérivés (pointeur + longueur, sans
+  copie) ; `CString` et conversions `cstr_to_string` /
+  `str_as_cstr` (fonctions FFI, bloc `unsafe:` seulement).
+- **Modes de propriété (niveau B)** : emprunt lecture (défaut),
+  `mut`, `owned`, `out`, préfixes de paramètres extern/export ;
+  matrice mode × type vérifiée statiquement ; pinning borné à la
+  durée de l'appel, le reste en obligations documentées du
+  programmeur (spec/ffi.md §8.3).
+- **Niveau C** : callbacks (`fn(...) -> ...` en paramètre extern ;
+  `def` de niveau fichier ou lambda sans capture) ; exports
+  `export def` (module principal seulement) ; CLI
+  `tomc build --header <chemin>` et `tomc build --shared`
+  (spec/cli.toml, version 1.3.0).
+- **Diagnostics alloués** : TOM-RUN-012, TOM-TYPE-030 (contextes
+  FFI hors signature extern : champs, callbacks — TOM-TYPE-023
+  reste émis pour les signatures `extern def`, résumé mis à jour
+  avec la liste 1.3), TOM-TYPE-031 (mode incompatible),
+  TOM-TYPE-032 (argument `out`), TOM-TYPE-033 (callback),
+  TOM-TYPE-034 (export), TOM-PARSE-013 (formes fautives des
+  nouvelles déclarations) ; résumés de TOM-TYPE-021 et
+  TOM-TYPE-022 étendus sans changement de code.
+- **Fichiers mis à jour** : `spec/ffi.md` (nouveau),
+  `spec/OPEN_DECISIONS.md` (OD-097), `spec/grammar.ebnf`
+  (extern_decl étendu, extern_type_decl, extern_struct_decl,
+  export_decl, littéral d'extern struct, types Byte/CString),
+  `spec/types.toml` ([primitive.Byte], [ffi.*]),
+  `spec/diagnostics.toml`, `spec/cli.toml` (--header, --shared,
+  version 1.3.0 ; au passage, fusion du double en-tête
+  `[commands.check]` préexistant qui rendait le fichier invalide
+  pour un parseur TOML strict — contenu inchangé).
+- **Reste à faire (chantier 1.3, étapes suivantes)** : tests de
+  conformité (un par règle FFI), implémentation (lexer : accolades
+  du littéral d'extern struct et mot-clé `export` actif —
+  `spec/keywords.txt` à mettre à jour à ce moment-là ; parser,
+  typechecker, deux backends, en-tête généré), documentation et
+  rapport de jalon `docs/milestones/1.3.md`. Horizons nommés, non
+  livrés : Syzygy/Fathom pour SYBIL-TOM, pont Rust de TOM UI
+  (spec/ffi.md §11).
 
 ## Baseline vérifiée le 2026-12-09 (étape 0 de la mission 0.1 → 1.0)
 

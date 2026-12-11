@@ -1,6 +1,6 @@
-version = "0.4.0"
-revision = "2026-12-09"
-status = "registry-0.4"
+version = "1.3.0"
+revision = "2026-12-11 (1.3, OD-097 : TOM-RUN-012, TOM-TYPE-030 à 034, TOM-PARSE-013 ; résumés de TOM-TYPE-021, 022 et 023 mis à jour — voir spec/ffi.md §9)"
+status = "registry-1.3"
 scheme = "TOM-<PHASE>-<NNN>"   # OD-054 ratifié ; le schéma TOM-E001… de la spec 1.0 est abandonné
 fields = ["code", "severity", "primary_span", "message", "help", "labels"]   # labels : au plus un label secondaire (audit 2026-12-09, AUD-TOOL-003)
 
@@ -330,22 +330,22 @@ status = "registered"
 [[diagnostic]]
 code = "TOM-TYPE-021"
 severity = "error"
-summary = "Appel d'une fonction « extern » hors d'un bloc « unsafe: » (OD-079, 0.6) : les appels externes ne sont admis qu'à l'intérieur d'un bloc unsafe"
-help = "Placer l'appel dans un bloc « unsafe: » du même module, lui-même déclaré « unsafe module »"
+summary = "Opération FFI hors d'un bloc « unsafe: » (OD-079, 0.6 ; étendu en 1.3, OD-097, spec/ffi.md FFI-A-02) : appel d'une fonction « extern », accès (lecture ou écriture) à un champ d'un « extern struct », ou appel à une fonction FFI du prélude (« cstr_to_string », « str_as_cstr ») hors d'un bloc unsafe ; ces opérations ne sont admises qu'à l'intérieur d'un bloc unsafe"
+help = "Placer l'opération dans un bloc « unsafe: » du même module, lui-même déclaré « unsafe module »"
 status = "registered"
 
 [[diagnostic]]
 code = "TOM-TYPE-022"
 severity = "error"
-summary = "Déclaration « extern » ou bloc « unsafe: » dans un module non déclaré non sûr (OD-079, 0.6) : seul un module dont la première ligne significative est « unsafe module » peut en contenir"
+summary = "Déclaration « extern » (« extern def », « extern type », « extern struct » — 1.3, OD-097) ou bloc « unsafe: » dans un module non déclaré non sûr (OD-079, 0.6) : seul un module dont la première ligne significative est « unsafe module » peut en contenir"
 help = "Ajouter la ligne « unsafe module » en première ligne significative du fichier, ou retirer la déclaration externe / le bloc unsafe"
 status = "registered"
 
 [[diagnostic]]
 code = "TOM-TYPE-023"
 severity = "error"
-summary = "Type non admis dans une signature « extern » (OD-079, 0.6) : seuls Int, UInt, Float, Bool et Unit ont une représentation C directe en 0.6"
-help = "Faire passer les valeurs par des scalaires (Int, UInt, Float, Bool), ou traiter la conversion dans le module non sûr"
+summary = "Type non admis dans une signature « extern » (OD-079, 0.6 ; ensemble admis étendu en 1.3, OD-097, spec/ffi.md §3.1 et FFI-C-02 — TOM-TYPE-023 reste le diagnostic émis pour les signatures « extern def », avec la liste 1.3) : admis en 1.3 — Int, UInt, Float, Bool, Byte, Unit (retour), types opaques, « extern struct » (par pointeur), Array[T] en paramètre (T ∈ Int, UInt, Float, Bool, Byte), String en paramètre, CString, Option[opaque], et fn(...) -> ... en paramètre (callback) ; restent interdits notamment : String et Array en retour, « extern struct » en retour par valeur, Option[T] pour T non opaque, tout type utilisateur ordinaire"
+help = "Utiliser un type de l'ensemble admis 1.3 (spec/ffi.md §3.1), un paramètre « out » pour rendre une valeur composée, ou traiter la conversion dans le module non sûr"
 status = "registered"
 
 [[diagnostic]]
@@ -575,4 +575,54 @@ code = "TOM-LINT-007"
 severity = "warning"
 summary = "Ressource de contexte déclarée par une clause « context » et jamais utilisée dans le corps de sa zêta (jalon ZÊTA, spec/zeta.md §12)"
 help = "Utiliser la ressource dans le corps, ou retirer la clause « context » qui la déclare"
+status = "registered"
+
+# --- FFI 1.3 (OD-097, spec/ffi.md §9)
+
+[[diagnostic]]
+code = "TOM-PARSE-013"
+severity = "error"
+summary = "Déclaration FFI 1.3 mal formée (OD-097, spec/ffi.md FFI-I-02) : « extern type » sans nom ou avec un corps, « extern struct » sans champ ou champ mal formé, « export » non suivi de « def », mode de propriété (« mut », « owned », « out ») écrit à une place qui n'est pas un paramètre de déclaration « extern » / « export », ou littéral d'« extern struct » mal formé (accolade non fermée, champ sans « = »)"
+help = "Écrire « extern type Nom », « extern struct Nom: » suivi de champs indentés « nom: Type », « export def nom(...) », et les modes uniquement en préfixe d'un paramètre d'une déclaration « extern » ou « export »"
+status = "registered"
+
+[[diagnostic]]
+code = "TOM-TYPE-030"
+severity = "error"
+summary = "Type non admis dans un contexte FFI autre qu'une signature « extern def » (OD-097, 1.3, spec/ffi.md FFI-C-02) : champ d'un « extern struct » d'un type autre que Int, UInt, Float, Bool, Byte, type opaque ou « extern struct » (les types fonction, Array, String, CString, Option, Result et les types utilisateur ordinaires sont interdits comme champs), ou type de paramètre / de retour d'un callback autre qu'un scalaire, Byte ou un type opaque. Pour une signature « extern def », c'est TOM-TYPE-023 qui est émis ; pour une signature « export », TOM-TYPE-034"
+help = "Pour un champ : n'utiliser que Int, UInt, Float, Bool, Byte, un type opaque ou un « extern struct » ; pour un callback : ne faire traverser que des scalaires, des Byte et des types opaques"
+status = "registered"
+
+[[diagnostic]]
+code = "TOM-TYPE-031"
+severity = "error"
+summary = "Mode de propriété incompatible avec le type du paramètre (OD-097, 1.3, spec/ffi.md FFI-F-08) : « mut » n'est admis que sur Array[T], String et « extern struct » ; « owned » que sur les types opaques et les « extern struct » (interdit notamment sur Array et String, dont le tampon vit dans l'allocation TOM à en-tête) ; « out » que sur les scalaires, Byte, les types opaques, Option[opaque] et les « extern struct » (interdit sur Array, String, CString et les callbacks)"
+help = "Choisir un mode admis pour ce type par la matrice de spec/ffi.md §6.5, ou retirer le mode (emprunt en lecture par défaut)"
+status = "registered"
+
+[[diagnostic]]
+code = "TOM-TYPE-032"
+severity = "error"
+summary = "Argument d'un paramètre « out » non conforme (OD-097, 1.3, spec/ffi.md FFI-F-07) : à l'appel, l'argument d'un paramètre déclaré « out » doit être le nom d'une variable locale déclarée « let mut » — ni un littéral, ni une expression, ni un champ, ni un élément de tableau, ni une variable immuable"
+help = "Déclarer une variable locale « let mut nom: Type = … », puis passer son seul nom en argument du paramètre « out »"
+status = "registered"
+
+[[diagnostic]]
+code = "TOM-TYPE-033"
+severity = "error"
+summary = "Callback non conforme (OD-097, 1.3, spec/ffi.md FFI-G-02) : l'argument d'un paramètre « extern » de type fonction doit être le nom d'une « def » de niveau fichier de signature correspondante, ou une lambda sans capture ; une lambda avec captures, une « def » de signature incompatible ou toute autre valeur fonction sont refusées (un pointeur de fonction C ne peut pas porter l'environnement d'une fermeture TOM)"
+help = "Passer le nom d'une « def » de niveau fichier de même signature, ou une lambda qui ne capture aucun nom"
+status = "registered"
+
+[[diagnostic]]
+code = "TOM-TYPE-034"
+severity = "error"
+summary = "Export non conforme (OD-097, 1.3, spec/ffi.md FFI-G-07) : « export def » hors du module principal du programme construit, ou signature d'export qui ne suit pas les règles FFI (type non admis, retour interdit — String, Array, « extern struct » par valeur). Un mode incompatible dans une signature d'export reste TOM-TYPE-031"
+help = "Ne déclarer les exports que dans le fichier d'entrée du programme, avec une signature conforme à spec/ffi.md §3.1 et §4"
+status = "registered"
+
+[[diagnostic]]
+code = "TOM-RUN-012"
+severity = "error"
+summary = "Conversion « int_to_byte » hors limites (OD-097, 1.3, spec/ffi.md FFI-C-06) : la valeur Int convertie en Byte est hors de [0, 255] ; code de sortie 101, régime ordinaire des erreurs d'exécution"
 status = "registered"

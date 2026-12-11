@@ -1,5 +1,5 @@
-version = "0.4.0"
-revision = "2026-12-09"
+version = "1.3.0"
+revision = "2026-12-11 (1.3, OD-097 : Byte, CString, types opaques, extern struct — spec/ffi.md)"
 status = "partly-established"
 
 [primitive.Int]
@@ -229,3 +229,40 @@ contracts = "dans une clause de contrat, l'égalité suit les mêmes règles ; l
 status = "decided-2026-12-09"
 modules = ["std.text", "std.collections", "std.io", "std.time"]
 note = "Sources TOM dans stdlib/, embarquées dans tomc ; signatures dans spec/stdlib-api.toml [stdlib_0_5]. Instant et Duration sont des struct de std.time (champ unique ns: Int), plus des types déclarés seulement."
+
+# ======================================================================
+# 1.3 — FFI (OD-097 ; spécification complète : spec/ffi.md)
+# ======================================================================
+
+[primitive.Byte]                 # OD-097, 1.3 — spec/ffi.md §3.2 (FFI-C-03 à FFI-C-09)
+bits = 8
+signed = false
+status = "specified-2026-12-11"
+note = "Type scalaire d'infrastructure FFI : entier non signé 8 bits (0 à 255). Opérations : égalité et comparaisons seulement, aucune arithmétique (TOM-TYPE-001 sinon), aucune conversion implicite. Aucun littéral propre : les valeurs viennent du prélude (int_to_byte / byte_to_int), des lectures de tableaux et de champs, et des appels extern. Admis partout où un scalaire l'est : variables, champs de struct TOM, Array[Byte] (éléments d'un octet). Correspondance C : uint8_t ; LLVM : i8. Hors sous-ensemble TOM-SH : tomc-sh le refuse (TOM-BUILD-005), comme la FFI."
+
+[ffi_conversions]                # OD-097, 1.3 — spec/ffi.md FFI-C-06 et FFI-E-17
+status = "specified-2026-12-11"
+prelude = ["int_to_byte(Int) -> Byte", "byte_to_int(Byte) -> Int"]
+prelude_regime = "fonctions ordinaires du prélude, pures, appelables partout (ce ne sont pas des fonctions FFI) ; int_to_byte est vérifiée : argument hors de [0, 255] : TOM-RUN-012 ; byte_to_int est totale"
+ffi_functions = ["cstr_to_string(CString) -> String", "str_as_cstr(String) -> CString"]
+ffi_functions_regime = "fonctions FFI : appelables uniquement dans un bloc « unsafe: » (TOM-TYPE-021 sinon, même régime que les appels extern) ; cstr_to_string copie jusqu'au premier NUL ; str_as_cstr rend un pointeur emprunté sur les octets de la chaîne, valide tant que la chaîne vit"
+
+[ffi.CString]                    # OD-097, 1.3 — spec/ffi.md §5.4 (FFI-E-16 à FFI-E-18)
+status = "specified-2026-12-11"
+note = "Type FFI : vue d'une chaîne C terminée par NUL ; correspondance C : const char * unique, emprunté. Admis uniquement en signature extern/export (paramètre et retour) et comme opérande des conversions [ffi_conversions] ; non admis comme type de variable, de champ ou d'élément de tableau (TOM-TYPE-030 hors signature, TOM-TYPE-023 en signature extern). Un CString rendu par C est emprunté à C : TOM ne le libère jamais."
+
+[ffi.opaque]                     # OD-097, 1.3 — spec/ffi.md §5.1 (FFI-E-01 à FFI-E-06)
+status = "specified-2026-12-11"
+decl = "« extern type Nom », au niveau fichier, dans un module « unsafe module » seulement (sinon TOM-TYPE-022) ; forme mal formée : TOM-PARSE-013 ; nom redéfini : TOM-NAME-005"
+semantics = "valeur = pointeur C opaque ; représentation C11 générée : typedef struct tom_opaque_Nom *Nom (pointeur vers une structure incomplète distincte par type) ; au niveau ABI : un pointeur (LLVM : ptr). Admis : paramètres et retours extern/export, variables, champs de struct TOM, Option[Nom] en signature extern/export (NULL ↔ None dans les deux sens). Aucune gestion de durée de vie par TOM. Seule opération : == / != (comparaison de pointeurs) et passage en argument ; toute autre opération : TOM-TYPE-001. Création uniquement via extern (retour ou paramètre out)."
+
+[ffi.extern_struct]              # OD-097, 1.3 — spec/ffi.md §5.2 (FFI-E-07 à FFI-E-13)
+status = "specified-2026-12-11"
+decl = "« extern struct Nom: » suivi de champs indentés « nom: Type », au moins un champ, dans un module « unsafe module » seulement (sinon TOM-TYPE-022) ; forme mal formée ou sans champ : TOM-PARSE-013"
+fields = "types de champs admis : Int, UInt, Float, Bool, Byte, type opaque, extern struct (imbrication par valeur) ; types fonction, Array, String, CString, Option, Result et types utilisateur ordinaires interdits comme champs : TOM-TYPE-030"
+representation = "boîte sur le tas : en-tête à compteur de références géré par le runtime, puis les champs en disposition C de la plateforme (ordre de déclaration, alignement naturel ; champs de bits et packed exclus) ; aides publiques tom_ffi_alloc / tom_ffi_free déclarées dans l'en-tête généré (--header)"
+value_semantics = "sémantique de RÉFÉRENCE (écart documenté avec les struct TOM, confiné au monde unsafe) : la copie d'une variable partage le stockage. Construction par littéral nommé « Nom { champ = expr, ... } », champs omis = zéro. Accès aux champs (lecture/écriture) uniquement dans un bloc « unsafe: » (TOM-TYPE-021 sinon). En signature extern/export : passage par pointeur (Nom*) ; retour par valeur interdit (TOM-TYPE-023 / TOM-TYPE-034) — utiliser un paramètre out"
+
+[ffi.modes]                      # OD-097, 1.3 — spec/ffi.md §6 (FFI-F-01 à FFI-F-09)
+status = "specified-2026-12-11"
+note = "Préfixes de paramètre des déclarations extern/export seulement : (défaut) emprunt lecture, durée de l'appel, pointeur const pour Array/String/extern struct ; « mut » emprunt mutable durée d'appel ; « owned » transfert de propriété à C (opaques et extern struct seulement) ; « out » paramètre écrit par C (scalaires, opaques, Option[opaque], extern struct). Matrice mode × type normative : spec/ffi.md §6.5 ; mode incompatible : TOM-TYPE-031 ; argument d'un paramètre out non conforme (doit être le nom d'une variable locale « let mut ») : TOM-TYPE-032."
