@@ -106,14 +106,17 @@ entry:
     retain %t66 : Array[Int]
     %t67 = const 0 : Int
     %t68 = get.index %t66, %t67 : Int @20:16
+    release %t66 : Array[Int]
     %t69 = iadd %t65, %t68 : Int @20:12
     %t70 = load %s3 : Array[Array[Int]]
     retain %t70 : Array[Array[Int]]
     %t71 = const 1 : Int
     %t72 = get.index %t70, %t71 : Array[Int] @20:23
     retain %t72 : Array[Int]
+    release %t70 : Array[Array[Int]]
     %t73 = const 0 : Int
     %t74 = get.index %t72, %t73 : Int @20:23
+    release %t72 : Array[Int]
     %t75 = iadd %t69, %t74 : Int @20:12
     %t76 = load %s5 : I007_affectations.Boite
     %t77 = get.field %t76, 0 : Int
@@ -122,6 +125,7 @@ entry:
     retain %t79 : Array[I007_affectations.Boite]
     %t80 = const 0 : Int
     %t81 = get.index %t79, %t80 : I007_affectations.Boite @20:39
+    release %t79 : Array[I007_affectations.Boite]
     %t82 = get.field %t81, 0 : Int
     %t83 = iadd %t78, %t82 : Int @20:12
     %t84 = load %s6 : Array[I007_affectations.Boite]

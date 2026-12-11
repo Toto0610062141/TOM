@@ -88,6 +88,7 @@ bb7:
     %t35 = const 1 : Int
     %t36 = get.index %t34, %t35 : String @12:23
     retain %t36 : String
+    release %t34 : Array[String]
     %t37 = call @builtin.byte_len(%t36) : Int @12:14
     release %t36 : String
     %t38 = iadd %t33, %t37 : Int @12:5

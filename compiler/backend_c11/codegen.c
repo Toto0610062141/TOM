@@ -2526,6 +2526,28 @@ static void emit_extern_call_args(Gen *g, const TomNode *e, const TomNode *decl,
  * dans le temporaire devient None (NULL) ou Some(pointeur) dans la
  * variable TOM. Les autres types « out » sont écrits par C
  * directement dans la variable (adresse passée à l'appel). */
+/* Validation zlib 1.3 (2026-12-11) : après un appel « extern », la
+ * référence portée par chaque temporaire d'argument doit être
+ * relâchée par l'appelant — contrairement à un appel de fonction
+ * TOM, l'appelé C ne relâche aucun paramètre (il n'a pas de
+ * paramètre TOM). Sans cette relâche, chaque argument à compteur
+ * (Array, String, boîte d'« extern struct »…) prêté en emprunt ou
+ * en « mut » fuyait une référence par appel (constat LSan sur les
+ * corpus ffi : boîtes tom_ffi_alloc et tableaux jamais libérés).
+ * Exceptions : « owned » (la référence est transférée à C, qui la
+ * relâche par tom_ffi_free, FFI-F-04), « out » (argument non
+ * évalué) et les callbacks (argument non évalué, FFI-G-02). */
+static void emit_extern_arg_releases(Gen *g, const TomNode *e, const TomNode *decl,
+                                     const unsigned *args, size_t n) {
+    for (size_t i = 0; i < n; i++) {
+        const TomNode *prm = decl->list.items[i];
+        if (prm->ffi_mode == TOM_FFI_OWNED || prm->ffi_mode == TOM_FFI_OUT) continue;
+        TomType pt = type_of(g, prm);
+        if (tom_type_kind(pt) == TOM_TYK_FUNC) continue;
+        release_tmp(g, type_of(g, e->list.items[i]), args[i]);
+    }
+}
+
 static void emit_extern_out_writebacks(Gen *g, const TomNode *e, const TomNode *decl,
                                        const unsigned *holders, size_t n) {
     for (size_t i = 0; i < n; i++) {
@@ -2652,6 +2674,7 @@ static unsigned call(Gen *g, const TomNode *e) {
             emit_extern_call_args(g, e, s->decl, args, holders, n);
             fputs(");\n", g->out);
             emit_extern_out_writebacks(g, e, s->decl, holders, n);
+            emit_extern_arg_releases(g, e, s->decl, args, n);
             unsigned ku = new_tmp(g, TOM_TY_UNIT);
             fputs("TOM_UNIT;\n", g->out);
             return ku;
@@ -2662,6 +2685,7 @@ static unsigned call(Gen *g, const TomNode *e) {
             emit_extern_call_args(g, e, s->decl, args, holders, n);
             fputs(");\n", g->out);
             emit_extern_out_writebacks(g, e, s->decl, holders, n);
+            emit_extern_arg_releases(g, e, s->decl, args, n);
             unsigned ke = new_tmp(g, rt);
             fprintf(g->out, "(%s){ .some = t%u != NULL, .value = t%u };\n", ctype(rt), kr,
                     kr);
@@ -2672,6 +2696,7 @@ static unsigned call(Gen *g, const TomNode *e) {
         emit_extern_call_args(g, e, s->decl, args, holders, n);
         fputs(");\n", g->out);
         emit_extern_out_writebacks(g, e, s->decl, holders, n);
+        emit_extern_arg_releases(g, e, s->decl, args, n);
         return ke;
     }
     unsigned k = new_tmp(g, rt);

@@ -22,12 +22,14 @@ entry:
     %t6 = load %s1 : Array[Int]
     retain %t6 : Array[Int]
     %t7 = call @fill(%t6) : Unit @10:9
+    release %t6 : Array[Int]
     %t8 = call @get_len(%s2) : Int @11:17
     store %s3, %t8
     %t9 = load %s1 : Array[Int]
     retain %t9 : Array[Int]
     %t10 = const 0 : Int
     %t11 = get.index %t9, %t10 : Int @12:32
+    release %t9 : Array[Int]
     %t12 = load %s2 : Int
     %t13 = iaddn %t11, %t12 : Int @12:32
     %t14 = load %s3 : Int

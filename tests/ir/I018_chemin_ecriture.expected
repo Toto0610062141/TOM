@@ -22,14 +22,18 @@ entry:
     retain %t8 : I018_chemin_ecriture.C
     %t9 = get.field %t8, 0 : Array[Array[Int]]
     retain %t9 : Array[Array[Int]]
+    release %t8 : I018_chemin_ecriture.C
     %t10 = const 0 : Int
     %t11 = get.index %t9, %t10 : Array[Int] @15:12
     retain %t11 : Array[Int]
+    release %t9 : Array[Array[Int]]
     %t12 = const 1 : Int
     %t13 = get.index %t11, %t12 : Int @15:12
+    release %t11 : Array[Int]
     %t14 = load %s1 : I018_chemin_ecriture.C
     retain %t14 : I018_chemin_ecriture.C
     %t15 = get.field %t14, 1 : Int
+    release %t14 : I018_chemin_ecriture.C
     %t16 = iadd %t13, %t15 : Int @15:12
     %t17 = load %s1 : I018_chemin_ecriture.C
     release %t17 : I018_chemin_ecriture.C
@@ -49,9 +53,11 @@ entry:
     retain %t2 : I018_chemin_ecriture.C
     %t3 = get.field %t2, 0 : Array[Array[Int]]
     retain %t3 : Array[Array[Int]]
+    release %t2 : I018_chemin_ecriture.C
     %t4 = const 0 : Int
     %t5 = get.index %t3, %t4 : Array[Int] @7:18
     retain %t5 : Array[Int]
+    release %t3 : Array[Array[Int]]
     store %s3, %t5
     %t6 = const 1 : Int
     %t7 = load %s3 : Array[Int]
@@ -76,6 +82,7 @@ entry:
     %t20 = load %s2 : I018_chemin_ecriture.C
     retain %t20 : I018_chemin_ecriture.C
     %t21 = get.field %t20, 1 : Int
+    release %t20 : I018_chemin_ecriture.C
     %t22 = const 1 : Int
     %t23 = iadd %t21, %t22 : Int @10:11
     set.field %s2, 1, %t23

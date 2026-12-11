@@ -293,6 +293,20 @@ version majeure.
   (obligation du programmeur, §8). Même convention, symétrique,
   pour un retour C `int` lu dans la partie basse du registre de
   retour (les bits de poids fort ne sont pas garantis).
+  **Précision constatée à la validation zlib (1.3, 2026-12-11) :**
+  sur la plateforme de référence, l'appelé C écrit son résultat
+  `int` dans `eax`, ce qui met à zéro les bits de poids fort du
+  registre de retour — un retour C `int` lu comme `Int` TOM est
+  donc, en pratique, **étendu à zéro** : un code d'erreur négatif
+  (par exemple -1 ou -5) y apparaît comme un grand positif
+  (2³² + valeur, soit 4294967291 pour -5, vérifié sur les deux
+  backends). Conséquence normative pour les programmes : le signe
+  d'un tel retour n'est **pas** observable côté TOM ; un programme
+  ne doit tester que les chemins de succès de ces retours (valeur
+  positive attendue, ou 0 quand le C rend 0 en cas de succès,
+  comme `gzclose` de zlib). Détecter une erreur C négative exige
+  une fonction dont le prototype réel rend un type 64 bits, ou un
+  paramètre `out` — pas un retour `int` déclaré `Int`.
 - **FFI-D-06.** Retours interdits en signature `extern`/`export` :
   `String`, `Array[T]` (tout `T`), `extern struct` par valeur.
   Diagnostic : TOM-TYPE-023 (signature `extern`) ou TOM-TYPE-034
@@ -528,6 +542,10 @@ extern def traite(mut buf: Array[Byte], owned h: Handle, out n: Int) -> Int
   `extern struct`, le pointeur est `const Nom *` ; pour les
   scalaires et opaques, passage par valeur ordinaire. Aucune
   copie ; l'adresse prêtée est stable pendant l'appel (FFI-F-05) ;
+  le code produit relâche la référence du temporaire d'argument
+  après l'appel (l'appelé C ne relâche aucun paramètre TOM —
+  discipline précisée à la validation zlib 1.3, 2026-12-11, après
+  un constat LSan de fuite par appel sur les emprunts à compteur) ;
   C ne doit ni écrire par ce pointeur, ni le conserver après le
   retour, ni le libérer (obligations du programmeur, §8).
   *Note d'implémentation (niveau A, 2026-12-11) : au niveau A — où

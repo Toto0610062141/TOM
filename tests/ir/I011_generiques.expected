@@ -39,6 +39,7 @@ bb2:
     %t12 = load %s1 : I011_generiques.Pile[String]
     retain %t12 : I011_generiques.Pile[String]
     %t13 = get.field %t12, 1 : Int
+    release %t12 : I011_generiques.Pile[String]
     %t14 = load %s3 : String
     retain %t14 : String
     %t15 = call @builtin.byte_len(%t14) : Int @22:31

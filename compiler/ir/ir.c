@@ -1770,12 +1770,18 @@ static int mslot_of(IrGen *g, const TomNode *e, int arg) {
  * l'adresse ; pour un « extern struct », l'ancienne boîte est
  * relâchée et une boîte fraîche (make.struct à zéro champ) est
  * rangée dans l'emplacement avant l'appel. « owned » : aucun effet
- * ici — comme en C11, aucun « release » d'argument n'est émis pour
- * un appel « extern ». */
+ * ici (la référence est transférée à C, FFI-F-04). Validation zlib
+ * 1.3 (2026-12-11) : pour les autres modes, un « release » de
+ * chaque temporaire d'argument à compteur est émis APRÈS l'appel —
+ * comme en C11 : l'appelé C ne relâche aucun paramètre TOM, et
+ * sans cette relâche chaque emprunt fuyait une référence par appel
+ * (constat LSan sur les corpus ffi, boîtes et tableaux). */
 static unsigned ir_extern_call(IrGen *g, const TomNode *e, const TomSymbol *s) {
     const TomNode *decl = s->decl;
     size_t n = e->list.count < 64 ? e->list.count : 64;
     char argtok[64][24];
+    unsigned argvs[64];
+    for (size_t i = 0; i < 64; i++) argvs[i] = 0;
     for (size_t i = 0; i < n; i++) {
         const TomNode *prm = decl->list.items[i];
         TomType pt = type_of(g, prm);
@@ -1812,6 +1818,7 @@ static unsigned ir_extern_call(IrGen *g, const TomNode *e, const TomSymbol *s) {
             continue;
         }
         unsigned v = ir_expr(g, arg);
+        argvs[i] = v;
         if (prm->ffi_mode == TOM_FFI_MUT && tom_type_kind(pt) == TOM_TYK_ARRAY &&
             arg->kind != TOM_N_IDENT) {
             int slot = mslot_of(g, e, (int)i);
@@ -1821,6 +1828,7 @@ static unsigned ir_extern_call(IrGen *g, const TomNode *e, const TomSymbol *s) {
                 ir_ins(g, "detach %%s%d : %s", slot + 1, tn);
                 free(tn);
                 v = ir_load(g, slot, pt);
+                argvs[i] = v;
             }
         }
         snprintf(argtok[i], sizeof argtok[i], "%%t%u", v);
@@ -1838,6 +1846,14 @@ static unsigned ir_extern_call(IrGen *g, const TomNode *e, const TomSymbol *s) {
     type_str(rt, &str);
     str_addf(&str, " @%d:%d", POS(e));
     ir_ins_str(g, &str);
+    /* Validation zlib 1.3 : relâche post-appel des temporaires
+     * d'arguments prêtés (voir l'en-tête de la fonction). */
+    for (size_t i = 0; i < n; i++) {
+        const TomNode *prm = decl->list.items[i];
+        if (prm->ffi_mode == TOM_FFI_OWNED || prm->ffi_mode == TOM_FFI_OUT) continue;
+        if (tom_type_kind(type_of(g, prm)) == TOM_TYK_FUNC) continue;
+        ir_release_val(g, type_of(g, e->list.items[i]), argvs[i]);
+    }
     return k;
 }
 
@@ -1881,7 +1897,21 @@ static unsigned ir_call(IrGen *g, const TomNode *e) {
         str_add(&str, ") : ");
         type_str(rt, &str);
         ir_ins_str(g, &str);
-        ir_retain_val(g, rt, k);
+        /* 1.3 (FFI-E-09, FFI-E-11) : construction d'un « extern
+         * struct » — miroir du backend C11 : aucun retain du
+         * résultat (la référence de la boîte fraîche, compteur à 1,
+         * est celle du résultat) et relâche des temporaires
+         * d'arguments après la copie par valeur des champs. Le
+         * retain générique ci-dessous, qui retient la boîte
+         * elle-même, laissait une référence orpheline par
+         * construction (constat LSan, validation zlib 1.3). */
+        const TomTypeInfo *cinfo = user_decl_of(g, rt);
+        if (cinfo && cinfo->is_extern_struct) {
+            for (size_t i = 0; i < n; i++)
+                ir_release_val(g, type_of(g, e->list.items[i]), args[i]);
+        } else {
+            ir_retain_val(g, rt, k);
+        }
         return k;
     }
     unsigned k = ir_new_tmp(g);
@@ -2024,7 +2054,32 @@ static unsigned ir_expr(IrGen *g, const TomNode *e) {
         char *tn = ir_type_dup(t);
         ir_ins(g, "%%t%u = get.field %%t%u, %d : %s", k, a, idx, tn);
         free(tn);
-        ir_retain_val(g, t, k);
+        /* Validation zlib 1.3 (2026-12-11) : champ « extern struct »
+         * imbriqué lu depuis un « extern struct » — le backend
+         * matérialise une boîte copie fraîche (compteur à 1, détenue
+         * par ce temporaire) ; un retain la porterait à 2 sans
+         * consommateur pour la seconde référence (fuite LSan de la
+         * boîte copie, corpus struct_remplie en LLVM). Les autres
+         * champs à compteur sont partagés : retain ordinaire. */
+        const TomTypeInfo *binfo =
+            tom_type_kind(type_of(g, e->a)) == TOM_TYK_USER
+                ? user_decl_of(g, type_of(g, e->a))
+                : NULL;
+        const TomTypeInfo *finfo =
+            tom_type_kind(t) == TOM_TYK_USER ? user_decl_of(g, t) : NULL;
+        if (!(binfo && binfo->is_extern_struct && finfo && finfo->is_extern_struct))
+            ir_retain_val(g, t, k);
+        /* Validation zlib 1.3 (2026-12-11) : le temporaire de base
+         * a été retenu par son évaluation (identifiant chargé) ; la
+         * projection copie la valeur du champ (déjà retenue
+         * ci-dessus si elle est à compteur) — la référence de la
+         * base doit être relâchée, comme le backend C11 qui n'en
+         * prend aucune. Sans ce release, chaque accès de champ sur
+         * une valeur à compteur (boîte d'« extern struct », struct
+         * à champs retenus…) fuyait une référence dans le backend
+         * LLVM (constat LSan, y compris hors FFI : indexation d'un
+         * Array nommé). */
+        ir_release_val(g, type_of(g, e->a), a);
         return k;
     }
     case TOM_N_INDEX: {
@@ -2035,6 +2090,11 @@ static unsigned ir_expr(IrGen *g, const TomNode *e) {
         ir_ins(g, "%%t%u = get.index %%t%u, %%t%u : %s @%d:%d", k, a, b, tn, POS(e));
         free(tn);
         ir_retain_val(g, t, k);
+        /* Validation zlib 1.3 : même discipline que get.field —
+         * relâche des temporaires de base et d'indice après la
+         * projection (l'élément produit est retenu ci-dessus). */
+        ir_release_val(g, type_of(g, e->a), a);
+        ir_release_val(g, type_of(g, e->b), b);
         return k;
     }
     case TOM_N_LAMBDA: {
