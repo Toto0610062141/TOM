@@ -1,0 +1,7 @@
+version: prefixe 1. true
+crc32(String) = 3421780262
+adler32(String) = 152961502
+crc32(Array[Byte]) = 3421780262
+compressBound(9) >= 9 : true
+gz aller-retour: 52 octets identiques : true
+zlib: OK

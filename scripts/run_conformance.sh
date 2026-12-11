@@ -41,6 +41,16 @@
 #      exécuté dans les 4 configurations C11/LLVM × PGO/--no-pgo
 #      par scripts/run_pgo_tests.sh. Le corpus complet reste
 #      invocable séparément (il dure ~1 min).
+#   6. FFI (1.3, OD-097, spec/ffi.md) : les trois harnais FFI sont
+#      relancés comme contrôles croisés — ffi (niveaux A et B,
+#      prototypes dérivés et modes), ffi_export (niveau C,
+#      callbacks et exports) et ffi_zlib (validation par l'usage
+#      contre la vraie libz système, sans shim C). « make test »
+#      les exécute déjà ; les relancer ici rattache explicitement
+#      la conformité de la FFI à spec/ffi.md (FFI-J-02 : chaque
+#      programme sur les deux backends, sorties identiques). Le
+#      harnais zlib saute proprement si libz est absente ; son
+#      SKIP est alors consigné comme tel, pas comme un PASS.
 #
 # Ce qui n'est PAS encore couvert (à compléter, cf. feuille de
 # route 1.5 « TOM Conformance complet ») : validation automatique
@@ -172,6 +182,23 @@ if sh scripts/run_pgo_tests.sh "$TOMC" \
     ok "PGO (spec/pgo.md §6) : $(tail -1 "$TMP/pgo.log") — 4 cas × 4 configurations"
 else
     ko "PGO : corpus différentiel en échec"; grep '^FAIL' "$TMP/pgo.log" | head -5
+fi
+
+# --- 6. FFI : harnais ffi, ffi_export et ffi_zlib en contrôles croisés
+if sh scripts/run_ffi_tests.sh "$TOMC" > "$TMP/ffi.log" 2>&1 \
+   && sh scripts/run_ffi_export_tests.sh "$TOMC" > "$TMP/ffi_export.log" 2>&1; then
+    ok "FFI (spec/ffi.md, FFI-J-02) : $(tail -1 "$TMP/ffi.log") ; $(tail -1 "$TMP/ffi_export.log")"
+else
+    ko "FFI : harnais ffi/ffi_export en échec"; grep '^FAIL' "$TMP/ffi.log" "$TMP/ffi_export.log" | head -5
+fi
+if sh scripts/run_ffi_zlib_tests.sh "$TOMC" > "$TMP/ffi_zlib.log" 2>&1; then
+    if grep -q 'SKIP' "$TMP/ffi_zlib.log"; then
+        skip "FFI zlib (libz absente sur cette machine)"
+    else
+        ok "FFI zlib (validation par l'usage, libz réelle) : $(tail -1 "$TMP/ffi_zlib.log")"
+    fi
+else
+    ko "FFI zlib : harnais en échec"; grep '^FAIL' "$TMP/ffi_zlib.log" | head -5
 fi
 
 echo "conformance : $pass PASS, $fail FAIL"
