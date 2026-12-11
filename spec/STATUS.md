@@ -744,11 +744,52 @@ compilateur : **1.0.0**. Critère central atteint et prouvé :
   (033 ×2, 030, 034), module M008 (export en module importé,
   034) ; parseur P178 (TOM-PARSE-013) et P179. Version tomc
   **1.3.0**.
-- **Reste à faire (chantier 1.3, étapes suivantes)** : validation
-  bout en bout sur une bibliothèque C réelle (zlib) et rapport de
-  jalon `docs/milestones/1.3.md` (phases suivantes, hors
-  implémentation). Horizons nommés, non livrés : Syzygy/Fathom
-  pour SYBIL-TOM, pont Rust de TOM UI (spec/ffi.md §11).
+- **Validation par l'usage faite (1.3, 2026-12-11)** : programme
+  TOM `tests/ffi_zlib/zlib_check` lié à la vraie libz système par
+  `--link <libz.so>`, sans aucun shim C (déclarations `extern`
+  directes depuis `<zlib.h>`) : `zlibVersion` (préfixe « 1. »
+  vérifié, mineure non figée), `crc32`/`adler32` sur `String`
+  (réponses connues pour « 123456789 » : 3421780262 et 152961502,
+  adler initialisé à 1), `crc32_z` sur `Array[Byte]` (même réponse ;
+  variante `size_t` documentée de zlib, TOM n'ayant pas de
+  surcharge), `compressBound`, aller-retour gzip complet par
+  `gzopen`/`gzwrite`/`gzclose`/`gzread` (52 octets relus identiques
+  octet par octet ; le `.gz` produit est un gzip valide pour
+  l'outil système). Harnais `scripts/run_ffi_zlib_tests.sh` branché
+  dans `make test` (2 PASS, SKIP propre si libz absente), sorties
+  identiques sur les deux backends. Note d'ABI consignée dans
+  `spec/ffi.md` (FFI-D-05) : un retour C `int` lu comme `Int` est
+  en pratique étendu à zéro — les codes d'erreur négatifs sont
+  invisibles côté TOM, seuls les chemins de succès sont testables.
+  Sanitizers sur les corpus `tests/ffi/`, `tests/ffi_export/` et
+  `tests/ffi_zlib/` (ASan+UBSan, `detect_leaks=1`) : aucun défaut
+  dur ; la passe a révélé et fait corriger trois déséquilibres de
+  comptage de références aux frontières (commit dédié : relâche
+  post-appel des arguments `extern` prêtés en C11 et en IR,
+  retain de construction d'`extern struct` en IR aligné sur C11,
+  relâche du temporaire de base après `get.field`/`get.index` en
+  IR — fuite générale du backend LLVM, visible aussi hors FFI).
+  Après correctif, il ne subsiste que les fuites de temporaires de
+  chaînes (`tom_str_alloc`), régime préexistant documenté depuis
+  le 0.3, aucune fuite attribuable à la machinerie FFI (boîtes,
+  marshalling, trampolines, exports). Conformance : section FFI
+  ajoutée (les trois harnais en contrôles croisés, FFI-J-02).
+  Portes : `make test` gcc **1 179 PASS, 0 FAIL** ; `make test`
+  clang-18 **1 179 PASS, 0 FAIL** ; `make sanitize` **1 179 PASS,
+  0 FAIL** ; `make fuzz` vert (lexer 3 000, parser 1 500 + 300,
+  différentiel 500 programmes, 0 échec) ; point fixe
+  stage2.c ≡ stage3.c maintenu. `make conformance` : 6 PASS,
+  1 FAIL — l'échec est la section livre, **préexistant** : les
+  blocs `tomerr` 7 et 9 du chapitre 13 du livre affirment que
+  `String` et `Array[Int]` sont refusés en paramètre `extern`,
+  ce qui est faux depuis le niveau A (vérifié avec le tomc
+  d'avant cette validation, commit `07aee12`) ; la mise à jour du
+  livre relève de la phase suivante.
+- **Reste à faire (chantier 1.3, étapes suivantes)** : rapport de
+  jalon `docs/milestones/1.3.md` et mise à jour du livre
+  (phases suivantes, hors implémentation). Horizons nommés, non
+  livrés : Syzygy/Fathom pour SYBIL-TOM, pont Rust de TOM UI
+  (spec/ffi.md §11).
 
 ## Baseline vérifiée le 2026-12-09 (étape 0 de la mission 0.1 → 1.0)
 
