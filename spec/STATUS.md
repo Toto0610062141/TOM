@@ -488,6 +488,49 @@ compilateur : **1.0.0**. Critère central atteint et prouvé :
 - **Point fixe d'auto-hébergement** : stage2.c ≡ stage3.c maintenu
   (l'émetteur IR n'existe que dans le bootstrap C ; tomc-sh inchangé).
 
+## Version 1.1.2 livrée le 2026-12-11 — Consolidation (audit TOM Laboratory)
+
+- **Point 6 (critique) corrigé** : double libération des contextes
+  ZÊTA porteurs de tableaux — `zeta_leaf` (backend C11) retient les
+  ressources de contexte avant l'appel, symétriquement à la valeur
+  d'entrée ; le backend LLVM, qui inline les étapes sans aide `run`,
+  est démontré exempt. ASan silencieux sur les deux backends ;
+  test permanent `tests/zeta/ctx-array.tom` (suite zêta 14 PASS).
+  Réserve : fuite préexistante du chemin IR/LLVM (direction opposée,
+  aussi présente sans zêta), consignée dans le rapport de jalon.
+- **Point 7 corrigé** : `array_push` sous LLVM retrouve la
+  complexité amortie O(1) (pré-passe de reconnaissance du patron
+  d'affectation dans llvmgen, émission `tom_arr_push_owned` ;
+  20 000 poussées : 6,186 s → ~0,009 s ; 40 000 : OOM → 0,013 s) ;
+  parité P22 nouveau (40 PASS). Patron multi-blocs ou place indexée :
+  voie copiante conservée, jamais incorrecte.
+- **Point 1 corrigé** : graphe zêta conforme à spec/zeta.md §10.2
+  (étapes en objets `{"zeta", "op"}`, opérateur sortant, `null`
+  final — OD-095 ; arêtes DOT étiquetées ; champ `module` émis,
+  y compris pour les zêtas importées).
+- **Points 2, 3, 4 et annexes N1–N5 corrigés** : formulations
+  « première ligne significative » harmonisées (grammar.ebnf,
+  diagnostics.toml PARSE-011 et TYPE-022, livre) ; catalogue
+  stdlib actualisé après balayage exhaustif des 29 fonctions
+  publiques (`to_lower_ascii` ajouté, en-tête text.tom réécrit) ;
+  `run --link` documenté (cli.toml), `--help` complété d'après
+  l'analyse réelle des arguments, plage lint TOM-LINT-001 à 007 ;
+  livre §13.5 et §15 actualisés (verify.py 189/189).
+- **Point 8 exclu par décision** (arithmétique vérifiée, OD-053 :
+  chantier 1.2 de la feuille de route) ; point 5 réfuté par l'audit.
+- **TOM Conformance (amorce)** : `make conformance` = suite complète
+  + `scripts/run_conformance.sh` (schéma §10.2 du graphe, ASan LLVM
+  ctx-array, canari `array_push`, exemples du livre) — 4 PASS, 0 FAIL.
+- **Correctif d'outillage** : le pilote `joueur_allumettes.py`
+  perdait la dernière sortie du programme sous charge (échecs
+  intermittents du test d'intégration) ; dernier balayage du tampon
+  après vidage final — 10 × 20 parties sans échec.
+- **Portes** : `make test` gcc et clang **1 092 contrôles, 0 FAIL**
+  chacun ; `make sanitize` vert ; `make fuzz` vert (3 000 + 1 800
+  entrées, 500 programmes différentiels) ; point fixe
+  stage2.c ≡ stage3.c maintenu ; 7 PDF du kit régénérés.
+  Rapport : `docs/milestones/1.1.2.md`. Statut : Testée (Linux).
+
 ## Baseline vérifiée le 2026-12-09 (étape 0 de la mission 0.1 → 1.0)
 
 - `make CC=gcc test` : lexer 47, parser 55, compilateur 59, lint 10, outillage 48 = **219 PASS**, exit 0.

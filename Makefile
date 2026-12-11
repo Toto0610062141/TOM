@@ -5,6 +5,7 @@
 #   make sanitize   construit avec ASan/UBSan et relance les tests
 #   make fuzz       fuzzing lexer/parser et test différentiel du compilateur (python3), sous sanitizers
 #   make pdf        régénère docs/pdf/ (exemples vérifiés par tomc ; nécessite reportlab)
+#   make conformance  suite complète (make test) + contrôles croisés grammaire/spec/livre/backends
 #   make clean
 
 CC      ?= cc
@@ -35,7 +36,7 @@ TOMC    := $(BUILD)/tomc
 EMBED   := $(BUILD)/embed
 GEN     := $(BUILD)/gen/embedded.c
 
-.PHONY: all test sanitize fuzz pdf clean
+.PHONY: all test sanitize fuzz pdf clean conformance
 
 all: $(TOMLEX) $(TOMPARSE) $(TOMC)
 
@@ -85,6 +86,9 @@ test: $(TOMLEX) $(TOMPARSE) $(TOMC)
 
 sanitize:
 	$(MAKE) BUILD=build-san EXTRA="$(SAN)" OPT=-O1 test
+
+conformance: test
+	sh scripts/run_conformance.sh $(TOMC)
 
 fuzz:
 	$(MAKE) BUILD=build-san EXTRA="$(SAN)" OPT=-O1 build-san/tomlex build-san/tomparse

@@ -75,6 +75,14 @@ class Dialogue:
                 self.cursor = i + len(motif)
                 return True
             if not self._lire(delai):
+                # Le vidage final (processus terminé) a pu apporter le
+                # motif : un dernier balayage avant d'abandonner, sinon
+                # la dernière sortie du programme — typiquement le coup
+                # final de l'ordinateur — est perdue sous charge.
+                i = self.texte.find(motif, self.cursor)
+                if i >= 0:
+                    self.cursor = i + len(motif)
+                    return True
                 return False
 
     def attendre_fin(self, delai=DELAI):

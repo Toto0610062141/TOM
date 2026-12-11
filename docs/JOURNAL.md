@@ -461,3 +461,31 @@ le binaire livré SYBIL-TOM reste le binaire C11. Rapport :
 docs/milestones/1.1.1.md. Archive :
 ~/workspace/your_files/TOM-Developer-Kit-1.1.1.zip. Statut :
 Testée (Linux).
+
+## 2026-12-11 — 1.1.2 « Consolidation » (audit TOM Laboratory)
+
+Suite à l'audit indépendant du livre/spec/compilateur et à la
+feuille de route arrêtée par Thomas, version de cohérence sans
+aucun changement de sémantique. Point 6 (critique) : double
+libération des contextes ZÊTA à tableaux corrigée (retain dans
+`zeta_leaf`, backend C11 ; LLVM démontré exempt), ASan silencieux
+sur les deux backends, test permanent ctx-array. Point 7 :
+`array_push` LLVM en O(1) amorti (reconnaissance du patron dans
+llvmgen ; 20 000 poussées 6,186 s → 0,009 s, OOM 40 000 levé),
+parité P22. Point 1 : graphe zêta conforme à §10.2 (étapes
+objets, opérateur sortant, OD-095 ; DOT étiqueté ; `module` émis).
+Points 2, 3, 4 et N1–N5 corrigés (formulations « première ligne
+significative », catalogue stdlib balayé exhaustivement —
+`to_lower_ascii` ajouté —, `run --link` documenté, `--help`
+complété, livre §13.5/§15 actualisés, verify.py 189/189).
+Point 8 exclu par décision (OD-053, chantier 1.2). Amorce TOM
+Conformance : `make conformance` (suite + schéma §10.2, ASan
+LLVM, canari push, exemples du livre) — 4 PASS. Découverte au
+passage : course dans le pilote du test des allumettes
+(dernière sortie perdue sous charge), corrigée dans le pilote,
+10 × 20 parties sans échec. Portes : gcc et clang 1 092
+contrôles 0 FAIL chacun, sanitize et fuzz verts, point fixe
+stage2.c ≡ stage3.c maintenu, 7 PDF régénérés. La chaîne LLVM
+18.1.3 a été reconstruite depuis le cache apt local (VM
+remplacée pendant le chantier). Rapport :
+docs/milestones/1.1.2.md. Statut : Testée (Linux).
