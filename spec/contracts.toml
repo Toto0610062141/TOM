@@ -24,7 +24,7 @@
 #   runtime, comme les autres contrôles TOM-RUN-*.
 
 version = "0.4.0"
-revision = "2026-12-09"
+revision = "2026-12-11 (1.2, OD-096 : R2 admet la multiplication par une constante, §6.3 ; nouvelle règle R4 — intervalles compositionnels, §6.8 ; le PGO fait l'objet de spec/pgo.md et ne change aucun statut d'obligation)"
 status = "implemented-2026-12-09"
 
 # ======================================================================
@@ -349,6 +349,16 @@ semantics = "aucune : présentation seulement"
 # `-` unaire). La multiplication, la division et le reste sont EXCLUS
 # de R2 (sauf dans R1, sur des littéraux uniquement) : `2 * x <= 10`
 # n'est pas prouvé par R2.
+# 1.2 (OD-096) : la multiplication par une constante non nulle est
+# admise dans les formes linéaires — un produit dont un membre est
+# une constante du fragment (littéral, ou expression constante au
+# sens de R1) et l'autre une forme linéaire est une forme linéaire
+# (coefficients et constante multipliés par cette constante, en
+# entiers exacts ; si un coefficient sort de la représentation, la
+# forme est abandonnée). `2 * x <= 10` devient donc prouvable par R2
+# quand les faits bornent `x`. La division et le reste restent
+# exclus des formes linéaires (voir R4, §6.8, pour leur traitement
+# par intervalles).
 # Faits disponibles : un ensemble de faits est constitué, selon
 # l'obligation (§6.5), de comparaisons du fragment. De chaque fait, le
 # prouveur extrait des intervalles [bas, haut] (bornes en entiers
@@ -490,9 +500,35 @@ semantics = "aucune : présentation seulement"
 # - rien sur une sortie par `?` qui mentionne `result`.
 # Tout cas hors de cette liste fermée de règles reste RUNTIME_CHECKED.
 # Un doute = RUNTIME_CHECKED, jamais PROVED.
+#
+# 6.8 Règle R4 — intervalles compositionnels (1.2, OD-096).
+# Conditions d'application : une comparaison du fragment (§6.1) entre
+# deux expressions arithmétiques en `Int` quelconques (pas seulement
+# linéaires). Le prouveur calcule l'intervalle de chaque membre par
+# arithmétique d'intervalles compositionnelle, à partir des
+# intervalles des variables (faits §6.5, extraits comme en R2) :
+# littéral = singleton ; variable = son intervalle ; `-e` = négation ;
+# `e1 + e2` / `e1 - e2` = somme / différence d'intervalles ;
+# `e1 * e2` = enveloppe des quatre produits des bornes ;
+# `e1 / e2` et `e1 % e2` = intervalle plein si l'intervalle du
+# diviseur contient 0, sinon enveloppe des quotients des bornes
+# (division tronquée vers zéro) resp. borne par le module maximal du
+# diviseur et le signe du dividende. Tout sous-expression hors
+# fragment arithmétique (appel, index, membre, tableau, chaîne,
+# flottant) donne l'intervalle plein, donc ne décide rien.
+# Décision : comme R2 — PROVED si les deux intervalles décident la
+# comparaison dans le sens vrai, FAILED dans le sens faux, sinon la
+# règle ne s'applique pas. Une sous-expression dont l'évaluation
+# constante lèverait une erreur (§6.2) exclut la règle, comme pour
+# R2. R4 est créditée « R4 » dans le rapport quand elle décide (seule
+# ou avec R2/R3). Limites : `Int` seulement (jamais `UInt`, jamais
+# les flottants), aucun fait nouveau (R4 consomme les mêmes faits
+# que R2), aucune analyse du corps (l'analyse d'intervalles du corps
+# de spec/pgo.md est un mécanisme distinct, sans effet sur les
+# statuts d'obligations).
 
 [prover]
-rules = ["R1 : évaluation constante (Int/UInt/Bool littéraux seulement)", "R2 : intervalles sur Int (expressions linéaires seulement)", "R3 : conditions d'un `if` englobant (par sortie, sans réaffectation entre la condition et la sortie)"]
+rules = ["R1 : évaluation constante (Int/UInt/Bool littéraux seulement)", "R2 : intervalles sur Int (expressions linéaires ; multiplication par une constante admise depuis la 1.2, OD-096)", "R3 : conditions d'un `if` englobant (par sortie, sans réaffectation entre la condition et la sortie)", "R4 : intervalles compositionnels sur Int (1.2, OD-096 — arithmétique d'intervalles sur les expressions arithmétiques quelconques, mêmes faits que R2)"]
 fragment = "littéraux Int/UInt/Bool, variables Int, + - * / % unaires -/not, comparaisons, and/or ; hors fragment : Float, String, Array, membre, index, appels, Option/Result/enum/struct"
 never_proved = ["flottants / NaN", "chaînes", "tableaux", "appels de fonctions (purs ou non)", "effets de bord", "aliasing / mutation entre condition et sortie", "conditions de while", "motifs de match", "valeurs de type T abstrait", "sortie par `?` mentionnant `result`"]
 composition = "and/or/not sur les statuts des sous-expressions ; une clause est PROVED seulement si elle l'est pour chaque sortie concernée"

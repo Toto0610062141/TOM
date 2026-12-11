@@ -119,6 +119,19 @@ position portée par l'instruction) :
 | `%t = eq %a, %b : T -> Bool` | égalité (structurelle, OD-073) pour tout `T` comparable |
 | `%t = not %a : Bool` | négation logique (`and` / `or` sont abaissés en blocs, court-circuit) |
 
+Arithmétique native prouvée (1.2, OD-096, `spec/pgo.md`) : quand la
+passe 5 a prouvé l'absence de débordement de l'opération source (et,
+pour `/` et `%`, l'impossibilité du diviseur nul et du cas
+`INT64_MIN / -1`), l'émetteur produit la forme **native** de même
+arité, suffixée `n`, à la même position. Une forme native ne peut
+pas échouer : elle n'a pas d'appel à l'aide vérifiée. `--no-pgo`
+interdit toute forme native.
+
+| Forme | Types |
+|---|---|
+| `%t = iaddn \| isubn \| imuln \| idivn \| imodn %a, %b : Int @l:c` ; `%t = inegn %a : Int @l:c` | `Int` |
+| `%t = uaddn \| usubn \| umuln \| udivn \| umodn %a, %b : UInt @l:c` | `UInt` |
+
 Appels :
 
 | Instruction | Sens |
