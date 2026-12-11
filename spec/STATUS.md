@@ -639,6 +639,17 @@ compilateur : **1.0.0**. Critère central atteint et prouvé :
   version 1.3.0 ; au passage, fusion du double en-tête
   `[commands.check]` préexistant qui rendait le fichier invalide
   pour un parseur TOML strict — contenu inchangé).
+- **Byte implémenté (1.3, première étape d'implémentation)** :
+  type scalaire `Byte` de bout en bout (prélude
+  `int_to_byte`/`byte_to_int`, TOM-RUN-012 émis par le runtime,
+  typecheck — comparaisons admises, arithmétique et conversions
+  implicites refusées par TOM-TYPE-001 —, backends C11 `uint8_t` et
+  LLVM `i8`, `Array[Byte]` à éléments d'un octet, champs de struct,
+  `Option[Byte]`/`Result[Byte, E]`, refus TOM-SH par TOM-BUILD-005,
+  exclusion du PGO comme les flottants) ; tests X136–X138, K135–K138,
+  parité P23 et selfhost `err_byte`. Le reste de la FFI 1.3
+  (opaques, extern struct, modes, callbacks, exports) reste spécifié,
+  non implémenté.
 - **Reste à faire (chantier 1.3, étapes suivantes)** : tests de
   conformité (un par règle FFI), implémentation (mot-clé `export`
   actif — `spec/keywords.txt` à mettre à jour à ce moment-là ;

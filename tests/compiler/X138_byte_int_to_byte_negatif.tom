@@ -1,0 +1,3 @@
+def main() -> Int:
+    let b = int_to_byte(0 - 1)
+    return byte_to_int(b)

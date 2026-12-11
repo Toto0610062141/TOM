@@ -1,0 +1,5 @@
+def main() -> Int:
+    let b = int_to_byte(3)
+    let c = b + int_to_byte(1)
+    let d = -b
+    return byte_to_int(c) + byte_to_int(d)

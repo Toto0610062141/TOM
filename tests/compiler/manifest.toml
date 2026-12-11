@@ -2115,3 +2115,52 @@ file = "X135_zeta_flatmap.tom"
 mode = "RUN"
 object = "ZÊTA : >>? en flat_map — étapes Result enchaînées sans imbrication"
 rule = "DR-13 / spec/zeta.md §4.2"
+
+[[case]]
+id = "X136"
+file = "X136_byte_complet.tom"
+mode = "RUN"
+object = "Byte de bout en bout : conversions du prélude, Array[Byte], champ de struct, Option[Byte], Result[Byte, ParseError], comparaisons"
+rule = "FFI-C-03 à FFI-C-08 / OD-097 (1.3)"
+
+[[case]]
+id = "X137"
+file = "X137_byte_int_to_byte_256.tom"
+mode = "RUN"
+object = "int_to_byte(256) : TOM-RUN-012, code 101"
+rule = "FFI-C-06 / TOM-RUN-012"
+
+[[case]]
+id = "X138"
+file = "X138_byte_int_to_byte_negatif.tom"
+mode = "RUN"
+object = "int_to_byte(-1) : TOM-RUN-012, code 101"
+rule = "FFI-C-06 / TOM-RUN-012"
+
+[[case]]
+id = "K135"
+file = "K135_byte_arithmetique.tom"
+mode = "REJECT"
+object = "arithmétique et moins unaire sur Byte refusés"
+rule = "FFI-C-04 / TOM-TYPE-001"
+
+[[case]]
+id = "K136"
+file = "K136_byte_conversion_implicite_int.tom"
+mode = "REJECT"
+object = "littéral Int annoté Byte : aucune conversion implicite, aucun littéral Byte"
+rule = "FFI-C-04 et FFI-C-05 / TOM-TYPE-001"
+
+[[case]]
+id = "K137"
+file = "K137_byte_conversion_implicite_byte.tom"
+mode = "REJECT"
+object = "Byte rendu comme Int : aucune conversion implicite Byte -> Int"
+rule = "FFI-C-04 / TOM-TYPE-001"
+
+[[case]]
+id = "K138"
+file = "K138_byte_affectation_composee.tom"
+mode = "REJECT"
+object = "affectation composée (+=) sur Byte refusée"
+rule = "FFI-C-04 / TOM-TYPE-001"

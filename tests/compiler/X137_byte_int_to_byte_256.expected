@@ -1,0 +1,4 @@
+--- stdout
+--- stderr
+X137_byte_int_to_byte_256.tom:2:13: erreur d'exécution[TOM-RUN-012]: int_to_byte : 256 hors de [0, 255]
+--- exit 101

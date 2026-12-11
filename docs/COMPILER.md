@@ -137,6 +137,7 @@ Règles d'implémentation :
 | Type TOM | Représentation C |
 |---|---|
 | `Int` / `UInt` / `Float` / `Bool` / `Unit` | inchangés (`int64_t`, `uint64_t`, `double`, `bool`, `void` / struct vide) |
+| `Byte` (1.3, FFI-C-08) | `uint8_t` en C11, `i8` en LLVM ; éléments de `Array[Byte]` d'un octet, aucun retain/release ; comparaisons non signées (promotion `uint8_t` en C11, prédicats `u*` en LLVM) ; aucune arithmétique (TOM-TYPE-001) |
 | `String` | pointeur vers un en-tête `{ compteur, longueur en octets }` suivi des données UTF-8 (sans terminateur imposé) ; les littéraux sont immortels (compteur spécial, jamais libérés) |
 | `Array[T]` | pointeur vers un en-tête `{ compteur, longueur, capacité, taille d'élément, retain_elem, release_elem }` suivi des éléments (capacité >= longueur) ; les éléments sont stockés par valeur C du type `T` |
 | `enum` | `struct { int tag ; union { ... } }` ; `tag` = indice du variant dans l'ordre de déclaration (à partir de 0) ; chaque variant avec charges a un membre d'union qui est un struct anonyme de ses charges, dans l'ordre ; un variant sans charge n'a pas de membre |

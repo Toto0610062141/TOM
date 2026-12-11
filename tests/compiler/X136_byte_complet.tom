@@ -1,0 +1,31 @@
+struct Pixel:
+    r: Byte
+    g: Byte
+    b: Byte
+
+def somme(p: Pixel) -> Int:
+    return byte_to_int(p.r) + byte_to_int(p.g) + byte_to_int(p.b)
+
+def main() -> Int:
+    let mut a = array_new[Byte]()
+    a = array_push[Byte](a, int_to_byte(200))
+    a = array_push[Byte](a, int_to_byte(10))
+    let p = Pixel(int_to_byte(1), int_to_byte(2), int_to_byte(3))
+    let o: Option[Byte] = Some(int_to_byte(7))
+    let mut n = 0
+    match o:
+        Some(v):
+            n = byte_to_int(v)
+        None:
+            n = -1
+    let r: Result[Byte, ParseError] = Ok(int_to_byte(9))
+    let mut m = 0
+    match r:
+        Ok(v):
+            m = byte_to_int(v)
+        Err(e):
+            m = -1
+    if a[0] > a[1] and a[0] == int_to_byte(200) and a[1] <= int_to_byte(10) and a[1] != a[0]:
+        let s = to_string(byte_to_int(a[0]) + somme(p) + n + m)
+        let w = stdout_write(concat(s, "\n"))
+    return 0

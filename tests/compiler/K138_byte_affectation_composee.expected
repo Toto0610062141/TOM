@@ -1,0 +1,4 @@
+--- stdout
+--- stderr
+K138_byte_affectation_composee.tom:3:5: erreur[TOM-TYPE-001]: « += » non défini pour Byte
+--- exit 1

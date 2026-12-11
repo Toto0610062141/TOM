@@ -1,0 +1,5 @@
+def f(b: Byte) -> Int:
+    return 0
+
+def main() -> Int:
+    return f(int_to_byte(1))

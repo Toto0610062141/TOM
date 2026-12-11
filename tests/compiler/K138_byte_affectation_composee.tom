@@ -1,0 +1,4 @@
+def main() -> Int:
+    let mut b = int_to_byte(3)
+    b += int_to_byte(1)
+    return byte_to_int(b)

@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+K135_byte_arithmetique.tom:3:13: erreur[TOM-TYPE-001]: « + » non défini pour Byte
+K135_byte_arithmetique.tom:4:13: erreur[TOM-TYPE-001]: moins unaire non défini pour Byte
+--- exit 1

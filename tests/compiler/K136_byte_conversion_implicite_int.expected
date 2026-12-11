@@ -1,0 +1,4 @@
+--- stdout
+--- stderr
+K136_byte_conversion_implicite_int.tom:2:19: erreur[TOM-TYPE-001]: types incompatibles : attendu Byte, obtenu Int
+--- exit 1
