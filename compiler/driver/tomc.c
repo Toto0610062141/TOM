@@ -31,7 +31,7 @@
 #include "manifest.h"
 #include "program.h"
 
-#define TOMC_VERSION "1.1.1"
+#define TOMC_VERSION "1.1.2"
 
 enum { EXIT_OK = 0, EXIT_COMPILE = 1, EXIT_USAGE = 2, EXIT_CC = 3 };
 
@@ -41,16 +41,21 @@ static void usage(void) {
           "  tomc check <source.tom> [--format human|json] [--contracts]\n"
           "             [--zeta-graph dot|json]\n"
           "  tomc build <source.tom> [-o <exécutable>] [--emit-c <fichier.c>]\n"
-          "             [--backend c11] [--target native] [--format human|json]\n"
-          "             [--manifest <fichier.json>] [--zeta-trace]\n"
-          "             [--zeta-graph dot|json]\n"
-          "  tomc run <source.tom> [--zeta-trace] [-- arguments du programme...]\n"
+          "             [--emit-llvm <fichier.ll>] [--backend c11|llvm]\n"
+          "             [--target native] [--format human|json]\n"
+          "             [--manifest <fichier.json>] [--link <fichier>]...\n"
+          "             [--zeta-trace] [--zeta-graph dot|json]\n"
+          "  tomc run <source.tom> [--backend c11|llvm] [--link <fichier>]...\n"
+          "             [--zeta-trace] [-- arguments du programme...]\n"
           "  tomc lint <source.tom> [--format human|json]\n"
           "  tomc ir <source.tom>\n"
           "  tomc test [racine-du-projet]\n"
           "  tomc fmt [--check] <fichier.tom>...\n"
           "  tomc explain <code-de-diagnostic>\n"
-          "  tomc --version\n\n"
+          "  tomc --version\n"
+          "  tomc --help\n\n"
+          "--link est répétable (build et run) ; --emit-c exige le backend\n"
+          "c11 et --emit-llvm le backend llvm.\n"
           "Compilateur C : variable TOM_CC, sinon cc.\n",
           stderr);
 }
@@ -441,31 +446,62 @@ static void print_report_json(const TomProgramLoad *pl) {
     fputs("]}}\n", stdout);
 }
 
-/* ZÊTA : graphe des zêtas et des chaînes (spec/zeta.md §8), émis sur
- * la sortie standard par « check » et « build » avec --zeta-graph.
- * Formes figées : JSON versionné, DOT déterministe. */
-static void zeta_graph_steps(FILE *out, const TomModule *m, const TomNode *e, bool json,
-                             bool *first) {
-    if (e->kind == TOM_N_BINARY) {
-        zeta_graph_steps(out, m, e->a, json, first);
-        zeta_graph_steps(out, m, e->b, json, first);
+/* ZÊTA : graphe des zêtas et des chaînes (spec/zeta.md §10.2), émis
+ * sur la sortie standard par « check » et « build » avec --zeta-graph.
+ * Formes figées : JSON versionné, DOT déterministe.
+ * L'opérateur de composition est porté par les nœuds TOM_N_BINARY de
+ * la composition : leur champ « op » vaut TOM_TK_CHAIN pour « >> » et
+ * TOM_TK_CHAINQ pour la composition fallible « >>? » (même distinction
+ * que le typage, typecheck.c, et le codegen C11). Le collecteur
+ * ci-dessous aplatit l'arbre de composition (associatif à gauche) en
+ * une suite d'étapes et une suite d'opérateurs : ops[k] est
+ * l'opérateur qui relie l'étape k à l'étape k + 1. En JSON, chaque
+ * étape est un objet {"zeta": ..., "op": ...} où « op » est
+ * l'opérateur sortant de l'étape (null pour la dernière, qui n'a pas
+ * d'opérateur sortant) ; en DOT, le même opérateur étiquette l'arête
+ * entre les deux étapes. */
+typedef struct {
+    const char *names[256];
+    uint32_t lens[256];
+    const char *ops[256]; /* ops[k] relie l'étape k à l'étape k + 1 */
+    size_t nsteps;
+    size_t nops;
+} ZetaGraphSteps;
+
+static void zeta_graph_collect(const TomModule *m, const TomNode *e,
+                               ZetaGraphSteps *c) {
+    if (e->kind == TOM_N_BINARY &&
+        (e->op == TOM_TK_CHAIN || e->op == TOM_TK_CHAINQ)) {
+        zeta_graph_collect(m, e->a, c);
+        if (c->nops < 256)
+            c->ops[c->nops++] = e->op == TOM_TK_CHAINQ ? ">>?" : ">>";
+        zeta_graph_collect(m, e->b, c);
         return;
     }
     const char *nm = NULL;
     uint32_t nl = 0;
     if (e->kind == TOM_N_ZETA_REF) {
-        const TomSymbol *s = tom_symbol_of(&m->res, e);
+        /* Référence locale ou qualifiée (« zeta alias.nom ») : le
+         * symbole propriétaire peut vivre dans un autre module, d'où
+         * tom_symbol_of_x (tom_symbol_of lirait la mauvaise table
+         * pour une zêta importée). */
+        const TomModule *fm = NULL;
+        const TomSymbol *s = tom_symbol_of_x(&m->res, e, &fm);
         if (s) {
             nm = s->name;
             nl = s->name_len;
+        } else {
+            nm = e->name;
+            nl = e->name_len;
         }
     } else if (e->kind == TOM_N_IDENT || e->kind == TOM_N_MEMBER) {
         nm = e->name;
         nl = e->name_len;
     }
-    if (!nm) return;
-    if (json) fprintf(out, "%s\"%.*s\"", *first ? "" : ", ", (int)nl, nm);
-    *first = false;
+    if (!nm || c->nsteps >= 256) return;
+    c->names[c->nsteps] = nm;
+    c->lens[c->nsteps] = nl;
+    c->nsteps++;
 }
 
 static void print_zeta_graph(TomProgramLoad *pl, const char *fmt) {
@@ -483,9 +519,11 @@ static void print_zeta_graph(TomProgramLoad *pl, const char *fmt) {
                 TomType zt = m->types->zeta_type[d->id];
                 TomCtxId ctx = tom_type_zeta_ctx(zt);
                 uint32_t eff = tom_type_zeta_effects(zt);
-                fprintf(stdout, "%s{\"name\": \"%.*s\", \"input\": \"%s\", \"output\": "
+                fprintf(stdout, "%s{\"name\": \"%.*s\", \"module\": \"%.*s\", "
+                                "\"input\": \"%s\", \"output\": "
                                 "\"%s\", \"context\": [",
                         first ? "" : ", ", (int)d->name_len, d->name,
+                        (int)m->name_len, m->name,
                         tom_type_name(tom_type_arg(zt, 0)),
                         tom_type_name(tom_type_arg(zt, 1)));
                 first = false;
@@ -515,11 +553,22 @@ static void print_zeta_graph(TomProgramLoad *pl, const char *fmt) {
             for (size_t i = 0; i < ds->count; i++) {
                 const TomNode *d = ds->items[i];
                 if (d->kind != TOM_N_CHAIN_DECL) continue;
-                fprintf(stdout, "%s{\"name\": \"%.*s\", \"steps\": [",
-                        first ? "" : ", ", (int)d->name_len, d->name);
+                fprintf(stdout, "%s{\"name\": \"%.*s\", \"module\": \"%.*s\", "
+                                "\"steps\": [",
+                        first ? "" : ", ", (int)d->name_len, d->name,
+                        (int)m->name_len, m->name);
                 first = false;
-                bool sf = true;
-                zeta_graph_steps(stdout, m, d->a, true, &sf);
+                ZetaGraphSteps steps;
+                memset(&steps, 0, sizeof steps);
+                zeta_graph_collect(m, d->a, &steps);
+                for (size_t k = 0; k < steps.nsteps; k++) {
+                    fprintf(stdout, "%s{\"zeta\": \"%.*s\", \"op\": ",
+                            k ? ", " : "", (int)steps.lens[k], steps.names[k]);
+                    if (k + 1 < steps.nsteps && k < steps.nops)
+                        fprintf(stdout, "\"%s\"}", steps.ops[k]);
+                    else
+                        fputs("null}", stdout);
+                }
                 fputs("]}", stdout);
             }
         }
@@ -542,53 +591,24 @@ static void print_zeta_graph(TomProgramLoad *pl, const char *fmt) {
         for (size_t i = 0; i < ds->count; i++) {
             const TomNode *d = ds->items[i];
             if (d->kind != TOM_N_CHAIN_DECL) continue;
-            /* Étapes aplaties, arêtes entre étapes consécutives. */
-            const char *names[128];
-            uint32_t lens[128];
-            size_t nn = 0;
-            /* Réutilise le collecteur JSON en mémoire : parcours direct. */
-            const TomNode *stack[256];
-            size_t sp = 0;
-            stack[sp++] = d->a;
-            const TomNode *seq[256];
-            size_t ns = 0;
-            while (sp) {
-                const TomNode *e = stack[--sp];
-                if (e->kind == TOM_N_BINARY) {
-                    stack[sp++] = e->b;
-                    stack[sp++] = e->a;
-                } else if (ns < 256) {
-                    seq[ns++] = e;
-                }
-            }
-            for (size_t k = 0; k < ns && nn < 128; k++) {
-                const TomNode *e = seq[k];
-                const char *nm = NULL;
-                uint32_t nl = 0;
-                if (e->kind == TOM_N_ZETA_REF) {
-                    const TomSymbol *s = tom_symbol_of(&m->res, e);
-                    if (s) {
-                        nm = s->name;
-                        nl = s->name_len;
-                    }
-                } else if (e->kind == TOM_N_IDENT || e->kind == TOM_N_MEMBER) {
-                    nm = e->name;
-                    nl = e->name_len;
-                }
-                if (nm) {
-                    names[nn] = nm;
-                    lens[nn] = nl;
-                    nn++;
-                }
-            }
+            /* Étapes aplaties par le collecteur commun ; arêtes entre
+             * étapes consécutives étiquetées par l'opérateur qui les
+             * relie (§10.2). L'arête depuis le nœud de la chaîne vers
+             * la première étape n'est pas une composition : sans
+             * étiquette. */
+            ZetaGraphSteps steps;
+            memset(&steps, 0, sizeof steps);
+            zeta_graph_collect(m, d->a, &steps);
             fprintf(stdout, "  \"chain:%.*s\" [shape=ellipse];\n", (int)d->name_len,
                     d->name);
-            if (nn) {
+            if (steps.nsteps) {
                 fprintf(stdout, "  \"chain:%.*s\" -> \"%.*s\";\n", (int)d->name_len,
-                        d->name, (int)lens[0], names[0]);
-                for (size_t k = 1; k < nn; k++)
-                    fprintf(stdout, "  \"%.*s\" -> \"%.*s\";\n", (int)lens[k - 1],
-                            names[k - 1], (int)lens[k], names[k]);
+                        d->name, (int)steps.lens[0], steps.names[0]);
+                for (size_t k = 1; k < steps.nsteps; k++)
+                    fprintf(stdout, "  \"%.*s\" -> \"%.*s\" [label=\"%s\"];\n",
+                            (int)steps.lens[k - 1], steps.names[k - 1],
+                            (int)steps.lens[k], steps.names[k],
+                            k - 1 < steps.nops ? steps.ops[k - 1] : ">>");
             }
         }
     }

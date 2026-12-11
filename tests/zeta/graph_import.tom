@@ -1,0 +1,9 @@
+import graph_lib
+
+zeta double(x: Int) -> Int:
+    return x * 2
+
+chain etendu = zeta graph_lib.triple >> zeta double
+
+def main() -> Int:
+    return run(etendu, 5)

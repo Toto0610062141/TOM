@@ -1,0 +1,6 @@
+# Module importé par graph_import.tom : sa zêta publique doit
+# figurer dans le graphe du programme important, avec le champ
+# « module » valant « graph_lib » (spec/zeta.md §10.2).
+
+pub zeta triple(x: Int) -> Int:
+    return x * 3

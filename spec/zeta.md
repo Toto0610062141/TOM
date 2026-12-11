@@ -357,6 +357,13 @@ Le format JSON est versionné et déterministe :
              "steps": [{"zeta": "...", "op": ">>"}]}]}
 ```
 
+L'opérateur porté par une étape est celui qui la relie à
+l'étape suivante ; la dernière étape d'une chaîne porte
+`"op": null` (aucun opérateur sortant). Dans le format DOT,
+chaque arête entre deux étapes consécutives est étiquetée
+par le même opérateur ; l'arête reliant une chaîne à sa
+première étape ne porte pas d'étiquette.
+
 Le format DOT est un `digraph zeta` équivalent (nœuds pour les
 zêtas et les chaînes, arêtes étiquetées par l'opérateur). L'ordre
 d'émission est l'ordre des modules puis l'ordre du source :

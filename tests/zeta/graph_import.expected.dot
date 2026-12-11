@@ -1,0 +1,7 @@
+digraph zeta {
+  "triple" [shape=box];
+  "double" [shape=box];
+  "chain:etendu" [shape=ellipse];
+  "chain:etendu" -> "triple";
+  "triple" -> "double" [label=">>"];
+}

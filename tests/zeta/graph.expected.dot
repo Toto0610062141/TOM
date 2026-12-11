@@ -1,7 +1,11 @@
 digraph zeta {
   "double" [shape=box];
   "scale" [shape=box];
+  "divise" [shape=box];
   "chain:calcul" [shape=ellipse];
   "chain:calcul" -> "double";
-  "double" -> "scale";
+  "double" -> "scale" [label=">>"];
+  "chain:risque" [shape=ellipse];
+  "chain:risque" -> "divise";
+  "divise" -> "double" [label=">>?"];
 }

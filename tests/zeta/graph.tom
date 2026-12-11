@@ -9,7 +9,14 @@ zeta scale(x: Int) -> Int:
     effects IO
     return x * cfg.facteur
 
+zeta divise(x: Int) -> Result[Int, String]:
+    if x == 0:
+        return Err("division par zéro")
+    return Ok(100 / x)
+
 chain calcul = zeta double >> zeta scale
+
+chain risque = zeta divise >>? zeta double
 
 def main() -> Int:
     return run(calcul, 5, cfg = Config(3))
