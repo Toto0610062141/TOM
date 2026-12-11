@@ -795,6 +795,8 @@ static const char *decode_ir_string(const char *s, unsigned char *out, size_t *o
 typedef struct {
     Gen *g;
     Str *out;
+    bool push_owned; /* prochain array_push : variante avec transfert
+                      * de propriété (patron accumulateur reconnu) */
     int tmp; /* compteur des temporaires %xN propres au backend */
     char **regnames;
     TType **regtypes;
@@ -1603,8 +1605,12 @@ static const char *gen_op_helper(Gen *g, const char *op, TType *a0, TType *fnty,
             emitf(&f, "%s = alloca %s", fn_tmp(&f, np, sizeof np), ult);
             emitf(&f, "store %s %s, ptr %s", ult, sev, np);
             emitf(&f, "%s = load ptr, ptr %s", fn_tmp(&f, cur, sizeof cur), acc);
-            emitf(&f, "%s = call ptr @tom_arr_push(ptr %s, ptr %s)", fn_tmp(&f, tb, sizeof tb),
-                  cur, np);
+            /* 1.1.2 (audit point 7) : l'accumulateur appartient à
+             * l'aide (créé par tom_arr_new, jamais partagé) — la
+             * variante avec transfert de propriété croît en place,
+             * comme l'aide C11 (tom_arr_push_owned). */
+            emitf(&f, "%s = call ptr @tom_arr_push_owned(ptr %s, ptr %s)",
+                  fn_tmp(&f, tb, sizeof tb), cur, np);
             emitf(&f, "store ptr %s, ptr %s", tb, acc);
             emitf(&f, "%s = add i64 %s, 1", fn_tmp(&f, tb2, sizeof tb2), jv);
             emitf(&f, "store i64 %s, ptr %s", tb2, sslot);
@@ -1617,8 +1623,10 @@ static const char *gen_op_helper(Gen *g, const char *op, TType *a0, TType *fnty,
             emitf(&f, "%s = alloca %s", fn_tmp(&f, np, sizeof np), elt);
             emitf(&f, "store %s %s, ptr %s", elt, ev, np);
             emitf(&f, "%s = load ptr, ptr %s", fn_tmp(&f, cur, sizeof cur), acc);
-            emitf(&f, "%s = call ptr @tom_arr_push(ptr %s, ptr %s)", fn_tmp(&f, tb, sizeof tb),
-                  cur, np);
+            /* 1.1.2 (audit point 7) : accumulateur propre à l'aide —
+             * transfert de propriété, comme l'aide C11. */
+            emitf(&f, "%s = call ptr @tom_arr_push_owned(ptr %s, ptr %s)",
+                  fn_tmp(&f, tb, sizeof tb), cur, np);
             emitf(&f, "store ptr %s, ptr %s", tb, acc);
             str_addf(out, "  br label %%op.%d.next\n", lbl);
         }
@@ -1988,7 +1996,8 @@ static void translate_builtin(Fn *f, const char *name, char **args, TType **argt
         llvm_ty_str(g, elem, elt, sizeof elt);
         emitf(f, "%s = alloca %s", fn_tmp(f, tb, sizeof tb), elt);
         emitf(f, "store %s %s, ptr %s", elt, args[1], tb);
-        emitf(f, "%s = call ptr @tom_arr_push(ptr %s, ptr %s)", resreg, args[0], tb);
+        emitf(f, "%s = call ptr @%s(ptr %s, ptr %s)", resreg,
+              f->push_owned ? "tom_arr_push_owned" : "tom_arr_push", args[0], tb);
     } else if (!strcmp(name, "string_bytes"))
         emitf(f, "%s = call ptr @tom_b_string_bytes(ptr %s)", resreg, args[0]);
     else if (!strcmp(name, "byte_at"))
@@ -2049,6 +2058,427 @@ static TType *type_after(const char *close) {
     bool ok = true;
     TType *t = parse_type_str(colon + 2, &ok);
     return ok ? t : NULL;
+}
+
+/* ------------------------------------------------------------------ */
+/* Patron accumulateur « place = array_push(place, e) » (1.1.2)        */
+/*                                                                     */
+/* Point 7 de l'audit TOM-LAB : le backend C11 reconnaît ce patron     */
+/* dans gen_assign (codegen.c) et émet tom_arr_push_owned sur la       */
+/* place elle-même — croissance en place amortie O(1) quand la place   */
+/* est propriétaire unique, copie + libération de la référence         */
+/* transférée sinon. Le backend LLVM traduit l'IR instruction par      */
+/* instruction et l'IR ne porte aucune information de transfert de     */
+/* propriété ; mais la forme abaissée par ir_assign est entièrement    */
+/* reconnaissable dans un bloc, car l'IR y est le miroir du C11 :      */
+/*                                                                     */
+/*   %old = load %sN / get.field …   (ancienne valeur de la place)     */
+/*   %a0  = load %sN / get.field …   (même chemin, pour l'appel)       */
+/*   retain %a0 …                    (référence du temporaire)         */
+/*   %r = call @builtin.array_push(%a0, %e)                            */
+/*   store / cascade set.field … %r  (écriture du résultat)            */
+/*   release %old                    (libération de l'ancienne valeur) */
+/*                                                                     */
+/* Quand cette forme exacte est vérifiée (même emplacement racine,     */
+/* mêmes indices de champs, mêmes types, aucune autre utilisation      */
+/* des registres des deux chaînes, aucune réécriture de la place       */
+/* entre les deux lectures), l'appel est émis par                      */
+/* tom_arr_push_owned, et le retain du temporaire d'argument comme     */
+/* le release de l'ancienne valeur sont supprimés : la référence       */
+/* consommée par la variante owned est exactement celle de la place,   */
+/* comme dans le backend C11. Tout écart de forme laisse l'émission    */
+/* copiante inchangée (repli sûr : c'est un choix de performance,      */
+/* jamais de sémantique). Les places à étapes d'index sont exclues,    */
+/* comme en C11 (member_only) ; le patron doit tenir dans un seul      */
+/* bloc IR : si l'évaluation de e branche, l'appel tombe dans un       */
+/* autre bloc que les lectures et le patron n'est pas reconnu.         */
+
+typedef struct {
+    char *reg;     /* registre du maillon */
+    char *type;    /* texte du type produit par le maillon */
+    char *idx;     /* étape get.field : indice ; NULL pour la racine */
+    char *slot;    /* racine seulement : emplacement chargé (%sN) */
+    size_t def;    /* indice de l'instruction de définition */
+    size_t retain; /* chaîne d'argument : instruction retain, ou -1 */
+} PushLink;
+
+static void push_links_free(PushLink *links, size_t n) {
+    for (size_t i = 0; i < n; i++) {
+        free(links[i].reg);
+        free(links[i].type);
+        free(links[i].idx);
+        free(links[i].slot);
+    }
+}
+
+/* Vrai si line est une définition « %lhs = rhs ». */
+static bool line_def(const char *line, char *lhs, size_t cap, const char **rhs) {
+    if (line[0] != '%') return false;
+    const char *eq = strstr(line, " = ");
+    if (!eq) return false;
+    size_t l = (size_t)(eq - line);
+    if (l == 0 || l >= cap) return false;
+    memcpy(lhs, line, l);
+    lhs[l] = '\0';
+    if (strchr(lhs, ' ') || strchr(lhs, ',')) return false;
+    *rhs = eq + 3;
+    return true;
+}
+
+/* Occurrence d'un registre comme jeton entier (les registres sont
+ * « %<lettre><chiffres> » : « %t1 » ne doit pas matcher « %t17 »). */
+static bool reg_token_in(const char *line, const char *reg) {
+    size_t rl = strlen(reg);
+    if (rl == 0) return false;
+    for (const char *p = line; (p = strstr(p, reg)) != NULL; p++) {
+        char after = p[rl];
+        bool before_ok =
+            p == line || !(isalnum((unsigned char)p[-1]) || p[-1] == '%' || p[-1] == '_');
+        if (before_ok && !(after >= '0' && after <= '9')) return true;
+    }
+    return false;
+}
+
+/* Vrai si reg n'apparaît, dans tout le bloc, qu'aux instructions
+ * listées dans allowed. */
+static bool reg_only_in(char **lines, size_t n, const char *reg, const size_t *allowed,
+                        size_t na) {
+    for (size_t q = 0; q < n; q++) {
+        if (!reg_token_in(lines[q], reg)) continue;
+        bool ok = false;
+        for (size_t a = 0; a < na; a++)
+            if (allowed[a] == q) ok = true;
+        if (!ok) return false;
+    }
+    return true;
+}
+
+/* Remonte la chaîne d'accès produisant le registre leaf : suite de
+ * get.field terminée par un load d'emplacement, entièrement définie
+ * avant l'instruction before du bloc. Rend les maillons dans l'ordre
+ * racine → feuille ; *pn reçoit le nombre de maillons remplis (y
+ * compris en cas d'échec, pour libération par l'appelant). */
+static bool trace_push_chain(char **lines, size_t before, const char *leaf, PushLink *links,
+                             size_t *pn) {
+    size_t cnt = 0;
+    char *cur = xstrdup(leaf);
+    size_t bound = before;
+    *pn = 0;
+    for (;;) {
+        if (cnt >= 32) {
+            free(cur);
+            *pn = cnt;
+            return false;
+        }
+        PushLink *lk = &links[cnt];
+        memset(lk, 0, sizeof *lk);
+        lk->retain = (size_t)-1;
+        lk->reg = cur;
+        *pn = cnt + 1;
+        /* Définition unique (SSA) de cur, la plus proche sous bound. */
+        const char *rhs = NULL;
+        size_t di = (size_t)-1;
+        for (size_t k = bound; k-- > 0;) {
+            char lbuf[64];
+            const char *r = NULL;
+            if (line_def(lines[k], lbuf, sizeof lbuf, &r) && !strcmp(lbuf, cur)) {
+                di = k;
+                rhs = r;
+                break;
+            }
+        }
+        if (di == (size_t)-1) return false;
+        lk->def = di;
+        if (!strncmp(rhs, "load ", 5)) {
+            const char *p = rhs + 5;
+            const char *sp = strchr(p, ' ');
+            const char *ty = strstr(rhs, " : ");
+            if (!sp || sp == p || !ty) return false;
+            lk->slot = xstrndup(p, (size_t)(sp - p));
+            lk->type = xstrdup(ty + 3);
+            /* Inverse en ordre racine → feuille. */
+            for (size_t a = 0, b = cnt; a < b; a++, b--) {
+                PushLink tmp = links[a];
+                links[a] = links[b];
+                links[b] = tmp;
+            }
+            return true;
+        }
+        if (!strncmp(rhs, "get.field ", 10)) {
+            char *tmp = xstrdup(rhs + 10);
+            char *colon = strstr(tmp, " : ");
+            if (!colon) {
+                free(tmp);
+                return false;
+            }
+            *colon = '\0';
+            char *regs[4];
+            size_t nr = parse_reg_list(tmp, regs, 4);
+            if (nr != 2) {
+                for (size_t q = 0; q < nr; q++) free(regs[q]);
+                free(tmp);
+                return false;
+            }
+            const char *ty = strstr(rhs, " : ");
+            lk->type = xstrdup(ty + 3);
+            lk->idx = xstrdup(regs[1]);
+            char *prev = xstrdup(regs[0]);
+            for (size_t q = 0; q < nr; q++) free(regs[q]);
+            free(tmp);
+            cnt++;
+            cur = prev;
+            bound = di;
+            continue;
+        }
+        return false;
+    }
+}
+
+/* Vérifie la cascade d'écriture produite par ir_write_path pour la
+ * chaîne links (racine → feuille) rangeant resreg à partir de
+ * l'instruction pos : store simple (racine seule) ou set.field, avec
+ * dépliage par emplacements temporaires pour les chaînes profondes.
+ * En sortie : *rel = indice du « release %old » qui suit la cascade,
+ * *oldreg = registre libéré, *wline = instruction qui range resreg. */
+static bool verify_write_cascade(char **lines, size_t n, size_t pos, const PushLink *links,
+                                 size_t nl, const char *resreg, size_t *rel, char **oldreg,
+                                 size_t *wline) {
+    size_t na = nl - 1; /* nombre d'étapes get.field */
+    const char *slot = links[0].slot;
+    char *temps[32];
+    size_t ntemps = 0;
+    bool ok = false;
+    if (na == 0) {
+        char *regs[4];
+        size_t nr = 0;
+        if (pos < n && !strncmp(lines[pos], "store ", 6)) {
+            nr = parse_reg_list(lines[pos] + 6, regs, 4);
+            ok = nr == 2 && !strcmp(regs[0], slot) && !strcmp(regs[1], resreg);
+        }
+        for (size_t q = 0; q < nr; q++) free(regs[q]);
+        if (!ok) goto done;
+        *wline = pos;
+        pos++;
+    } else {
+        const char *cur_slot = slot;
+        for (size_t i = 0; i + 1 < na; i++) {
+            char expect[1200];
+            char lbuf[64];
+            const char *rhs = NULL;
+            if (pos >= n || !line_def(lines[pos], lbuf, sizeof lbuf, &rhs)) goto done;
+            snprintf(expect, sizeof expect, "load %s : %s", cur_slot, links[i].type);
+            if (strcmp(rhs, expect)) goto done;
+            char *lw = xstrdup(lbuf);
+            pos++;
+            bool match = pos < n && line_def(lines[pos], lbuf, sizeof lbuf, &rhs);
+            if (match) {
+                snprintf(expect, sizeof expect, "get.field %s, %s : %s", lw, links[i + 1].idx,
+                         links[i + 1].type);
+                match = !strcmp(rhs, expect);
+            }
+            free(lw);
+            if (!match) goto done;
+            char *lf = xstrdup(lbuf);
+            pos++;
+            char *regs[4];
+            size_t nr = 0;
+            bool sok = false;
+            if (pos < n && !strncmp(lines[pos], "store ", 6)) {
+                nr = parse_reg_list(lines[pos] + 6, regs, 4);
+                sok = nr == 2 && !strcmp(regs[1], lf);
+            }
+            free(lf);
+            if (sok && !strcmp(regs[0], slot)) sok = false;
+            for (size_t q = 0; sok && q < ntemps; q++)
+                if (!strcmp(regs[0], temps[q])) sok = false;
+            if (sok) temps[ntemps++] = xstrdup(regs[0]);
+            for (size_t q = 0; q < nr; q++) free(regs[q]);
+            if (!sok) goto done;
+            cur_slot = temps[ntemps - 1];
+            pos++;
+        }
+        {
+            char *regs[8];
+            size_t nr = 0;
+            if (pos < n && !strncmp(lines[pos], "set.field ", 10)) {
+                nr = parse_reg_list(lines[pos] + 10, regs, 8);
+                ok = nr == 3 && !strcmp(regs[0], cur_slot) && !strcmp(regs[1], links[na].idx) &&
+                     !strcmp(regs[2], resreg);
+            }
+            for (size_t q = 0; q < nr; q++) free(regs[q]);
+            if (!ok) goto done;
+            *wline = pos;
+            pos++;
+        }
+        for (size_t i = na - 1; i-- > 0;) {
+            char expect[1200];
+            char lbuf[64];
+            const char *rhs = NULL;
+            if (pos >= n || !line_def(lines[pos], lbuf, sizeof lbuf, &rhs)) goto done;
+            snprintf(expect, sizeof expect, "load %s : %s", temps[i], links[i + 1].type);
+            if (strcmp(rhs, expect)) goto done;
+            char *lb = xstrdup(lbuf);
+            pos++;
+            const char *prev_slot = i == 0 ? slot : temps[i - 1];
+            char *regs[8];
+            size_t nr = 0;
+            ok = false;
+            if (pos < n && !strncmp(lines[pos], "set.field ", 10)) {
+                nr = parse_reg_list(lines[pos] + 10, regs, 8);
+                ok = nr == 3 && !strcmp(regs[0], prev_slot) &&
+                     !strcmp(regs[1], links[i + 1].idx) && !strcmp(regs[2], lb);
+            }
+            free(lb);
+            for (size_t q = 0; q < nr; q++) free(regs[q]);
+            if (!ok) goto done;
+            pos++;
+        }
+        ok = true;
+    }
+    /* Libération de l'ancienne valeur, juste après la cascade. */
+    ok = false;
+    if (pos < n && !strncmp(lines[pos], "release ", 8)) {
+        const char *p = lines[pos] + 8;
+        const char *sp = strchr(p, ' ');
+        const char *ty = strstr(lines[pos], " : ");
+        if (sp && sp > p && ty && !strcmp(ty + 3, links[nl - 1].type)) {
+            *oldreg = xstrndup(p, (size_t)(sp - p));
+            *rel = pos;
+            ok = true;
+        }
+    }
+done:
+    for (size_t q = 0; q < ntemps; q++) free(temps[q]);
+    return ok;
+}
+
+/* Tente de reconnaître le patron à l'instruction j (appel array_push)
+ * du bloc ; en cas de succès, marque owned[j], les retain de la
+ * chaîne d'argument et le release de l'ancienne valeur dans skip
+ * (indices du bloc décalés de boff). */
+static void detect_push_pattern(char **lines, size_t n, size_t j, size_t boff, bool *owned,
+                                bool *skip) {
+    char lhs[64];
+    const char *rhs = NULL;
+    if (!line_def(lines[j], lhs, sizeof lhs, &rhs)) return;
+    if (strncmp(rhs, "call @builtin.array_push(", 25)) return;
+    const char *lp = strchr(rhs, '(');
+    const char *rp = lp ? match_paren(lp) : NULL;
+    if (!lp || !rp) return;
+    TType *rt = type_after(rp);
+    if (!rt || rt->kind != TK_ARRAY) return;
+    char *argstr = xstrndup(lp + 1, (size_t)(rp - lp - 1));
+    char *regs[4];
+    size_t nr = parse_reg_list(argstr, regs, 4);
+    free(argstr);
+    if (nr != 2) {
+        for (size_t q = 0; q < nr; q++) free(regs[q]);
+        return;
+    }
+    char *a0 = regs[0];
+    char *elem = regs[1];
+    PushLink alinks[32], olinks[32];
+    size_t na = 0, no = 0;
+    size_t rel = (size_t)-1, wline = (size_t)-1;
+    char *oldreg = NULL;
+    if (!strcmp(a0, elem)) goto done;
+    if (!trace_push_chain(lines, j, a0, alinks, &na)) goto done;
+    if (strcmp(alinks[na - 1].type, rt->text)) goto done;
+    if (!verify_write_cascade(lines, n, j + 1, alinks, na, lhs, &rel, &oldreg, &wline))
+        goto done;
+    if (!trace_push_chain(lines, j, oldreg, olinks, &no)) goto done;
+    if (no != na) goto done;
+    if (strcmp(olinks[0].slot, alinks[0].slot)) goto done;
+    if (strcmp(olinks[0].type, alinks[0].type)) goto done;
+    for (size_t i = 1; i < na; i++)
+        if (strcmp(olinks[i].idx, alinks[i].idx) || strcmp(olinks[i].type, alinks[i].type))
+            goto done;
+    /* La chaîne de l'ancienne valeur est entièrement émise avant
+     * celle de l'argument (ir_assign : descente, puis valeur). */
+    if (!(olinks[na - 1].def < alinks[0].def)) goto done;
+    /* Retain de chaque maillon de la chaîne d'argument : exactement
+     * une instruction « retain %reg : type », après sa définition et
+     * avant la définition du maillon suivant (ou l'appel). */
+    for (size_t i = 0; i < na; i++) {
+        char expect[1200];
+        snprintf(expect, sizeof expect, "retain %s : %s", alinks[i].reg, alinks[i].type);
+        size_t limit = i + 1 < na ? alinks[i + 1].def : j;
+        size_t found = (size_t)-1;
+        for (size_t k = alinks[i].def + 1; k < limit; k++)
+            if (!strcmp(lines[k], expect)) {
+                if (found != (size_t)-1) goto done;
+                found = k;
+            }
+        if (found == (size_t)-1) goto done;
+        alinks[i].retain = found;
+    }
+    /* Aucune réécriture de la place entre la lecture de l'ancienne
+     * valeur et l'appel. */
+    for (size_t k = olinks[0].def + 1; k < j; k++) {
+        const char *ln = lines[k];
+        size_t off;
+        if (!strncmp(ln, "store ", 6)) off = 6;
+        else if (!strncmp(ln, "detach ", 7)) off = 7;
+        else if (!strncmp(ln, "set.field ", 10) || !strncmp(ln, "set.index ", 10)) off = 10;
+        else continue;
+        char *r2[8];
+        size_t m = parse_reg_list(ln + off, r2, 8);
+        bool bad = m >= 1 && !strcmp(r2[0], alinks[0].slot);
+        for (size_t q = 0; q < m; q++) free(r2[q]);
+        if (bad) goto done;
+    }
+    /* Utilisations exactes des registres des deux chaînes et du
+     * résultat : toute apparition hors des instructions attendues
+     * invalide le patron. */
+    for (size_t i = 0; i < na; i++) {
+        size_t allowed[3] = {alinks[i].def, alinks[i].retain,
+                             i + 1 < na ? alinks[i + 1].def : j};
+        if (!reg_only_in(lines, n, alinks[i].reg, allowed, 3)) goto done;
+    }
+    for (size_t i = 0; i < no; i++) {
+        size_t allowed[2] = {olinks[i].def, i + 1 < no ? olinks[i + 1].def : rel};
+        if (!reg_only_in(lines, n, olinks[i].reg, allowed, 2)) goto done;
+    }
+    {
+        size_t allowed[2] = {j, wline};
+        if (!reg_only_in(lines, n, lhs, allowed, 2)) goto done;
+    }
+    /* Conflit avec un patron déjà marqué sur ces instructions. */
+    if (owned[boff + j] || skip[boff + rel]) goto done;
+    for (size_t i = 0; i < na; i++)
+        if (skip[boff + alinks[i].retain]) goto done;
+    owned[boff + j] = true;
+    for (size_t i = 0; i < na; i++) skip[boff + alinks[i].retain] = true;
+    skip[boff + rel] = true;
+done:
+    free(oldreg);
+    push_links_free(alinks, na);
+    push_links_free(olinks, no);
+    free(a0);
+    free(elem);
+}
+
+/* Pré-passe de translate_func : reconnaît le patron accumulateur
+ * dans chaque bloc et remplit owned/skip (indices globaux via boff). */
+static void scan_push_patterns(const TomIrFunc *src, const size_t *boff, bool *owned,
+                               bool *skip) {
+    for (size_t b = 0; b < src->nblocks; b++) {
+        const TomIrBlock *blk = &src->blocks[b];
+        size_t n = blk->count;
+        if (n == 0) continue;
+        char **lines = calloc(n, sizeof *lines);
+        if (!lines) exit(70);
+        for (size_t j = 0; j < n; j++) {
+            lines[j] = xstrdup(blk->instrs[j].text);
+            long pl, pc;
+            strip_pos(lines[j], &pl, &pc);
+        }
+        for (size_t j = 0; j < n; j++)
+            if (strstr(lines[j], "call @builtin.array_push("))
+                detect_push_pattern(lines, n, j, boff[b], owned, skip);
+        for (size_t j = 0; j < n; j++) free(lines[j]);
+        free(lines);
+    }
 }
 
 static void translate_func(Gen *g, const TomIrFunc *src, FuncInfo *fi) {
@@ -2209,6 +2639,22 @@ static void translate_func(Gen *g, const TomIrFunc *src, FuncInfo *fi) {
         if (!changed) break;
     }
 
+    /* Patron accumulateur array_push (1.1.2) : pré-passe de
+     * reconnaissance, indices d'instructions globaux à la fonction. */
+    size_t *boff = calloc(nb ? nb : 1, sizeof *boff);
+    bool *owned = NULL, *skip = NULL;
+    {
+        size_t tot = 0;
+        for (size_t b = 0; b < nb; b++) {
+            boff[b] = tot;
+            tot += src->blocks[b].count;
+        }
+        owned = calloc(tot ? tot : 1, sizeof *owned);
+        skip = calloc(tot ? tot : 1, sizeof *skip);
+        if (!boff || !owned || !skip) exit(70);
+        scan_push_patterns(src, boff, owned, skip);
+    }
+
     /* Émission des blocs. */
     for (size_t b = 0; b < nb; b++) {
         const TomIrBlock *blk = &src->blocks[b];
@@ -2219,6 +2665,7 @@ static void translate_func(Gen *g, const TomIrFunc *src, FuncInfo *fi) {
             g->dbg_line = blk->instrs[j].text;
             long pl, pc;
             strip_pos(line, &pl, &pc);
+            if (skip[boff[b] + j]) { free(line); continue; }
             char tb[32], tb2[32];
             char *eqp = (line[0] == '%') ? strstr(line, " = ") : NULL;
             if (eqp) {
@@ -2417,7 +2864,9 @@ static void translate_func(Gen *g, const TomIrFunc *src, FuncInfo *fi) {
                     if (!atypes) exit(70);
                     for (size_t q = 0; q < nr; q++) atypes[q] = fn_type(&f, regs[q]);
                     if (!strncmp(target, "builtin.", 8)) {
+                        f.push_owned = owned[boff[b] + j];
                         translate_builtin(&f, target + 8, regs, atypes, rt, pl, pc, lhs);
+                        f.push_owned = false;
                     } else {
                         FuncInfo *callee = find_func(target);
                         char clt[1024];
@@ -2973,6 +3422,9 @@ static void translate_func(Gen *g, const TomIrFunc *src, FuncInfo *fi) {
     free(tags.items);
     free(consts.items);
     free(eqs.items);
+    free(boff);
+    free(owned);
+    free(skip);
     fn_free(&f);
 }
 
@@ -3074,6 +3526,7 @@ static const char RT_DECLS[] =
     "declare void @tom_arr_release(ptr)\n"
     "declare void @tom_arr_detach(ptr)\n"
     "declare ptr @tom_arr_push(ptr, ptr)\n"
+    "declare ptr @tom_arr_push_owned(ptr, ptr)\n"
     "declare ptr @tom_arr_at(ptr, i64, i32, i32)\n"
     "declare i64 @tom_add_i64(i64, i64, i32, i32)\n"
     "declare i64 @tom_sub_i64(i64, i64, i32, i32)\n"

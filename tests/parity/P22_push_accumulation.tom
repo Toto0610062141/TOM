@@ -1,0 +1,45 @@
+# Régression 1.1.2 (audit TOM-LAB, point 7) : patron accumulateur
+# « place = array_push(place, e) » en boucle. Le backend LLVM émettait
+# la variante copiante du runtime (croissance quadratique, mesurée à
+# 6,2 s pour 20 000 poussées contre 0,003 s en C11) ; il reconnaît
+# désormais le patron dans l'IR et émet tom_arr_push_owned, comme le
+# backend C11. Ce cas couvre la place racine, le champ de struct et
+# le partage (alias qui ne doit pas bouger), avec vérification du
+# contenu final — la parité compare les sorties des deux backends.
+struct Boite:
+    a: Array[Int]
+
+def p(n: Int):
+    let _r = stdout_write(concat(to_string(n), "\n"))
+
+def main() -> Int:
+    let mut a = array_new[Int]()
+    let mut i = 0
+    while i < 5000:
+        a = array_push[Int](a, i % 7)
+        i = i + 1
+    p(array_len[Int](a))
+    let alias = a
+    i = 0
+    while i < 100:
+        a = array_push[Int](a, 1)
+        i = i + 1
+    p(array_len[Int](a))
+    p(array_len[Int](alias))
+    let mut s = 0
+    let mut j = 0
+    while j < array_len[Int](a):
+        s = s + a[j]
+        j = j + 1
+    p(s)
+    let mut bx = Boite(array_new[Int]())
+    i = 0
+    while i < 300:
+        bx.a = array_push[Int](bx.a, i)
+        i = i + 1
+    p(array_len[Int](bx.a))
+    p(bx.a[299])
+    let mots = filter_array[Int](a, x => x == 1)
+    let fm = flat_map_array[Int, Int](mots, x => [x, x + 1])
+    p(array_len[Int](fm))
+    return 0
