@@ -1,6 +1,6 @@
 --- stdout
 --- stderr
-tomc 1.1.2 — compilateur TOM
+tomc 1.2.0 — compilateur TOM
 
 usage :
   tomc check <source.tom> [--format human|json] [--contracts]
@@ -9,11 +9,11 @@ usage :
              [--emit-llvm <fichier.ll>] [--backend c11|llvm]
              [--target native] [--format human|json]
              [--manifest <fichier.json>] [--link <fichier>]...
-             [--zeta-trace] [--zeta-graph dot|json]
+             [--zeta-trace] [--zeta-graph dot|json] [--no-pgo]
   tomc run <source.tom> [--backend c11|llvm] [--link <fichier>]...
-             [--zeta-trace] [-- arguments du programme...]
+             [--zeta-trace] [--no-pgo] [-- arguments du programme...]
   tomc lint <source.tom> [--format human|json]
-  tomc ir <source.tom>
+  tomc ir <source.tom> [--no-pgo]
   tomc test [racine-du-projet]
   tomc fmt [--check] <fichier.tom>...
   tomc explain <code-de-diagnostic>
@@ -22,5 +22,7 @@ usage :
 
 --link est répétable (build et run) ; --emit-c exige le backend
 c11 et --emit-llvm le backend llvm.
+--no-pgo (build, run, ir) désactive le Proof-Guided Optimization
+(1.2, OD-096) : émission intégralement vérifiée, comme en 1.1.2.
 Compilateur C : variable TOM_CC, sinon cc.
 --- exit 2

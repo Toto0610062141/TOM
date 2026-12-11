@@ -248,7 +248,7 @@ id = "C031"
 alias = "RUN-135"
 file = "C031_multiplication_non_lineaire.tom"
 mode = "CONTRACT"
-object = "requires x <= 5 ; ensures 2 * x <= 10 avec return x → RUNTIME_CHECKED (PIÈGE : multiplication exclue de R2)"
+object = "requires x <= 5 ; ensures 2 * x <= 10 avec return x → PROVED depuis la 1.2 (OD-096 : R2 admet la multiplication par une constante ; avant la 1.2 ce cas était RUNTIME_CHECKED, la multiplication étant exclue de R2)"
 rule = "R2"
 
 [[case]]
@@ -297,3 +297,43 @@ file = "C037_zeta_contrats.tom"
 mode = "CONTRACT"
 object = "ZÊTA : obligations requires/ensures d'une zêta"
 rule = "spec/zeta.md §2"
+
+[[case]]
+id = "C038"
+alias = "RUN-141"
+file = "C038_r2_constante.tom"
+mode = "CONTRACT"
+object = "1.2 (OD-096) : requires x >= 0 et x <= 5 ; ensures result <= 10 avec return 2 * x → PROVED, règle R2 (multiplication par une constante admise dans les formes linéaires, liaison result par lin_from_expr)"
+rule = "R2, §6.3"
+
+[[case]]
+id = "C039"
+alias = "RUN-142"
+file = "C039_r2_constante_negative.tom"
+mode = "CONTRACT"
+object = "1.2 (OD-096) : requires x >= 0 et x <= 5 ; ensures result >= -10 avec return -2 * x → PROVED, règle R2 (constante négative : les coefficients changent de signe)"
+rule = "R2, §6.3"
+
+[[case]]
+id = "C040"
+alias = "RUN-143"
+file = "C040_r4_prouve.tom"
+mode = "CONTRACT"
+object = "1.2 (OD-096) : requires x >= 2 ; ensures x * x >= 4, corps sans réaffectation de x → PROVED, règle R4 (intervalle compositionnel de x * x : [4, +inf))"
+rule = "R4, §6.8"
+
+[[case]]
+id = "C041"
+alias = "RUN-144"
+file = "C041_r4_non_prouve.tom"
+mode = "CONTRACT"
+object = "1.2 (OD-096) : requires x >= -3 et x <= 3 ; ensures x * x >= 0 → RUNTIME_CHECKED (PIÈGE : l'enveloppe des quatre produits donne [-9, 9], qui ne décide pas — imprécision documentée de R4, aucun faux PROVED)"
+rule = "R4, §6.8"
+
+[[case]]
+id = "C042"
+alias = "RUN-145"
+file = "C042_r4_refute.tom"
+mode = "CONTRACT"
+object = "1.2 (OD-096) : requires x >= 2 ; ensures x * x <= 3 → FAILED, règle R4, niveau P0, TOM-VERIFY-002 (intervalle de x * x : [4, +inf), disjoint de (-inf, 3])"
+rule = "R4, §6.8, TOM-VERIFY-002"

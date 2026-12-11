@@ -116,7 +116,18 @@ static void lin_add(Lin *dst, const Lin *src, int32_t sign) {
         return;
     }
     for (size_t i = 0; i < src->n; i++) lin_add_var(dst, src->vars[i], sign * src->coeff[i]);
-    dst->cst += sign * src->cst;
+    /* Constantes exactes en tom_i128 : une somme de constantes
+     * géantes (produits de littéraux) peut dépasser tom_i128 —
+     * abandonner la forme plutôt qu'un débordement signé (UB,
+     * détecté par le fuzzing différentiel sanitizé de la 1.2). */
+    tom_i128 nc;
+    bool ovf = sign > 0 ? __builtin_add_overflow(dst->cst, src->cst, &nc)
+                        : __builtin_sub_overflow(dst->cst, src->cst, &nc);
+    if (ovf) {
+        dst->ok = false;
+        return;
+    }
+    dst->cst = nc;
 }
 
 static bool lin_from_expr(const TomNode *e, const TomResolution *res, const TomTypes *ty,
@@ -154,6 +165,51 @@ static bool lin_from_expr(const TomNode *e, const TomResolution *res, const TomT
         return out->ok;
     }
     case TOM_N_BINARY: {
+        if (e->op == TOM_TK_STAR) {
+            /* 1.2 (OD-096, spec/contracts.toml §6.3 amendé) : la
+             * multiplication par une constante est admise — un membre
+             * de forme constante (n == 0, constante quelconque) et
+             * l'autre de forme linéaire donnent une forme linéaire
+             * (coefficients et constante multipliés par la constante,
+             * en entiers exacts ; un coefficient qui sort d'int32 fait
+             * abandonner la forme). Constante × constante = constante. */
+            Lin a, b;
+            if (!lin_from_expr(e->a, res, ty, fn, &a) || !lin_from_expr(e->b, res, ty, fn, &b)) {
+                out->ok = false;
+                return false;
+            }
+            const Lin *cstf = NULL, *linf = NULL;
+            if (a.n == 0) {
+                cstf = &a;
+                linf = &b;
+            } else if (b.n == 0) {
+                cstf = &b;
+                linf = &a;
+            } else {
+                out->ok = false;
+                return false;
+            }
+            memset(out, 0, sizeof *out);
+            out->ok = true;
+            /* Produits exacts gardés : la constante d'une forme peut
+             * être géante (produits de littéraux en tom_i128) ; tout
+             * dépassement de tom_i128 abandonne la forme au lieu
+             * d'un débordement signé (UB — fuzzing 1.2). */
+            if (__builtin_mul_overflow(cstf->cst, linf->cst, &out->cst)) {
+                out->ok = false;
+                return false;
+            }
+            for (size_t i = 0; i < linf->n; i++) {
+                tom_i128 c;
+                if (__builtin_mul_overflow((tom_i128)linf->coeff[i], cstf->cst, &c) ||
+                    c < (tom_i128)INT32_MIN || c > (tom_i128)INT32_MAX) {
+                    out->ok = false;
+                    return false;
+                }
+                lin_add_var(out, linf->vars[i], (int32_t)c);
+            }
+            return out->ok;
+        }
         if (e->op != TOM_TK_PLUS && e->op != TOM_TK_MINUS) {
             out->ok = false;
             return false;
@@ -371,6 +427,23 @@ static I128 rest_interval(const Lin *d, VarKey v, const VarIntervals *vis) {
     return lin_interval(&r, vis);
 }
 
+/* Division entière exacte à arrondi sûr, pour un diviseur k > 0 :
+ * floor_div rend le plus grand entier <= a/k, ceil_div le plus petit
+ * entier >= a/k. Depuis la 1.2, les formes linéaires admettent des
+ * coefficients de module > 1 (multiplication par une constante, §6.3,
+ * et sommes répétées d'une même variable) : le resserrement doit
+ * diviser par le coefficient, avec l'arrondi qui garde la borne
+ * valide pour toutes les valeurs du reste. Pour c = ±1, ces formules
+ * redonnent exactement les bornes historiques (lim - rest, rest - lim). */
+static tom_i128 floor_div(tom_i128 a, tom_i128 k) {
+    if (a >= 0) return a / k;
+    return -((-a + k - 1) / k);
+}
+static tom_i128 ceil_div(tom_i128 a, tom_i128 k) {
+    if (a >= 0) return (a + k - 1) / k;
+    return -((-a) / k);
+}
+
 /* Resserre les intervalles à partir d'un fait, pour chaque variable de d.
  * Renvoie false si un intervalle devient vide (faits contradictoires). */
 static bool tighten_one(const LinFact *f, VarIntervals *vis) {
@@ -382,20 +455,21 @@ static bool tighten_one(const LinFact *f, VarIntervals *vis) {
         if (!vi) continue;
         /* D = c*v + Rest. Bornes selon l'opérateur. */
         if (f->op == TOM_TK_LE || f->op == TOM_TK_LT || f->op == TOM_TK_EQ) {
-            /* D <= 0 (ou <= -1 pour <) */
+            /* D <= 0 (ou <= -1 pour <) : c*v <= lim - Rest. */
             tom_i128 lim = f->op == TOM_TK_LT ? -1 : 0;
             if (c > 0) {
-                if (rest.has_lo) apply_hi(vi, lim - rest.lo);
+                if (rest.has_lo) apply_hi(vi, floor_div(lim - rest.lo, c));
             } else {
-                if (rest.has_lo) apply_lo(vi, rest.lo - lim);
+                if (rest.has_lo) apply_lo(vi, ceil_div(rest.lo - lim, -(tom_i128)c));
             }
         }
         if (f->op == TOM_TK_GE || f->op == TOM_TK_GT || f->op == TOM_TK_EQ) {
+            /* D >= 0 (ou >= 1 pour >) : c*v >= lim - Rest. */
             tom_i128 lim = f->op == TOM_TK_GT ? 1 : 0;
             if (c > 0) {
-                if (rest.has_hi) apply_lo(vi, lim - rest.hi);
+                if (rest.has_hi) apply_lo(vi, ceil_div(lim - rest.hi, c));
             } else {
-                if (rest.has_hi) apply_hi(vi, rest.hi - lim);
+                if (rest.has_hi) apply_hi(vi, floor_div(rest.hi - lim, -(tom_i128)c));
             }
         }
         if (vi->empty) return false;
@@ -694,8 +768,310 @@ static bool ranges_overlap(const Range *a, const Range *b) {
 }
 
 typedef struct {
-    bool r1, r2, r3;
+    bool r1, r2, r3, r4;
 } Use;
+
+/* ------------------------------------------------------------------ */
+/* Règle R4 — intervalles compositionnels (1.2, OD-096, §6.8)          */
+/* Intervalle d'une expression arithmétique Int quelconque, calculé    */
+/* compositionnellement à partir des intervalles des variables (mêmes  */
+/* faits que R2). Une borne absente vaut l'infini du bon signe ;        */
+/* l'intervalle « plein » n'a aucune borne. Entiers exacts (tom_i128) ; */
+/* un produit qui déborderait même tom_i128 rend l'intervalle plein.   */
+
+static I128 ci_full(void) {
+    I128 r;
+    memset(&r, 0, sizeof r);
+    return r;
+}
+
+static I128 ci_singleton(tom_i128 v) {
+    I128 r;
+    memset(&r, 0, sizeof r);
+    r.has_lo = true;
+    r.has_hi = true;
+    r.lo = v;
+    r.hi = v;
+    return r;
+}
+
+static bool ci_is_zero(const I128 *a) {
+    return a->has_lo && a->has_hi && a->lo == 0 && a->hi == 0;
+}
+
+static I128 ci_neg(const I128 *a) {
+    I128 r = ci_full();
+    if (a->has_hi) {
+        r.has_lo = true;
+        r.lo = -a->hi;
+    }
+    if (a->has_lo) {
+        r.has_hi = true;
+        r.hi = -a->lo;
+    }
+    return r;
+}
+
+static I128 ci_add(const I128 *a, const I128 *b) {
+    I128 r = ci_full();
+    if (a->has_lo && b->has_lo) {
+        tom_i128 v;
+        if (!__builtin_add_overflow(a->lo, b->lo, &v)) {
+            r.has_lo = true;
+            r.lo = v;
+        }
+    }
+    if (a->has_hi && b->has_hi) {
+        tom_i128 v;
+        if (!__builtin_add_overflow(a->hi, b->hi, &v)) {
+            r.has_hi = true;
+            r.hi = v;
+        }
+    }
+    return r;
+}
+
+static I128 ci_sub(const I128 *a, const I128 *b) {
+    I128 nb = ci_neg(b);
+    return ci_add(a, &nb);
+}
+
+/* Produit d'une borne (éventuellement infinie) par une autre :
+ * rend -1 (-infini), 0 (valeur finie dans *out), 1 (+infini) ou
+ * 2 (indéterminé : infini × 0 — l'enveloppe devient pleine). */
+static int ci_bound_mul(bool ainf, int asign, tom_i128 aval, bool binf, int bsign, tom_i128 bval,
+                        tom_i128 *out) {
+    if (ainf && binf) return asign * bsign > 0 ? 1 : -1;
+    if (ainf) {
+        if (bval == 0) return 2;
+        return asign * (bval > 0 ? 1 : -1) > 0 ? 1 : -1;
+    }
+    if (binf) {
+        if (aval == 0) return 2;
+        return bsign * (aval > 0 ? 1 : -1) > 0 ? 1 : -1;
+    }
+    if (__builtin_mul_overflow(aval, bval, out)) return (aval > 0) == (bval > 0) ? 1 : -1;
+    return 0;
+}
+
+static I128 ci_mul(const I128 *a, const I128 *b) {
+    if (ci_is_zero(a) || ci_is_zero(b)) return ci_singleton(0);
+    /* Bornes étendues : absente basse = -infini, absente haute = +infini. */
+    bool ainf[2] = {!a->has_lo, !a->has_hi};
+    int asign[2] = {-1, 1};
+    tom_i128 aval[2] = {a->lo, a->hi};
+    bool binf[2] = {!b->has_lo, !b->has_hi};
+    int bsign[2] = {-1, 1};
+    tom_i128 bval[2] = {b->lo, b->hi};
+    int lo_kind = 1, hi_kind = -1; /* kinds des coins extrêmes */
+    tom_i128 lo_v = 0, hi_v = 0;
+    for (int i = 0; i < 2; i++) {
+        for (int j = 0; j < 2; j++) {
+            tom_i128 v = 0;
+            int k = ci_bound_mul(ainf[i], asign[i], aval[i], binf[j], bsign[j], bval[j], &v);
+            if (k == 2) return ci_full();
+            if (k < lo_kind || (k == 0 && lo_kind == 0 && v < lo_v)) {
+                lo_kind = k;
+                lo_v = v;
+            }
+            if (k > hi_kind || (k == 0 && hi_kind == 0 && v > hi_v)) {
+                hi_kind = k;
+                hi_v = v;
+            }
+        }
+    }
+    I128 r = ci_full();
+    if (lo_kind == 0) {
+        r.has_lo = true;
+        r.lo = lo_v;
+    }
+    if (hi_kind == 0) {
+        r.has_hi = true;
+        r.hi = hi_v;
+    }
+    return r;
+}
+
+static bool ci_contains_zero(const I128 *a) {
+    return (!a->has_lo || a->lo <= 0) && (!a->has_hi || a->hi >= 0);
+}
+
+static I128 ci_div(const I128 *a, const I128 *b) {
+    if (ci_contains_zero(b)) return ci_full();
+    if (ci_is_zero(a)) return ci_singleton(0);
+    if (!a->has_lo || !a->has_hi || !b->has_lo || !b->has_hi) return ci_full();
+    tom_i128 q[4] = {a->lo / b->lo, a->lo / b->hi, a->hi / b->lo, a->hi / b->hi};
+    tom_i128 lo = q[0], hi = q[0];
+    for (int i = 1; i < 4; i++) {
+        if (q[i] < lo) lo = q[i];
+        if (q[i] > hi) hi = q[i];
+    }
+    I128 r = ci_full();
+    r.has_lo = true;
+    r.lo = lo;
+    r.has_hi = true;
+    r.hi = hi;
+    return r;
+}
+
+static I128 ci_mod(const I128 *a, const I128 *b) {
+    if (ci_contains_zero(b)) return ci_full();
+    if (ci_is_zero(a)) return ci_singleton(0);
+    I128 r = ci_full();
+    if (b->has_lo && b->has_hi) {
+        /* Borne par le module maximal du diviseur et le signe du
+         * dividende : |reste| < |diviseur|, signe du dividende. */
+        tom_i128 alo = b->lo < 0 ? -b->lo : b->lo;
+        tom_i128 ahi = b->hi < 0 ? -b->hi : b->hi;
+        tom_i128 bound = (alo > ahi ? alo : ahi) - 1;
+        if (a->has_lo) {
+            r.has_lo = true;
+            r.lo = a->lo >= 0 ? 0 : (a->lo > -bound ? a->lo : -bound);
+        } else {
+            r.has_lo = true;
+            r.lo = -bound;
+        }
+        if (a->has_hi) {
+            r.has_hi = true;
+            r.hi = a->hi <= 0 ? 0 : (a->hi < bound ? a->hi : bound);
+        } else {
+            r.has_hi = true;
+            r.hi = bound;
+        }
+        return r;
+    }
+    /* Diviseur non borné des deux côtés : |reste| <= |dividende|. */
+    if (a->has_lo) {
+        r.has_lo = true;
+        r.lo = a->lo < 0 ? a->lo : 0;
+    }
+    if (a->has_hi) {
+        r.has_hi = true;
+        r.hi = a->hi > 0 ? a->hi : 0;
+    }
+    return r;
+}
+
+static I128 comp_interval(const TomNode *e, const VarIntervals *vis, const TomResolution *res,
+                          const TomTypes *ty, const TomNode *fn) {
+    switch (e->kind) {
+    case TOM_N_INT: {
+        if (ty->node_type[e->id] != TOM_TY_INT) return ci_full();
+        if (e->token->int_value > (uint64_t)INT64_MAX) return ci_full();
+        return ci_singleton((tom_i128)(int64_t)e->token->int_value);
+    }
+    case TOM_N_IDENT: {
+        if (ty->node_type[e->id] != TOM_TY_INT) return ci_full();
+        const VarInterval *vi = vi_get(vis, ident_key(res, e, fn));
+        if (!vi) return ci_full();
+        I128 r = ci_full();
+        r.has_lo = vi->has_lo;
+        r.lo = vi->lo;
+        r.has_hi = vi->has_hi;
+        r.hi = vi->hi;
+        r.overflow = vi->overflow;
+        return r;
+    }
+    case TOM_N_UNARY: {
+        if (e->op != TOM_TK_MINUS) return ci_full();
+        I128 sub = comp_interval(e->a, vis, res, ty, fn);
+        I128 r = ci_neg(&sub);
+        r.overflow = sub.overflow;
+        return r;
+    }
+    case TOM_N_BINARY: {
+        if (e->op != TOM_TK_PLUS && e->op != TOM_TK_MINUS && e->op != TOM_TK_STAR &&
+            e->op != TOM_TK_SLASH && e->op != TOM_TK_PERCENT)
+            return ci_full();
+        if (ty->node_type[e->id] != TOM_TY_INT) return ci_full();
+        I128 a = comp_interval(e->a, vis, res, ty, fn);
+        I128 b = comp_interval(e->b, vis, res, ty, fn);
+        I128 r;
+        switch (e->op) {
+        case TOM_TK_PLUS: r = ci_add(&a, &b); break;
+        case TOM_TK_MINUS: r = ci_sub(&a, &b); break;
+        case TOM_TK_STAR: r = ci_mul(&a, &b); break;
+        case TOM_TK_SLASH: r = ci_div(&a, &b); break;
+        default: r = ci_mod(&a, &b); break;
+        }
+        r.overflow = a.overflow || b.overflow;
+        return r;
+    }
+    default:
+        return ci_full();
+    }
+}
+
+/* Vrai si une variable Int mentionnée dans e a une borne marquée
+ * « overflow » dans vis : R4 ne décide alors pas (§6.8, garde-fou). */
+static bool expr_var_overflow(const TomNode *e, const VarIntervals *vis, const TomResolution *res,
+                              const TomNode *fn) {
+    if (!e) return false;
+    if (e->kind == TOM_N_IDENT) {
+        const VarInterval *vi = vi_get(vis, ident_key(res, e, fn));
+        return vi && vi->overflow;
+    }
+    switch (e->kind) {
+    case TOM_N_UNARY:
+    case TOM_N_TRY:
+    case TOM_N_MEMBER: return expr_var_overflow(e->a, vis, res, fn);
+    case TOM_N_BINARY:
+    case TOM_N_INDEX:
+        return expr_var_overflow(e->a, vis, res, fn) || expr_var_overflow(e->b, vis, res, fn);
+    case TOM_N_CALL:
+        if (expr_var_overflow(e->a, vis, res, fn)) return true;
+        for (size_t i = 0; i < e->list.count; i++)
+            if (expr_var_overflow(e->list.items[i], vis, res, fn)) return true;
+        return false;
+    case TOM_N_ARRAY_LIT:
+        for (size_t i = 0; i < e->list.count; i++)
+            if (expr_var_overflow(e->list.items[i], vis, res, fn)) return true;
+        return false;
+    default: return false;
+    }
+}
+
+/* Décision d'une comparaison depuis les intervalles de ses deux membres. */
+static Pr ci_decide(const I128 *a, TomTokenKind op, const I128 *b) {
+    if ((a->has_lo && a->has_hi && a->lo > a->hi) || (b->has_lo && b->has_hi && b->lo > b->hi))
+        return PR_RUNTIME; /* intervalle vide : vacuité traitée en amont */
+    switch (op) {
+    case TOM_TK_LT:
+        if (a->has_hi && b->has_lo && a->hi < b->lo) return PR_PROVED;
+        if (a->has_lo && b->has_hi && a->lo >= b->hi) return PR_FAILED;
+        return PR_RUNTIME;
+    case TOM_TK_LE:
+        if (a->has_hi && b->has_lo && a->hi <= b->lo) return PR_PROVED;
+        if (a->has_lo && b->has_hi && a->lo > b->hi) return PR_FAILED;
+        return PR_RUNTIME;
+    case TOM_TK_GT:
+        if (a->has_lo && b->has_hi && a->lo > b->hi) return PR_PROVED;
+        if (a->has_hi && b->has_lo && a->hi <= b->lo) return PR_FAILED;
+        return PR_RUNTIME;
+    case TOM_TK_GE:
+        if (a->has_lo && b->has_hi && a->lo >= b->hi) return PR_PROVED;
+        if (a->has_hi && b->has_lo && a->hi < b->lo) return PR_FAILED;
+        return PR_RUNTIME;
+    case TOM_TK_EQ:
+        if (a->has_lo && a->has_hi && b->has_lo && b->has_hi && a->lo == a->hi &&
+            b->lo == b->hi && a->lo == b->lo)
+            return PR_PROVED;
+        if ((a->has_hi && b->has_lo && a->hi < b->lo) || (b->has_hi && a->has_lo && b->hi < a->lo))
+            return PR_FAILED;
+        return PR_RUNTIME;
+    case TOM_TK_NE:
+        if ((a->has_hi && b->has_lo && a->hi < b->lo) || (b->has_hi && a->has_lo && b->hi < a->lo))
+            return PR_PROVED;
+        if (a->has_lo && a->has_hi && b->has_lo && b->has_hi && a->lo == a->hi &&
+            b->lo == b->hi && a->lo == b->lo)
+            return PR_FAILED;
+        return PR_RUNTIME;
+    default:
+        return PR_RUNTIME;
+    }
+}
+
+
 
 /* Décision directe : la comparaison est elle-même un fait (même forme
  * linéaire D). Renvoie l'origine du fait décisif, ou -1. */
@@ -1136,6 +1512,21 @@ static void build_pctx(const Ctx *exit_ctx, const TomNode *const *reqs, size_t n
     out->contradictory = !build_intervals(out->linfacts, out->nlin, &out->vis);
 }
 
+/* R4 (§6.8) : décide la comparaison `e` depuis les intervalles
+ * compositionnels de ses deux membres. Garde-fous : Int seulement, et
+ * aucune décision si une borne de variable porte le marqueur overflow
+ * (l'erreur constante est déjà exclue en amont par const_error_in). */
+static Pr r4_decide(const TomNode *e, const PCtx *ctx, const TomResolution *res,
+                    const TomTypes *ty, const TomNode *fn) {
+    if (ty->node_type[e->a->id] != TOM_TY_INT || ty->node_type[e->b->id] != TOM_TY_INT)
+        return PR_RUNTIME;
+    if (expr_var_overflow(e, &ctx->vis, res, fn)) return PR_RUNTIME;
+    I128 a = comp_interval(e->a, &ctx->vis, res, ty, fn);
+    I128 b = comp_interval(e->b, &ctx->vis, res, ty, fn);
+    if (a.overflow || b.overflow) return PR_RUNTIME;
+    return ci_decide(&a, e->op, &b);
+}
+
 static Pr prove_expr(const TomNode *e, const PCtx *ctx, const TomResolution *res,
                      const TomTypes *ty, const TomNode *fn, Use *use) {
     switch (e->kind) {
@@ -1182,24 +1573,33 @@ static Pr prove_expr(const TomNode *e, const PCtx *ctx, const TomResolution *res
         }
         {
             Lin a, b;
-            if (!lin_from_expr(e->a, res, ty, fn, &a) || !lin_from_expr(e->b, res, ty, fn, &b))
-                return PR_RUNTIME;
-            Lin d = a;
-            lin_add(&d, &b, -1);
-            if (!d.ok) return PR_RUNTIME;
-            Pr r;
-            int origin = direct_decide(&d, e->op, ctx->linfacts, ctx->nlin, &r);
-            if (origin >= 0) {
-                use->r2 = true;
-                if (origin == FACT_IF) use->r3 = true;
-                return r;
+            if (lin_from_expr(e->a, res, ty, fn, &a) && lin_from_expr(e->b, res, ty, fn, &b)) {
+                Lin d = a;
+                lin_add(&d, &b, -1);
+                if (d.ok) {
+                    Pr r;
+                    int origin = direct_decide(&d, e->op, ctx->linfacts, ctx->nlin, &r);
+                    if (origin >= 0) {
+                        use->r2 = true;
+                        if (origin == FACT_IF) use->r3 = true;
+                        return r;
+                    }
+                    r = interval_decide(&d, e->op, &ctx->vis);
+                    if (r != PR_RUNTIME) {
+                        use->r2 = true;
+                        if (ctx->has_if) use->r3 = true;
+                        return r;
+                    }
+                }
             }
-            r = interval_decide(&d, e->op, &ctx->vis);
-            if (r != PR_RUNTIME) {
-                use->r2 = true;
+            /* R4 (§6.8) : le traitement linéaire a échoué ou n'a pas
+             * décidé — intervalles compositionnels des deux membres. */
+            Pr r4 = r4_decide(e, ctx, res, ty, fn);
+            if (r4 != PR_RUNTIME) {
+                use->r4 = true;
                 if (ctx->has_if) use->r3 = true;
             }
-            return r;
+            return r4;
         }
     case TOM_N_UNARY:
         if (e->op == TOM_TK_KW_NOT) {
@@ -1235,6 +1635,764 @@ static Pr prove_expr(const TomNode *e, const PCtx *ctx, const TomResolution *res
 }
 
 /* ------------------------------------------------------------------ */
+/* Analyse PGO du corps (spec/pgo.md §3, 1.2, OD-096)                  */
+/* Interprétation abstraite par intervalles sur le corps de chaque     */
+/* fonction, zêta et lambda. Les intervalles réutilisent I128 et les   */
+/* opérations compositionnelles ci_* de R4 (bornes absentes = infini) ; */
+/* l'intervalle plein d'un type est sa plage finie. L'environnement est */
+/* dynamique (clé = indice de symbole) ; une liaison absente vaut      */
+/* l'intervalle plein de son type. Aucun diagnostic, aucun effet sur   */
+/* les obligations : seuls out->pgo.by_node et les compteurs (pendant  */
+/* les passages de marquage uniquement) sont produits.                 */
+
+static tom_i128 piv_type_lo(TomType t) { return t == TOM_TY_UINT ? 0 : (tom_i128)INT64_MIN; }
+static tom_i128 piv_type_hi(TomType t) {
+    return t == TOM_TY_UINT ? (tom_i128)UINT64_MAX : (tom_i128)INT64_MAX;
+}
+
+static I128 piv_full_type(TomType t) {
+    I128 r;
+    memset(&r, 0, sizeof r);
+    r.has_lo = true;
+    r.lo = piv_type_lo(t);
+    r.has_hi = true;
+    r.hi = piv_type_hi(t);
+    return r;
+}
+
+static I128 piv_full_for(TomType t) {
+    if (t == TOM_TY_INT || t == TOM_TY_UINT) return piv_full_type(t);
+    return ci_full();
+}
+
+/* Intersection avec la plage du type (une liaison ne tient que des
+ * valeurs de son type : au-delà, l'opération productrice aurait levé
+ * TOM-RUN-001/002 avant la liaison). */
+static I128 piv_clamp_type(I128 a, TomType t) {
+    tom_i128 lo = piv_type_lo(t), hi = piv_type_hi(t);
+    if (!a.has_lo || a.lo < lo) {
+        a.has_lo = true;
+        a.lo = lo;
+    }
+    if (!a.has_hi || a.hi > hi) {
+        a.has_hi = true;
+        a.hi = hi;
+    }
+    if (a.lo > a.hi) return piv_full_type(t);
+    return a;
+}
+
+static bool piv_contains_val(const I128 *a, tom_i128 v) {
+    return (!a->has_lo || a->lo <= v) && (!a->has_hi || v <= a->hi);
+}
+
+static bool piv_within(const I128 *a, TomType t) {
+    return a->has_lo && a->has_hi && a->lo >= piv_type_lo(t) && a->hi <= piv_type_hi(t);
+}
+
+static I128 piv_div(const I128 *a, const I128 *b, TomType t) {
+    if (ci_contains_zero(b)) return piv_full_type(t);
+    return ci_div(a, b);
+}
+
+static I128 piv_mod(const I128 *a, const I128 *b, TomType t) {
+    if (ci_contains_zero(b)) return piv_full_type(t);
+    return ci_mod(a, b);
+}
+
+static I128 piv_abs(const I128 *a) {
+    I128 r = ci_full();
+    r.has_lo = true;
+    r.lo = 0;
+    if (a->has_lo && a->lo > 0) r.lo = a->lo;
+    else if (a->has_hi && a->hi < 0) r.lo = -a->hi;
+    if (a->has_lo && a->has_hi) {
+        tom_i128 alo = a->lo < 0 ? -a->lo : a->lo;
+        tom_i128 ahi = a->hi < 0 ? -a->hi : a->hi;
+        r.has_hi = true;
+        r.hi = alo > ahi ? alo : ahi;
+    }
+    return r;
+}
+
+static I128 piv_op(TomTokenKind op, const I128 *a, const I128 *b, TomType t) {
+    switch (op) {
+    case TOM_TK_PLUS: return ci_add(a, b);
+    case TOM_TK_MINUS: return ci_sub(a, b);
+    case TOM_TK_STAR: return ci_mul(a, b);
+    case TOM_TK_SLASH: return piv_div(a, b, t);
+    default: return piv_mod(a, b, t);
+    }
+}
+
+/* Condition de preuve de spec/pgo.md §2 pour une opération binaire. */
+static bool piv_prove_binary(TomTokenKind op, TomType t, const I128 *a, const I128 *b,
+                             const I128 *r) {
+    if (!piv_within(r, t)) return false;
+    if (op == TOM_TK_SLASH || op == TOM_TK_PERCENT) {
+        if (piv_contains_val(b, 0)) return false;
+        if (t == TOM_TY_INT && piv_contains_val(a, (tom_i128)INT64_MIN) &&
+            piv_contains_val(b, -1))
+            return false;
+    }
+    return true;
+}
+
+/* Environnement dynamique : intervalles par indice de symbole. */
+typedef struct {
+    uint32_t sym;
+    TomType ty;
+    I128 iv; /* toujours resserré à la plage de ty */
+} PBind;
+
+typedef struct {
+    PBind *items;
+    size_t n, cap;
+} PEnv;
+
+static void penv_free(PEnv *e) {
+    free(e->items);
+    e->items = NULL;
+    e->n = 0;
+    e->cap = 0;
+}
+
+static void penv_clone(PEnv *dst, const PEnv *src) {
+    dst->items = NULL;
+    dst->n = 0;
+    dst->cap = 0;
+    if (src->n == 0) return;
+    dst->items = xrealloc(NULL, src->n * sizeof *dst->items);
+    memcpy(dst->items, src->items, src->n * sizeof *dst->items);
+    dst->n = src->n;
+    dst->cap = src->n;
+}
+
+static I128 *penv_get(PEnv *e, uint32_t sym) {
+    for (size_t i = 0; i < e->n; i++)
+        if (e->items[i].sym == sym) return &e->items[i].iv;
+    return NULL;
+}
+
+static void penv_set(PEnv *e, uint32_t sym, TomType ty, I128 iv) {
+    iv = piv_clamp_type(iv, ty);
+    for (size_t i = 0; i < e->n; i++) {
+        if (e->items[i].sym == sym) {
+            e->items[i].ty = ty;
+            e->items[i].iv = iv;
+            return;
+        }
+    }
+    if (e->n == e->cap) {
+        e->cap = e->cap ? e->cap * 2 : 16;
+        e->items = xrealloc(e->items, e->cap * sizeof *e->items);
+    }
+    e->items[e->n].sym = sym;
+    e->items[e->n].ty = ty;
+    e->items[e->n].iv = iv;
+    e->n++;
+}
+
+static bool penv_equal(const PEnv *a, const PEnv *b) {
+    if (a->n != b->n) return false;
+    for (size_t i = 0; i < a->n; i++) {
+        const I128 *bv = NULL;
+        TomType bty = TOM_TY_ERROR;
+        for (size_t j = 0; j < b->n; j++)
+            if (b->items[j].sym == a->items[i].sym) {
+                bv = &b->items[j].iv;
+                bty = b->items[j].ty;
+            }
+        if (!bv || bty != a->items[i].ty) return false;
+        const I128 *av = &a->items[i].iv;
+        if (av->has_lo != bv->has_lo || av->has_hi != bv->has_hi || av->lo != bv->lo ||
+            av->hi != bv->hi)
+            return false;
+    }
+    return true;
+}
+
+/* dst := enveloppe (borne à borne) de dst et src. Une liaison absente
+ * d'un côté y vaut l'intervalle plein de son type. */
+static void penv_join_into(PEnv *dst, const PEnv *src) {
+    for (size_t i = 0; i < dst->n; i++) {
+        I128 other = piv_full_type(dst->items[i].ty);
+        for (size_t j = 0; j < src->n; j++)
+            if (src->items[j].sym == dst->items[i].sym) other = src->items[j].iv;
+        I128 *d = &dst->items[i].iv;
+        if (!other.has_lo || !d->has_lo) d->has_lo = false;
+        else if (other.lo < d->lo) d->lo = other.lo;
+        if (!other.has_hi || !d->has_hi) d->has_hi = false;
+        else if (other.hi > d->hi) d->hi = other.hi;
+        *d = piv_clamp_type(*d, dst->items[i].ty);
+    }
+    for (size_t j = 0; j < src->n; j++) {
+        bool found = false;
+        for (size_t i = 0; i < dst->n; i++)
+            if (dst->items[i].sym == src->items[j].sym) found = true;
+        if (!found)
+            penv_set(dst, src->items[j].sym, src->items[j].ty,
+                     piv_full_type(src->items[j].ty));
+    }
+}
+
+typedef struct {
+    const TomResolution *res;
+    const TomTypes *ty;
+    TomVerification *out;
+    bool *lambda_done; /* par id de nœud, taille nnodes */
+} PgoA;
+
+/* Type déclaré d'une liaison (via le nœud de déclaration du symbole). */
+static TomType pgo_sym_type(const PgoA *a, uint32_t sym) {
+    if (sym >= a->res->nsyms) return TOM_TY_ERROR;
+    const TomSymbol *s = &a->res->syms[sym];
+    if (!s->decl) return TOM_TY_ERROR;
+    return a->ty->node_type[s->decl->id];
+}
+
+static I128 pgo_var_iv(const PgoA *a, PEnv *env, VarKey k) {
+    if (k.is_result) return piv_full_type(TOM_TY_INT);
+    I128 *iv = penv_get(env, k.id);
+    if (iv) return *iv;
+    TomType t = pgo_sym_type(a, k.id);
+    if (t != TOM_TY_INT && t != TOM_TY_UINT) t = TOM_TY_INT;
+    return piv_full_type(t);
+}
+
+/* Resserrement de l'environnement dynamique par un fait linéaire :
+ * mêmes formules que tighten_one (division exacte à arrondi sûr),
+ * sur des intervalles toujours finis (plages de types). Renvoie false
+ * si le fait rend une liaison vide (faits contradictoires : on cesse
+ * tout resserrement, l'environnement courant reste sain). */
+static bool dyn_tighten_one(const LinFact *f, PEnv *env, const PgoA *a) {
+    for (size_t i = 0; i < f->d.n; i++) {
+        VarKey v = f->d.vars[i];
+        if (v.is_result) continue;
+        int32_t c = f->d.coeff[i];
+        /* Intervalle du reste (d sans v). */
+        I128 rest;
+        memset(&rest, 0, sizeof rest);
+        rest.has_lo = true;
+        rest.has_hi = true;
+        rest.lo = f->d.cst;
+        rest.hi = f->d.cst;
+        for (size_t j = 0; j < f->d.n; j++) {
+            if (j == i) continue;
+            I128 iv = pgo_var_iv(a, env, f->d.vars[j]);
+            int32_t cj = f->d.coeff[j];
+            if (cj > 0) {
+                rest.lo += (tom_i128)cj * iv.lo;
+                rest.hi += (tom_i128)cj * iv.hi;
+            } else {
+                rest.lo += (tom_i128)cj * iv.hi;
+                rest.hi += (tom_i128)cj * iv.lo;
+            }
+        }
+        TomType vt = pgo_sym_type(a, v.id);
+        if (vt != TOM_TY_INT && vt != TOM_TY_UINT) vt = TOM_TY_INT;
+        I128 cur = pgo_var_iv(a, env, v);
+        if (f->op == TOM_TK_LE || f->op == TOM_TK_LT || f->op == TOM_TK_EQ) {
+            tom_i128 lim = f->op == TOM_TK_LT ? -1 : 0;
+            if (c > 0) {
+                tom_i128 bnd = floor_div(lim - rest.lo, c);
+                if (bnd < cur.hi) cur.hi = bnd;
+            } else {
+                tom_i128 bnd = ceil_div(rest.lo - lim, -(tom_i128)c);
+                if (bnd > cur.lo) cur.lo = bnd;
+            }
+        }
+        if (f->op == TOM_TK_GE || f->op == TOM_TK_GT || f->op == TOM_TK_EQ) {
+            tom_i128 lim = f->op == TOM_TK_GT ? 1 : 0;
+            if (c > 0) {
+                tom_i128 bnd = ceil_div(lim - rest.hi, c);
+                if (bnd > cur.lo) cur.lo = bnd;
+            } else {
+                tom_i128 bnd = floor_div(rest.hi - lim, -(tom_i128)c);
+                if (bnd < cur.hi) cur.hi = bnd;
+            }
+        }
+        if (cur.lo > cur.hi) return false;
+        penv_set(env, v.id, vt, cur);
+    }
+    return true;
+}
+
+static void dyn_tighten(const LinFact *facts, size_t n, PEnv *env, const PgoA *a) {
+    for (int iter = 0; iter < 32; iter++) {
+        PEnv before;
+        penv_clone(&before, env);
+        bool ok = true;
+        for (size_t i = 0; i < n && ok; i++) ok = dyn_tighten_one(&facts[i], env, a);
+        bool changed = !penv_equal(&before, env);
+        penv_free(&before);
+        if (!ok || !changed) break;
+    }
+}
+
+/* Resserre env par les faits d'une condition (négation si neg). */
+static void pgo_tighten_cond(PgoA *a, PEnv *env, const TomNode *cond, bool neg,
+                             const TomNode *fn) {
+    LinFact facts[64];
+    size_t n = 0;
+    expand_fact(cond, neg, FACT_IF, a->res, a->ty, fn, facts, &n, 64);
+    dyn_tighten(facts, n, env, a);
+}
+
+static void pgo_mark(PgoA *a, const TomNode *node, bool proven, bool marking) {
+    if (!marking) return;
+    a->out->pgo.total_ops++;
+    if (proven) {
+        a->out->pgo.proven_ops++;
+        if (node->id < a->out->pgo.nnodes) a->out->pgo.by_node[node->id] = true;
+    }
+}
+
+static I128 pgo_expr(PgoA *a, const TomNode *e, PEnv *env, bool marking, const TomNode *fn);
+static void pgo_stmts(PgoA *a, const TomNodeList *l, PEnv *env, bool marking,
+                      const TomNode *fn);
+
+/* Corps d'une lambda, analysé au point de définition : paramètres
+ * pleins, captures aux intervalles courants (spec/pgo.md §3.1). */
+static void pgo_lambda_body(PgoA *a, const TomNode *lam, PEnv *env, bool marking,
+                            const TomNode *fn) {
+    PEnv lenv;
+    memset(&lenv, 0, sizeof lenv);
+    const TomCaptureList *cl = &a->res->captures[lam->id];
+    for (size_t i = 0; i < cl->count; i++) {
+        uint32_t sid = cl->syms[i];
+        TomType t = pgo_sym_type(a, sid);
+        if (t != TOM_TY_INT && t != TOM_TY_UINT) continue;
+        I128 *cur = penv_get(env, sid);
+        penv_set(&lenv, sid, t, cur ? *cur : piv_full_type(t));
+    }
+    for (size_t i = 0; i < lam->list.count; i++) {
+        const TomNode *prm = lam->list.items[i];
+        const TomSymbol *s = tom_symbol_of(a->res, prm);
+        TomType t = a->ty->node_type[prm->id];
+        if (s && (t == TOM_TY_INT || t == TOM_TY_UINT))
+            penv_set(&lenv, s->id, t, piv_full_type(t));
+    }
+    if (lam->a) (void)pgo_expr(a, lam->a, &lenv, marking, fn);
+    penv_free(&lenv);
+    if (marking && lam->id < a->out->pgo.nnodes) a->lambda_done[lam->id] = true;
+}
+
+static I128 pgo_expr(PgoA *a, const TomNode *e, PEnv *env, bool marking, const TomNode *fn) {
+    TomType t = a->ty->node_type[e->id];
+    switch (e->kind) {
+    case TOM_N_INT: {
+        if (t == TOM_TY_UINT) return ci_singleton((tom_i128)e->token->int_value);
+        if (t == TOM_TY_INT) {
+            if (e->token->int_value > (uint64_t)INT64_MAX) return piv_full_type(TOM_TY_INT);
+            return ci_singleton((tom_i128)(int64_t)e->token->int_value);
+        }
+        return ci_full();
+    }
+    case TOM_N_IDENT: {
+        if (t != TOM_TY_INT && t != TOM_TY_UINT) return ci_full();
+        const TomSymbol *s = tom_symbol_of(a->res, e);
+        if (s && (s->kind == TOM_SYM_LOCAL || s->kind == TOM_SYM_PARAM)) {
+            I128 *iv = penv_get(env, s->id);
+            if (iv) return *iv;
+        }
+        return piv_full_type(t);
+    }
+    case TOM_N_UNARY: {
+        if (e->op == TOM_TK_MINUS) {
+            /* Cas neg_literal (OD-020) : le couple (moins unaire,
+             * littéral) vaut exactement l'opposé de la valeur brute —
+             * en particulier -9223372036854775808 vaut INT64_MIN. Le
+             * littéral brut dépasse INT64_MAX : son intervalle
+             * « plein » (piv_full_type) composé par ci_neg donnerait
+             * [-INT64_MAX, 2^63], qui NE CONTIENT PAS la valeur réelle
+             * INT64_MIN — l'analyse deviendrait non sûre (faux prouvé
+             * sur -(-9223372036854775808), détecté par le fuzzing
+             * différentiel de la 1.2). Court-circuit : singleton
+             * exact, sans marquage (les backends émettent une
+             * constante pour ce couple, pas une opération). */
+            if (t == TOM_TY_INT && a->ty->neg_literal && a->ty->neg_literal[e->id] &&
+                e->a && e->a->kind == TOM_N_INT) {
+                uint64_t raw = e->a->token->int_value;
+                if (raw <= (uint64_t)INT64_MAX + 1u)
+                    return ci_singleton(-(tom_i128)raw);
+                return ci_full();
+            }
+            I128 sub = pgo_expr(a, e->a, env, marking, fn);
+            if (t == TOM_TY_INT) {
+                pgo_mark(a, e, !piv_contains_val(&sub, (tom_i128)INT64_MIN), marking);
+                /* L'image par ci_neg d'un intervalle fini peut sortir
+                 * de la plage du type (borne haute 2^63 pour l'opposé
+                 * de INT64_MIN) : resserrer à la plage du type — toute
+                 * valeur réelle produite par un Int y tient, une
+                 * erreur éventuelle étant levée avant la production. */
+                return piv_clamp_type(ci_neg(&sub), TOM_TY_INT);
+            }
+            return ci_neg(&sub);
+        }
+        (void)pgo_expr(a, e->a, env, marking, fn);
+        return ci_full();
+    }
+    case TOM_N_BINARY: {
+        if (e->op == TOM_TK_PLUS || e->op == TOM_TK_MINUS || e->op == TOM_TK_STAR ||
+            e->op == TOM_TK_SLASH || e->op == TOM_TK_PERCENT) {
+            I128 x = pgo_expr(a, e->a, env, marking, fn);
+            I128 y = pgo_expr(a, e->b, env, marking, fn);
+            if (t != TOM_TY_INT && t != TOM_TY_UINT) return ci_full();
+            I128 r = piv_op(e->op, &x, &y, t);
+            pgo_mark(a, e, piv_prove_binary(e->op, t, &x, &y, &r), marking);
+            return r;
+        }
+        (void)pgo_expr(a, e->a, env, marking, fn);
+        (void)pgo_expr(a, e->b, env, marking, fn);
+        return ci_full();
+    }
+    case TOM_N_CALL: {
+        const TomSymbol *cs =
+            e->a->kind == TOM_N_IDENT ? tom_symbol_of(a->res, e->a) : NULL;
+        if (cs && cs->kind == TOM_SYM_BUILTIN &&
+            (cs->builtin == TOM_B_ARRAY_LEN || cs->builtin == TOM_B_BYTE_LEN)) {
+            for (size_t i = 0; i < e->list.count; i++)
+                (void)pgo_expr(a, e->list.items[i], env, marking, fn);
+            I128 r;
+            memset(&r, 0, sizeof r);
+            r.has_lo = true;
+            r.lo = 0;
+            r.has_hi = true;
+            r.hi = (tom_i128)INT64_MAX;
+            return r;
+        }
+        if (cs && cs->kind == TOM_SYM_BUILTIN && cs->builtin == TOM_B_ABS &&
+            e->list.count == 1 && a->ty->node_type[e->list.items[0]->id] == TOM_TY_INT) {
+            I128 x = pgo_expr(a, e->list.items[0], env, marking, fn);
+            return piv_abs(&x);
+        }
+        (void)pgo_expr(a, e->a, env, marking, fn);
+        for (size_t i = 0; i < e->list.count; i++)
+            (void)pgo_expr(a, e->list.items[i], env, marking, fn);
+        return piv_full_for(t);
+    }
+    case TOM_N_LAMBDA:
+        pgo_lambda_body(a, e, env, marking, fn);
+        return ci_full();
+    case TOM_N_MEMBER:
+        (void)pgo_expr(a, e->a, env, marking, fn);
+        return piv_full_for(t);
+    case TOM_N_INDEX:
+        (void)pgo_expr(a, e->a, env, marking, fn);
+        (void)pgo_expr(a, e->b, env, marking, fn);
+        return piv_full_for(t);
+    case TOM_N_ARRAY_LIT:
+        for (size_t i = 0; i < e->list.count; i++)
+            (void)pgo_expr(a, e->list.items[i], env, marking, fn);
+        return ci_full();
+    case TOM_N_TRY:
+        (void)pgo_expr(a, e->a, env, marking, fn);
+        return piv_full_for(t);
+    case TOM_N_MATCH: {
+        /* Défensif (match est une instruction en TOM) : bras dans des
+         * copies de l'environnement, comme en instruction. */
+        (void)pgo_expr(a, e->a, env, marking, fn);
+        for (size_t i = 0; i < e->list.count; i++) {
+            PEnv aenv;
+            penv_clone(&aenv, env);
+            pgo_stmts(a, &e->list.items[i]->list, &aenv, marking, fn);
+            penv_free(&aenv);
+        }
+        return ci_full();
+    }
+    default:
+        if (e->a) (void)pgo_expr(a, e->a, env, marking, fn);
+        if (e->b) (void)pgo_expr(a, e->b, env, marking, fn);
+        for (size_t i = 0; i < e->list.count; i++)
+            (void)pgo_expr(a, e->list.items[i], env, marking, fn);
+        return ci_full();
+    }
+}
+
+/* Évalue les sous-expressions d'une cible membre/indexée (les
+ * conteneurs restent opaques : aucun intervalle de liaison). */
+static void pgo_target_subexprs(PgoA *a, const TomNode *target, PEnv *env, bool marking,
+                                const TomNode *fn) {
+    if (target->kind == TOM_N_MEMBER) {
+        (void)pgo_expr(a, target->a, env, marking, fn);
+    } else if (target->kind == TOM_N_INDEX) {
+        (void)pgo_expr(a, target->a, env, marking, fn);
+        (void)pgo_expr(a, target->b, env, marking, fn);
+    }
+}
+
+static void pgo_stmt(PgoA *a, const TomNode *n, PEnv *env, bool marking, const TomNode *fn) {
+    switch (n->kind) {
+    case TOM_N_CONTRACT:
+    case TOM_N_ZETA_CLAUSE:
+    case TOM_N_BREAK:
+    case TOM_N_CONTINUE:
+        break;
+    case TOM_N_LET: {
+        I128 iv = n->b ? pgo_expr(a, n->b, env, marking, fn) : ci_full();
+        const TomSymbol *s = tom_symbol_of(a->res, n);
+        TomType t = a->ty->node_type[n->id];
+        if (s && (t == TOM_TY_INT || t == TOM_TY_UINT)) penv_set(env, s->id, t, iv);
+        break;
+    }
+    case TOM_N_ASSIGN: {
+        const TomNode *target = n->a;
+        TomType tt = a->ty->node_type[target->id];
+        if (n->op == TOM_TK_ASSIGN) {
+            pgo_target_subexprs(a, target, env, marking, fn);
+            I128 iv = pgo_expr(a, n->b, env, marking, fn);
+            if (target->kind == TOM_N_IDENT) {
+                const TomSymbol *s = tom_symbol_of(a->res, target);
+                if (s && (tt == TOM_TY_INT || tt == TOM_TY_UINT))
+                    penv_set(env, s->id, tt, iv);
+            }
+            break;
+        }
+        TomTokenKind bop = n->op == TOM_TK_PLUS_ASSIGN    ? TOM_TK_PLUS
+                           : n->op == TOM_TK_MINUS_ASSIGN ? TOM_TK_MINUS
+                           : n->op == TOM_TK_STAR_ASSIGN  ? TOM_TK_STAR
+                           : n->op == TOM_TK_SLASH_ASSIGN ? TOM_TK_SLASH
+                                                          : TOM_TK_PERCENT;
+        I128 tiv;
+        const TomSymbol *tsym = NULL;
+        if (target->kind == TOM_N_IDENT) {
+            tsym = tom_symbol_of(a->res, target);
+            I128 *cur = tsym ? penv_get(env, tsym->id) : NULL;
+            tiv = cur ? *cur : piv_full_for(tt);
+        } else {
+            pgo_target_subexprs(a, target, env, marking, fn);
+            tiv = piv_full_for(tt);
+        }
+        I128 y = pgo_expr(a, n->b, env, marking, fn);
+        if (tt == TOM_TY_INT || tt == TOM_TY_UINT) {
+            I128 r = piv_op(bop, &tiv, &y, tt);
+            pgo_mark(a, n, piv_prove_binary(bop, tt, &tiv, &y, &r), marking);
+            if (tsym) penv_set(env, tsym->id, tt, r);
+        }
+        break;
+    }
+    case TOM_N_RETURN:
+        if (n->a) (void)pgo_expr(a, n->a, env, marking, fn);
+        break;
+    case TOM_N_EXPR_STMT:
+        (void)pgo_expr(a, n->a, env, marking, fn);
+        break;
+    case TOM_N_IF: {
+        PEnv entry;
+        penv_clone(&entry, env);
+        for (size_t i = 0; i < n->list.count; i++)
+            (void)pgo_expr(a, n->list.items[i]->a, &entry, marking, fn);
+        PEnv joined;
+        memset(&joined, 0, sizeof joined);
+        bool have = false;
+        for (size_t i = 0; i < n->list.count; i++) {
+            const TomNode *br = n->list.items[i];
+            PEnv benv;
+            penv_clone(&benv, &entry);
+            for (size_t j = 0; j < i; j++)
+                pgo_tighten_cond(a, &benv, n->list.items[j]->a, true, fn);
+            pgo_tighten_cond(a, &benv, br->a, false, fn);
+            pgo_stmts(a, &br->list, &benv, marking, fn);
+            if (!have) {
+                joined = benv;
+                have = true;
+            } else {
+                penv_join_into(&joined, &benv);
+                penv_free(&benv);
+            }
+        }
+        if (n->has_else) {
+            PEnv eenv;
+            penv_clone(&eenv, &entry);
+            for (size_t j = 0; j < n->list.count; j++)
+                pgo_tighten_cond(a, &eenv, n->list.items[j]->a, true, fn);
+            pgo_stmts(a, &n->list2, &eenv, marking, fn);
+            if (!have) {
+                joined = eenv;
+                have = true;
+            } else {
+                penv_join_into(&joined, &eenv);
+                penv_free(&eenv);
+            }
+        } else {
+            if (!have) {
+                penv_clone(&joined, &entry);
+                have = true;
+            } else {
+                penv_join_into(&joined, &entry);
+            }
+        }
+        penv_free(&entry);
+        penv_free(env);
+        *env = joined;
+        break;
+    }
+    case TOM_N_WHILE: {
+        PEnv entry, head;
+        penv_clone(&entry, env);
+        penv_clone(&head, &entry);
+        for (int iter = 0; iter < 16; iter++) {
+            PEnv body;
+            penv_clone(&body, &head);
+            pgo_tighten_cond(a, &body, n->a, false, fn);
+            pgo_stmts(a, &n->list, &body, false, fn);
+            PEnv nh;
+            penv_clone(&nh, &entry);
+            penv_join_into(&nh, &body);
+            penv_free(&body);
+            /* Élargissement : toute borne instable part à la plage du type. */
+            for (size_t i = 0; i < nh.n; i++) {
+                I128 *hb = penv_get(&head, nh.items[i].sym);
+                I128 *nb = &nh.items[i].iv;
+                if (!hb) {
+                    *nb = piv_full_type(nh.items[i].ty);
+                    continue;
+                }
+                if (nb->has_lo != hb->has_lo || nb->lo != hb->lo) {
+                    nb->has_lo = true;
+                    nb->lo = piv_type_lo(nh.items[i].ty);
+                }
+                if (nb->has_hi != hb->has_hi || nb->hi != hb->hi) {
+                    nb->has_hi = true;
+                    nb->hi = piv_type_hi(nh.items[i].ty);
+                }
+            }
+            bool same = penv_equal(&nh, &head);
+            penv_free(&head);
+            head = nh;
+            if (same) break;
+        }
+        /* Passage de marquage unique, tête convergée resserrée par la condition. */
+        (void)pgo_expr(a, n->a, &head, marking, fn);
+        PEnv fbody;
+        penv_clone(&fbody, &head);
+        pgo_tighten_cond(a, &fbody, n->a, false, fn);
+        pgo_stmts(a, &n->list, &fbody, marking, fn);
+        penv_free(&fbody);
+        penv_free(&entry);
+        penv_free(env);
+        *env = head;
+        break;
+    }
+    case TOM_N_FOR: {
+        (void)pgo_expr(a, n->a, env, marking, fn);
+        PEnv entry, head;
+        penv_clone(&entry, env);
+        penv_clone(&head, &entry);
+        for (int iter = 0; iter < 16; iter++) {
+            PEnv body;
+            penv_clone(&body, &head);
+            pgo_stmts(a, &n->list, &body, false, fn);
+            PEnv nh;
+            penv_clone(&nh, &entry);
+            penv_join_into(&nh, &body);
+            penv_free(&body);
+            for (size_t i = 0; i < nh.n; i++) {
+                I128 *hb = penv_get(&head, nh.items[i].sym);
+                I128 *nb = &nh.items[i].iv;
+                if (!hb) {
+                    *nb = piv_full_type(nh.items[i].ty);
+                    continue;
+                }
+                if (nb->has_lo != hb->has_lo || nb->lo != hb->lo) {
+                    nb->has_lo = true;
+                    nb->lo = piv_type_lo(nh.items[i].ty);
+                }
+                if (nb->has_hi != hb->has_hi || nb->hi != hb->hi) {
+                    nb->has_hi = true;
+                    nb->hi = piv_type_hi(nh.items[i].ty);
+                }
+            }
+            bool same = penv_equal(&nh, &head);
+            penv_free(&head);
+            head = nh;
+            if (same) break;
+        }
+        PEnv fbody;
+        penv_clone(&fbody, &head);
+        pgo_stmts(a, &n->list, &fbody, marking, fn);
+        penv_free(&fbody);
+        penv_free(&entry);
+        penv_free(env);
+        *env = head;
+        break;
+    }
+    case TOM_N_MATCH: {
+        (void)pgo_expr(a, n->a, env, marking, fn);
+        PEnv entry;
+        penv_clone(&entry, env);
+        PEnv joined;
+        memset(&joined, 0, sizeof joined);
+        bool have = false;
+        for (size_t i = 0; i < n->list.count; i++) {
+            PEnv aenv;
+            penv_clone(&aenv, &entry);
+            /* Liaisons de motif : intervalle plein — elles sont absentes
+             * de l'environnement, ce qui vaut plein à la lecture. */
+            pgo_stmts(a, &n->list.items[i]->list, &aenv, marking, fn);
+            if (!have) {
+                joined = aenv;
+                have = true;
+            } else {
+                penv_join_into(&joined, &aenv);
+                penv_free(&aenv);
+            }
+        }
+        penv_free(&entry);
+        if (have) {
+            penv_free(env);
+            *env = joined;
+        }
+        break;
+    }
+    case TOM_N_UNSAFE:
+        pgo_stmts(a, &n->list, env, marking, fn);
+        break;
+    default:
+        if (n->a) (void)pgo_expr(a, n->a, env, marking, fn);
+        if (n->b) (void)pgo_expr(a, n->b, env, marking, fn);
+        break;
+    }
+}
+
+static void pgo_stmts(PgoA *a, const TomNodeList *l, PEnv *env, bool marking,
+                      const TomNode *fn) {
+    for (size_t i = 0; i < l->count; i++) {
+        const TomNode *n = l->items[i];
+        pgo_stmt(a, n, env, marking, fn);
+        /* Après un return/break/continue, la suite du bloc est
+         * inaccessible : l'environnement ne doit pas en dépendre. */
+        if (n->kind == TOM_N_RETURN || n->kind == TOM_N_BREAK || n->kind == TOM_N_CONTINUE)
+            break;
+    }
+}
+
+/* Analyse d'une fonction ou d'une zêta : paramètres pleins, puis
+ * resserrement par les faits des requires (spec/pgo.md §3.1). */
+static void pgo_analyze_fn(PgoA *a, const TomNode *fn) {
+    PEnv env;
+    memset(&env, 0, sizeof env);
+    for (size_t i = 0; i < fn->list.count; i++) {
+        const TomNode *prm = fn->list.items[i];
+        const TomSymbol *s = tom_symbol_of(a->res, prm);
+        TomType t = a->ty->node_type[prm->id];
+        if (s && (t == TOM_TY_INT || t == TOM_TY_UINT))
+            penv_set(&env, s->id, t, piv_full_type(t));
+    }
+    for (size_t i = 0; i < fn->list2.count; i++) {
+        const TomNode *c = fn->list2.items[i];
+        if (c->kind != TOM_N_CONTRACT || !c->is_requires) continue;
+        LinFact facts[64];
+        size_t n = 0;
+        expand_fact(c->a, false, FACT_REQ, a->res, a->ty, fn, facts, &n, 64);
+        dyn_tighten(facts, n, &env, a);
+    }
+    pgo_stmts(a, &fn->list2, &env, true, fn);
+    penv_free(&env);
+}
+
+/* ------------------------------------------------------------------ */
 /* Passe 5                                                             */
 
 static const char *level_for(TomProofStatus st, bool is_requires) {
@@ -1250,9 +2408,9 @@ static const char *level_for(TomProofStatus st, bool is_requires) {
 static void format_rules(const Use *u, char *buf, size_t n) {
     buf[0] = '\0';
     size_t k = 0;
-    const char *names[3] = {"R1", "R2", "R3"};
-    bool flags[3] = {u->r1, u->r2, u->r3};
-    for (int i = 0; i < 3; i++) {
+    const char *names[4] = {"R1", "R2", "R3", "R4"};
+    bool flags[4] = {u->r1, u->r2, u->r3, u->r4};
+    for (int i = 0; i < 4; i++) {
         if (!flags[i]) continue;
         if (k > 0 && k + 1 < n) buf[k++] = ',';
         size_t m = strlen(names[i]);
@@ -1356,11 +2514,13 @@ int tom_verify(const TomAst *ast, const TomResolution *res, const TomTypes *type
                         use_fail.r1 = use_fail.r1 || eu.r1;
                         use_fail.r2 = use_fail.r2 || eu.r2;
                         use_fail.r3 = use_fail.r3 || eu.r3;
+                        use_fail.r4 = use_fail.r4 || eu.r4;
                     }
                     if (r != PR_PROVED) all_proved = false;
                     use_all.r1 = use_all.r1 || eu.r1;
                     use_all.r2 = use_all.r2 || eu.r2;
                     use_all.r3 = use_all.r3 || eu.r3;
+                    use_all.r4 = use_all.r4 || eu.r4;
                 }
                 if (any_failed) {
                     status = TOM_PROOF_FAILED;
@@ -1418,11 +2578,52 @@ int tom_verify(const TomAst *ast, const TomResolution *res, const TomTypes *type
     if (out->count > 1)
         qsort(out->items, out->count, sizeof *out->items, by_clause_start);
     out->obligations = out->count;
+    /* Analyse PGO (spec/pgo.md §3) : inconditionnelle — elle couvre
+     * aussi les fonctions et zêtas sans clause de contrat, les
+     * méthodes d'implémentations et les lambdas. */
+    out->pgo.nnodes = types->nnodes;
+    out->pgo.by_node = calloc(out->pgo.nnodes ? out->pgo.nnodes : 1, sizeof *out->pgo.by_node);
+    if (!out->pgo.by_node) exit(70);
+    {
+        PgoA pa;
+        memset(&pa, 0, sizeof pa);
+        pa.res = res;
+        pa.ty = types;
+        pa.out = out;
+        pa.lambda_done = calloc(types->nnodes ? types->nnodes : 1, sizeof *pa.lambda_done);
+        if (!pa.lambda_done) exit(70);
+        for (size_t i = 0; i < ast->count; i++) {
+            const TomNode *node = ast->nodes[i];
+            if ((node->kind == TOM_N_FUNC || node->kind == TOM_N_ZETA_DECL) &&
+                node->list2.count > 0)
+                pgo_analyze_fn(&pa, node);
+        }
+        /* Lambdas jamais atteintes par un corps analysé (p. ex. dans
+         * une déclaration de chaîne) : analysées isolément, captures
+         * et paramètres pleins. */
+        for (size_t i = 0; i < ast->count; i++) {
+            const TomNode *node = ast->nodes[i];
+            if (node->kind == TOM_N_LAMBDA && node->id < types->nnodes &&
+                !pa.lambda_done[node->id]) {
+                PEnv empty;
+                memset(&empty, 0, sizeof empty);
+                pgo_lambda_body(&pa, node, &empty, true, node);
+                penv_free(&empty);
+            }
+        }
+        free(pa.lambda_done);
+    }
     return 1;
+}
+
+bool tom_pgo_proven(const TomVerification *v, uint32_t node_id) {
+    if (!v || !v->pgo.by_node || node_id >= v->pgo.nnodes) return false;
+    return v->pgo.by_node[node_id];
 }
 
 void tom_verification_free(TomVerification *v) {
     for (size_t i = 0; i < v->count; i++) free(v->items[i].clause_text);
     free(v->items);
+    free(v->pgo.by_node);
     memset(v, 0, sizeof *v);
 }
