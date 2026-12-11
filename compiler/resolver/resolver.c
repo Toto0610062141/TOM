@@ -296,7 +296,7 @@ static void use(Resolver *r, const TomNode *ident) {
  * opaques, Option, Result, Array (0.3) et noms seulement déclarés. */
 static bool is_builtin_type_name(const char *name, uint32_t len) {
     static const char *const names[] = {"Int", "UInt", "Float", "Bool", "String", "Unit",
-                                        "IoError", "ParseError", "Option", "Result", "Array",
+                                        "IoError", "ParseError", "Byte", "Option", "Result", "Array",
                                         "Map"};
     for (size_t i = 0; i < sizeof names / sizeof names[0]; i++)
         if (strlen(names[i]) == len && memcmp(name, names[i], len) == 0) return true;

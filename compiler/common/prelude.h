@@ -22,6 +22,7 @@ enum {
     TOM_TY_UNIT,
     TOM_TY_IOERROR,    /* opaque */
     TOM_TY_PARSEERROR, /* opaque */
+    TOM_TY_BYTE,       /* 1.3 (OD-097, FFI-C-03) : entier non signé 8 bits */
     TOM_TY__BASE_COUNT
 };
 
@@ -140,6 +141,8 @@ typedef enum {
     TOM_B_FLOAT_TO_INT,
     TOM_B_INT_TO_UINT,
     TOM_B_UINT_TO_INT,
+    TOM_B_INT_TO_BYTE, /* 1.3 (OD-097, FFI-C-06) : int_to_byte(Int) -> Byte, vérifiée (TOM-RUN-012) */
+    TOM_B_BYTE_TO_INT, /* 1.3 (OD-097, FFI-C-06) : byte_to_int(Byte) -> Int, totale */
     TOM_B_FLOAT_TO_STRING,
     TOM_B_UINT_TO_STRING,
     TOM_B_BOOL_TO_STRING,

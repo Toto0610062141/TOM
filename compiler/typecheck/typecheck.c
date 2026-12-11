@@ -1340,7 +1340,7 @@ static bool comparable_rec(Checker *c, TomType t, TomType *vis, size_t nvis) {
     switch (k) {
     case TOM_TYK_BASE:
         return t == TOM_TY_INT || t == TOM_TY_UINT || t == TOM_TY_FLOAT || t == TOM_TY_BOOL ||
-               t == TOM_TY_STRING || t == TOM_TY_ERROR;
+               t == TOM_TY_STRING || t == TOM_TY_BYTE || t == TOM_TY_ERROR;
     case TOM_TYK_OPTION:
     case TOM_TYK_ARRAY:
         return comparable_rec(c, tom_type_arg(t, 0), vis, nvis);
@@ -1450,7 +1450,9 @@ static TomType binary(Checker *c, const TomNode *e, TomType expected) {
                     "« %s » non défini pour %s : un composant n'est pas comparable", sym,
                     tom_type_name(l));
         } else {
-            bool ok = eq_op ? (numeric(l) || l == TOM_TY_BOOL || l == TOM_TY_STRING) : numeric(l);
+            bool ok = eq_op ? (numeric(l) || l == TOM_TY_BOOL || l == TOM_TY_STRING ||
+                               l == TOM_TY_BYTE)
+                            : (numeric(l) || l == TOM_TY_BYTE);
             if (!ok)
                 err(c, "TOM-TYPE-006", e->span, "voir OD-049",
                     "« %s » non supporté en 0.1 pour %s", sym, tom_type_name(l));
@@ -1465,6 +1467,10 @@ static TomType binary(Checker *c, const TomNode *e, TomType expected) {
         return set(c, e, TOM_TY_ERROR);
     }
     if (lk == TOM_TYK_USER || lk == TOM_TYK_ARRAY) {
+        err(c, "TOM-TYPE-001", e->span, NULL, "« %s » non défini pour %s", sym, tom_type_name(l));
+        return set(c, e, TOM_TY_ERROR);
+    }
+    if (l == TOM_TY_BYTE) {
         err(c, "TOM-TYPE-001", e->span, NULL, "« %s » non défini pour %s", sym, tom_type_name(l));
         return set(c, e, TOM_TY_ERROR);
     }
@@ -2281,7 +2287,10 @@ static void stmt_assign(Checker *c, const TomNode *n) {
          * sur les entiers (la base et l'indice sont évalués une seule
          * fois — garanti côté codegen, voir le rapport de jalon). */
         bool ok = n->op == TOM_TK_PERCENT_ASSIGN ? integer(target) : numeric(target);
-        if (v != target) mismatch(c, n->b->span, target, v);
+        if (target == TOM_TY_BYTE)
+            err(c, "TOM-TYPE-001", n->span, NULL, "« %s » non défini pour %s",
+                tom_token_kind_text(n->op), tom_type_name(target));
+        else if (v != target) mismatch(c, n->b->span, target, v);
         else if (!ok)
             err(c, "TOM-TYPE-006", n->span, NULL, "« %s » non supporté en 0.1 pour %s",
                 tom_token_kind_text(n->op), tom_type_name(target));

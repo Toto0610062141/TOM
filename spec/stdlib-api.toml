@@ -27,7 +27,7 @@ semantics = [
 [prelude_0_1]
 status = "ratified"             # OD-058, étendu par OD-066 et OD-067 ; DR-03 en 0.2
 note = "Fonctions disponibles sans import. Pas de surcharge. Un Result ignoré produit TOM-TYPE-007."
-apis = ["to_string(Int) -> String", "assert(Bool, String) -> Unit", "stdout_write(String) -> Result[Unit, IoError]", "abs(Int) -> Int", "sqrt(Float) -> Float", "sin(Float) -> Float", "cos(Float) -> Float", "log(Float) -> Float", "pow(Float, Float) -> Float", "stdin_read_line() -> Result[String, IoError]", "parse_int(String) -> Result[Int, ParseError]", "arg_count() -> Int", "arg(Int) -> Option[String]", "random_int(Int, Int) -> Int", "min(Int, Int) -> Int", "max(Int, Int) -> Int", "int_to_float(Int) -> Float", "float_to_int(Float) -> Int", "int_to_uint(Int) -> UInt", "uint_to_int(UInt) -> Int", "float_to_string(Float) -> String", "uint_to_string(UInt) -> String", "bool_to_string(Bool) -> String", "concat(String, String) -> String", "byte_len(String) -> Int", "parse_float(String) -> Result[Float, ParseError]", "bit_and(UInt, UInt) -> UInt", "bit_or(UInt, UInt) -> UInt", "bit_xor(UInt, UInt) -> UInt", "bit_not(UInt) -> UInt", "shl(UInt, UInt) -> UInt", "shr(UInt, UInt) -> UInt"]
+apis = ["to_string(Int) -> String", "assert(Bool, String) -> Unit", "stdout_write(String) -> Result[Unit, IoError]", "abs(Int) -> Int", "sqrt(Float) -> Float", "sin(Float) -> Float", "cos(Float) -> Float", "log(Float) -> Float", "pow(Float, Float) -> Float", "stdin_read_line() -> Result[String, IoError]", "parse_int(String) -> Result[Int, ParseError]", "arg_count() -> Int", "arg(Int) -> Option[String]", "random_int(Int, Int) -> Int", "min(Int, Int) -> Int", "max(Int, Int) -> Int", "int_to_float(Int) -> Float", "float_to_int(Float) -> Int", "int_to_uint(Int) -> UInt", "uint_to_int(UInt) -> Int", "int_to_byte(Int) -> Byte", "byte_to_int(Byte) -> Int", "float_to_string(Float) -> String", "uint_to_string(UInt) -> String", "bool_to_string(Bool) -> String", "concat(String, String) -> String", "byte_len(String) -> Int", "parse_float(String) -> Result[Float, ParseError]", "bit_and(UInt, UInt) -> UInt", "bit_or(UInt, UInt) -> UInt", "bit_xor(UInt, UInt) -> UInt", "bit_not(UInt) -> UInt", "shl(UInt, UInt) -> UInt", "shr(UInt, UInt) -> UInt"]
 semantics = [
   "assert faux : TOM-RUN-003, message affiché",
   "abs(INT_MIN) : TOM-RUN-001",
@@ -44,6 +44,7 @@ semantics = [
   "float_to_string : plus courte représentation décimale qui relit la même valeur (strtod) ; NaN rend « nan », +inf « inf », -inf « -inf »",
   "uint_to_string : écriture décimale sans signe",
   "bool_to_string : « true » ou « false »",
+  "int_to_byte (1.3, OD-097, FFI-C-06) : conversion vérifiée ; argument hors de [0, 255] : TOM-RUN-012 ; byte_to_int : totale (extension zéro)",
   "concat : concaténation des deux chaînes, dans l'ordre",
   "byte_len : nombre d'octets UTF-8 de la chaîne, pas de caractères",
   "parse_float : accepte [espaces][+-]?chiffres[.chiffres][(e|E)[+-]?chiffres][espaces] ; « .5 », « 5. », « nan », « inf » et l'hexadécimal sont rejetés ; débordement vers l'infini : Err (hors plage) ; le dépassement inférieur rend 0.0 (avec le signe)",

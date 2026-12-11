@@ -442,6 +442,16 @@ static inline uint64_t tom_b_int_to_uint(int64_t v, int l, int c) {
     return (uint64_t)v;
 }
 
+/* 1.3 (OD-097, FFI-C-06) : conversion vérifiée Int -> Byte ; hors de
+ * [0, 255] : TOM-RUN-012. byte_to_int est totale (extension zéro). */
+static inline uint8_t tom_b_int_to_byte(int64_t v, int l, int c) {
+    if (v < 0 || v > 255)
+        tom_rt_fail("TOM-RUN-012", l, c, "int_to_byte : %" PRId64 " hors de [0, 255]", v);
+    return (uint8_t)v;
+}
+
+static inline int64_t tom_b_byte_to_int(uint8_t v) { return (int64_t)v; }
+
 static inline int64_t tom_b_uint_to_int(uint64_t v, int l, int c) {
     if (v > (uint64_t)INT64_MAX)
         tom_rt_fail("TOM-RUN-009", l, c, "uint_to_int : %" PRIu64 " dépasse INT64_MAX", v);

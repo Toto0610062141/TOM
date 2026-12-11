@@ -53,9 +53,9 @@ static char *dupn(const char *s, size_t n) {
 static void init_types(void) {
     if (types) return;
     static const char *const names[TOM_TY__BASE_COUNT] = {
-        "<erreur>", "Int", "UInt", "Float", "Bool", "String", "Unit", "IoError", "ParseError"};
+        "<erreur>", "Int", "UInt", "Float", "Bool", "String", "Unit", "IoError", "ParseError", "Byte"};
     static const char *const mangles[TOM_TY__BASE_COUNT] = {
-        "err", "int", "uint", "float", "bool", "str", "unit", "ioerror", "parseerror"};
+        "err", "int", "uint", "float", "bool", "str", "unit", "ioerror", "parseerror", "byte"};
     captypes = 64;
     types = calloc(captypes, sizeof *types);
     if (!types) exit(70);
@@ -609,6 +609,7 @@ int tom_type_lookup(const char *name, size_t len, TomType *out, int *arity) {
         {"Int", TOM_TY_INT},       {"UInt", TOM_TY_UINT},     {"Float", TOM_TY_FLOAT},
         {"Bool", TOM_TY_BOOL},     {"String", TOM_TY_STRING}, {"Unit", TOM_TY_UNIT},
         {"IoError", TOM_TY_IOERROR}, {"ParseError", TOM_TY_PARSEERROR},
+        {"Byte", TOM_TY_BYTE},
     };
     /* 0.5 : Instant et Duration sont des struct de std.time, plus des
      * noms déclarés du prélude ; seul Map reste seulement déclaré. */
@@ -686,6 +687,8 @@ void tom_prelude_init(void) {
     def(TOM_B_FLOAT_TO_INT, "float_to_int", TOM_TY_INT, 1, TOM_TY_FLOAT, E, true);
     def(TOM_B_INT_TO_UINT, "int_to_uint", TOM_TY_UINT, 1, TOM_TY_INT, E, true);
     def(TOM_B_UINT_TO_INT, "uint_to_int", TOM_TY_INT, 1, TOM_TY_UINT, E, true);
+    def(TOM_B_INT_TO_BYTE, "int_to_byte", TOM_TY_BYTE, 1, TOM_TY_INT, E, true);
+    def(TOM_B_BYTE_TO_INT, "byte_to_int", TOM_TY_INT, 1, TOM_TY_BYTE, E, true);
     def(TOM_B_FLOAT_TO_STRING, "float_to_string", TOM_TY_STRING, 1, TOM_TY_FLOAT, E, true);
     def(TOM_B_UINT_TO_STRING, "uint_to_string", TOM_TY_STRING, 1, TOM_TY_UINT, E, true);
     def(TOM_B_BOOL_TO_STRING, "bool_to_string", TOM_TY_STRING, 1, TOM_TY_BOOL, E, true);
