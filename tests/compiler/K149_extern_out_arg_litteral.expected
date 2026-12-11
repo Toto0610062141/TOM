@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+K149_extern_out_arg_litteral.tom:8:15: erreur[TOM-TYPE-032]: argument du paramètre « out » « n » non conforme : le nom d'une variable locale « let mut » est attendu
+  aide : déclarer une variable locale « let mut nom: Type = … », puis passer son seul nom en argument du paramètre « out »
+--- exit 1

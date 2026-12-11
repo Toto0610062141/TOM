@@ -2205,3 +2205,45 @@ file = "K145_extern_param_struct_tom.tom"
 mode = "REJECT"
 object = "1.3 : paramètre de type struct TOM dans une signature extern : TOM-TYPE-023"
 rule = "FFI-D-01 / TOM-TYPE-023 (OD-097)"
+
+[[case]]
+id = "K146"
+file = "K146_extern_owned_tableau.tom"
+mode = "REJECT"
+object = "1.3 niveau B : « owned » sur Array[T] refusé : TOM-TYPE-031"
+rule = "FFI-F-04 / TOM-TYPE-031 (OD-097)"
+
+[[case]]
+id = "K147"
+file = "K147_extern_owned_chaine.tom"
+mode = "REJECT"
+object = "1.3 niveau B : « owned » sur String refusé : TOM-TYPE-031"
+rule = "FFI-F-04 / TOM-TYPE-031 (OD-097)"
+
+[[case]]
+id = "K148"
+file = "K148_extern_out_tableau.tom"
+mode = "REJECT"
+object = "1.3 niveau B : « out » sur Array[T] refusé : TOM-TYPE-031"
+rule = "FFI-F-06 / TOM-TYPE-031 (OD-097)"
+
+[[case]]
+id = "K149"
+file = "K149_extern_out_arg_litteral.tom"
+mode = "REJECT"
+object = "1.3 niveau B : argument d'un paramètre « out » = littéral : TOM-TYPE-032"
+rule = "FFI-F-07 / TOM-TYPE-032 (OD-097)"
+
+[[case]]
+id = "K150"
+file = "K150_extern_out_arg_immuable.tom"
+mode = "REJECT"
+object = "1.3 niveau B : argument d'un paramètre « out » = variable immuable : TOM-TYPE-032"
+rule = "FFI-F-07 / TOM-TYPE-032 (OD-097)"
+
+[[case]]
+id = "K151"
+file = "K151_mode_param_def_ordinaire.tom"
+mode = "REJECT"
+object = "1.3 niveau B : mode « mut » sur un paramètre de « def » ordinaire : TOM-PARSE-013"
+rule = "FFI-F-01 / TOM-PARSE-013 (OD-097)"

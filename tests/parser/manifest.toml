@@ -776,3 +776,19 @@ file = "P175_extern_type_struct.tom"
 mode = "ACCEPT"
 object = "1.3 : déclarations « extern type » et « extern struct » (productions extern_type_decl et extern_struct_decl)"
 rule = "spec/ffi.md §5 / spec/grammar.ebnf (OD-097)"
+
+[[case]]
+id = "P176"
+alias = "PARSE-176"
+file = "P176_extern_modes.tom"
+mode = "ACCEPT"
+object = "1.3 niveau B : modes « mut », « owned », « out » en préfixe de paramètres « extern def » (production ffi_parameter)"
+rule = "FFI-F-01 / spec/grammar.ebnf ffi_parameter (OD-097)"
+
+[[case]]
+id = "P177"
+alias = "PARSE-177"
+file = "P177_mode_def_ordinaire.tom"
+mode = "REJECT"
+object = "1.3 niveau B : mode « owned » sur un paramètre de « def » ordinaire → TOM-PARSE-013"
+rule = "FFI-F-01 / TOM-PARSE-013 (OD-097)"

@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+K146_extern_owned_tableau.tom:3:24: erreur[TOM-TYPE-031]: mode « owned » incompatible avec le type Array[Int] d'un paramètre « extern »
+  aide : choisir un mode admis pour ce type par la matrice de spec/ffi.md §6.5, ou retirer le mode (emprunt en lecture par défaut)
+--- exit 1

@@ -1,0 +1,44 @@
+; TOM-IR 0.6
+; source : I017_extern_modes.tom
+
+extern def @fill(mut Array[Int]) -> Unit
+extern def @get_len(out Int) -> Int
+
+entry @tom_f_main
+
+def @tom_f_main() -> Int:
+entry:
+    %s1 = alloc : Array[Int]
+    %s2 = alloc : Int
+    %s3 = alloc : Int
+    %t2 = const 1 : Int
+    %t3 = const 2 : Int
+    %t4 = const 3 : Int
+    %t1 = make.array [%t2, %t3, %t4] : Array[Int]
+    store %s1, %t1
+    %t5 = const 0 : Int
+    store %s2, %t5
+    detach %s1 : Array[Int]
+    %t6 = load %s1 : Array[Int]
+    retain %t6 : Array[Int]
+    %t7 = call @fill(%t6) : Unit @10:9
+    %t8 = call @get_len(%s2) : Int @11:17
+    store %s3, %t8
+    %t9 = load %s1 : Array[Int]
+    retain %t9 : Array[Int]
+    %t10 = const 0 : Int
+    %t11 = get.index %t9, %t10 : Int @12:32
+    %t12 = load %s2 : Int
+    %t13 = iaddn %t11, %t12 : Int @12:32
+    %t14 = load %s3 : Int
+    %t15 = iadd %t13, %t14 : Int @12:32
+    %t16 = call @builtin.to_string(%t15) : String @12:22
+    %t17 = call @builtin.stdout_write(%t16) : Result[Unit, IoError] @12:9
+    release %t16 : String
+    %t18 = const "\012" : String
+    %t19 = call @builtin.stdout_write(%t18) : Result[Unit, IoError] @13:9
+    release %t18 : String
+    %t20 = const 0 : Int
+    %t21 = load %s1 : Array[Int]
+    release %t21 : Array[Int]
+    ret %t20

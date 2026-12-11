@@ -1,0 +1,10 @@
+unsafe module
+
+extern def f(out n: Int) -> Int
+
+def main() -> Int:
+    let n = 0
+    let mut r = 0
+    unsafe:
+        r = f(n)
+    return r

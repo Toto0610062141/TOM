@@ -1,0 +1,14 @@
+unsafe module
+
+extern def fill(mut xs: Array[Int])
+extern def get_len(out n: Int) -> Int
+
+def main() -> Int:
+    let mut xs = [1, 2, 3]
+    let mut n = 0
+    unsafe:
+        fill(xs)
+        let r = get_len(n)
+        stdout_write(to_string(xs[0] + n + r))
+        stdout_write("\n")
+    return 0

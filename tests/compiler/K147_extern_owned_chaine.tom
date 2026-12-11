@@ -1,0 +1,6 @@
+unsafe module
+
+extern def f(owned s: String) -> Int
+
+def main() -> Int:
+    return 0

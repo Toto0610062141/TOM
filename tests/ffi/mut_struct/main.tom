@@ -1,0 +1,17 @@
+unsafe module
+
+extern struct PointC:
+    x: Int
+    y: Int
+
+extern def add_to(mut p: PointC, dx: Int, dy: Int)
+
+def main() -> Int:
+    let p = PointC(3, 4)
+    unsafe:
+        add_to(p, 10, 100)
+        stdout_write(to_string(p.x))
+        stdout_write(" ")
+        stdout_write(to_string(p.y))
+        stdout_write("\n")
+    return 0

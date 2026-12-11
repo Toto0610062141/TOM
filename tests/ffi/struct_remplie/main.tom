@@ -9,7 +9,7 @@ extern struct PointC:
     inner: Inner
     tag: Byte
 
-extern def fill_point(p: PointC)
+extern def fill_point(mut p: PointC)
 
 def main() -> Int:
     let p = PointC()

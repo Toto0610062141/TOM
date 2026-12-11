@@ -1,0 +1,7 @@
+unsafe module
+
+def f(mut x: Int) -> Int:
+    return x
+
+def main() -> Int:
+    return f(1)

@@ -676,6 +676,39 @@ compilateur : **1.0.0**. Critère central atteint et prouvé :
   `err_extern_type`. Restent spécifiés, non implémentés : niveau B
   (modes `mut`/`owned`/`out`) et niveau C (callbacks, `export`,
   `--header`, `--shared`).
+- **Niveau B implémenté (1.3, 2026-12-11)** : modes de propriété
+  `mut` / `owned` / `out` (préfixes de paramètres `extern def`,
+  champ `ffi_mode` de l'AST ; mode écrit ailleurs — paramètre de
+  `def` ordinaire, champ, type de retour — refusé par
+  TOM-PARSE-013) ; matrice mode × type de spec/ffi.md §6.5 vérifiée
+  au typage (TOM-TYPE-031) ; argument d'un paramètre `out` = nom
+  d'une variable locale `let mut` (TOM-TYPE-032). Prototypes
+  dérivés par mode sur les deux backends : emprunt lecture `const`
+  y compris `const Nom *` pour les `extern struct` (note de
+  FFI-F-02 résolue ; le test niveau A `struct_remplie` passe en
+  `mut`, les aides en lecture de `struct_construite` sont `const`
+  côté C), `mut` non const, `out` = adresse de la variable
+  (scalaire `T *`, opaque `T **`, `extern struct` `Nom **` avec
+  boîte fraîche allouée avant l'appel, `Option[opaque]` par
+  temporaire pointeur répercuté). `mut` sur `Array[T]` :
+  détachement copie-à-l'écriture (`tom_arr_detach` / instruction
+  IR `detach`) avant l'appel si le tampon est partagé. `owned` sur
+  `extern struct` : le code produit ne relâche pas la boîte ; les
+  aides `tom_ffi_alloc` / `tom_ffi_free` / `tom_ffi_retain` sont
+  devenues des symboles publics du runtime, appelables depuis une
+  unité de traduction C séparée (preuve : test `owned_struct`).
+  L'IR porte les modes dans l'en-tête `extern` et l'emplacement
+  `%sN` comme argument `out` (snapshot I017). Tests : FFI bout en
+  bout `mut_tableau` (avec cas de partage), `mut_struct`,
+  `borrow_const`, `out_scalaire`, `out_opaque`, `out_option`,
+  `out_struct`, `owned_struct` (× 2 backends) ; rejets K146–K151 ;
+  parseur P176/P177 ; IR I017. Vérification LSan ciblée : aucune
+  fuite ni double libération de boîte sur les tests `owned`/`out`
+  (les seuls rapports sont les fuites de temporaires de chaînes
+  préexistantes du backend C11, régime `detect_leaks=0` de
+  `make sanitize` ; le backend LLVM est intégralement propre).
+  Reste spécifié, non implémenté : niveau C (callbacks, `export`,
+  `--header`, `--shared`).
 - **Reste à faire (chantier 1.3, étapes suivantes)** : niveau B
   (modes), niveau C (callbacks, mot-clé `export` actif —
   `spec/keywords.txt` à mettre à jour à ce moment-là ; en-tête

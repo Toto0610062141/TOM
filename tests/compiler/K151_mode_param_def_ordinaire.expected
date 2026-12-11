@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+K151_mode_param_def_ordinaire.tom:3:7: erreur[TOM-PARSE-013]: mode de propriété « mut » écrit sur un paramètre d'une fonction ordinaire
+  aide : les modes « mut », « owned » et « out » ne s'écrivent qu'en préfixe d'un paramètre d'une déclaration « extern def » ou « export def »
+--- exit 1

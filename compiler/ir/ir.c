@@ -203,6 +203,18 @@ struct IrGen {
         int slot;
     } zslots[256];
     size_t nzslots;
+    /* 1.3 niveau B : emplacements des arguments « mut » Array[T]
+     * exprimés (non identifiants) d'appels « extern » — l'argument est
+     * rangé dans l'emplacement, détaché (copie à l'écriture), puis
+     * relu pour l'appel, miroir du temporaire adressable du backend
+     * C11. Indexés par (unité, nœud d'appel, indice d'argument). */
+    struct {
+        const TomModule *mod;
+        uint32_t id;
+        int arg;
+        int slot;
+    } mslots[256];
+    size_t nmslots;
 };
 
 /* ------------------------------------------------------------------ */
@@ -1233,10 +1245,30 @@ static void prewalk_expr(IrGen *g, const TomNode *e) {
         prewalk_expr(g, e->a);
         prewalk_expr(g, e->b);
         return;
-    case TOM_N_CALL:
+    case TOM_N_CALL: {
         if (e->a && e->a->kind != TOM_N_LAMBDA) prewalk_expr(g, e->a);
+        /* 1.3 niveau B : un argument « mut » Array[T] d'un appel
+         * « extern » qui n'est pas un simple identifiant reçoit un
+         * emplacement (détachement avant l'appel, voir mslots). */
+        const TomSymbol *cs =
+            e->a && e->a->kind == TOM_N_IDENT ? tom_symbol_of(g->res, e->a) : NULL;
+        if (cs && cs->kind == TOM_SYM_FUNC && cs->decl->kind == TOM_N_EXTERN) {
+            for (size_t i = 0; i < e->list.count && i < cs->decl->list.count; i++) {
+                const TomNode *prm = cs->decl->list.items[i];
+                if (prm->ffi_mode == TOM_FFI_MUT &&
+                    tom_type_kind(type_of(g, prm)) == TOM_TYK_ARRAY &&
+                    e->list.items[i]->kind != TOM_N_IDENT && g->nmslots < 256) {
+                    g->mslots[g->nmslots].mod = g->module;
+                    g->mslots[g->nmslots].id = e->id;
+                    g->mslots[g->nmslots].arg = (int)i;
+                    g->mslots[g->nmslots].slot = new_slot(g, type_of(g, prm));
+                    g->nmslots++;
+                }
+            }
+        }
         for (size_t i = 0; i < e->list.count; i++) prewalk_expr(g, e->list.items[i]);
         return;
+    }
     case TOM_N_ARRAY_LIT:
         for (size_t i = 0; i < e->list.count; i++) prewalk_expr(g, e->list.items[i]);
         return;
@@ -1719,6 +1751,96 @@ static unsigned ir_run_call(IrGen *g, const TomNode *e) {
     return r;
 }
 
+/* Emplacement temporaire d'un argument « mut » Array exprimé
+ * (voir mslots), ou -1. */
+static int mslot_of(IrGen *g, const TomNode *e, int arg) {
+    for (size_t i = 0; i < g->nmslots; i++)
+        if (g->mslots[i].mod == g->module && g->mslots[i].id == e->id &&
+            g->mslots[i].arg == arg)
+            return g->mslots[i].slot;
+    return -1;
+}
+
+/* 1.3 niveau B (§6) : appel « extern » à modes — chemin dédié, miroir
+ * du backend C11. « mut » Array[T] : « detach » de l'emplacement de
+ * la variable (argument identifiant) ou de l'emplacement temporaire
+ * de l'argument exprimé, avant l'appel. « out » : l'argument n'est
+ * pas évalué ; le jeton d'argument de l'instruction « call » est
+ * l'emplacement « %sN » de la variable, dont le backend prend
+ * l'adresse ; pour un « extern struct », l'ancienne boîte est
+ * relâchée et une boîte fraîche (make.struct à zéro champ) est
+ * rangée dans l'emplacement avant l'appel. « owned » : aucun effet
+ * ici — comme en C11, aucun « release » d'argument n'est émis pour
+ * un appel « extern ». */
+static unsigned ir_extern_call(IrGen *g, const TomNode *e, const TomSymbol *s) {
+    const TomNode *decl = s->decl;
+    size_t n = e->list.count < 64 ? e->list.count : 64;
+    char argtok[64][24];
+    for (size_t i = 0; i < n; i++) {
+        const TomNode *prm = decl->list.items[i];
+        TomType pt = type_of(g, prm);
+        if (prm->ffi_mode == TOM_FFI_MUT && tom_type_kind(pt) == TOM_TYK_ARRAY &&
+            e->list.items[i]->kind == TOM_N_IDENT) {
+            const TomSymbol *as = tom_symbol_of(g->res, e->list.items[i]);
+            int slot = as ? slot_of_sym(g, as) : -1;
+            if (slot >= 0) {
+                char *tn = ir_type_dup(pt);
+                ir_ins(g, "detach %%s%d : %s", slot + 1, tn);
+                free(tn);
+            }
+        }
+    }
+    for (size_t i = 0; i < n; i++) {
+        const TomNode *prm = decl->list.items[i];
+        TomType pt = type_of(g, prm);
+        const TomNode *arg = e->list.items[i];
+        if (prm->ffi_mode == TOM_FFI_OUT) {
+            const TomSymbol *as = tom_symbol_of(g->res, arg);
+            int slot = as ? slot_of_sym(g, as) : -1;
+            const TomTypeInfo *info =
+                tom_type_kind(pt) == TOM_TYK_USER ? user_decl_of(g, pt) : NULL;
+            if (info && info->is_extern_struct && slot >= 0) {
+                ir_release_slot(g, slot, pt);
+                unsigned bk = ir_new_tmp(g);
+                char *tn = ir_type_dup(pt);
+                ir_ins(g, "%%t%u = make.struct @%s() : %s", bk, tom_type_mangle(pt),
+                       tn);
+                free(tn);
+                ir_store(g, slot, bk);
+            }
+            snprintf(argtok[i], sizeof argtok[i], "%%s%d", slot + 1);
+            continue;
+        }
+        unsigned v = ir_expr(g, arg);
+        if (prm->ffi_mode == TOM_FFI_MUT && tom_type_kind(pt) == TOM_TYK_ARRAY &&
+            arg->kind != TOM_N_IDENT) {
+            int slot = mslot_of(g, e, (int)i);
+            if (slot >= 0) {
+                ir_store(g, slot, v);
+                char *tn = ir_type_dup(pt);
+                ir_ins(g, "detach %%s%d : %s", slot + 1, tn);
+                free(tn);
+                v = ir_load(g, slot, pt);
+            }
+        }
+        snprintf(argtok[i], sizeof argtok[i], "%%t%u", v);
+    }
+    TomType rt = type_of(g, e);
+    unsigned k = ir_new_tmp(g);
+    Str str;
+    str_init(&str);
+    str_addf(&str, "%%t%u = call @%.*s(", k, (int)s->name_len, s->name);
+    for (size_t i = 0; i < n; i++) {
+        if (i) str_add(&str, ", ");
+        str_add(&str, argtok[i]);
+    }
+    str_add(&str, ") : ");
+    type_str(rt, &str);
+    str_addf(&str, " @%d:%d", POS(e));
+    ir_ins_str(g, &str);
+    return k;
+}
+
 static unsigned ir_call(IrGen *g, const TomNode *e) {
     const TomNode *callee = e->a;
     const TomModule *smod = NULL;
@@ -1731,6 +1853,10 @@ static unsigned ir_call(IrGen *g, const TomNode *e) {
     }
     /* ZÊTA : la forme « run » abaisse la chaîne au site d'appel. */
     if (s && s->kind == TOM_SYM_ZETA_RUN) return ir_run_call(g, e);
+    /* 1.3 niveau B : les appels « extern » ont leur chemin dédié
+     * (modes de propriété, §6). */
+    if (s && s->kind == TOM_SYM_FUNC && s->decl->kind == TOM_N_EXTERN)
+        return ir_extern_call(g, e, s);
     if (!s || (s->kind != TOM_SYM_CTOR && s->kind != TOM_SYM_USER_CTOR &&
                s->kind != TOM_SYM_BUILTIN && s->kind != TOM_SYM_FUNC))
         return ir_call_method_or_value(g, e);
@@ -2662,6 +2788,7 @@ static void ir_fn_reset(IrGen *g) {
     g->nscopes = 0;
     g->nloops = 0;
     g->nzslots = 0;
+    g->nmslots = 0;
     g->result_slot = -1;
     g->cur_term = false;
     g->cur_blk = 0;
@@ -3116,6 +3243,12 @@ TomIrModule *tom_ir_build(const TomProgram *prog, const char *source_name, bool 
             str_addf(&str, "extern def @%.*s(", (int)d->name_len, d->name);
             for (size_t j = 0; j < d->list.count; j++) {
                 if (j) str_add(&str, ", ");
+                /* 1.3 niveau B : le mode de chaque paramètre précède
+                 * son type (« mut Array[Int] », « out Int »…) — le
+                 * backend LLVM en dérive le prototype et le
+                 * marshalling, à parité avec le backend C11. */
+                if (d->list.items[j]->ffi_mode != TOM_FFI_BORROW)
+                    str_addf(&str, "%s ", tom_ffi_mode_name(d->list.items[j]->ffi_mode));
                 type_str(mod->types->node_type[d->list.items[j]->id], &str);
             }
             str_add(&str, ") -> ");

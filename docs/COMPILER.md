@@ -655,6 +655,58 @@ SYBIL TOM validé de bout en bout sous backend LLVM
   produit le même exécutable avec et sans `--no-pgo` (vérifié sur
   le corpus FFI).
 
+## FFI 1.3 niveau B — implémenté (OD-097, modes de propriété)
+
+- **AST et parser** : le mode est un champ `ffi_mode` (`TomFfiMode`)
+  du nœud `TOM_N_PARAM`, renseigné par le seul parseur des
+  déclarations `extern def` (préfixe contextuel : `mut` mot-clé,
+  `owned`/`out` identifiants reconnus comme modes uniquement devant
+  un autre identifiant — `def f(owned: Int)` garde un paramètre
+  nommé `owned`). Partout ailleurs (paramètre de `def`, de trait,
+  de zêta ou de lambda, champ, type de retour), un préfixe de mode
+  est refusé par **TOM-PARSE-013**. Le dump d'AST et `tomc fmt`
+  réémettent le préfixe.
+- **Typage** : la matrice mode × type de spec/ffi.md §6.5 est
+  vérifiée dans la passe des signatures `extern` (**TOM-TYPE-031**,
+  seulement pour les types par ailleurs admis — sinon
+  TOM-TYPE-023 porte le refus) ; la forme des arguments `out` est
+  vérifiée au site d'appel dans `named_call` : le nom d'une
+  variable locale `let mut` (symbole `TOM_SYM_LOCAL` mutable),
+  sinon **TOM-TYPE-032**. Aucun contrôle d'usage après transfert
+  `owned` (obligation documentée, spec/ffi.md §8.3).
+- **IR** : l'en-tête `extern def @nom(...)` porte le mode en
+  préfixe de chaque type de paramètre (`mut Array[Int]`,
+  `out Int`). Les appels `extern` ont un chemin dédié
+  (`ir_extern_call`) : `detach` de l'emplacement avant un prêt
+  `mut` de tableau, argument `out` = jeton d'emplacement `%sN`,
+  boîte fraîche `make.struct @Type()` rangée dans l'emplacement
+  pour un `out` d'`extern struct` (spec/ir.md §4 et §5).
+- **Backend C11** : prototypes dérivés ajustés par mode — emprunt
+  lecture `const` (y compris `const Nom *` pour les `extern
+  struct`, résolution de la note de FFI-F-02), `mut` non const,
+  `out` = adresse de la variable (`&v_…`), sauf `Option[opaque]`
+  qui transite par un temporaire pointeur nu répercuté après
+  l'appel. `mut` sur `Array[T]` : `tom_arr_detach` sur la variable
+  (argument identifiant) ou sur le temporaire (argument exprimé)
+  avant l'appel. `owned` sur `extern struct` : aucun code
+  supplémentaire — la discipline existante ne relâche jamais les
+  arguments d'un appel `extern`, la référence du temporaire est
+  transférée à C.
+- **Backend LLVM** : le registre des extern de l'en-tête IR
+  conserve les modes (`g_ext_modes`) ; le prototype dérivé d'un
+  `out` est un `ptr` unique, l'argument est l'alloca de
+  l'emplacement (pour `Option[opaque]` : alloca pointeur
+  temporaire + reconstruction de la valeur `Option` après
+  l'appel, miroir du C11). La constance n'a pas d'expression sur
+  les pointeurs opaques LLVM.
+- **Runtime** : `tom_ffi_alloc`, `tom_ffi_free` et
+  `tom_ffi_retain` sont désormais des symboles **publics** (non
+  `static`) de `runtime/tom_runtime.h` : une unité de traduction C
+  séparée peut les déclarer et les appeler (preuve : le test
+  `owned_struct`, dont le `helper.c` libère la boîte reçue par
+  `tom_ffi_free` déclarée chez lui). Le runtime reste inclus une
+  seule fois par programme produit — aucune définition dupliquée.
+
 ## Limites annoncées (0.3 et 0.4)
 
 - **1.0 / tomc-sh** : périmètre TOM-SH seulement (voir ci-dessus) —

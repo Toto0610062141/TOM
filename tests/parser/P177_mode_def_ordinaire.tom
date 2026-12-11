@@ -1,0 +1,5 @@
+def f(owned x: Int) -> Int:
+    return x
+
+def main() -> Int:
+    return f(1)

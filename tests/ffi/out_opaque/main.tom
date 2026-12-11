@@ -1,0 +1,21 @@
+unsafe module
+
+extern type Handle
+extern def null_handle() -> Handle
+extern def open_handle(out h: Handle) -> Int
+extern def handle_value(h: Handle) -> Int
+extern def close_handle(h: Handle)
+
+def main() -> Int:
+    let mut r = 0
+    let mut v = 0
+    unsafe:
+        let mut h = null_handle()
+        r = open_handle(h)
+        v = handle_value(h)
+        close_handle(h)
+    stdout_write(to_string(r))
+    stdout_write(" ")
+    stdout_write(to_string(v))
+    stdout_write("\n")
+    return 0

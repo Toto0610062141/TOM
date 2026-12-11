@@ -1,0 +1,13 @@
+unsafe module
+
+extern def write_name(out n: Int) -> Int
+
+def main() -> Int:
+    let mut n = 64
+    unsafe:
+        let r = write_name(n)
+        stdout_write(to_string(n))
+        stdout_write(" ")
+        stdout_write(to_string(r))
+        stdout_write("\n")
+    return 0

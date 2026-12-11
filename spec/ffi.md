@@ -6,9 +6,10 @@ Décision : **OD-097** (`spec/OPEN_DECISIONS.md`). Texte normatif de
 la FFI 1.3 ; il étend le socle 0.6 (OD-079) sans le contredire :
 tout ce que la 0.6 admettait reste admis, avec les mêmes
 diagnostics, sauf le résumé de TOM-TYPE-023, mis à jour (§3.1).
-**Spécifié, non implémenté** (voir `spec/STATUS.md`) : aucun
-programme utilisant les constructions nouvelles de la présente
-spécification n'est accepté par tomc 1.2.0.
+**État d'implémentation** (voir `spec/STATUS.md`) : spécifié
+avant tomc 1.2.0 ; le type `Byte`, le niveau A (§5) et le niveau B
+(§6, modes de propriété) sont implémentés ; le niveau C (§7,
+callbacks, exports, `--header`, `--shared`) reste à implémenter.
 
 **Principe directeur.** La frontière C reste entièrement contenue
 dans le monde `unsafe` (module déclaré, blocs `unsafe:`). La 1.3
@@ -538,6 +539,20 @@ extern def traite(mut buf: Array[Byte], owned h: Handle, out n: Int) -> Int
   l'emprunt mutable ; au niveau A, la discipline « ne pas écrire
   hors intention » est une obligation documentée du programmeur
   (§8), pas une propriété du prototype.*
+  **Résolue au niveau B (2026-12-11)** : les modes sont implémentés ;
+  l'emprunt lecture d'un `extern struct` donne désormais le
+  prototype `const Nom *` sur le backend C11 (le backend LLVM, à
+  pointeurs opaques, ne distingue pas la constance), et l'écriture
+  des champs par le callee passe par un paramètre déclaré `mut`
+  (le test niveau A `struct_remplie` a été adapté en ce sens ; les
+  aides en lecture seule de `struct_construite` sont devenues
+  `const` côté C). Sur le backend C11, un paramètre `Array[T]` prêté
+  en `mut` est détaché (copie à l'écriture, `tom_arr_detach`) avant
+  l'appel quand son tampon est partagé : la mutation de C n'est
+  visible que par la référence passée à l'appel. Aucun détachement
+  n'existe pour `String` en `mut` (le runtime n'a pas d'équivalent
+  pour les chaînes) : la validité des octets écrits reste une
+  obligation du programmeur (FFI-F-03, §8.3).
 - **FFI-F-03. `mut` — emprunt mutable.** Durée = l'appel, comme
   l'emprunt lecture, mais le pointeur C n'est pas `const` : C peut
   écrire dans les données prêtées (`Array[T]`, `String` — les

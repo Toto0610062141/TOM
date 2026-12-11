@@ -1,0 +1,13 @@
+(program
+  (unsafe-module)
+  (extern-type Handle @3:1)
+  (extern traite @4:1
+    (params (mut buf : Array[Byte] @4:23) (owned h : Handle @4:47) (out n : Int @4:62))
+    (returns Int))
+  (def main @6:1
+    (params)
+    (returns Int)
+    (body
+      (return (int 0 @7:12) @7:5)
+    ))
+)

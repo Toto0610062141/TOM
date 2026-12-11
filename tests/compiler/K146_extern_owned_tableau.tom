@@ -1,0 +1,6 @@
+unsafe module
+
+extern def f(owned xs: Array[Int]) -> Int
+
+def main() -> Int:
+    return 0

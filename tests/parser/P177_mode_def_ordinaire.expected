@@ -1,0 +1,11 @@
+(program
+  (def main @4:1
+    (params)
+    (returns Int)
+    (body
+      (return (call (ident f @5:12) (int 1 @5:14) @5:12) @5:5)
+    ))
+)
+--- diagnostics
+P177_mode_def_ordinaire.tom:1:7: erreur[TOM-PARSE-013]: mode de propriété « owned » écrit sur un paramètre d'une fonction ordinaire
+  aide : les modes « mut », « owned » et « out » ne s'écrivent qu'en préfixe d'un paramètre d'une déclaration « extern def » ou « export def »

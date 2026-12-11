@@ -1,0 +1,15 @@
+unsafe module
+
+extern struct PointC:
+    x: Int
+    y: Int
+
+extern def consume(owned p: PointC) -> Int
+
+def main() -> Int:
+    let p = PointC(20, 22)
+    unsafe:
+        let r = consume(p)
+        stdout_write(to_string(r))
+        stdout_write("\n")
+    return 0

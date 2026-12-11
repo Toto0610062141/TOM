@@ -1,0 +1,17 @@
+unsafe module
+
+extern struct PointC:
+    x: Int
+    y: Int
+
+extern def make_point(out p: PointC, v: Int)
+
+def main() -> Int:
+    let mut p = PointC()
+    unsafe:
+        make_point(p, 5)
+        stdout_write(to_string(p.x))
+        stdout_write(" ")
+        stdout_write(to_string(p.y))
+        stdout_write("\n")
+    return 0

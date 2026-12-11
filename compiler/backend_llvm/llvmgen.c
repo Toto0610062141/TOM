@@ -183,6 +183,9 @@ static long ext_find(const char *name);
 static TType ***g_ext_params;
 static size_t *g_ext_nparams;
 static TType **g_ext_ret;
+/* 1.3 niveau B : mode de propriété (TomFfiMode) de chaque paramètre,
+ * lu dans l'en-tête IR (« mut » / « owned » / « out » devant le type). */
+static int **g_ext_modes;
 
 /* Analyse d'un type : curseur sur la chaîne. */
 typedef struct {
@@ -3136,11 +3139,64 @@ static void translate_func(Gen *g, const TomIrFunc *src, FuncInfo *fi) {
                             Str args;
                             str_init(&args);
                             bool optret = false;
+                            /* 1.3 niveau B : paramètres « out »
+                             * Option[opaque] — emplacements et
+                             * temporaires pointeurs dont la valeur
+                             * écrite par C est répercutée dans
+                             * l'emplacement après l'appel. */
+                            char wb_slot[64][32], wb_holder[64][32],
+                                wb_ty[64][1024];
+                            size_t nwb = 0;
                             if (ei >= 0 && g_ext_params[ei]) {
                                 for (size_t q = 0; q < g_ext_nparams[ei] && q < nr; q++) {
                                     TType *pt = g_ext_params[ei][q];
+                                    int mode = g_ext_modes[ei] ? g_ext_modes[ei][q]
+                                                               : TOM_FFI_BORROW;
                                     if (q) str_add(&args, ", ");
-                                    if (pt->kind == TK_ARRAY) {
+                                    if (mode == TOM_FFI_OUT) {
+                                        if (pt->kind == TK_OPTION) {
+                                            /* L'emplacement contient la
+                                             * valeur Option { i8, ptr } ;
+                                             * C attend l'adresse d'un
+                                             * pointeur nu : alloca
+                                             * temporaire initialisé depuis
+                                             * l'emplacement, répercuté
+                                             * après l'appel (miroir du
+                                             * backend C11). */
+                                            char olt[1024], cur[32], tg[32], vl[32],
+                                                ne[32], sel[32], holder[32];
+                                            llvm_ty_str(g, pt, olt, sizeof olt);
+                                            emitf(&f, "%s = load %s, ptr %s",
+                                                  fn_tmp(&f, cur, sizeof cur), olt,
+                                                  regs[q]);
+                                            emitf(&f, "%s = extractvalue %s %s, 0",
+                                                  fn_tmp(&f, tg, sizeof tg), olt, cur);
+                                            emitf(&f, "%s = extractvalue %s %s, 1",
+                                                  fn_tmp(&f, vl, sizeof vl), olt, cur);
+                                            emitf(&f, "%s = icmp ne i8 %s, 0",
+                                                  fn_tmp(&f, ne, sizeof ne), tg);
+                                            emitf(&f, "%s = select i1 %s, ptr %s, ptr null",
+                                                  fn_tmp(&f, sel, sizeof sel), ne, vl);
+                                            emitf(&f, "%s = alloca ptr",
+                                                  fn_tmp(&f, holder, sizeof holder));
+                                            emitf(&f, "store ptr %s, ptr %s", sel, holder);
+                                            str_addf(&args, "ptr %s", holder);
+                                            if (nwb < 64) {
+                                                snprintf(wb_slot[nwb], 32, "%s", regs[q]);
+                                                snprintf(wb_holder[nwb], 32, "%s", holder);
+                                                snprintf(wb_ty[nwb], 1024, "%s", olt);
+                                                nwb++;
+                                            }
+                                        } else {
+                                            /* Scalaire, opaque ou
+                                             * « extern struct » :
+                                             * l'emplacement EST la
+                                             * cellule à écrire (pour un
+                                             * « extern struct », l'IR y a
+                                             * rangé la boîte fraîche). */
+                                            str_addf(&args, "ptr %s", regs[q]);
+                                        }
+                                    } else if (pt->kind == TK_ARRAY) {
                                         char dp[32], ln[32];
                                         emitf(&f, "%s = call ptr @tom_ffi_arr_data(ptr %s)",
                                               fn_tmp(&f, dp, sizeof dp), regs[q]);
@@ -3221,6 +3277,32 @@ static void translate_func(Gen *g, const TomIrFunc *src, FuncInfo *fi) {
                                 emitf(&f, "%s = load %s, ptr %s", lhs, clt, slot);
                             } else {
                                 emitf(&f, "%s = call %s @%s(%s)", lhs, clt, target, args.buf);
+                            }
+                            /* 1.3 niveau B : répercute les « out »
+                             * Option[opaque] — le pointeur écrit par
+                             * C devient None (null) ou Some dans
+                             * l'emplacement de la variable. */
+                            for (size_t w = 0; w < nwb; w++) {
+                                char hv[32], ne3[32], tg3[32], oslot[32], gp3[32],
+                                    ov[32];
+                                emitf(&f, "%s = load ptr, ptr %s",
+                                      fn_tmp(&f, hv, sizeof hv), wb_holder[w]);
+                                emitf(&f, "%s = icmp ne ptr %s, null",
+                                      fn_tmp(&f, ne3, sizeof ne3), hv);
+                                emitf(&f, "%s = zext i1 %s to i8",
+                                      fn_tmp(&f, tg3, sizeof tg3), ne3);
+                                emitf(&f, "%s = alloca %s",
+                                      fn_tmp(&f, oslot, sizeof oslot), wb_ty[w]);
+                                emitf(&f, "%s = getelementptr %s, ptr %s, i32 0, i32 0",
+                                      fn_tmp(&f, gp3, sizeof gp3), wb_ty[w], oslot);
+                                emitf(&f, "store i8 %s, ptr %s", tg3, gp3);
+                                emitf(&f, "%s = getelementptr %s, ptr %s, i32 0, i32 1",
+                                      fn_tmp(&f, gp3, sizeof gp3), wb_ty[w], oslot);
+                                emitf(&f, "store ptr %s, ptr %s", hv, gp3);
+                                emitf(&f, "%s = load %s, ptr %s",
+                                      fn_tmp(&f, ov, sizeof ov), wb_ty[w], oslot);
+                                emitf(&f, "store %s %s, ptr %s", wb_ty[w], ov,
+                                      wb_slot[w]);
                             }
                             str_free(&args);
                         }
@@ -4043,9 +4125,15 @@ static long ext_find(const char *name) {
 /* Prototype LLVM dérivé d'un paramètre TOM d'extern (FFI-D) :
  * Array[T] et String deviennent « ptr, i64 » ; tout le reste suit
  * llvm_ty_str (Option[opaque], opaque, « extern struct », CString :
- * « ptr » ; scalaires inchangés). */
-static void ext_param_proto(Gen *g, TType *pt, Str *dc, bool *first) {
-    if (pt->kind == TK_ARRAY || pt->kind == TK_STRING) {
+ * « ptr » ; scalaires inchangés). 1.3 niveau B : « out » devient un
+ * « ptr » unique (adresse de l'emplacement à écrire) ; « mut » et
+ * « owned » ne changent pas le prototype LLVM (la constance n'existe
+ * pas sur les pointeurs opaques ; « owned » est un effet de
+ * discipline, sans effet de code ici comme en C11). */
+static void ext_param_proto(Gen *g, TType *pt, int mode, Str *dc, bool *first) {
+    if (mode == TOM_FFI_OUT) {
+        str_addf(dc, "%sptr", *first ? "" : ", ");
+    } else if (pt->kind == TK_ARRAY || pt->kind == TK_STRING) {
         str_addf(dc, "%sptr, i64", *first ? "" : ", ");
     } else {
         char at2[1024];
@@ -4076,8 +4164,11 @@ static void declare_header_externs(Gen *g) {
         if (unitret) snprintf(clt, sizeof clt, "void");
         else llvm_ty_str(g, rt, clt, sizeof clt);
         /* Paramètres TOM : découpe en tenant compte des crochets et
-         * parenthèses imbriqués (Option[…], Array[…]). */
+         * parenthèses imbriqués (Option[…], Array[…]). 1.3 niveau B :
+         * un préfixe de mode (« mut » / « owned » / « out ») peut
+         * précéder le type ; il est retiré du jeton et enregistré. */
         TType **pts = NULL;
+        int *modes = NULL;
         size_t npts = 0;
         if (rp > lp + 1) {
             const char *p = lp + 1;
@@ -4092,20 +4183,35 @@ static void declare_header_externs(Gen *g) {
                     p++;
                 }
                 char *tok = xstrndup(start, (size_t)(p - start));
+                int mode = TOM_FFI_BORROW;
+                if (!strncmp(tok, "mut ", 4)) {
+                    mode = TOM_FFI_MUT;
+                    memmove(tok, tok + 4, strlen(tok + 4) + 1);
+                } else if (!strncmp(tok, "owned ", 6)) {
+                    mode = TOM_FFI_OWNED;
+                    memmove(tok, tok + 6, strlen(tok + 6) + 1);
+                } else if (!strncmp(tok, "out ", 4)) {
+                    mode = TOM_FFI_OUT;
+                    memmove(tok, tok + 4, strlen(tok + 4) + 1);
+                }
                 bool pok = true;
                 TType *pt = parse_type_str(tok, &pok);
                 free(tok);
                 if (!pok || !pt) { g->failed = true; break; }
                 pts = realloc(pts, (npts + 1) * sizeof *pts);
-                if (!pts) exit(70);
-                pts[npts++] = pt;
+                modes = realloc(modes, (npts + 1) * sizeof *modes);
+                if (!pts || !modes) exit(70);
+                pts[npts] = pt;
+                modes[npts] = mode;
+                npts++;
             }
         }
         Str dc;
         str_init(&dc);
         str_addf(&dc, "declare %s @%s(", clt, name);
         bool first = true;
-        for (size_t q = 0; q < npts; q++) ext_param_proto(g, pts[q], &dc, &first);
+        for (size_t q = 0; q < npts; q++)
+            ext_param_proto(g, pts[q], modes ? modes[q] : TOM_FFI_BORROW, &dc, &first);
         str_add(&dc, ")\n");
         str_add(&g->decls_rt, dc.buf);
         str_free(&dc);
@@ -4117,14 +4223,16 @@ static void declare_header_externs(Gen *g) {
         g_ext_params = realloc(g_ext_params, (g_next + 1) * sizeof *g_ext_params);
         g_ext_nparams = realloc(g_ext_nparams, (g_next + 1) * sizeof *g_ext_nparams);
         g_ext_ret = realloc(g_ext_ret, (g_next + 1) * sizeof *g_ext_ret);
+        g_ext_modes = realloc(g_ext_modes, (g_next + 1) * sizeof *g_ext_modes);
         if (!g_ext_names || !g_ext_unitret || !g_ext_params ||
-            !g_ext_nparams || !g_ext_ret)
+            !g_ext_nparams || !g_ext_ret || !g_ext_modes)
             exit(70);
         g_ext_names[g_next] = name;
         g_ext_unitret[g_next] = unitret;
         g_ext_params[g_next] = pts;
         g_ext_nparams[g_next] = npts;
         g_ext_ret[g_next] = rt;
+        g_ext_modes[g_next] = modes;
         g_next++;
         free(retstr);
     }
@@ -4273,17 +4381,20 @@ bool tom_llvmgen(FILE *out, const TomIrModule *m, const char *rt_file, int main_
     for (size_t i = 0; i < g_next; i++) {
         free(g_ext_names[i]);
         if (g_ext_params) free(g_ext_params[i]);
+        if (g_ext_modes) free(g_ext_modes[i]);
     }
     free(g_ext_names);
     free(g_ext_unitret);
     free(g_ext_params);
     free(g_ext_nparams);
     free(g_ext_ret);
+    free(g_ext_modes);
     g_ext_names = NULL;
     g_ext_unitret = NULL;
     g_ext_params = NULL;
     g_ext_nparams = NULL;
     g_ext_ret = NULL;
+    g_ext_modes = NULL;
     g_next = 0;
     for (size_t i = 0; i < g.nkeys; i++) free(g.gen_keys[i]);
     free(g.gen_keys);

@@ -1,0 +1,17 @@
+unsafe module
+
+extern struct PointC:
+    x: Int
+    y: Int
+
+extern def sum_point(p: PointC) -> Int
+extern def sum_arr(xs: Array[Int]) -> Int
+
+def main() -> Int:
+    let p = PointC(3, 4)
+    unsafe:
+        let a = sum_point(p)
+        let b = sum_arr([1, 2, 3])
+        stdout_write(to_string(a + b))
+        stdout_write("\n")
+    return 0

@@ -1,0 +1,24 @@
+unsafe module
+
+extern def fill_seq(mut xs: Array[Int])
+extern def reverse(mut xs: Array[Int])
+
+def main() -> Int:
+    let xs = [1, 2, 3]
+    let alias = xs
+    unsafe:
+        fill_seq(xs)
+        reverse(xs)
+        stdout_write(to_string(xs[0]))
+        stdout_write(" ")
+        stdout_write(to_string(xs[1]))
+        stdout_write(" ")
+        stdout_write(to_string(xs[2]))
+        stdout_write(" / ")
+        stdout_write(to_string(alias[0]))
+        stdout_write(" ")
+        stdout_write(to_string(alias[1]))
+        stdout_write(" ")
+        stdout_write(to_string(alias[2]))
+        stdout_write("\n")
+    return 0

@@ -8,11 +8,11 @@
 struct inner { int64_t a; uint8_t b; };
 struct pointc { double x; double y; struct inner inner; uint8_t tag; };
 
-int64_t check_point(struct pointc *p) {
+int64_t check_point(const struct pointc *p) {
     return (int64_t)(p->x * 2) + (int64_t)(p->y * 2) + p->inner.a +
            p->inner.b + p->tag;
 }
 
-int64_t check_zero(struct pointc *p) {
+int64_t check_zero(const struct pointc *p) {
     return (int64_t)(p->x + p->y) + p->inner.a + p->inner.b + p->tag;
 }

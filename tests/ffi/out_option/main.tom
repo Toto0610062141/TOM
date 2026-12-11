@@ -1,0 +1,27 @@
+unsafe module
+
+extern type Handle
+extern def maybe_open(flag: Int, out h: Option[Handle]) -> Int
+extern def handle_value(h: Handle) -> Int
+extern def close_handle(h: Handle)
+
+def main() -> Int:
+    let mut h: Option[Handle] = None
+    unsafe:
+        let r1 = maybe_open(0, h)
+        match h:
+            None:
+                stdout_write("none ")
+            Some(v):
+                stdout_write("some ")
+        let r2 = maybe_open(1, h)
+        match h:
+            None:
+                stdout_write("none ")
+            Some(v):
+                stdout_write(to_string(handle_value(v)))
+                stdout_write(" ")
+                close_handle(v)
+        stdout_write(to_string(r1 + r2))
+        stdout_write("\n")
+    return 0

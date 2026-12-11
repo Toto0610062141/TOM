@@ -121,3 +121,10 @@ file = "I017_zeta.tom"
 mode = "IR"
 object = "ZÊTA : zêta émise comme fonction, run abaissé au site, >>? en branchement avec fusion par emplacement"
 rule = "spec/zeta.md §9 / spec/ir.md"
+
+[[case]]
+id = "I017"
+file = "I017_extern_modes.tom"
+mode = "IR"
+object = "1.3 niveau B : modes dans l'en-tête « extern def » de l'IR, « detach » avant l'appel « mut », emplacement « %sN » comme argument « out »"
+rule = "FFI-F-03 / FFI-F-07 / spec/ir.md §1 et §4 (OD-097)"

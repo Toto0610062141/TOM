@@ -136,7 +136,7 @@ Appels :
 
 | Instruction | Sens |
 |---|---|
-| `%t = call @nom(%a, ...) : T @l:c` | appel direct d'une fonction monomorphisée ou `extern` |
+| `%t = call @nom(%a, ...) : T @l:c` | appel direct d'une fonction monomorphisée ou `extern`. Pour un appel `extern` (1.3 niveau B, spec/ffi.md §6) : l'argument d'un paramètre `out` est l'**emplacement** `%s` de la variable (le backend en prend l'adresse ; pour un `extern struct`, une boîte fraîche y a été rangée juste avant par `make.struct @Type() : Type`, précédée de la libération de l'ancienne valeur) ; l'argument d'un paramètre `mut` sur `Array[T]` est précédé d'un `detach` de l'emplacement qui le porte (variable ou emplacement temporaire de l'argument exprimé) |
 | `%t = call @builtin.nom(%a, ...) : T @l:c` | fonction du prélude ; chaque backend la mappe sur le runtime (ex. `array_push`, `to_string`, `map_option` — OD-076) |
 | `%t = closure @nom, [%c, ...] : fn(P) -> R` | valeur fonction : fonction nommée + valeurs capturées (liste vide pour une fonction sans capture) |
 | `%t = call.closure %f(%a, ...) : T @l:c` | appel d'une valeur fonction |
@@ -195,6 +195,13 @@ Contrats et contrôle :
 - Blocs `unsafe:` (OD-079) : transparents, aucune trace dans l'IR ;
   les appels `extern` sont des `call` ordinaires vers les
   déclarations `extern` de l'en-tête.
+- Modes de propriété FFI (1.3 niveau B, OD-097) : l'en-tête
+  `extern def @nom(...)` porte le mode de chaque paramètre en
+  préfixe de son type (`extern def @f(mut Array[Int], out Int) ->
+  Int`) ; sans mode, rien n'est écrit (emprunt lecture). Chaque
+  backend recalcule le prototype dérivé (constance, pointeur
+  supplémentaire des `out`) depuis cette signature, comme au
+  niveau A.
 
 ## 6. Conformité du format
 

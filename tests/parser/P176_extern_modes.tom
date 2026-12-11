@@ -1,0 +1,7 @@
+unsafe module
+
+extern type Handle
+extern def traite(mut buf: Array[Byte], owned h: Handle, out n: Int) -> Int
+
+def main() -> Int:
+    return 0
