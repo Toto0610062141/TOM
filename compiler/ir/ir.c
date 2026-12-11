@@ -396,6 +396,10 @@ static bool has_refcount_rec(const IrGen *g, TomType t, bool *vis) {
     if (k == TOM_TYK_USER) {
         const TomTypeInfo *info = user_decl_of(g, t);
         if (!info) return false;
+        /* 1.3 (FFI-E-03, FFI-E-10) : opaque sans gestion ; boîte
+         * d'« extern struct » à compteur. */
+        if (info->is_opaque) return false;
+        if (info->is_extern_struct) return true;
         TomType buf[64];
         size_t n;
         if (info->is_enum) {
@@ -437,6 +441,7 @@ static void type_str(TomType t, Str *s) {
     case TOM_TY_IOERROR: str_add(s, "IoError"); return;
     case TOM_TY_PARSEERROR: str_add(s, "ParseError"); return;
     case TOM_TY_BYTE: str_add(s, "Byte"); return; /* 1.3 (FFI-C-03) */
+    case TOM_TY_CSTRING: str_add(s, "CString"); return; /* 1.3 (FFI-E-16) */
     case TOM_TY_ERROR: str_add(s, "?"); return;
     default: break;
     }
@@ -3038,7 +3043,14 @@ static void collect_type_decls(IrGen *g) {
         Str s;
         str_init(&s);
         str_addf(&s, "type @%s = ", tom_type_mangle(t));
-        if (!d->is_enum) {
+        if (info->is_opaque) {
+            /* 1.3 (FFI-E-02) : un type opaque n'a ni champs ni
+             * disposition connus : la déclaration IR le dit tel quel,
+             * le backend LLVM le traduit en « ptr ». */
+            str_add(&s, "opaque");
+        } else if (!d->is_enum) {
+            if (info->is_extern_struct) str_add(&s, "extern ");
+            /* suite : « struct { … } » comme un struct ordinaire */
             TomType fields[64];
             size_t n = user_charges(g, t, d, -1, fields, 64);
             str_add(&s, "struct {");

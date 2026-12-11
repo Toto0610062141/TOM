@@ -104,7 +104,8 @@ static char *xstrdup(const char *p) { return xstrndup(p, strlen(p)); }
 
 typedef enum {
     TK_INT, TK_UINT, TK_FLOAT, TK_BOOL, TK_STRING, TK_UNIT, TK_BYTE,
-    TK_IOERR, TK_PARSEERR, TK_OPTION, TK_RESULT, TK_ARRAY, TK_FUNC, TK_USER
+    TK_IOERR, TK_PARSEERR, TK_OPTION, TK_RESULT, TK_ARRAY, TK_FUNC, TK_USER,
+    TK_CSTRING /* 1.3 (FFI-E-16) : « const char * » — un pointeur */
 } TKind;
 
 typedef struct TType TType;
@@ -125,6 +126,8 @@ struct TType {
 typedef struct {
     char *mangled; /* nom manglé complet (« user__mod__point ») */
     bool is_enum;
+    bool is_opaque;        /* 1.3 : « type @… = opaque » (extern type) */
+    bool is_extern_struct; /* 1.3 : « type @… = extern struct {…} » */
     /* struct */
     TType **fields;
     size_t nfields;
@@ -175,6 +178,11 @@ static void gen_key_add(Gen *g, const char *key) {
 /* 0.6 (OD-079) : registre des externs d'en-tête IR (définitions plus
  * bas, avant tom_llvmgen) — consulté par la traduction des appels. */
 static bool ext_unitret(const char *name);
+/* 1.3 (FFI-D) : registre des signatures TOM des extern d'en-tête. */
+static long ext_find(const char *name);
+static TType ***g_ext_params;
+static size_t *g_ext_nparams;
+static TType **g_ext_ret;
 
 /* Analyse d'un type : curseur sur la chaîne. */
 typedef struct {
@@ -319,6 +327,7 @@ static TType *tp_type(TParse *t) {
         else if (!strcmp(ident, "Float")) base = TK_FLOAT;
         else if (!strcmp(ident, "Bool")) base = TK_BOOL;
         else if (!strcmp(ident, "Byte")) base = TK_BYTE;
+        else if (!strcmp(ident, "CString")) base = TK_CSTRING;
         else if (!strcmp(ident, "String")) base = TK_STRING;
         else if (!strcmp(ident, "Unit")) base = TK_UNIT;
         else if (!strcmp(ident, "IoError")) base = TK_IOERR;
@@ -397,6 +406,7 @@ static void mangle_into(TType *t, Str *out) {
     case TK_FLOAT: str_add(out, "float"); break;
     case TK_BOOL: str_add(out, "bool"); break;
     case TK_BYTE: str_add(out, "byte"); break;
+    case TK_CSTRING: str_add(out, "cstr"); break;
     case TK_STRING: str_add(out, "str"); break;
     case TK_UNIT: str_add(out, "unit"); break;
     case TK_IOERR: str_add(out, "ioerror"); break;
@@ -460,6 +470,19 @@ static void parse_decl(Gen *g, const TomIrTypeDecl *td) {
     d->mangled = xstrdup(td->name);
     d->payload_end = 8;
     const char *txt = td->text;
+    /* 1.3 : « = opaque » (extern type) — aucun champ, aucune
+     * disposition ; « = extern struct {…} » — champs comme un struct,
+     * valeur = pointeur de boîte. */
+    if (strstr(txt, "= opaque")) {
+        d->is_opaque = true;
+        d->nfields = 0;
+        d->fields = calloc(1, sizeof *d->fields);
+        if (!d->fields) exit(70);
+        g->decls[g->ndecls++] = *d;
+        free(d);
+        return;
+    }
+    d->is_extern_struct = strstr(txt, "= extern struct") != NULL;
     const char *brace = strchr(txt, '{');
     const char *close = strrchr(txt, '}');
     if (!brace || !close || close < brace) { g->failed = true; return; }
@@ -583,7 +606,7 @@ static void llvm_type_into(Gen *g, TType *t, Str *out) {
     case TK_INT: case TK_UINT: str_add(out, "i64"); break;
     case TK_FLOAT: str_add(out, "double"); break;
     case TK_BOOL: case TK_UNIT: case TK_BYTE: str_add(out, "i8"); break; /* Byte : i8 (FFI-C-08) */
-    case TK_STRING: case TK_ARRAY: str_add(out, "ptr"); break;
+    case TK_STRING: case TK_ARRAY: case TK_CSTRING: str_add(out, "ptr"); break;
     case TK_IOERR: case TK_PARSEERR: str_add(out, "i32"); break;
     case TK_OPTION:
         str_add(out, "{ i8, ");
@@ -601,12 +624,51 @@ static void llvm_type_into(Gen *g, TType *t, Str *out) {
     case TK_USER: {
         int di = resolve_decl(g, t);
         if (di < 0) { str_add(out, "i64"); break; }
+        /* 1.3 : opaque et « extern struct » valent un pointeur (le
+         * type nommé %ty.… d'un « extern struct » ne sert qu'aux GEP
+         * de champs, via mirror_ty_str). */
+        if (g->decls[di].is_opaque || g->decls[di].is_extern_struct) {
+            str_add(out, "ptr");
+            break;
+        }
         str_addf(out, "%%ty.%s", g->decls[di].mangled);
         break;
     }
     }
 }
 static long align_up(long v, long a) { return a <= 1 ? v : (v + a - 1) / a * a; }
+
+static void llvm_ty_str(Gen *g, TType *t, char *buf, size_t cap);
+
+/* 1.3 (FFI) : déclaration d'un type utilisateur, ou NULL. */
+static UDecl *decl_of_type(Gen *g, TType *t) {
+    if (!t || t->kind != TK_USER) return NULL;
+    int di = resolve_decl(g, t);
+    return di >= 0 ? &g->decls[di] : NULL;
+}
+
+static bool type_is_extern_struct(Gen *g, TType *t) {
+    UDecl *d = decl_of_type(g, t);
+    return d && d->is_extern_struct;
+}
+
+/* Nom du type LLVM miroir d'un « extern struct » (« %ty.<mangle> ») :
+ * la disposition des champs, utilisée par les GEP — distinct de la
+ * valeur TOM du type, qui est un pointeur. */
+static void mirror_ty_str(Gen *g, TType *t, char *buf, size_t cap) {
+    UDecl *d = decl_of_type(g, t);
+    snprintf(buf, cap, "%%ty.%s", d ? d->mangled : "i8");
+}
+
+/* Type LLVM d'un champ d'« extern struct » : un champ imbriqué y est
+ * par valeur (type miroir nommé), tout autre champ suit llvm_ty_str. */
+static void field_ty_str(Gen *g, TType *t, char *buf, size_t cap) {
+    if (type_is_extern_struct(g, t)) {
+        mirror_ty_str(g, t, buf, cap);
+        return;
+    }
+    llvm_ty_str(g, t, buf, cap);
+}
 
 static void size_align(Gen *g, TType *t, long *sz, long *al);
 
@@ -640,6 +702,7 @@ static long charge_offset(Gen *g, UDecl *d, size_t v, size_t j) {
 static void size_align(Gen *g, TType *t, long *sz, long *al) {
     switch (t->kind) {
     case TK_INT: case TK_UINT: case TK_FLOAT: case TK_STRING: case TK_ARRAY:
+    case TK_CSTRING:
         *sz = 8; *al = 8; return;
     case TK_BOOL: case TK_UNIT: case TK_BYTE: *sz = 1; *al = 1; return;
     case TK_IOERR: case TK_PARSEERR: *sz = 4; *al = 4; return;
@@ -672,6 +735,10 @@ static void size_align(Gen *g, TType *t, long *sz, long *al) {
         int di = resolve_decl(g, t);
         if (di < 0) { *sz = 8; *al = 8; return; }
         UDecl *d = &g->decls[di];
+        /* 1.3 : la valeur d'un opaque ou d'un « extern struct » est
+         * un pointeur (8/8) ; la taille du miroir est celle que LLVM
+         * calcule pour le type nommé, jamais demandée ici. */
+        if (d->is_opaque || d->is_extern_struct) { *sz = 8; *al = 8; return; }
         if (!d->is_enum) {
             layout_of(g, d->fields, d->nfields, sz, al);
             if (*sz == 0) { *sz = 1; *al = 1; }
@@ -714,6 +781,10 @@ static bool has_refcount(Gen *g, TType *t, int depth) {
         int di = resolve_decl(g, t);
         if (di < 0) return false;
         UDecl *d = &g->decls[di];
+        /* 1.3 : opaque jamais géré ; boîte d'« extern struct » à
+         * compteur (ses champs n'ont pas de composante à compteur). */
+        if (d->is_opaque) return false;
+        if (d->is_extern_struct) return true;
         if (!d->is_enum) {
             for (size_t i = 0; i < d->nfields; i++)
                 if (has_refcount(g, d->fields[i], depth + 1)) return true;
@@ -1045,7 +1116,14 @@ static void gen_retain_helper(Gen *g, TType *t, bool release) {
     } else if (t->kind == TK_USER) {
         int di = resolve_decl(g, t);
         UDecl *d = di >= 0 ? &g->decls[di] : NULL;
-        if (d && !d->is_enum) {
+        if (d && d->is_extern_struct) {
+            /* 1.3 (FFI-E-10) : %p pointe sur la valeur TOM, qui est le
+             * pointeur de boîte ; retain/free portent sur la boîte. */
+            emitf(&f, "%s = load ptr, ptr %%p", fn_tmp(&f, tb, sizeof tb));
+            if (release) emitf(&f, "call void @tom_ffi_free(ptr %s)", tb);
+            else emitf(&f, "%s = call ptr @tom_ffi_retain(ptr %s)", fn_tmp(&f, tb2, sizeof tb2), tb);
+            str_add(out, "  ret void\n}\n\n");
+        } else if (d && !d->is_enum) {
             for (size_t i = 0; i < d->nfields; i++) {
                 if (!refcounted(g, d->fields[i])) continue;
                 char pb[32];
@@ -1222,7 +1300,45 @@ static void gen_eq_helper(Gen *g, TType *t) {
     } else if (t->kind == TK_USER) {
         int di = resolve_decl(g, t);
         UDecl *d = di >= 0 ? &g->decls[di] : NULL;
-        if (d && !d->is_enum) {
+        if (d && d->is_opaque) {
+            /* 1.3 (FFI-E-04) : comparaison des pointeurs. */
+            emitf(&f, "%s = icmp eq ptr %%a, %%b", fn_tmp(&f, tb, sizeof tb));
+            str_addf(out, "  ret i1 %s\n", tb);
+            str_addf(out, "eq.%d.false:\n  ret i1 0\n}\n\n", lbl);
+        } else if (d && d->is_extern_struct) {
+            /* 1.3 : %a et %b sont des pointeurs de boîte (ou de champ
+             * imbriqué) ; les champs se lisent par GEP + load sur le
+             * type miroir, un champ imbriqué se compare par son
+             * pointeur de champ (même disposition). */
+            char mt[1024];
+            mirror_ty_str(g, t, mt, sizeof mt);
+            str_addf(out, "  br label %%eq.%d.f0\n", lbl);
+            for (size_t i = 0; i < d->nfields; i++) {
+                str_addf(out, "eq.%d.f%zu:\n", lbl, i);
+                char pa[32], pb[32], va[32], vb[32];
+                emitf(&f, "%s = getelementptr %s, ptr %%a, i32 0, i32 %zu",
+                      fn_tmp(&f, pa, sizeof pa), mt, i);
+                emitf(&f, "%s = getelementptr %s, ptr %%b, i32 0, i32 %zu",
+                      fn_tmp(&f, pb, sizeof pb), mt, i);
+                char eqr[32];
+                if (type_is_extern_struct(g, d->fields[i])) {
+                    emit_eq_value(&f, pa, pb, d->fields[i], eqr, sizeof eqr);
+                } else {
+                    char flt[1024];
+                    field_ty_str(g, d->fields[i], flt, sizeof flt);
+                    emitf(&f, "%s = load %s, ptr %s", fn_tmp(&f, va, sizeof va), flt, pa);
+                    emitf(&f, "%s = load %s, ptr %s", fn_tmp(&f, vb, sizeof vb), flt, pb);
+                    emit_eq_value(&f, va, vb, d->fields[i], eqr, sizeof eqr);
+                }
+                if (i + 1 < d->nfields)
+                    str_addf(out, "  br i1 %s, label %%eq.%d.f%zu, label %%eq.%d.false\n", eqr,
+                             lbl, i + 1, lbl);
+                else
+                    str_addf(out, "  ret i1 %s\n", eqr);
+            }
+            if (d->nfields == 0) str_addf(out, "eq.%d.f0:\n  ret i1 1\n", lbl);
+            str_addf(out, "eq.%d.false:\n  ret i1 0\n}\n\n", lbl);
+        } else if (d && !d->is_enum) {
             /* ET de l'égalité des champs, court-circuité par blocs. */
             str_addf(out, "  br label %%eq.%d.f0\n", lbl);
             for (size_t i = 0; i < d->nfields; i++) {
@@ -1989,6 +2105,11 @@ static void translate_builtin(Fn *f, const char *name, char **args, TType **argt
         emitf(f, "%s = call ptr @tom_b_concat(ptr %s, ptr %s)", resreg, args[0], args[1]);
     else if (!strcmp(name, "byte_len"))
         emitf(f, "%s = call i64 @tom_b_byte_len(ptr %s)", resreg, args[0]);
+    /* 1.3 (FFI-E-16/E-17) : conversions CString. */
+    else if (!strcmp(name, "cstr_to_string"))
+        emitf(f, "%s = call ptr @tom_b_cstr_to_string(ptr %s)", resreg, args[0]);
+    else if (!strcmp(name, "str_as_cstr"))
+        emitf(f, "%s = call ptr @tom_b_str_as_cstr(ptr %s)", resreg, args[0]);
     else if (!strcmp(name, "bit_and"))
         emitf(f, "%s = call i64 @tom_b_bit_and(i64 %s, i64 %s)", resreg, args[0], args[1]);
     else if (!strcmp(name, "bit_or"))
@@ -2997,48 +3118,111 @@ static void translate_func(Gen *g, const TomIrFunc *src, FuncInfo *fi) {
                                 llvm_ty_str(g, atypes[q], at, sizeof at);
                                 str_addf(&call, "%s%s %s", q ? ", " : "", at, regs[q]);
                             }
+                            str_add(&call, ")");
+                            emitf(&f, "%s = %s", lhs, call.buf);
                         } else {
-                            /* Fonction externe (FFI, OD-079) : déclarée
-                             * à la demande avec la signature du site. */
-                            char key[1200];
-                            snprintf(key, sizeof key, "extern:%s", target);
-                            if (!gen_key_seen(g, key)) {
-                                gen_key_add(g, key);
-                                Str *dc = &g->decls_rt;
-                                str_addf(dc, "declare %s @%s(", clt, target);
+                            /* Fonction externe (FFI). 1.3 (FFI-D) : la
+                             * signature TOM de l'en-tête IR (registre
+                             * des extern) pilote le prototype dérivé et
+                             * le marshalling du site d'appel : Array et
+                             * String s'étendent en (ptr, len) via les
+                             * aides du runtime, Option[opaque] passe son
+                             * pointeur ou NULL, et un retour
+                             * Option[opaque] se reconstruit depuis le
+                             * pointeur brut. Repli historique (déclare à
+                             * la demande, arguments tels quels) si
+                             * l'extern n'est pas dans le registre. */
+                            long ei = ext_find(target);
+                            Str args;
+                            str_init(&args);
+                            bool optret = false;
+                            if (ei >= 0 && g_ext_params[ei]) {
+                                for (size_t q = 0; q < g_ext_nparams[ei] && q < nr; q++) {
+                                    TType *pt = g_ext_params[ei][q];
+                                    if (q) str_add(&args, ", ");
+                                    if (pt->kind == TK_ARRAY) {
+                                        char dp[32], ln[32];
+                                        emitf(&f, "%s = call ptr @tom_ffi_arr_data(ptr %s)",
+                                              fn_tmp(&f, dp, sizeof dp), regs[q]);
+                                        emitf(&f, "%s = call i64 @tom_arr_len(ptr %s)",
+                                              fn_tmp(&f, ln, sizeof ln), regs[q]);
+                                        str_addf(&args, "ptr %s, i64 %s", dp, ln);
+                                    } else if (pt->kind == TK_STRING) {
+                                        char dp[32], ln[32];
+                                        emitf(&f, "%s = call ptr @tom_ffi_str_data(ptr %s)",
+                                              fn_tmp(&f, dp, sizeof dp), regs[q]);
+                                        emitf(&f, "%s = call i64 @tom_b_byte_len(ptr %s)",
+                                              fn_tmp(&f, ln, sizeof ln), regs[q]);
+                                        str_addf(&args, "ptr %s, i64 %s", dp, ln);
+                                    } else if (pt->kind == TK_OPTION) {
+                                        char olt[1024], tg[32], vl[32], ne[32], sel[32];
+                                        llvm_ty_str(g, pt, olt, sizeof olt);
+                                        emitf(&f, "%s = extractvalue %s %s, 0",
+                                              fn_tmp(&f, tg, sizeof tg), olt, regs[q]);
+                                        emitf(&f, "%s = extractvalue %s %s, 1",
+                                              fn_tmp(&f, vl, sizeof vl), olt, regs[q]);
+                                        emitf(&f, "%s = icmp ne i8 %s, 0",
+                                              fn_tmp(&f, ne, sizeof ne), tg);
+                                        emitf(&f, "%s = select i1 %s, ptr %s, ptr null",
+                                              fn_tmp(&f, sel, sizeof sel), ne, vl);
+                                        str_addf(&args, "ptr %s", sel);
+                                    } else {
+                                        char at[1024];
+                                        llvm_ty_str(g, pt, at, sizeof at);
+                                        str_addf(&args, "%s %s", at, regs[q]);
+                                    }
+                                }
+                                optret = g_ext_ret[ei] &&
+                                         g_ext_ret[ei]->kind == TK_OPTION;
+                            } else {
+                                char key[1200];
+                                snprintf(key, sizeof key, "extern:%s", target);
+                                if (!gen_key_seen(g, key)) {
+                                    gen_key_add(g, key);
+                                    Str *dc = &g->decls_rt;
+                                    str_addf(dc, "declare %s @%s(", clt, target);
+                                    for (size_t q = 0; q < nr; q++) {
+                                        char at[1024];
+                                        llvm_ty_str(g, atypes[q], at, sizeof at);
+                                        str_addf(dc, "%s%s", q ? ", " : "", at);
+                                    }
+                                    str_add(dc, ")\n");
+                                }
                                 for (size_t q = 0; q < nr; q++) {
                                     char at[1024];
                                     llvm_ty_str(g, atypes[q], at, sizeof at);
-                                    str_addf(dc, "%s%s", q ? ", " : "", at);
+                                    str_addf(&args, "%s%s %s", q ? ", " : "", at, regs[q]);
                                 }
-                                str_add(dc, ")\n");
                             }
-                            str_addf(&call, "call %s @%s(", clt, target);
-                            for (size_t q = 0; q < nr; q++) {
-                                char at[1024];
-                                llvm_ty_str(g, atypes[q], at, sizeof at);
-                                str_addf(&call, "%s%s %s", q ? ", " : "", at, regs[q]);
+                            if (ext_unitret(target)) {
+                                /* Retour Unit : l'appel C est « void » ;
+                                 * le registre IR reçoit la constante
+                                 * unité (i8 0). */
+                                emitf(&f, "call void @%s(%s)", target, args.buf);
+                                emitf(&f, "%s = add i8 0, 0", lhs);
+                            } else if (optret) {
+                                /* Retour Option[opaque] : pointeur brut
+                                 * → valeur Option reconstruite. */
+                                char raw[32], slot[32], ne2[32], tag8[32], gp[32];
+                                emitf(&f, "%s = call ptr @%s(%s)",
+                                      fn_tmp(&f, raw, sizeof raw), target, args.buf);
+                                emitf(&f, "%s = icmp ne ptr %s, null",
+                                      fn_tmp(&f, ne2, sizeof ne2), raw);
+                                emitf(&f, "%s = zext i1 %s to i8",
+                                      fn_tmp(&f, tag8, sizeof tag8), ne2);
+                                emitf(&f, "%s = alloca %s", fn_tmp(&f, slot, sizeof slot),
+                                      clt);
+                                emitf(&f, "%s = getelementptr %s, ptr %s, i32 0, i32 0",
+                                      fn_tmp(&f, gp, sizeof gp), clt, slot);
+                                emitf(&f, "store i8 %s, ptr %s", tag8, gp);
+                                emitf(&f, "%s = getelementptr %s, ptr %s, i32 0, i32 1",
+                                      fn_tmp(&f, gp, sizeof gp), clt, slot);
+                                emitf(&f, "store ptr %s, ptr %s", raw, gp);
+                                emitf(&f, "%s = load %s, ptr %s", lhs, clt, slot);
+                            } else {
+                                emitf(&f, "%s = call %s @%s(%s)", lhs, clt, target, args.buf);
                             }
-                        }
-                        str_add(&call, ")");
-                        if (!callee && ext_unitret(target)) {
-                            /* 0.6 (OD-079) : extern à retour Unit —
-                             * l'appel C est « void » ; le registre IR
-                             * reçoit la constante unité (i8 0). */
-                            Str vc;
-                            str_init(&vc);
-                            str_addf(&vc, "call void @%s(", target);
-                            for (size_t q = 0; q < nr; q++) {
-                                char at[1024];
-                                llvm_ty_str(g, atypes[q], at, sizeof at);
-                                str_addf(&vc, "%s%s %s", q ? ", " : "", at, regs[q]);
-                            }
-                            str_add(&vc, ")");
-                            emitf(&f, "%s", vc.buf);
-                            str_free(&vc);
-                            emitf(&f, "%s = add i8 0, 0", lhs);
-                        } else {
-                            emitf(&f, "%s = %s", lhs, call.buf);
+                            str_free(&args);
                         }
                         str_free(&call);
                     }
@@ -3140,6 +3324,37 @@ static void translate_func(Gen *g, const TomIrFunc *src, FuncInfo *fi) {
                     for (size_t q = 0; q < g->ndecls; q++)
                         if (!strcmp(g->decls[q].mangled, mname)) di = (int)q;
                     if (di < 0 || !rt) { g->failed = true; }
+                    else if (g->decls[di].is_extern_struct) {
+                        /* 1.3 (FFI-E-09, FFI-E-11) : boîte fraîche —
+                         * taille du miroir par le patron GEP sur
+                         * pointeur nul, allocation zéro par
+                         * tom_ffi_alloc, puis stockage des champs ;
+                         * un champ imbriqué est copié par valeur
+                         * depuis la boîte argument. */
+                        UDecl *d = &g->decls[di];
+                        char mt[1024];
+                        mirror_ty_str(g, rt, mt, sizeof mt);
+                        char szp[32], sz[32];
+                        emitf(&f, "%s = getelementptr %s, ptr null, i32 1",
+                              fn_tmp(&f, szp, sizeof szp), mt);
+                        emitf(&f, "%s = ptrtoint ptr %s to i64", fn_tmp(&f, sz, sizeof sz),
+                              szp);
+                        emitf(&f, "%s = call ptr @tom_ffi_alloc(i64 %s)", lhs, sz);
+                        for (size_t q = 0; q < nr && q < d->nfields; q++) {
+                            char flt[1024], pb[32];
+                            field_ty_str(g, d->fields[q], flt, sizeof flt);
+                            emitf(&f, "%s = getelementptr %s, ptr %s, i32 0, i32 %zu",
+                                  fn_tmp(&f, pb, sizeof pb), mt, lhs, q);
+                            if (type_is_extern_struct(g, d->fields[q])) {
+                                char lv2[32];
+                                emitf(&f, "%s = load %s, ptr %s",
+                                      fn_tmp(&f, lv2, sizeof lv2), flt, regs[q]);
+                                emitf(&f, "store %s %s, ptr %s", flt, lv2, pb);
+                            } else {
+                                emitf(&f, "store %s %s, ptr %s", flt, regs[q], pb);
+                            }
+                        }
+                    }
                     else {
                         UDecl *d = &g->decls[di];
                         char lt[1024];
@@ -3293,6 +3508,34 @@ static void translate_func(Gen *g, const TomIrFunc *src, FuncInfo *fi) {
                     TType *vt = nr > 0 ? fn_type(&f, regs[0]) : NULL;
                     long idx = nr > 1 ? strtol(regs[1], NULL, 10) : 0;
                     if (!vt || !rt) g->failed = true;
+                    else if (vt->kind == TK_USER && type_is_extern_struct(g, vt)) {
+                        /* 1.3 (FFI-E-12) : la valeur est le pointeur de
+                         * boîte ; le champ se lit par GEP + load sur le
+                         * type miroir. Un champ imbriqué (par valeur)
+                         * est matérialisé en boîte copie, comme dans
+                         * le backend C11. */
+                        char mt[1024];
+                        mirror_ty_str(g, vt, mt, sizeof mt);
+                        char pb[32];
+                        emitf(&f, "%s = getelementptr %s, ptr %s, i32 0, i32 %ld",
+                              fn_tmp(&f, pb, sizeof pb), mt, regs[0], idx);
+                        if (type_is_extern_struct(g, rt)) {
+                            char imt[1024], szp[32], sz[32], lv2[32];
+                            mirror_ty_str(g, rt, imt, sizeof imt);
+                            emitf(&f, "%s = getelementptr %s, ptr null, i32 1",
+                                  fn_tmp(&f, szp, sizeof szp), imt);
+                            emitf(&f, "%s = ptrtoint ptr %s to i64",
+                                  fn_tmp(&f, sz, sizeof sz), szp);
+                            emitf(&f, "%s = call ptr @tom_ffi_alloc(i64 %s)", lhs, sz);
+                            emitf(&f, "%s = load %s, ptr %s", fn_tmp(&f, lv2, sizeof lv2),
+                                  imt, pb);
+                            emitf(&f, "store %s %s, ptr %s", imt, lv2, lhs);
+                        } else {
+                            char flt[1024];
+                            field_ty_str(g, rt, flt, sizeof flt);
+                            emitf(&f, "%s = load %s, ptr %s", lhs, flt, pb);
+                        }
+                    }
                     else if (vt->kind == TK_USER) {
                         int di = resolve_decl(g, vt);
                         UDecl *d = di >= 0 ? &g->decls[di] : NULL;
@@ -3445,7 +3688,29 @@ static void translate_func(Gen *g, const TomIrFunc *src, FuncInfo *fi) {
                     TType *st = fn_type(&f, regs[0]);
                     TType *vt = fn_type(&f, regs[2]);
                     long idx = strtol(regs[1], NULL, 10);
-                    if (st && vt) {
+                    if (st && vt && type_is_extern_struct(g, st)) {
+                        /* 1.3 (FFI-E-12) : l'emplacement contient le
+                         * pointeur de boîte ; le champ s'écrit par GEP
+                         * sur le type miroir (un champ imbriqué est
+                         * copié par valeur depuis la boîte valeur). */
+                        char mt[1024], base[32], pb[32];
+                        mirror_ty_str(g, st, mt, sizeof mt);
+                        emitf(&f, "%s = load ptr, ptr %s", fn_tmp(&f, base, sizeof base),
+                              regs[0]);
+                        emitf(&f, "%s = getelementptr %s, ptr %s, i32 0, i32 %ld",
+                              fn_tmp(&f, pb, sizeof pb), mt, base, idx);
+                        if (type_is_extern_struct(g, vt)) {
+                            char flt[1024], lv2[32];
+                            field_ty_str(g, vt, flt, sizeof flt);
+                            emitf(&f, "%s = load %s, ptr %s", fn_tmp(&f, lv2, sizeof lv2),
+                                  flt, regs[2]);
+                            emitf(&f, "store %s %s, ptr %s", flt, lv2, pb);
+                        } else {
+                            char vlt[1024];
+                            llvm_ty_str(g, vt, vlt, sizeof vlt);
+                            emitf(&f, "store %s %s, ptr %s", vlt, regs[2], pb);
+                        }
+                    } else if (st && vt) {
                         char lt[1024], vlt[1024];
                         llvm_ty_str(g, st, lt, sizeof lt);
                         llvm_ty_str(g, vt, vlt, sizeof vlt);
@@ -3698,6 +3963,14 @@ static const char RT_DECLS[] =
     "declare i64 @tom_div_u64(i64, i64, i32, i32)\n"
     "declare i64 @tom_mod_u64(i64, i64, i32, i32)\n"
     "declare ptr @tom_b_to_string(i64)\n"
+    /* 1.3 (FFI) : aides boîte et marshalling des prototypes dérivés. */
+    "declare ptr @tom_ffi_alloc(i64)\n"
+    "declare void @tom_ffi_free(ptr)\n"
+    "declare ptr @tom_ffi_retain(ptr)\n"
+    "declare ptr @tom_ffi_arr_data(ptr)\n"
+    "declare ptr @tom_ffi_str_data(ptr)\n"
+    "declare ptr @tom_b_cstr_to_string(ptr)\n"
+    "declare ptr @tom_b_str_as_cstr(ptr)\n"
     "declare i8 @tom_b_assert(i1, ptr, i32, i32)\n"
     "declare i64 @tom_b_stdout_write(ptr)\n"
     "declare i64 @tom_b_abs(i64, i32, i32)\n"
@@ -3749,6 +4022,10 @@ static const char RT_DECLS[] =
  * « call void » suivi de la constante unité pour le registre IR. */
 static char **g_ext_names;
 static bool *g_ext_unitret;
+/* 1.3 (FFI-D) : signature TOM de chaque extern de l'en-tête — les
+ * sites d'appel en dérivent le marshalling (expansion Array/String,
+ * marshalling Option) ; les tableaux g_ext_params / g_ext_nparams /
+ * g_ext_ret sont déclarés plus haut (consultés par les appels). */
 static size_t g_next;
 
 static bool ext_unitret(const char *name) {
@@ -3757,13 +4034,34 @@ static bool ext_unitret(const char *name) {
     return false;
 }
 
+static long ext_find(const char *name) {
+    for (size_t i = 0; i < g_next; i++)
+        if (!strcmp(g_ext_names[i], name)) return (long)i;
+    return -1;
+}
+
+/* Prototype LLVM dérivé d'un paramètre TOM d'extern (FFI-D) :
+ * Array[T] et String deviennent « ptr, i64 » ; tout le reste suit
+ * llvm_ty_str (Option[opaque], opaque, « extern struct », CString :
+ * « ptr » ; scalaires inchangés). */
+static void ext_param_proto(Gen *g, TType *pt, Str *dc, bool *first) {
+    if (pt->kind == TK_ARRAY || pt->kind == TK_STRING) {
+        str_addf(dc, "%sptr, i64", *first ? "" : ", ");
+    } else {
+        char at2[1024];
+        llvm_ty_str(g, pt, at2, sizeof at2);
+        str_addf(dc, "%s%s", *first ? "" : ", ", at2);
+    }
+    *first = false;
+}
+
 static void declare_header_externs(Gen *g) {
     const TomIrModule *m = g->m;
     for (size_t i = 0; i < m->nexterns; i++) {
         const char *line = m->externs[i];
         const char *at = strchr(line, '@');
         const char *lp = at ? strchr(at, '(') : NULL;
-        const char *rp = lp ? strchr(lp, ')') : NULL;
+        const char *rp = lp ? match_paren(lp) : NULL;
         const char *ar = rp ? strstr(rp, "->") : NULL;
         if (!at || !lp || !rp || !ar) { g->failed = true; continue; }
         char *name = xstrndup(at + 1, (size_t)(lp - at - 1));
@@ -3777,27 +4075,37 @@ static void declare_header_externs(Gen *g) {
         char clt[1024];
         if (unitret) snprintf(clt, sizeof clt, "void");
         else llvm_ty_str(g, rt, clt, sizeof clt);
+        /* Paramètres TOM : découpe en tenant compte des crochets et
+         * parenthèses imbriqués (Option[…], Array[…]). */
+        TType **pts = NULL;
+        size_t npts = 0;
+        if (rp > lp + 1) {
+            const char *p = lp + 1;
+            while (p < rp) {
+                while (p < rp && (*p == ' ' || *p == ',')) p++;
+                if (p >= rp) break;
+                const char *start = p;
+                int depth = 0;
+                while (p < rp && (depth > 0 || *p != ',')) {
+                    if (*p == '[' || *p == '(') depth++;
+                    else if (*p == ']' || *p == ')') depth--;
+                    p++;
+                }
+                char *tok = xstrndup(start, (size_t)(p - start));
+                bool pok = true;
+                TType *pt = parse_type_str(tok, &pok);
+                free(tok);
+                if (!pok || !pt) { g->failed = true; break; }
+                pts = realloc(pts, (npts + 1) * sizeof *pts);
+                if (!pts) exit(70);
+                pts[npts++] = pt;
+            }
+        }
         Str dc;
         str_init(&dc);
         str_addf(&dc, "declare %s @%s(", clt, name);
-        if (rp > lp + 1) {
-            char *params = xstrndup(lp + 1, (size_t)(rp - lp - 1));
-            char *save = NULL;
-            char *tok = strtok_r(params, ",", &save);
-            bool first = true;
-            while (tok) {
-                while (*tok == ' ') tok++;
-                bool pok = true;
-                TType *pt = parse_type_str(tok, &pok);
-                if (!pok || !pt) { g->failed = true; break; }
-                char at2[1024];
-                llvm_ty_str(g, pt, at2, sizeof at2);
-                str_addf(&dc, "%s%s", first ? "" : ", ", at2);
-                first = false;
-                tok = strtok_r(NULL, ",", &save);
-            }
-            free(params);
-        }
+        bool first = true;
+        for (size_t q = 0; q < npts; q++) ext_param_proto(g, pts[q], &dc, &first);
         str_add(&dc, ")\n");
         str_add(&g->decls_rt, dc.buf);
         str_free(&dc);
@@ -3806,9 +4114,17 @@ static void declare_header_externs(Gen *g) {
         if (!gen_key_seen(g, key)) gen_key_add(g, key);
         g_ext_names = realloc(g_ext_names, (g_next + 1) * sizeof *g_ext_names);
         g_ext_unitret = realloc(g_ext_unitret, (g_next + 1) * sizeof *g_ext_unitret);
-        if (!g_ext_names || !g_ext_unitret) exit(70);
+        g_ext_params = realloc(g_ext_params, (g_next + 1) * sizeof *g_ext_params);
+        g_ext_nparams = realloc(g_ext_nparams, (g_next + 1) * sizeof *g_ext_nparams);
+        g_ext_ret = realloc(g_ext_ret, (g_next + 1) * sizeof *g_ext_ret);
+        if (!g_ext_names || !g_ext_unitret || !g_ext_params ||
+            !g_ext_nparams || !g_ext_ret)
+            exit(70);
         g_ext_names[g_next] = name;
         g_ext_unitret[g_next] = unitret;
+        g_ext_params[g_next] = pts;
+        g_ext_nparams[g_next] = npts;
+        g_ext_ret[g_next] = rt;
         g_next++;
         free(retstr);
     }
@@ -3831,6 +4147,7 @@ bool tom_llvmgen(FILE *out, const TomIrModule *m, const char *rt_file, int main_
     /* Définitions des types nommés. */
     for (size_t i = 0; i < g.ndecls; i++) {
         UDecl *d = &g.decls[i];
+        if (d->is_opaque) continue; /* 1.3 : aucun type nommé, valeur « ptr » */
         if (!d->is_enum) {
             if (d->nfields == 0) {
                 str_addf(&g.types, "%%ty.%s = type { i8 }\n", d->mangled);
@@ -3838,7 +4155,16 @@ bool tom_llvmgen(FILE *out, const TomIrModule *m, const char *rt_file, int main_
                 str_addf(&g.types, "%%ty.%s = type { ", d->mangled);
                 for (size_t q = 0; q < d->nfields; q++) {
                     if (q) str_add(&g.types, ", ");
-                    llvm_type_into(&g, d->fields[q], &g.types);
+                    /* 1.3 : dans le miroir d'un « extern struct », un
+                     * champ imbriqué est le type miroir nommé (par
+                     * valeur) ; partout ailleurs llvm_type_into. */
+                    if (d->is_extern_struct && type_is_extern_struct(&g, d->fields[q])) {
+                        char mt[1024];
+                        mirror_ty_str(&g, d->fields[q], mt, sizeof mt);
+                        str_add(&g.types, mt);
+                    } else {
+                        llvm_type_into(&g, d->fields[q], &g.types);
+                    }
                 }
                 str_add(&g.types, " }\n");
             }
@@ -3947,8 +4273,14 @@ bool tom_llvmgen(FILE *out, const TomIrModule *m, const char *rt_file, int main_
     for (size_t i = 0; i < g_next; i++) free(g_ext_names[i]);
     free(g_ext_names);
     free(g_ext_unitret);
+    free(g_ext_params);
+    free(g_ext_nparams);
+    free(g_ext_ret);
     g_ext_names = NULL;
     g_ext_unitret = NULL;
+    g_ext_params = NULL;
+    g_ext_nparams = NULL;
+    g_ext_ret = NULL;
     g_next = 0;
     for (size_t i = 0; i < g.nkeys; i++) free(g.gen_keys[i]);
     free(g.gen_keys);
