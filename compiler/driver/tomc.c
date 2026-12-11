@@ -192,7 +192,7 @@ static int emit_and_cc(TomProgramLoad *pl, const char *c_path, const char *exe_p
         print_diags(pl, json);
         return EXIT_CC;
     }
-    tom_codegen_program(f, &pl->prog, tom_embedded_runtime, zeta_trace, pgo);
+    tom_codegen_program(f, &pl->prog, tom_embedded_runtime, zeta_trace, pgo, false);
     if (fclose(f) != 0) {
         build_diag(diags, "TOM-BUILD-001", "écriture du fichier C impossible", c_path);
         print_diags(pl, json);

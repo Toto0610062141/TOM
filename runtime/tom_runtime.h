@@ -709,7 +709,12 @@ typedef union {
     max_align_t align;
 } tom_ffi_hdr;
 
-static inline int64_t tom_ffi_abi_version(void) { return 1; } /* FFI-B-04 */
+/* FFI-B-04 : version majeure de l'ABI FFI. Fonction publique (non
+ * « static »), comme tom_ffi_alloc / tom_ffi_retain / tom_ffi_free
+ * ci-dessous : en mode bibliothèque partagée (--shared, FFI-G-11),
+ * elle doit exister comme symbole résoluble par l'édition de liens
+ * ou dlsym, ce qu'un « static inline » ne produirait pas. */
+int64_t tom_ffi_abi_version(void) { return 1; }
 
 /* 1.3 niveau B (FFI-E-09) : les trois aides de boîtes sont PUBLIQUES
  * (non « static ») : un code C lié, compilé dans une unité de
@@ -749,6 +754,26 @@ static inline void *tom_ffi_arr_data(void *a) {
 }
 static inline const char *tom_ffi_str_data(void *s) {
     return s ? ((tom_str)s)->data : "";
+}
+
+/* 1.3 niveau C (FFI-G-06) : construction d'une valeur TOM depuis des
+ * données C, pour les paramètres Array[T] / String des « export
+ * def » — copie dans une allocation TOM fraîche (compteur à 1,
+ * détenue par l'enveloppe générée et consommée par la fonction TOM
+ * appelée, selon la discipline ordinaire des paramètres). Le code C
+ * appelant garde son tampon : aucune référence TOM ne le désigne
+ * après l'appel (pour « mut », l'enveloppe recopie les octets dans
+ * le tampon C avant de rendre la main). */
+static tom_arr tom_ffi_arr_from(const void *data, int64_t len, int64_t elem_size) {
+    tom_arr a = tom_arr_new(len, (size_t)elem_size, NULL, NULL);
+    if (len > 0 && data) memcpy(a->data, data, (size_t)len * (size_t)elem_size);
+    return a;
+}
+
+static tom_str tom_ffi_str_from(const char *data, int64_t len) {
+    tom_str s = tom_str_alloc(len);
+    if (len > 0 && data) memcpy(s->data, data, (size_t)len);
+    return s;
 }
 
 /* Conversions FFI du prélude (FFI-E-17). cstr_to_string copie jusqu'au

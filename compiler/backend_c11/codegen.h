@@ -25,7 +25,9 @@ void tom_codegen_c11(FILE *out, const TomAst *ast, const TomResolution *res,
  * PGO (1.2, OD-096, spec/pgo.md) : pgo autorise l'émission native des
  * opérations prouvées par la passe 5 (TomModule.ver) ; pgo == false
  * ignore entièrement TomPgoInfo (émission 100 % vérifiée, comme 1.1.2). */
+/* 1.3 niveau C (FFI-G-11) : shared vrai pour « build --shared » —
+ * aucun point d'entrée C « main » n'est émis. */
 void tom_codegen_program(FILE *out, const TomProgram *prog, const char *runtime_src,
-                         bool zeta_trace, bool pgo);
+                         bool zeta_trace, bool pgo, bool shared);
 
 #endif

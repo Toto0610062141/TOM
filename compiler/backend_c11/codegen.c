@@ -243,6 +243,29 @@ struct Gen {
      * transféré, les autres sont libérés en fin de helper). */
     bool zeta_trace;
     bool pgo; /* 1.2 (OD-096) : émission native des opérations prouvées */
+    bool shared; /* 1.3 niveau C (FFI-G-11) : mode --shared — aucun
+                    * point d'entrée C « main » n'est émis */
+    /* 1.3 niveau C (FFI-G-02) : trampolines de callbacks — un par
+     * cible utilisée comme argument callback d'un appel « extern ».
+     * La cible est une « def » nommée (is_lambda faux) ou une lambda
+     * sans capture (is_lambda vrai) ; tramp/target sont les noms C
+     * calculés au contexte de collecte (spécialisation englobante
+     * comprise pour les lambdas). */
+    struct {
+        const TomNode *fn;   /* def cible ou nœud LAMBDA */
+        const TomModule *mod;
+        bool is_lambda;
+        TomType fnty;        /* type « fn(…) -> … » du paramètre callback */
+        char tramp[768];
+        char target[768];
+    } *cbs;
+    size_t ncbs, capcbs;
+    /* 1.3 niveau C (FFI-G-06) : adaptateurs d'entrée des callbacks C
+     * reçus en paramètre par un « export def » — un par type
+     * fonction distinct (la fermeture TOM fabriquée par l'enveloppe
+     * pointe sur l'adaptateur, l'environnement est le pointeur C). */
+    TomType *cbins;
+    size_t ncbins, capcbins;
     unsigned zeta_seq;
     struct {
         const TomNode *call;
@@ -895,6 +918,11 @@ static void enqueue_lambda(Gen *g, const TomNode *lambda) {
     g->nlspecs++;
 }
 
+/* 1.3 niveau C : trampolines et adaptateurs de callbacks (définitions
+ * plus bas, près de lambda_names). */
+static void enqueue_cb(Gen *g, const TomNode *arg, const TomSymbol *defsym, TomType fnty);
+static void enqueue_cbin(Gen *g, TomType fnty);
+
 /* 0.5 : enregistre une référence de fonction nommée utilisée comme
  * valeur (un wrapper de fermeture sera émis). */
 static void enqueue_fnref(Gen *g, const TomModule *mod, const TomNode *fn, int builtin) {
@@ -994,6 +1022,25 @@ static void walk_expr(Gen *g, const TomNode *e) {
         else if (callee->kind == TOM_N_IDENT && callee->parens == 0) {
             s = tom_symbol_of(g->res, callee);
             smod = g->module;
+        }
+        /* 1.3 niveau C (FFI-G-02) : arguments callbacks d'un appel
+         * « extern » — un trampoline par cible (def nommée ou lambda
+         * sans capture ; le typage a refusé toute autre forme,
+         * TOM-TYPE-033). Les paramètres « fn » des « export def » de
+         * l'unité reçoivent un adaptateur d'entrée (voir collect). */
+        if (s && s->kind == TOM_SYM_FUNC && s->decl->kind == TOM_N_EXTERN) {
+            for (size_t i = 0; i < e->list.count && i < s->decl->list.count; i++) {
+                TomType pt = type_of(g, s->decl->list.items[i]);
+                if (tom_type_kind(pt) != TOM_TYK_FUNC) continue;
+                const TomNode *arg = e->list.items[i];
+                if (arg->kind == TOM_N_LAMBDA) {
+                    enqueue_cb(g, arg, NULL, pt);
+                } else if (arg->kind == TOM_N_IDENT && arg->parens == 0) {
+                    const TomSymbol *as = tom_symbol_of(g->res, arg);
+                    if (as && as->kind == TOM_SYM_FUNC && as->decl->kind == TOM_N_FUNC)
+                        enqueue_cb(g, arg, as, pt);
+                }
+            }
         }
         if (s && s->kind == TOM_SYM_ZETA_RUN) {
             /* ZÊTA : un helper d'exécution par site « run ». */
@@ -1178,6 +1225,14 @@ static void collect_unit(Gen *g, const TomModule *m) {
     const TomNodeList *fns = &g->ast->root->list;
     for (size_t i = 0; i < fns->count; i++) {
         const TomNode *f = fns->items[i];
+        /* 1.3 niveau C : les paramètres « fn » d'un « export def »
+         * reçoivent un adaptateur d'entrée par type fonction. */
+        if (f->kind == TOM_N_FUNC && f->is_export) {
+            for (size_t j = 0; j < f->list.count; j++) {
+                TomType pt = type_of(g, f->list.items[j]);
+                if (tom_type_kind(pt) == TOM_TYK_FUNC) enqueue_cbin(g, pt);
+            }
+        }
         if (f->kind == TOM_N_FUNC && f->list3.count == 0) walk_body(g, f, NULL, 0);
         /* ZÊTA : les corps de zêtas sont parcourus comme les corps de
          * fonctions (spécialisations, lambdas, sites « run »). */
@@ -1933,6 +1988,72 @@ static void lambda_names(const Gen *g, const TomModule *mod, const TomNode *lamb
         snprintf(envname, ecap, "tom_env_%u%s", (unsigned)lambda->id, suf);
 }
 
+/* 1.3 niveau C (FFI-G-02) : noms du trampoline de callback et de sa
+ * cible pour un argument callback (nœud IDENT d'une « def » ou nœud
+ * LAMBDA), au contexte courant (unité et spécialisation englobante).
+ * Mécanisme : les fonctions TOM générées ne sont pas directement des
+ * pointeurs C du type du callback — une « def » est « static » et
+ * rend « tom_unit » pour Unit, une lambda générée reçoit un paramètre
+ * d'environnement « void * » en tête. Le trampoline est une fonction
+ * C ordinaire, sans environnement, de signature exactement celle du
+ * callback (§3), qui appelle la cible : la « def » interne, ou la
+ * lambda interne avec un environnement NULL (elle est sans capture,
+ * TOM-TYPE-033 l'a vérifié). Le pointeur transmis à C est celui du
+ * trampoline, stable pendant toute l'exécution (FFI-G-03). */
+static void cb_names_for(Gen *g, const TomNode *arg, const TomSymbol *defsym, char *tramp,
+                         size_t tcap, char *tgt, size_t gcap) {
+    if (arg->kind == TOM_N_LAMBDA) {
+        char envn[768];
+        lambda_names(g, g->module, arg, g->spec_args, g->nspec_args, tgt, gcap, envn,
+                     sizeof envn);
+        snprintf(tramp, tcap, "%s_cb", tgt);
+        return;
+    }
+    const TomNode *def = defsym->decl;
+    unit_func_name(g, g->module, def, NULL, 0, tgt, gcap);
+    if (g->prog)
+        snprintf(tramp, tcap, "tom_cb_u%d_%.*s", gen_unit_index(g, g->module),
+                 (int)def->name_len, def->name);
+    else
+        snprintf(tramp, tcap, "tom_cb_%.*s", (int)def->name_len, def->name);
+}
+
+static void enqueue_cb(Gen *g, const TomNode *arg, const TomSymbol *defsym, TomType fnty) {
+    char tramp[768], tgt[768];
+    cb_names_for(g, arg, defsym, tramp, sizeof tramp, tgt, sizeof tgt);
+    for (size_t i = 0; i < g->ncbs; i++)
+        if (!strcmp(g->cbs[i].tramp, tramp)) return;
+    if (g->ncbs == g->capcbs) {
+        g->capcbs = g->capcbs ? g->capcbs * 2 : 16;
+        g->cbs = realloc(g->cbs, g->capcbs * sizeof *g->cbs);
+        if (!g->cbs) exit(70);
+    }
+    g->cbs[g->ncbs].fn = arg->kind == TOM_N_LAMBDA ? arg : defsym->decl;
+    g->cbs[g->ncbs].mod = g->module;
+    g->cbs[g->ncbs].is_lambda = arg->kind == TOM_N_LAMBDA;
+    g->cbs[g->ncbs].fnty = fnty;
+    snprintf(g->cbs[g->ncbs].tramp, sizeof g->cbs[g->ncbs].tramp, "%s", tramp);
+    snprintf(g->cbs[g->ncbs].target, sizeof g->cbs[g->ncbs].target, "%s", tgt);
+    g->ncbs++;
+}
+
+/* 1.3 niveau C (FFI-G-06) : nom de l'adaptateur d'entrée d'un type
+ * callback reçu par un export — « tom_cbin_<mangle du type> ». */
+static void cbin_name(TomType fnty, char *buf, size_t cap) {
+    snprintf(buf, cap, "tom_cbin_%s", tom_type_mangle(fnty));
+}
+
+static void enqueue_cbin(Gen *g, TomType fnty) {
+    for (size_t i = 0; i < g->ncbins; i++)
+        if (g->cbins[i] == fnty) return;
+    if (g->ncbins == g->capcbins) {
+        g->capcbins = g->capcbins ? g->capcbins * 2 : 8;
+        g->cbins = realloc(g->cbins, g->capcbins * sizeof *g->cbins);
+        if (!g->cbins) exit(70);
+    }
+    g->cbins[g->ncbins++] = fnty;
+}
+
 /* Type d'une capture de lambda (symbole de l'unité courante). */
 static TomType capture_type(Gen *g, const TomSymbol *s) {
     if (s->kind == TOM_SYM_RESULT) return g->ret;
@@ -2369,7 +2490,16 @@ static void emit_extern_call_args(Gen *g, const TomNode *e, const TomNode *decl,
         const TomNode *prm = decl->list.items[i];
         TomType pt = type_of(g, prm);
         if (i) fputs(", ", g->out);
-        if (prm->ffi_mode == TOM_FFI_OUT) {
+        if (tom_type_kind(pt) == TOM_TYK_FUNC) {
+            /* 1.3 niveau C (FFI-G-02) : pointeur du trampoline de la
+             * cible (def nommée ou lambda sans capture). */
+            const TomNode *arg = e->list.items[i];
+            const TomSymbol *as =
+                arg->kind == TOM_N_IDENT ? tom_symbol_of(g->res, arg) : NULL;
+            char tramp[768], tgt[768];
+            cb_names_for(g, arg, as, tramp, sizeof tramp, tgt, sizeof tgt);
+            fprintf(g->out, "%s", tramp);
+        } else if (prm->ffi_mode == TOM_FFI_OUT) {
             if (tom_type_kind(pt) == TOM_TYK_OPTION) {
                 fprintf(g->out, "&t%u", holders[i]);
             } else {
@@ -2456,6 +2586,13 @@ static unsigned call(Gen *g, const TomNode *e) {
     }
     for (size_t i = 0; i < n; i++) {
         if (is_extern && xdecl->list.items[i]->ffi_mode == TOM_FFI_OUT) {
+            args[i] = 0;
+            continue;
+        }
+        /* 1.3 niveau C (FFI-G-02) : un argument callback n'est pas
+         * évalué comme une fermeture — l'argument C est le pointeur
+         * du trampoline (emit_extern_call_args). */
+        if (is_extern && tom_type_kind(type_of(g, xdecl->list.items[i])) == TOM_TYK_FUNC) {
             args[i] = 0;
             continue;
         }
@@ -3852,6 +3989,18 @@ static const char *ffi_ret_ctype(TomType t) {
  * au niveau ABI, Option[opaque] « Nom * », « extern struct »
  * « Nom ** »). */
 static void emit_extern_param_ctype(Gen *g, TomType t, int mode) {
+    if (tom_type_kind(t) == TOM_TYK_FUNC) {
+        /* 1.3 niveau C (FFI-G-01) : callback — pointeur de fonction C
+         * « R (*)(P, …) » selon les correspondances du §3 (Unit en
+         * retour devient « void » par ffi_ctype). */
+        fprintf(g->out, "%s (*)( ", ffi_ctype(tom_type_func_ret(t), true));
+        size_t np = tom_type_nparams(t);
+        if (np == 0) fputs("void", g->out);
+        for (size_t i = 0; i < np; i++)
+            fprintf(g->out, "%s%s", i ? ", " : "", ffi_ctype(tom_type_arg(t, (int)i), false));
+        fputs(" )", g->out);
+        return;
+    }
     if (mode == TOM_FFI_OUT) {
         if (tom_type_kind(t) == TOM_TYK_OPTION) {
             fprintf(g->out, "%s *", ctype(tom_type_arg(t, 0)));
@@ -3897,6 +4046,277 @@ static void emit_extern_decl(Gen *g, const TomNode *f) {
         emit_extern_param_ctype(g, type_of(g, prm), prm->ffi_mode);
     }
     fputs(");\n", g->out);
+}
+
+/* ------------------------------------------------------------------ */
+/* 1.3 niveau C : trampolines de callbacks, adaptateurs d'entrée,    */
+/* enveloppes d'export (FFI-G-02, FFI-G-06)                          */
+
+/* Signature C d'un trampoline de callback : types FFI du §3 (Unit en
+ * retour devient « void »), paramètres nommés a0, a1, … */
+static void cb_ffi_signature(Gen *g, TomType fnty, const char *name) {
+    fprintf(g->out, "static %s %s(", ffi_ctype(tom_type_func_ret(fnty), true), name);
+    size_t np = tom_type_nparams(fnty);
+    if (np == 0) fputs("void", g->out);
+    for (size_t i = 0; i < np; i++)
+        fprintf(g->out, "%s%s a%zu", i ? ", " : "",
+                ffi_ctype(tom_type_arg(fnty, (int)i), false), i);
+    fputc(')', g->out);
+}
+
+/* Définition d'un trampoline : appelle la cible — la « def » interne
+ * directement, la lambda interne avec un environnement NULL (sans
+ * capture, vérifié par TOM-TYPE-033). */
+static void emit_cb_def(Gen *g, size_t i) {
+    gen_use_unit(g, (TomModule *)g->cbs[i].mod);
+    TomType fnty = g->cbs[i].fnty;
+    TomType rt = tom_type_func_ret(fnty);
+    size_t np = tom_type_nparams(fnty);
+    fprintf(g->out, "\n/* trampoline de callback (FFI-G-02) */\n");
+    cb_ffi_signature(g, fnty, g->cbs[i].tramp);
+    fputc(' ', g->out);
+    open_block(g);
+    line(g);
+    if (rt != TOM_TY_UNIT) fputs("return ", g->out);
+    fprintf(g->out, "%s(", g->cbs[i].target);
+    bool first = true;
+    if (g->cbs[i].is_lambda) {
+        fputs("NULL", g->out);
+        first = false;
+    }
+    for (size_t j = 0; j < np; j++) fprintf(g->out, "%sa%zu", first ? "" : ", ", j), first = false;
+    fputs(");\n", g->out);
+    close_block(g);
+    fputc('\n', g->out);
+}
+
+/* Signature interne (types TOM) de l'adaptateur d'entrée d'un
+ * callback C reçu par un export : c'est la signature d'appel des
+ * fermetures TOM — « R (void *env, P…) » — où env est le pointeur de
+ * fonction C lui-même. */
+static void cbin_signature(Gen *g, TomType fnty, const char *name) {
+    fprintf(g->out, "static %s %s(void *env", ctype(tom_type_func_ret(fnty)), name);
+    size_t np = tom_type_nparams(fnty);
+    for (size_t i = 0; i < np; i++)
+        fprintf(g->out, ", %s a%zu", ctype(tom_type_arg(fnty, (int)i)), i);
+    fputc(')', g->out);
+}
+
+static void emit_cbin_def(Gen *g, TomType fnty) {
+    char name[768];
+    cbin_name(fnty, name, sizeof name);
+    TomType rt = tom_type_func_ret(fnty);
+    size_t np = tom_type_nparams(fnty);
+    fprintf(g->out, "\n/* adaptateur d'entrée de callback C (FFI-G-06) */\n");
+    cbin_signature(g, fnty, name);
+    fputc(' ', g->out);
+    open_block(g);
+    line(g);
+    if (rt != TOM_TY_UNIT) fputs("return ", g->out);
+    fprintf(g->out, "((%s (*)( ", ffi_ctype(rt, true));
+    if (np == 0) fputs("void", g->out);
+    for (size_t i = 0; i < np; i++)
+        fprintf(g->out, "%s%s", i ? ", " : "", ffi_ctype(tom_type_arg(fnty, (int)i), false));
+    fprintf(g->out, " ))env)(");
+    for (size_t i = 0; i < np; i++) fprintf(g->out, "%sa%zu", i ? ", " : "", i);
+    fputs(");\n", g->out);
+    if (rt == TOM_TY_UNIT) {
+        line(g);
+        fputs("return TOM_UNIT;\n", g->out);
+    }
+    close_block(g);
+    fputc('\n', g->out);
+}
+
+/* Paramètre C nommé « p<i> » d'une enveloppe d'export : prototype
+ * dérivé (§4, modes §6) comme emit_extern_param_ctype, avec les noms
+ * (« p<i> » et « p<i>_len » pour les expansions). */
+static void emit_export_param_decl(Gen *g, const TomNode *prm, size_t idx) {
+    TomType t = type_of(g, prm);
+    int mode = prm->ffi_mode;
+    if (tom_type_kind(t) == TOM_TYK_FUNC) {
+        TomType frt = tom_type_func_ret(t);
+        fprintf(g->out, "%s (*p%zu)( ", ffi_ctype(frt, true), idx);
+        size_t np = tom_type_nparams(t);
+        if (np == 0) fputs("void", g->out);
+        for (size_t i = 0; i < np; i++)
+            fprintf(g->out, "%s%s", i ? ", " : "",
+                    ffi_ctype(tom_type_arg(t, (int)i), false));
+        fputs(" )", g->out);
+        return;
+    }
+    if (mode == TOM_FFI_OUT) {
+        if (tom_type_kind(t) == TOM_TYK_OPTION)
+            fprintf(g->out, "%s *p%zu", ctype(tom_type_arg(t, 0)), idx);
+        else
+            fprintf(g->out, "%s *p%zu", ffi_ctype(t, false), idx);
+        return;
+    }
+    if (tom_type_kind(t) == TOM_TYK_ARRAY) {
+        fprintf(g->out, "%s%s *p%zu, int64_t p%zu_len", mode == TOM_FFI_MUT ? "" : "const ",
+                ctype(tom_type_arg(t, 0)), idx, idx);
+        return;
+    }
+    if (t == TOM_TY_STRING) {
+        fprintf(g->out, "%schar *p%zu, int64_t p%zu_len", mode == TOM_FFI_MUT ? "" : "const ",
+                idx, idx);
+        return;
+    }
+    if (mode == TOM_FFI_BORROW) {
+        const TomTypeInfo *info =
+            tom_type_kind(t) == TOM_TYK_USER ? user_decl_of(g, t) : NULL;
+        if (info && info->is_extern_struct) {
+            fprintf(g->out, "const %s p%zu", ffi_ctype(t, false), idx);
+            return;
+        }
+    }
+    fprintf(g->out, "%s p%zu", ffi_ctype(t, false), idx);
+}
+
+/* Enveloppe C d'un « export def » (FFI-G-06) : fonction non statique
+ * de nom EXACTEMENT le nom TOM, au prototype dérivé de la signature.
+ * Elle convertit les arguments C en valeurs TOM (Array/String :
+ * copie dans une allocation TOM fraîche par tom_ffi_arr_from /
+ * tom_ffi_str_from ; « extern struct » emprunté : retenue équilibrant
+ * la libération du paramètre par l'appelé ; Option[opaque] : pointeur
+ * ou NULL ; callback : fermeture sur l'adaptateur d'entrée, env =
+ * pointeur C), appelle la fonction interne, répercute les modes
+ * « mut » (recopie des octets) et « out » (valeur finale du
+ * paramètre), et convertit le retour (Option[opaque] : pointeur ou
+ * NULL ; Unit : void). */
+static void emit_export_wrapper(Gen *g, const TomModule *mod, const TomNode *f) {
+    gen_use_unit(g, (TomModule *)mod);
+    g->cur_fn = f;
+    g->cur_tparams = NULL;
+    g->spec_args = NULL;
+    g->nspec_args = 0;
+    TomType rt = g->ty->fn_ret[f->id];
+    g->ret = rt;
+    char iname[640];
+    unit_func_name(g, mod, f, NULL, 0, iname, sizeof iname);
+    fprintf(g->out, "\n/* export def %.*s — enveloppe C (FFI-G-06) */\n", (int)f->name_len,
+            f->name);
+    fprintf(g->out, "%s %.*s(", ffi_ret_ctype(rt), (int)f->name_len, f->name);
+    if (f->list.count == 0) fputs("void", g->out);
+    for (size_t i = 0; i < f->list.count; i++) {
+        if (i) fputs(", ", g->out);
+        emit_export_param_decl(g, f->list.items[i], i);
+    }
+    fputc(')', g->out);
+    fputc(' ', g->out);
+    open_block(g);
+    char args[64][64];
+    /* Conversions d'entrée, dans l'ordre des paramètres. */
+    for (size_t i = 0; i < f->list.count; i++) {
+        const TomNode *prm = f->list.items[i];
+        TomType t = type_of(g, prm);
+        int mode = prm->ffi_mode;
+        snprintf(args[i], sizeof args[i], "p%zu", i);
+        if (tom_type_kind(t) == TOM_TYK_FUNC) {
+            char cn[768];
+            cbin_name(t, cn, sizeof cn);
+            line(g);
+            fprintf(g->out, "%s v%zu = { .call = &%s, .env = (void *)p%zu };\n", ctype(t),
+                    i, cn, i);
+            snprintf(args[i], sizeof args[i], "v%zu", i);
+        } else if (mode == TOM_FFI_OUT) {
+            line(g);
+            if (tom_type_kind(t) == TOM_TYK_OPTION) {
+                fprintf(g->out, "%s v%zu = { .some = *p%zu != NULL, .value = *p%zu };\n",
+                        ctype(t), i, i, i);
+            } else {
+                fprintf(g->out, "%s v%zu = *p%zu;\n", ctype(t), i, i);
+                const TomTypeInfo *info =
+                    tom_type_kind(t) == TOM_TYK_USER ? user_decl_of(g, t) : NULL;
+                if (info && info->is_extern_struct) {
+                    char mn[512];
+                    mirror_name(t, mn, sizeof mn);
+                    line(g);
+                    fprintf(g->out,
+                            "if (!v%zu) v%zu = (%s *)tom_ffi_alloc(sizeof(%s));\n", i, i,
+                            mn, mn);
+                    line(g);
+                    fprintf(g->out, "tom_ffi_retain(v%zu);\n", i);
+                }
+            }
+            snprintf(args[i], sizeof args[i], "v%zu", i);
+        } else if (tom_type_kind(t) == TOM_TYK_ARRAY) {
+            line(g);
+            fprintf(g->out, "tom_arr v%zu = tom_ffi_arr_from(p%zu, p%zu_len, "
+                            "(int64_t)sizeof(%s));\n",
+                    i, i, i, ctype(tom_type_arg(t, 0)));
+            if (mode == TOM_FFI_MUT) {
+                line(g);
+                fprintf(g->out, "tom_arr_retain(v%zu);\n", i);
+            }
+            snprintf(args[i], sizeof args[i], "v%zu", i);
+        } else if (t == TOM_TY_STRING) {
+            line(g);
+            fprintf(g->out, "tom_str v%zu = tom_ffi_str_from(p%zu, p%zu_len);\n", i, i, i);
+            if (mode == TOM_FFI_MUT) {
+                line(g);
+                fprintf(g->out, "tom_str_retain(v%zu);\n", i);
+            }
+            snprintf(args[i], sizeof args[i], "v%zu", i);
+        } else if (tom_type_kind(t) == TOM_TYK_OPTION) {
+            line(g);
+            fprintf(g->out, "%s v%zu = { .some = p%zu != NULL, .value = p%zu };\n",
+                    ctype(t), i, i, i);
+            snprintf(args[i], sizeof args[i], "v%zu", i);
+        } else {
+            const TomTypeInfo *info =
+                tom_type_kind(t) == TOM_TYK_USER ? user_decl_of(g, t) : NULL;
+            if (info && info->is_extern_struct && mode != TOM_FFI_OWNED) {
+                /* Emprunt (lecture ou mut) : la retenue équilibre la
+                 * libération du paramètre par la fonction interne ;
+                 * en « owned », la référence de C est transférée. */
+                line(g);
+                fprintf(g->out, "tom_ffi_retain(p%zu);\n", i);
+                snprintf(args[i], sizeof args[i], "(%s)p%zu", ctype(t), i);
+            }
+        }
+    }
+    /* Appel de la fonction interne. */
+    line(g);
+    if (rt != TOM_TY_UNIT) fprintf(g->out, "%s tom_r = ", ctype(rt));
+    fprintf(g->out, "%s(", iname);
+    for (size_t i = 0; i < f->list.count; i++)
+        fprintf(g->out, "%s%s", i ? ", " : "", args[i]);
+    fputs(");\n", g->out);
+    /* Répercussions « mut » / « out », dans l'ordre des paramètres. */
+    for (size_t i = 0; i < f->list.count; i++) {
+        const TomNode *prm = f->list.items[i];
+        TomType t = type_of(g, prm);
+        int mode = prm->ffi_mode;
+        if (mode == TOM_FFI_OUT) {
+            line(g);
+            if (tom_type_kind(t) == TOM_TYK_OPTION)
+                fprintf(g->out, "*p%zu = v%zu.some ? v%zu.value : NULL;\n", i, i, i);
+            else
+                fprintf(g->out, "*p%zu = v%zu;\n", i, i);
+        } else if (mode == TOM_FFI_MUT && tom_type_kind(t) == TOM_TYK_ARRAY) {
+            line(g);
+            fprintf(g->out, "memcpy(p%zu, v%zu->data, (size_t)p%zu_len * sizeof(%s));\n",
+                    i, i, i, ctype(tom_type_arg(t, 0)));
+            line(g);
+            fprintf(g->out, "tom_arr_release(v%zu);\n", i);
+        } else if (mode == TOM_FFI_MUT && t == TOM_TY_STRING) {
+            line(g);
+            fprintf(g->out, "memcpy(p%zu, v%zu->data, (size_t)p%zu_len);\n", i, i, i);
+            line(g);
+            fprintf(g->out, "tom_str_release(v%zu);\n", i);
+        }
+    }
+    if (rt != TOM_TY_UNIT) {
+        line(g);
+        if (tom_type_kind(rt) == TOM_TYK_OPTION)
+            fputs("return tom_r.some ? tom_r.value : NULL;\n", g->out);
+        else
+            fputs("return tom_r;\n", g->out);
+    }
+    close_block(g);
+    fputc('\n', g->out);
+    g->cur_fn = NULL;
 }
 
 static void signature(Gen *g, const TomNode *f, const char *name) {
@@ -4434,6 +4854,19 @@ static void gen_emit_all(Gen *g, const char *runtime_src, const TomModule *entry
     g->cur_tparams = NULL;
     g->spec_args = NULL;
     g->nspec_args = 0;
+    /* 1.3 niveau C : prototypes des trampolines de callbacks et des
+     * adaptateurs d'entrée. */
+    for (size_t i = 0; i < g->ncbs; i++) {
+        gen_use_unit(g, (TomModule *)g->cbs[i].mod);
+        cb_ffi_signature(g, g->cbs[i].fnty, g->cbs[i].tramp);
+        fputs(";\n", g->out);
+    }
+    for (size_t i = 0; i < g->ncbins; i++) {
+        char name[768];
+        cbin_name(g->cbins[i], name, sizeof name);
+        cbin_signature(g, g->cbins[i], name);
+        fputs(";\n", g->out);
+    }
     for (size_t i = 0; i < g->nfnrefs; i++) {
         char name[640];
         wrapper_signature(g, i, name, sizeof name);
@@ -4479,27 +4912,48 @@ static void gen_emit_all(Gen *g, const char *runtime_src, const TomModule *entry
     }
     for (size_t i = 0; i < g->nlspecs; i++) emit_lambda_function(g, i);
     for (size_t i = 0; i < g->nfnrefs; i++) emit_wrapper(g, i);
-    /* Point d'entrée C. */
-    gen_use_unit(g, (TomModule *)entry);
-    fputs("\nint main(int argc, char **argv) {\n    tom_rt_init(argc, argv, ", g->out);
-    c_string(g->out, entry_source_name, strlen(entry_source_name));
-    fputs(");\n", g->out);
-    fprintf(g->out, "    int64_t r = tom_f_main();\n    return tom_rt_exit_code(r, %d, %d);\n}\n",
-            POS(entry->res.main_fn));
+    /* 1.3 niveau C : définitions des trampolines et adaptateurs. */
+    for (size_t i = 0; i < g->ncbs; i++) emit_cb_def(g, i);
+    for (size_t i = 0; i < g->ncbins; i++) emit_cbin_def(g, g->cbins[i]);
+    /* 1.3 niveau C (FFI-G-06) : enveloppes des « export def » du
+     * module principal (seul module où le typage les admet). */
+    {
+        const TomNodeList *decls = &entry->ast.root->list;
+        for (size_t i = 0; i < decls->count; i++) {
+            const TomNode *f = decls->items[i];
+            if (f->kind == TOM_N_FUNC && f->is_export)
+                emit_export_wrapper(g, entry, f);
+        }
+    }
+    /* Point d'entrée C — absent en mode --shared (FFI-G-11 : la
+     * bibliothèque n'a pas de « main », même si le module principal
+     * en définit un, qui reste une fonction interne). */
+    if (!g->shared) {
+        gen_use_unit(g, (TomModule *)entry);
+        fputs("\nint main(int argc, char **argv) {\n    tom_rt_init(argc, argv, ", g->out);
+        c_string(g->out, entry_source_name, strlen(entry_source_name));
+        fputs(");\n", g->out);
+        fprintf(g->out,
+                "    int64_t r = tom_f_main();\n    return tom_rt_exit_code(r, %d, %d);\n}\n",
+                POS(entry->res.main_fn));
+    }
     free(g->specs);
     free(g->lspecs);
     free(g->fnrefs);
+    free(g->cbs);
+    free(g->cbins);
     free(g->opspecs);
     free(g->type_emitted);
     free(g->runsites);
 }
 
 void tom_codegen_program(FILE *out, const TomProgram *prog, const char *runtime_src,
-                         bool zeta_trace, bool pgo) {
+                         bool zeta_trace, bool pgo, bool shared) {
     Gen g;
     gen_init(&g, out, prog);
     g.zeta_trace = zeta_trace;
     g.pgo = pgo;
+    g.shared = shared;
     gen_emit_all(&g, runtime_src, prog->entry, prog->entry->path);
 }
 
