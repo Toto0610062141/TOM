@@ -49,10 +49,12 @@ typedef struct {
  * resolver : les noms sont uniques dans le fichier (OD-045, TOM-NAME-005).
  * Le typechecker y accède par le nom du type (tom_type_user). */
 typedef struct {
-    const TomNode *decl;   /* TOM_N_TYPE_DECL */
+    const TomNode *decl;   /* TOM_N_TYPE_DECL ou TOM_N_EXTERN_TYPE (1.3) */
     const char *name;
     uint32_t name_len;
     bool is_enum;
+    bool is_opaque;        /* 1.3 (FFI-E-01) : « extern type » — pointeur C opaque */
+    bool is_extern_struct; /* 1.3 (FFI-E-07) : « extern struct » — boîte tas */
     uint32_t ntype_params; /* nombre de paramètres de type (list3 de la déclaration) */
     const TomModule *module; /* 0.5 : unité propriétaire (NULL en mode une unité) */
 } TomTypeInfo;

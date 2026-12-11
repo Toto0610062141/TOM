@@ -21,6 +21,9 @@ typedef enum {
                        * champs qu'une signature de trait (FUNC abstrait) :
                        * name, is_pub, list : PARAM, a : TYPE ou NULL,
                        * list2 vide ; le symbole C est le nom TOM exact */
+    TOM_N_EXTERN_TYPE, /* 1.3 (OD-097, FFI-E-01) : déclaration « extern
+                       * type Nom » — type opaque (pointeur C) ; name,
+                       * is_pub ; aucun champ, aucun corps */
     TOM_N_UNSAFE,    /* 0.6 (OD-079) : bloc « unsafe: » — list : corps ;
                        * transparent après typage */
     TOM_N_IMPORT,    /* 0.5 (DR-07, OD-070) : name = chemin pointé complet
@@ -128,6 +131,8 @@ struct TomNode {
     const TomToken *token;  /* littéraux (non possédé : la liste de tokens doit survivre à l'AST) */
     bool is_pub, is_mut, is_pure, has_else, bool_value, has_args, is_enum, is_requires;
     bool is_unsafe_module;  /* 0.6 (OD-079) : PROGRAM seulement */
+    bool is_extern_struct;  /* 1.3 (OD-097, FFI-E-07) : TYPE_DECL déclaré
+                               * « extern struct » (boîte tas, disposition C) */
     bool is_abstract;       /* 0.5 : vrai pour une signature de trait (FUNC
                                * sans corps) */
     uint32_t parens;        /* nombre de paires de parenthèses autour de l'expression */

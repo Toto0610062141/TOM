@@ -161,6 +161,24 @@ static const TomTypeInfo *user_decl_of(Checker *c, TomType t) {
 }
 
 
+/* 1.3 (OD-097) : classification FFI des types utilisateur. */
+static bool type_is_opaque(Checker *c, TomType t) {
+    if (tom_type_kind(t) != TOM_TYK_USER) return false;
+    const TomTypeInfo *info = user_decl_of(c, t);
+    return info && info->is_opaque;
+}
+
+static bool type_is_extern_struct(Checker *c, TomType t) {
+    if (tom_type_kind(t) != TOM_TYK_USER) return false;
+    const TomTypeInfo *info = user_decl_of(c, t);
+    return info && info->is_extern_struct;
+}
+
+/* Option[opaque] : seule forme d'Option admise en signature FFI. */
+static bool type_is_option_opaque(Checker *c, TomType t) {
+    return tom_type_kind(t) == TOM_TYK_OPTION && type_is_opaque(c, tom_type_arg(t, 0));
+}
+
 /* Type d'une annotation ; TOM_TY_ERROR (avec diagnostic) si refusée. */
 static TomType annotation(Checker *c, const TomNode *t) {
     /* 0.5 : type fonction « fn(P…) -> R » (OD-071). */
@@ -627,6 +645,10 @@ static TomType user_ctor_call(Checker *c, const TomNode *e, const TomSymbol *s, 
         return set(c, e, TOM_TY_ERROR);
     }
     TomType result = user_type_of_decl(c, d, targs, ntargs);
+    /* 1.3 (FFI-E-11) : « Nom() » sur un « extern struct » construit la
+     * boîte zéro — dérogation à la construction positionnelle complète
+     * des struct ordinaires, propre aux extern struct. */
+    if (d->is_extern_struct && e->list.count == 0) return set(c, e, result);
     size_t ncharges = user_ctor_ncharges(s);
     if (ncharges == 0) {
         for (size_t i = 0; i < e->list.count; i++) expr(c, e->list.items[i], NONE);
@@ -956,6 +978,15 @@ static TomType named_call(Checker *c, const TomNode *e, const TomSymbol *s,
                 "appel de la fonction « extern » « %.*s » hors d'un bloc « unsafe: »",
                 (int)s->name_len, s->name);
     }
+    /* 1.3 (FFI-E-17) : les fonctions FFI du prélude suivent le même
+     * confinement que les appels « extern » (TOM-TYPE-021). */
+    if (s->kind == TOM_SYM_BUILTIN &&
+        (s->builtin == TOM_B_CSTR_TO_STRING || s->builtin == TOM_B_STR_AS_CSTR) &&
+        c->unsafe_depth == 0)
+        err(c, "TOM-TYPE-021", callee->span,
+            "placer l'appel dans un bloc « unsafe: » du même module, lui-même "
+            "déclaré « unsafe module »",
+            "appel de la fonction FFI « %s » hors d'un bloc « unsafe: »", fname);
     set(c, callee, TOM_TY_ERROR); /* le nom appelé n'a pas de type valeur */
     if (c->in_pure && !callee_pure && c->cur_fn)
         err(c, "TOM-TYPE-013", callee->span,
@@ -1508,6 +1539,15 @@ static TomType member_field_type(Checker *c, TomType base, const TomNode *member
     if (bk == TOM_TYK_USER) {
         const TomTypeInfo *info = user_decl_of(c, base);
         if (info && !info->is_enum) {
+            /* 1.3 (FFI-E-12, FFI-A-02) : l'accès (lecture ou écriture) à
+             * un champ d'« extern struct » exige un bloc « unsafe: ». */
+            if (info->is_extern_struct && c->unsafe_depth == 0)
+                err(c, "TOM-TYPE-021", member->span,
+                    "placer l'accès dans un bloc « unsafe: » du même module, "
+                    "lui-même déclaré « unsafe module »",
+                    "accès au champ « %.*s » d'un « extern struct » hors d'un "
+                    "bloc « unsafe: »",
+                    (int)member->name_len, member->name);
             const TomNode *f = find_field(info->decl, member->name, member->name_len);
             if (f) {
                 TomType ft = types_for(c, info->module)->node_type[f->a->id];
@@ -2301,9 +2341,21 @@ static void stmt(Checker *c, const TomNode *n) {
     switch (n->kind) {
     case TOM_N_LET: {
         TomType want = n->a ? annotation(c, n->a) : NONE;
+        /* 1.3 (FFI-E-16) : pas de variable de type CString — la valeur
+         * est consommée immédiatement dans le bloc « unsafe: ». */
+        if (want == TOM_TY_CSTRING)
+            err(c, "TOM-TYPE-030", n->a->span,
+                "« CString » n'est admis qu'en signature « extern » et comme "
+                "opérande des conversions FFI du prélude",
+                "type CString non admis comme type d'une variable");
         c->bad_annotation = n->a && want == TOM_TY_ERROR;
         TomType got = expr(c, n->b, want);
         c->bad_annotation = false;
+        if (got == TOM_TY_CSTRING && want != TOM_TY_CSTRING)
+            err(c, "TOM-TYPE-030", n->b->span,
+                "convertir immédiatement la valeur par « cstr_to_string » dans "
+                "le bloc « unsafe: »",
+                "type CString non admis comme type d'une variable");
         if (n->a && want != TOM_TY_ERROR && got != want) mismatch(c, n->b->span, want, got);
         /* ZÊTA (spec/zeta.md §3) : une valeur Zeta peut être liée par
          * un « let » immuable local, jamais par « let mut ». */
@@ -2481,6 +2533,40 @@ static bool list_returns(const TomNodeList *l) {
  * TOM-TYPE-001 ; l'indirection par Array/Option/Result est autorisée. */
 static void check_type_decl(Checker *c, const TomNode *d) {
     c->tparams = &d->list3;
+    /* 1.3 (FFI-E-07, FFI-E-08) : « extern struct » — confinement au
+     * module non sûr (TOM-TYPE-022) et types de champs admis
+     * (TOM-TYPE-030). */
+    if (d->is_extern_struct) {
+        if (!c->ast->root->is_unsafe_module)
+            err(c, "TOM-TYPE-022", d->span,
+                "ajouter la ligne « unsafe module » en première ligne du "
+                "fichier, ou retirer la déclaration externe",
+                "déclaration « extern struct » dans un module non déclaré non sûr");
+        for (size_t j = 0; j < d->list.count; j++) {
+            const TomNode *f = d->list.items[j];
+            TomType t = annotation(c, f->a);
+            set(c, f->a, t);
+            bool ok = t == TOM_TY_INT || t == TOM_TY_UINT || t == TOM_TY_FLOAT ||
+                      t == TOM_TY_BOOL || t == TOM_TY_BYTE || t == TOM_TY_ERROR ||
+                      type_is_opaque(c, t) || type_is_extern_struct(c, t);
+            if (!ok)
+                err(c, "TOM-TYPE-030", f->a->span,
+                    "n'utiliser que Int, UInt, Float, Bool, Byte, un type opaque "
+                    "ou un « extern struct » comme champ d'un « extern struct »",
+                    "type %s non admis comme champ d'un « extern struct »",
+                    tom_type_name(t));
+            else if (tom_type_kind(t) == TOM_TYK_USER) {
+                const TomTypeInfo *info = user_decl_of(c, t);
+                if (info && info->decl == d)
+                    err(c, "TOM-TYPE-001", f->a->span,
+                        "utiliser un type opaque pour l'indirection",
+                        "le type « %.*s » contient directement « %.*s » : taille infinie",
+                        (int)d->name_len, d->name, (int)d->name_len, d->name);
+            }
+        }
+        c->tparams = NULL;
+        return;
+    }
     if (d->is_enum) {
         for (size_t j = 0; j < d->list.count; j++) {
             const TomNode *v = d->list.items[j];
@@ -2503,6 +2589,12 @@ static void check_type_decl(Checker *c, const TomNode *d) {
             const TomNode *f = d->list.items[j];
             TomType t = annotation(c, f->a);
             set(c, f->a, t);
+            /* 1.3 (FFI-E-16) : CString n'est pas un type de champ. */
+            if (t == TOM_TY_CSTRING)
+                err(c, "TOM-TYPE-030", f->a->span,
+                    "« CString » n'est admis qu'en signature « extern » et comme "
+                    "opérande des conversions FFI du prélude",
+                    "type CString non admis comme champ d'un « struct »");
             if (tom_type_kind(t) == TOM_TYK_USER) {
                 const TomTypeInfo *info = user_decl_of(c, t);
                 if (info && info->decl == d)
@@ -2590,7 +2682,27 @@ static void signatures_phase(Checker *c) {
                 const TomNode *prm = d->list.items[j];
                 c->ty->node_type[prm->id] = annotation(c, prm->a);
             }
+            /* 1.3 (FFI-E-16) : CString n'existe qu'en signature FFI. */
+            if (c->ty->fn_ret[d->id] == TOM_TY_CSTRING)
+                err(c, "TOM-TYPE-030", d->a->span,
+                    "« CString » n'est admis qu'en signature « extern »",
+                    "type CString non admis comme retour d'une fonction ordinaire");
+            for (size_t j = 0; j < d->list.count; j++) {
+                const TomNode *prm = d->list.items[j];
+                if (c->ty->node_type[prm->id] == TOM_TY_CSTRING)
+                    err(c, "TOM-TYPE-030", prm->a->span,
+                        "« CString » n'est admis qu'en signature « extern »",
+                        "type CString non admis comme paramètre d'une fonction "
+                        "ordinaire");
+            }
             c->tparams = NULL;
+        } else if (d->kind == TOM_N_EXTERN_TYPE) {
+            /* 1.3 (FFI-E-01) : type opaque — module non sûr seulement. */
+            if (!c->ast->root->is_unsafe_module)
+                err(c, "TOM-TYPE-022", d->span,
+                    "ajouter la ligne « unsafe module » en première ligne du "
+                    "fichier, ou retirer la déclaration externe",
+                    "déclaration « extern type » dans un module non déclaré non sûr");
         } else if (d->kind == TOM_N_ZETA_DECL) {
             /* ZÊTA (spec/zeta.md §1 et §2) : signature comme une
              * fonction ; les clauses de tête fournissent le contexte
@@ -2682,31 +2794,46 @@ static void signatures_phase(Checker *c) {
                     "ajouter la ligne « unsafe module » en première ligne du "
                     "fichier, ou retirer la déclaration externe",
                     "déclaration « extern » dans un module non déclaré non sûr");
+            /* 1.3 (FFI-C-01, FFI-D) : ensembles admis du niveau A.
+             * Paramètre : scalaires, Byte, CString, String, Array[T]
+             * (T scalaire prêtable), opaque, « extern struct » (par
+             * pointeur), Option[opaque]. Retour : scalaires, Byte,
+             * Unit, CString, opaque, Option[opaque] — jamais Array,
+             * String ni « extern struct » par valeur. */
             for (size_t j = 0; j < d->list.count; j++) {
                 const TomNode *prm = d->list.items[j];
                 TomType t = c->ty->node_type[prm->id];
-                if (t != TOM_TY_INT && t != TOM_TY_UINT && t != TOM_TY_FLOAT &&
-                    t != TOM_TY_BOOL && t != TOM_TY_UNIT && t != TOM_TY_ERROR)
+                bool ok = t == TOM_TY_INT || t == TOM_TY_UINT || t == TOM_TY_FLOAT ||
+                          t == TOM_TY_BOOL || t == TOM_TY_BYTE || t == TOM_TY_CSTRING ||
+                          t == TOM_TY_STRING || t == TOM_TY_ERROR ||
+                          type_is_opaque(c, t) || type_is_extern_struct(c, t) ||
+                          type_is_option_opaque(c, t);
+                if (!ok && tom_type_kind(t) == TOM_TYK_ARRAY) {
+                    TomType el = tom_type_arg(t, 0);
+                    ok = el == TOM_TY_INT || el == TOM_TY_UINT || el == TOM_TY_FLOAT ||
+                         el == TOM_TY_BOOL || el == TOM_TY_BYTE;
+                }
+                if (!ok)
                     err(c, "TOM-TYPE-023", prm->a->span,
-                        "faire passer les valeurs par des scalaires (Int, UInt, "
-                        "Float, Bool), ou traiter la conversion dans le module "
-                        "non sûr",
-                        "type %s non admis dans une signature « extern » : seuls "
-                        "Int, UInt, Float, Bool et Unit ont une représentation C "
-                        "directe",
+                        "utiliser un type de l'ensemble admis 1.3 (spec/ffi.md "
+                        "§3.1) : scalaires, Byte, CString, String et Array[T] en "
+                        "paramètre, types opaques, « extern struct », Option[opaque]",
+                        "type %s non admis dans une signature « extern »",
                         tom_type_name(t));
             }
             if (d->a) {
                 TomType t = c->ty->fn_ret[d->id];
-                if (t != TOM_TY_INT && t != TOM_TY_UINT && t != TOM_TY_FLOAT &&
-                    t != TOM_TY_BOOL && t != TOM_TY_UNIT && t != TOM_TY_ERROR)
+                bool ok = t == TOM_TY_INT || t == TOM_TY_UINT || t == TOM_TY_FLOAT ||
+                          t == TOM_TY_BOOL || t == TOM_TY_BYTE || t == TOM_TY_UNIT ||
+                          t == TOM_TY_CSTRING || t == TOM_TY_ERROR ||
+                          type_is_opaque(c, t) || type_is_option_opaque(c, t);
+                if (!ok)
                     err(c, "TOM-TYPE-023", d->a->span,
-                        "faire passer les valeurs par des scalaires (Int, UInt, "
-                        "Float, Bool), ou traiter la conversion dans le module "
-                        "non sûr",
-                        "type %s non admis dans une signature « extern » : seuls "
-                        "Int, UInt, Float, Bool et Unit ont une représentation C "
-                        "directe",
+                        "utiliser un type de l'ensemble admis 1.3 (spec/ffi.md "
+                        "§3.1) : scalaires, Byte, Unit, CString, types opaques, "
+                        "Option[opaque] ; ni Array, ni String, ni « extern struct » "
+                        "par valeur en retour",
+                        "type %s non admis dans une signature « extern »",
                         tom_type_name(t));
             }
         }

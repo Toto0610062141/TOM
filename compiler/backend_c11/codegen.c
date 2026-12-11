@@ -404,6 +404,10 @@ static bool has_refcount_rec(const Gen *g, TomType t, bool *vis) {
     if (k == TOM_TYK_USER) {
         const TomTypeInfo *info = user_decl_of(g, t);
         if (!info) return false;
+        /* 1.3 (FFI-E-03, FFI-E-10) : un opaque n'est jamais géré (pas
+         * de retain) ; une boîte d'« extern struct » est à compteur. */
+        if (info->is_opaque) return false;
+        if (info->is_extern_struct) return true;
         TomType buf[64];
         size_t n;
         if (info->is_enum) {
@@ -434,6 +438,17 @@ static bool has_refcount(const Gen *g, TomType t) {
 /* ------------------------------------------------------------------ */
 /* Noms C                                                              */
 
+/* 1.3 (FFI) : ctype() n'a pas de Gen sous la main ; le contexte
+ * d'émission courant est mémorisé par gen_emit_all pour résoudre les
+ * types opaques et les « extern struct » (leurs noms C ne se déduisent
+ * pas du seul mangle). */
+static const Gen *ffi_gen_ctx;
+
+/* Nom C de la structure miroir d'un « extern struct » (FFI-E-12). */
+static void mirror_name(TomType t, char *buf, size_t cap) {
+    snprintf(buf, cap, "tom_mirror_%s", tom_type_mangle(t));
+}
+
 /* Nom C d'un type (déjà substitué par l'appelant). */
 static const char *ctype(TomType t) {
     static char buf[8][512];
@@ -448,8 +463,27 @@ static const char *ctype(TomType t) {
     case TOM_TY_IOERROR: return "tom_ioerror";
     case TOM_TY_PARSEERROR: return "tom_parseerror";
     case TOM_TY_BYTE: return "uint8_t"; /* 1.3 (FFI-C-08) */
+    case TOM_TY_CSTRING: return "const char *"; /* 1.3 (FFI-D-04) */
     case TOM_TY_ERROR: return "int /* type invalide */";
     default: break;
+    }
+    /* 1.3 (FFI-E-02, FFI-E-09) : un type opaque vaut son typedef
+     * « Nom » (pointeur) ; un « extern struct » vaut un pointeur sur
+     * sa structure miroir (la valeur TOM est le pointeur de boîte). */
+    if (tom_type_kind(t) == TOM_TYK_USER && ffi_gen_ctx) {
+        const TomTypeInfo *info = user_decl_of(ffi_gen_ctx, t);
+        if (info && info->is_opaque) {
+            char *b = buf[k++ % 8];
+            snprintf(b, sizeof buf[0], "%.*s", (int)info->name_len, info->name);
+            return b;
+        }
+        if (info && info->is_extern_struct) {
+            char *b = buf[k++ % 8];
+            char mn[256];
+            mirror_name(t, mn, sizeof mn);
+            snprintf(b, sizeof buf[0], "%s *", mn);
+            return b;
+        }
     }
     if (tom_type_kind(t) == TOM_TYK_ARRAY) return "tom_arr";
     if (tom_type_kind(t) == TOM_TYK_TYPE_PARAM) return "int /* paramètre de type */";
@@ -573,9 +607,41 @@ static void emit_user_typedef(Gen *g, TomType t) {
     if (!info) return;
     const TomNode *d = info->decl;
     FILE *out = g->out;
+    if (info->is_opaque) {
+        /* 1.3 (FFI-E-02) : pointeur vers une structure incomplète
+         * distincte par type opaque. */
+        fprintf(out, "typedef struct tom_opaque_%.*s *%.*s; /* %s */\n",
+                (int)info->name_len, info->name, (int)info->name_len, info->name,
+                tom_type_name(t));
+        return;
+    }
     if (!d->is_enum) {
         TomType fields[64];
         size_t n = user_charges(g, t, d, -1, fields, 64);
+        if (info->is_extern_struct) {
+            /* 1.3 (FFI-E-12) : structure C miroir — mêmes champs, mêmes
+             * types C ; le compilateur C décide de la disposition. Un
+             * champ « extern struct » imbriqué y figure PAR VALEUR
+             * (type miroir nu, sans pointeur). */
+            char mn[512];
+            mirror_name(t, mn, sizeof mn);
+            fprintf(out, "typedef struct { ");
+            for (size_t i = 0; i < n; i++) {
+                const TomTypeInfo *fi =
+                    tom_type_kind(fields[i]) == TOM_TYK_USER ? user_decl_of(g, fields[i]) : NULL;
+                if (fi && fi->is_extern_struct) {
+                    char fm[512];
+                    mirror_name(fields[i], fm, sizeof fm);
+                    fprintf(out, "%s %.*s; ", fm, (int)d->list.items[i]->name_len,
+                            d->list.items[i]->name);
+                } else {
+                    fprintf(out, "%s %.*s; ", ctype(fields[i]),
+                            (int)d->list.items[i]->name_len, d->list.items[i]->name);
+                }
+            }
+            fprintf(out, "} %s; /* %s */\n", mn, tom_type_name(t));
+            return;
+        }
         fprintf(out, "typedef struct { ");
         for (size_t i = 0; i < n; i++)
             fprintf(out, "%s %.*s; ", ctype(fields[i]), (int)d->list.items[i]->name_len,
@@ -1224,7 +1290,13 @@ static void emit_helpers(Gen *g) {
                 }
             } else {
                 const TomTypeInfo *info = user_decl_of(g, t);
-                if (info && !info->is_enum) {
+                if (info && info->is_extern_struct) {
+                    /* 1.3 (FFI-E-10) : la boîte est à compteur ; ses
+                     * champs n'ont aucune composante à compteur (les
+                     * « extern struct » imbriqués sont par valeur). */
+                    line(g);
+                    fprintf(out, "if (*v) tom_ffi_%s(*v);\n", release ? "free" : "retain");
+                } else if (info && !info->is_enum) {
                     TomType fields[64];
                     size_t n = user_charges(g, t, info->decl, -1, fields, 64);
                     for (size_t i = 0; i < n; i++) {
@@ -1416,6 +1488,10 @@ static void emit_eq_helpers(Gen *g) {
             if (!info) {
                 line(g);
                 fputs("return true;\n", out);
+            } else if (info->is_opaque) {
+                /* 1.3 (FFI-E-04) : seule l'identité du pointeur compte. */
+                line(g);
+                fputs("return a == b;\n", out);
             } else if (!info->is_enum) {
                 TomType fields[64];
                 size_t n = user_charges(g, t, info->decl, -1, fields, 64);
@@ -1424,11 +1500,32 @@ static void emit_eq_helpers(Gen *g) {
                 str_add(&all, "return ");
                 if (n == 0) str_add(&all, "true");
                 for (size_t i = 0; i < n; i++) {
-                    char fa[128], fb[128];
-                    snprintf(fa, sizeof fa, "a.%.*s", (int)info->decl->list.items[i]->name_len,
-                             info->decl->list.items[i]->name);
-                    snprintf(fb, sizeof fb, "b.%.*s", (int)info->decl->list.items[i]->name_len,
-                             info->decl->list.items[i]->name);
+                    char fa[256], fb[256];
+                    /* « extern struct » : a et b sont des pointeurs de
+                     * boîte. Champ « extern struct » imbriqué : l'aide
+                     * d'égalité attend le pointeur de boîte ; le champ
+                     * est par valeur, on passe l'adresse du champ. */
+                    bool wrap = false;
+                    if (info->is_extern_struct &&
+                        tom_type_kind(fields[i]) == TOM_TYK_USER) {
+                        const TomTypeInfo *fi = user_decl_of(g, fields[i]);
+                        wrap = fi && fi->is_extern_struct;
+                    }
+                    {
+                        const TomNode *fld = info->decl->list.items[i];
+                        if (wrap) {
+                            snprintf(fa, sizeof fa, "(&a->%.*s)", (int)fld->name_len,
+                                     fld->name);
+                            snprintf(fb, sizeof fb, "(&b->%.*s)", (int)fld->name_len,
+                                     fld->name);
+                        } else if (info->is_extern_struct) {
+                            snprintf(fa, sizeof fa, "a->%.*s", (int)fld->name_len, fld->name);
+                            snprintf(fb, sizeof fb, "b->%.*s", (int)fld->name_len, fld->name);
+                        } else {
+                            snprintf(fa, sizeof fa, "a.%.*s", (int)fld->name_len, fld->name);
+                            snprintf(fb, sizeof fb, "b.%.*s", (int)fld->name_len, fld->name);
+                        }
+                    }
                     if (i) str_add(&all, " && ");
                     eq_expr(g, fields[i], fa, fb, &all);
                 }
@@ -2244,6 +2341,30 @@ static unsigned gen_run_call(Gen *g, const TomNode *e) {
     return k;
 }
 
+/* 1.3 (FFI-D-02, FFI-D-03, FFI-E-05) : arguments C d'un appel
+ * « extern », expansés selon le prototype dérivé de la déclaration.
+ * Array[T] : (const T *)données, longueur — le tableau TOM garantit
+ * des données contiguës, aucune copie. String : données + longueur
+ * en octets. Option[opaque] : pointeur ou NULL. « extern struct » :
+ * le pointeur de boîte, tel quel. */
+static void emit_extern_call_args(Gen *g, const TomNode *decl, const unsigned *args,
+                                  size_t n) {
+    for (size_t i = 0; i < n; i++) {
+        TomType pt = type_of(g, decl->list.items[i]);
+        if (i) fputs(", ", g->out);
+        if (tom_type_kind(pt) == TOM_TYK_ARRAY) {
+            fprintf(g->out, "(const %s *)t%u->data, t%u->len",
+                    ctype(tom_type_arg(pt, 0)), args[i], args[i]);
+        } else if (pt == TOM_TY_STRING) {
+            fprintf(g->out, "t%u->data, t%u->len", args[i], args[i]);
+        } else if (tom_type_kind(pt) == TOM_TYK_OPTION) {
+            fprintf(g->out, "t%u.some ? t%u.value : NULL", args[i], args[i]);
+        } else {
+            fprintf(g->out, "t%u", args[i]);
+        }
+    }
+}
+
 static unsigned call(Gen *g, const TomNode *e) {
     const TomNode *callee = e->a;
     const TomModule *smod = NULL;
@@ -2268,19 +2389,33 @@ static unsigned call(Gen *g, const TomNode *e) {
          * exact, sans mangling ni préfixe d'unité ; la déclaration
          * « extern » est émise avec les prototypes (emit_extern_decl).
          * Un retour Unit est un appel-instruction (fonction C void),
-         * la valeur du temporaire est TOM_UNIT. */
+         * la valeur du temporaire est TOM_UNIT.
+         * 1.3 (FFI-D, FFI-E-05) : marshalling des prototypes dérivés —
+         * Array/String expansés en (pointeur, longueur) sans copie,
+         * Option[opaque] aplati en pointeur (NULL ↔ None) dans les
+         * deux sens. */
         if (rt == TOM_TY_UNIT) {
             line(g);
             fprintf(g->out, "%.*s(", (int)s->name_len, s->name);
-            for (size_t i = 0; i < n; i++) fprintf(g->out, "%st%u", i ? ", " : "", args[i]);
+            emit_extern_call_args(g, s->decl, args, n);
             fputs(");\n", g->out);
             unsigned ku = new_tmp(g, TOM_TY_UNIT);
             fputs("TOM_UNIT;\n", g->out);
             return ku;
         }
+        if (tom_type_kind(rt) == TOM_TYK_OPTION) {
+            unsigned kr = new_tmp(g, tom_type_arg(rt, 0));
+            fprintf(g->out, "%.*s(", (int)s->name_len, s->name);
+            emit_extern_call_args(g, s->decl, args, n);
+            fputs(");\n", g->out);
+            unsigned ke = new_tmp(g, rt);
+            fprintf(g->out, "(%s){ .some = t%u != NULL, .value = t%u };\n", ctype(rt), kr,
+                    kr);
+            return ke;
+        }
         unsigned ke = new_tmp(g, rt);
         fprintf(g->out, "%.*s(", (int)s->name_len, s->name);
-        for (size_t i = 0; i < n; i++) fprintf(g->out, "%st%u", i ? ", " : "", args[i]);
+        emit_extern_call_args(g, s->decl, args, n);
         fputs(");\n", g->out);
         return ke;
     }
@@ -2304,6 +2439,34 @@ static unsigned call(Gen *g, const TomNode *e) {
     if (s->kind == TOM_SYM_USER_CTOR) {
         const TomNode *d = s->type_decl;
         const char *ct = ctype(rt);
+        /* 1.3 (FFI-E-09, FFI-E-11) : construction d'un « extern
+         * struct » — boîte fraîche zéro-initialisée par tom_ffi_alloc
+         * (compteur à 1, détenu par le résultat), puis affectation
+         * des champs dans l'ordre ; un champ imbriqué est copié par
+         * valeur depuis la boîte argument. Aucun retain : la
+         * référence de l'allocation est celle du résultat. */
+        const TomTypeInfo *cinfo = user_decl_of(g, rt);
+        if (cinfo && cinfo->is_extern_struct) {
+            char mn[512];
+            mirror_name(rt, mn, sizeof mn);
+            fprintf(g->out, "(%s *)tom_ffi_alloc(sizeof(%s));\n", mn, mn);
+            for (size_t i = 0; i < n; i++) {
+                const TomNode *f = d->list.items[i];
+                TomType ft = type_of(g, e->list.items[i]);
+                const TomTypeInfo *fi =
+                    tom_type_kind(ft) == TOM_TYK_USER ? user_decl_of(g, ft) : NULL;
+                line(g);
+                if (fi && fi->is_extern_struct)
+                    fprintf(g->out, "t%u->%.*s = *t%u;\n", k, (int)f->name_len, f->name,
+                            args[i]);
+                else
+                    fprintf(g->out, "t%u->%.*s = t%u;\n", k, (int)f->name_len, f->name,
+                            args[i]);
+            }
+            for (size_t i = 0; i < n; i++)
+                release_tmp(g, type_of(g, e->list.items[i]), args[i]);
+            return k;
+        }
         if (d->is_enum) {
             if (n == 0) {
                 fprintf(g->out, "(%s){ .tag = %u };\n", ct, (unsigned)s->ctor_index);
@@ -2365,6 +2528,9 @@ static unsigned call(Gen *g, const TomNode *e) {
             fprintf(g->out, "tom_b_int_to_byte(t%u, %d, %d);\n", args[0], POS(e));
             break;
         case TOM_B_BYTE_TO_INT: fprintf(g->out, "tom_b_byte_to_int(t%u);\n", args[0]); break;
+        /* 1.3 (FFI-E-17) : conversions CString du prélude. */
+        case TOM_B_CSTR_TO_STRING: fprintf(g->out, "tom_b_cstr_to_string(t%u);\n", args[0]); break;
+        case TOM_B_STR_AS_CSTR: fprintf(g->out, "tom_b_str_as_cstr(t%u);\n", args[0]); break;
         case TOM_B_FLOAT_TO_STRING: fprintf(g->out, "tom_b_float_to_string(t%u);\n", args[0]); break;
         case TOM_B_UINT_TO_STRING: fprintf(g->out, "tom_b_uint_to_string(t%u);\n", args[0]); break;
         case TOM_B_BOOL_TO_STRING: fprintf(g->out, "tom_b_bool_to_string(t%u);\n", args[0]); break;
@@ -2479,7 +2645,14 @@ static unsigned call(Gen *g, const TomNode *e) {
 /* 1.0 : chaîne de membres enracinée sur une variable locale — lvalue C
  * d'accès direct (« v_x_1.champ.sous_champ »), sans copie temporaire de
  * la structure racine. Voir le cas TOM_N_MEMBER d'expr(). */
-static bool member_lvalue(Gen *g, const TomNode *e, Str *out) {
+/* 1.3 (FFI-E-12, FFI-E-13) : état de désignation d'un chemin membre —
+ * vrai si la lvalue construite désigne une valeur POINTEUR (variable
+ * « extern struct » ou champ « extern struct » d'un struct TOM), faux
+ * si elle désigne une valeur struct (struct TOM, ou champ imbriqué
+ * par valeur d'un « extern struct »). Le séparateur d'accès en dépend
+ * (« -> » sur un pointeur, « . » sur une valeur) et alterne le long
+ * d'une chaîne : boîte -> champ imbriqué (valeur) -> champ scalaire. */
+static bool member_lvalue(Gen *g, const TomNode *e, Str *out, bool *ptr_state) {
     if (e->parens != 0) return false;
     if (e->kind == TOM_N_IDENT) {
         const TomSymbol *s = tom_symbol_of(g->res, e);
@@ -2488,11 +2661,15 @@ static bool member_lvalue(Gen *g, const TomNode *e, Str *out) {
             s->kind == TOM_SYM_USER_CTOR)
             return false;
         str_addf(out, "v_%.*s_%u", (int)s->name_len, s->name, (unsigned)s->id);
+        const TomTypeInfo *info = user_decl_of(g, type_of(g, e));
+        *ptr_state = info && info->is_extern_struct;
         return true;
     }
     if (e->kind == TOM_N_MEMBER) {
-        if (!member_lvalue(g, e->a, out)) return false;
-        str_addf(out, ".%.*s", (int)e->name_len, e->name);
+        if (!member_lvalue(g, e->a, out, ptr_state)) return false;
+        str_addf(out, "%s%.*s", *ptr_state ? "->" : ".", (int)e->name_len, e->name);
+        const TomTypeInfo *info = user_decl_of(g, type_of(g, e));
+        *ptr_state = info && info->is_extern_struct && !*ptr_state;
         return true;
     }
     return false;
@@ -2608,7 +2785,23 @@ static unsigned expr(Gen *g, const TomNode *e) {
         {
             Str lv;
             str_init(&lv);
-            if (member_lvalue(g, e, &lv)) {
+            bool ptr_state = false;
+            if (member_lvalue(g, e, &lv, &ptr_state)) {
+                const TomTypeInfo *ti = user_decl_of(g, t);
+                if (ti && ti->is_extern_struct && !ptr_state) {
+                    /* 1.3 : champ « extern struct » imbriqué lu comme
+                     * valeur — la lvalue désigne les données par
+                     * valeur, sans en-tête : on matérialise une boîte
+                     * copie (référence propre, FFI-E-10). */
+                    char mn[512];
+                    mirror_name(t, mn, sizeof mn);
+                    k = new_tmp(g, t);
+                    fprintf(g->out, "(%s *)tom_ffi_alloc(sizeof(%s));\n", mn, mn);
+                    line(g);
+                    fprintf(g->out, "*t%u = %s;\n", k, lv.buf);
+                    str_free(&lv);
+                    return k;
+                }
                 k = new_tmp(g, t);
                 fprintf(g->out, "%s;\n", lv.buf);
                 char tb[16];
@@ -2620,8 +2813,26 @@ static unsigned expr(Gen *g, const TomNode *e) {
             str_free(&lv);
         }
         unsigned a = expr(g, e->a);
-        k = new_tmp(g, t);
-        fprintf(g->out, "t%u.%.*s;\n", a, (int)e->name_len, e->name);
+        {
+            const TomTypeInfo *bi = user_decl_of(g, type_of(g, e->a));
+            const TomTypeInfo *ti = user_decl_of(g, t);
+            if (ti && ti->is_extern_struct && bi && bi->is_extern_struct) {
+                /* Base non enracinée (ex. résultat de construction) :
+                 * champ imbriqué par valeur — boîte copie, comme
+                 * ci-dessus. */
+                char mn[512];
+                mirror_name(t, mn, sizeof mn);
+                k = new_tmp(g, t);
+                fprintf(g->out, "(%s *)tom_ffi_alloc(sizeof(%s));\n", mn, mn);
+                line(g);
+                fprintf(g->out, "*t%u = t%u->%.*s;\n", k, a, (int)e->name_len, e->name);
+                release_tmp(g, type_of(g, e->a), a);
+                return k;
+            }
+            k = new_tmp(g, t);
+            fprintf(g->out, "t%u%s%.*s;\n", a, bi && bi->is_extern_struct ? "->" : ".",
+                    (int)e->name_len, e->name);
+        }
         char tb[16];
         snprintf(tb, sizeof tb, "t%u", k);
         emit_retain_lv(g, t, tb);
@@ -3101,6 +3312,7 @@ static void close_block(Gen *g) {
  * qu'enregistrer les temporaires d'indice, leur type et leur position. */
 typedef struct {
     bool is_index;
+    bool arrow;     /* 1.3 : étape MEMBER par pointeur (« -> ») */
     unsigned idx;   /* temporaire de l'indice (étapes INDEX) */
     TomType elem;   /* type de l'élément (étapes INDEX) */
     int line, col;  /* position du nœud INDEX */
@@ -3110,6 +3322,8 @@ typedef struct {
 typedef struct {
     PathStep items[32];
     size_t count;
+    bool cur_ptr;   /* 1.3 : la lvalue partielle désigne un pointeur */
+    bool final_ptr; /* 1.3 : la lvalue complète désigne un pointeur */
 } Path;
 
 static void target_path(Gen *g, const TomNode *n, Str *root, Path *path) {
@@ -3117,14 +3331,23 @@ static void target_path(Gen *g, const TomNode *n, Str *root, Path *path) {
     case TOM_N_IDENT: {
         const TomSymbol *s = tom_symbol_of(g->res, n);
         str_addf(root, "v_%.*s_%u", (int)s->name_len, s->name, (unsigned)s->id);
+        const TomTypeInfo *info = user_decl_of(g, type_of(g, n));
+        path->cur_ptr = info && info->is_extern_struct;
+        path->final_ptr = path->cur_ptr;
         return;
     }
     case TOM_N_MEMBER:
         target_path(g, n->a, root, path);
         if (path->count >= 32) exit(70);
         path->items[path->count].is_index = false;
+        path->items[path->count].arrow = path->cur_ptr;
         snprintf(path->items[path->count].field, 64, "%.*s", (int)n->name_len, n->name);
         path->count++;
+        {
+            const TomTypeInfo *info = user_decl_of(g, type_of(g, n));
+            path->cur_ptr = info && info->is_extern_struct && !path->cur_ptr;
+            path->final_ptr = path->cur_ptr;
+        }
         return;
     case TOM_N_INDEX: {
         target_path(g, n->a, root, path);
@@ -3204,7 +3427,7 @@ static void gen_assign(Gen *g, const TomNode *n) {
             str_init(&lv);
             str_addf(&lv, "(*t%u)", pt);
         } else {
-            str_addf(&lv, ".%s", st->field);
+            str_addf(&lv, "%s%s", st->arrow ? "->" : ".", st->field);
         }
     }
     /* 1.0 : patron accumulateur « place = array_push(place, e) » sur une
@@ -3227,9 +3450,19 @@ static void gen_assign(Gen *g, const TomNode *n) {
         fprintf(g->out, "%s = tom_arr_push_owned(%s, &t%u);\n", lv.buf, lv.buf, ve);
     } else if (n->op == TOM_TK_ASSIGN) {
         unsigned v = expr(g, n->b);
-        emit_release_lv(g, tt, lv.buf);
-        line(g);
-        fprintf(g->out, "%s = t%u;\n", lv.buf, v);
+        const TomTypeInfo *ti = user_decl_of(g, tt);
+        if (ti && ti->is_extern_struct && path.count > 0 && !path.final_ptr) {
+            /* 1.3 : affectation à un champ « extern struct » imbriqué
+             * (par valeur, sans en-tête) : copie des données de la
+             * boîte valeur, aucune référence à relâcher. */
+            line(g);
+            fprintf(g->out, "%s = *t%u;\n", lv.buf, v);
+            release_tmp(g, tt, v);
+        } else {
+            emit_release_lv(g, tt, lv.buf);
+            line(g);
+            fprintf(g->out, "%s = t%u;\n", lv.buf, v);
+        }
     } else {
         unsigned cur = new_tmp(g, tt);
         fprintf(g->out, "%s;\n", lv.buf);
@@ -3481,15 +3714,43 @@ static const char *ffi_ctype(TomType t, bool is_ret) {
     return ctype(t);
 }
 
+/* 1.3 (FFI-D) : type C d'un retour « extern » — Option[opaque] vaut
+ * le pointeur de l'opaque (NULL ↔ None, FFI-E-05). */
+static const char *ffi_ret_ctype(TomType t) {
+    if (tom_type_kind(t) == TOM_TYK_OPTION) return ctype(tom_type_arg(t, 0));
+    return ffi_ctype(t, true);
+}
+
+/* 1.3 (FFI-D) : émet le ou les types C dérivés d'un paramètre
+ * « extern » : Array[T] et String contribuent deux paramètres
+ * (pointeur const + longueur) ; Option[opaque] vaut le pointeur ;
+ * un « extern struct » passe par pointeur (ctype le donne déjà). */
+static void emit_extern_param_ctype(Gen *g, TomType t) {
+    if (tom_type_kind(t) == TOM_TYK_ARRAY) {
+        fprintf(g->out, "const %s *, int64_t", ctype(tom_type_arg(t, 0)));
+        return;
+    }
+    if (t == TOM_TY_STRING) {
+        fputs("const char *, int64_t", g->out);
+        return;
+    }
+    if (tom_type_kind(t) == TOM_TYK_OPTION) {
+        fputs(ctype(tom_type_arg(t, 0)), g->out);
+        return;
+    }
+    fputs(ffi_ctype(t, false), g->out);
+}
+
 /* Déclaration C d'une fonction externe : « extern <ret> <nom TOM
  * exact>(<params>); » — aucun corps n'est émis. */
 static void emit_extern_decl(Gen *g, const TomNode *f) {
-    fprintf(g->out, "extern %s %.*s(", ffi_ctype(g->ty->fn_ret[f->id], true),
+    fprintf(g->out, "extern %s %.*s(", ffi_ret_ctype(g->ty->fn_ret[f->id]),
             (int)f->name_len, f->name);
     if (f->list.count == 0) fputs("void", g->out);
     for (size_t i = 0; i < f->list.count; i++) {
         const TomNode *prm = f->list.items[i];
-        fprintf(g->out, "%s%s", i ? ", " : "", ffi_ctype(type_of(g, prm), false));
+        if (i) fputs(", ", g->out);
+        emit_extern_param_ctype(g, type_of(g, prm));
     }
     fputs(");\n", g->out);
 }
@@ -3820,6 +4081,8 @@ static bool builtin_expr(TomBuiltinId b, Str *out) {
     case TOM_B_UINT_TO_INT: str_add(out, "tom_b_uint_to_int(a0, 0, 0)"); return true;
     case TOM_B_INT_TO_BYTE: str_add(out, "tom_b_int_to_byte(a0, 0, 0)"); return true;
     case TOM_B_BYTE_TO_INT: str_add(out, "tom_b_byte_to_int(a0)"); return true;
+    case TOM_B_CSTR_TO_STRING: str_add(out, "tom_b_cstr_to_string(a0)"); return true;
+    case TOM_B_STR_AS_CSTR: str_add(out, "tom_b_str_as_cstr(a0)"); return true;
     case TOM_B_FLOAT_TO_STRING: str_add(out, "tom_b_float_to_string(a0)"); return true;
     case TOM_B_UINT_TO_STRING: str_add(out, "tom_b_uint_to_string(a0)"); return true;
     case TOM_B_BOOL_TO_STRING: str_add(out, "tom_b_bool_to_string(a0)"); return true;
@@ -3924,6 +4187,7 @@ static void gen_init(Gen *g, FILE *out, const TomProgram *prog) {
 
 static void gen_emit_all(Gen *g, const char *runtime_src, const TomModule *entry,
                          const char *entry_source_name) {
+    ffi_gen_ctx = g; /* 1.3 : contexte pour ctype() (opaques, extern struct) */
     collect(g);
     collect_op_specs(g);
     fputs("/* Produit par tomc 0.5 (backend C11). Ne pas modifier : régénérer depuis ", g->out);

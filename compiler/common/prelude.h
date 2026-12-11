@@ -23,6 +23,9 @@ enum {
     TOM_TY_IOERROR,    /* opaque */
     TOM_TY_PARSEERROR, /* opaque */
     TOM_TY_BYTE,       /* 1.3 (OD-097, FFI-C-03) : entier non signé 8 bits */
+    TOM_TY_CSTRING,    /* 1.3 (OD-097, FFI-E-16) : vue d'une chaîne C terminée
+                          par NUL ; admis en signature extern et comme opérande
+                          des conversions FFI du prélude seulement */
     TOM_TY__BASE_COUNT
 };
 
@@ -143,6 +146,10 @@ typedef enum {
     TOM_B_UINT_TO_INT,
     TOM_B_INT_TO_BYTE, /* 1.3 (OD-097, FFI-C-06) : int_to_byte(Int) -> Byte, vérifiée (TOM-RUN-012) */
     TOM_B_BYTE_TO_INT, /* 1.3 (OD-097, FFI-C-06) : byte_to_int(Byte) -> Int, totale */
+    TOM_B_CSTR_TO_STRING, /* 1.3 (OD-097, FFI-E-17) : cstr_to_string(CString) -> String,
+                             fonction FFI : bloc « unsafe: » seulement (TOM-TYPE-021) */
+    TOM_B_STR_AS_CSTR,    /* 1.3 (OD-097, FFI-E-17) : str_as_cstr(String) -> CString,
+                             fonction FFI : bloc « unsafe: » seulement (TOM-TYPE-021) */
     TOM_B_FLOAT_TO_STRING,
     TOM_B_UINT_TO_STRING,
     TOM_B_BOOL_TO_STRING,

@@ -270,6 +270,10 @@ static bool parse_type_params(Parser *p, TomNodeList *out, const char *code) {
 /* ------------------------------------------------------------------ */
 /* Types                                                               */
 
+/* Définie plus bas (variante silencieuse pour les champs de types) ;
+ * les déclarations FFI 1.3, placées avant elle, l'utilisent aussi. */
+static TomNode *parse_type_quiet(Parser *p);
+
 static TomNode *parse_type(Parser *p) {
     if (!enter(p)) return NULL;
     TomNode *n = NULL;
@@ -1408,20 +1412,156 @@ fail:
     return NULL;
 }
 
+/* Type opaque (1.3, OD-097, FFI-E-01) : "extern" "type" identifier
+ * NEWLINE — « type » est un mot RÉSERVÉ du lexer, reconnu dans cette
+ * seule séquence. Aucun corps : toute suite autre qu'une fin de ligne
+ * est TOM-PARSE-013. Le mot-clé « extern » est déjà consommé. */
+static TomNode *parse_extern_type(Parser *p, const TomToken *first, bool is_pub) {
+    TomNode *d = node_new(p, TOM_N_EXTERN_TYPE, first);
+    d->is_pub = is_pub;
+    advance(p); /* type (réservé) */
+    const TomToken *name = peek(p);
+    if (!at(p, TOM_TK_IDENT)) {
+        error_at(p, name, "TOM-PARSE-013",
+                 "écrire « extern type Nom » : un nom de type, puis une fin de ligne",
+                 "déclaration « extern type » sans nom");
+        sync_line(p);
+        return NULL;
+    }
+    advance(p);
+    set_name(d, name);
+    if (!at(p, TOM_TK_NEWLINE)) {
+        error_at(p, peek(p), "TOM-PARSE-013",
+                 "un type opaque n'a ni corps ni champs : terminer la ligne après le nom",
+                 "déclaration « extern type » avec un corps ou une suite inattendue");
+        sync_line(p);
+        return NULL;
+    }
+    advance(p);
+    return finish(p, d);
+}
+
+/* Structure extern (1.3, OD-097, FFI-E-07) : "extern" "struct"
+ * identifier ":" NEWLINE INDENT { identifier ":" type NEWLINE } DEDENT.
+ * Nœud TOM_N_TYPE_DECL (is_extern_struct) : le resolver l'enregistre
+ * comme un struct (constructeur positionnel compris) ; les contrôles
+ * de champs (TOM-TYPE-030) et de confinement (TOM-TYPE-022) sont au
+ * typage. Formes fautives : TOM-PARSE-013. « extern » déjà consommé. */
+static TomNode *parse_extern_struct(Parser *p, const TomToken *first, bool is_pub) {
+    TomNode *d = node_new(p, TOM_N_TYPE_DECL, first);
+    d->is_pub = is_pub;
+    d->is_extern_struct = true;
+    advance(p); /* struct */
+    const TomToken *name = peek(p);
+    if (!at(p, TOM_TK_IDENT)) {
+        error_at(p, name, "TOM-PARSE-013",
+                 "écrire « extern struct Nom: » suivi de champs indentés « nom: Type »",
+                 "déclaration « extern struct » sans nom");
+        sync_line(p);
+        return NULL;
+    }
+    advance(p);
+    set_name(d, name);
+    if (!at(p, TOM_TK_COLON)) {
+        error_at(p, peek(p), "TOM-PARSE-013",
+                 "écrire « extern struct Nom: » suivi de champs indentés « nom: Type »",
+                 "déclaration « extern struct » sans « : »");
+        sync_line(p);
+        return NULL;
+    }
+    advance(p);
+    if (!at(p, TOM_TK_NEWLINE)) {
+        error_at(p, peek(p), "TOM-PARSE-013",
+                 "placer les champs à la ligne suivante, indentés",
+                 "déclaration « extern struct » : une fin de ligne est attendue après « : »");
+        sync_line(p);
+        return NULL;
+    }
+    advance(p);
+    if (!at(p, TOM_TK_INDENT)) {
+        error_at(p, peek(p), "TOM-PARSE-013",
+                 "un « extern struct » déclare au moins un champ, indenté",
+                 "déclaration « extern struct » sans champ");
+        return NULL;
+    }
+    advance(p);
+    if (at(p, TOM_TK_DEDENT)) {
+        error_at(p, peek(p), "TOM-PARSE-013",
+                 "un « extern struct » déclare au moins un champ, indenté",
+                 "déclaration « extern struct » sans champ");
+        advance(p);
+        return NULL;
+    }
+    while (!at(p, TOM_TK_DEDENT) && !at(p, TOM_TK_EOF)) {
+        p->panic = false;
+        const TomToken *ft = peek(p);
+        if (!at(p, TOM_TK_IDENT)) {
+            error_at(p, ft, "TOM-PARSE-013",
+                     "écrire nom: Type, un champ par ligne",
+                     "champ d'« extern struct » mal formé : un nom de champ est attendu");
+            sync_line(p);
+            return NULL;
+        }
+        advance(p);
+        TomNode *fld = node_new(p, TOM_N_FIELD, ft);
+        set_name(fld, ft);
+        if (!at(p, TOM_TK_COLON)) {
+            error_at(p, peek(p), "TOM-PARSE-013", "écrire nom: Type",
+                     "champ d'« extern struct » mal formé : « : » et le type du champ "
+                     "sont attendus");
+            sync_line(p);
+            return NULL;
+        }
+        advance(p);
+        TomNode *ty = parse_type_quiet(p);
+        if (!ty) {
+            error_at(p, peek(p), "TOM-PARSE-013", "écrire nom: Type",
+                     "champ d'« extern struct » mal formé : un type de champ est attendu");
+            sync_line(p);
+            return NULL;
+        }
+        fld->a = ty;
+        if (!at(p, TOM_TK_NEWLINE)) {
+            error_at(p, peek(p), "TOM-PARSE-013", "écrire un champ par ligne",
+                     "champ d'« extern struct » mal formé : une fin de ligne est attendue");
+            sync_line(p);
+            return NULL;
+        }
+        advance(p);
+        list_push(&d->list, finish(p, fld));
+    }
+    if (at(p, TOM_TK_DEDENT)) advance(p);
+    return finish(p, d);
+}
+
 /* Déclaration externe (0.6, OD-079) : [ "pub" ] "extern" "def"
  * identifier "(" [ parameters ] ")" [ "->" type_expr ] NEWLINE —
  * forme signature, sans corps ni « : » final, comme les signatures
  * de trait. Nœud TOM_N_EXTERN (is_abstract), résolu comme une
- * fonction par le resolver ; les contrôles FFI sont au typage. */
+ * fonction par le resolver ; les contrôles FFI sont au typage.
+ * 1.3 (OD-097) : « extern type » (type opaque) et « extern struct »
+ * sont dispatchés avant la forme « def ». */
 static TomNode *parse_extern_decl(Parser *p) {
     const TomToken *first = peek(p);
-    TomNode *f = node_new(p, TOM_N_EXTERN, first);
-    f->is_abstract = true;
+    bool is_pub = false;
     if (at(p, TOM_TK_KW_PUB)) {
         advance(p);
-        f->is_pub = true;
+        is_pub = true;
     }
-    if (!expect(p, TOM_TK_KW_EXTERN, "« extern »")) goto fail;
+    if (!expect(p, TOM_TK_KW_EXTERN, "« extern »")) {
+        sync_line(p);
+        return NULL;
+    }
+    {
+        const TomToken *nx = peek(p);
+        if (nx->kind == TOM_TK_RESERVED && nx->text_len == 4 &&
+            memcmp(nx->text, "type", 4) == 0)
+            return parse_extern_type(p, first, is_pub);
+        if (nx->kind == TOM_TK_KW_STRUCT) return parse_extern_struct(p, first, is_pub);
+    }
+    TomNode *f = node_new(p, TOM_N_EXTERN, first);
+    f->is_abstract = true;
+    f->is_pub = is_pub;
     if (!expect(p, TOM_TK_KW_DEF, "« def »")) goto fail;
     {
         const TomToken *name = peek(p);
@@ -2373,7 +2513,7 @@ static void dump_type_params(FILE *out, const TomNode *n) {
 }
 
 static void dump_type_decl(FILE *out, const TomNode *d) {
-    fprintf(out, "  (%s%s %.*s", d->is_enum ? "enum" : "struct", d->is_pub ? " pub" : "",
+    fprintf(out, "  (%s%s %.*s", d->is_extern_struct ? "extern-struct" : d->is_enum ? "enum" : "struct", d->is_pub ? " pub" : "",
             (int)d->name_len, d->name);
     if (d->list3.count) {
         fputc(' ', out);
@@ -2548,6 +2688,13 @@ void tom_ast_dump(FILE *out, const TomNode *root) {
         }
         if (f->kind == TOM_N_EXTERN) {
             dump_extern_decl(out, f);
+            continue;
+        }
+        if (f->kind == TOM_N_EXTERN_TYPE) {
+            fprintf(out, "  (extern-type%s %.*s ", f->is_pub ? " pub" : "",
+                    (int)f->name_len, f->name);
+            dump_pos(out, f);
+            fputs(")\n", out);
             continue;
         }
         if (f->kind == TOM_N_TRAIT) {

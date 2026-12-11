@@ -15,6 +15,7 @@
 #endif
 
 #include <errno.h>
+#include <stddef.h>
 #include <inttypes.h>
 #include <math.h>
 #include <stdbool.h>
@@ -688,6 +689,71 @@ static int64_t tom_b_monotonic_ns(void) {
     if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return 0;
     return (int64_t)ts.tv_sec * INT64_C(1000000000) + (int64_t)ts.tv_nsec;
 }
+
+/* ---- FFI 1.3, niveau A (OD-097, spec/ffi.md §2 et §5) ----
+ * Boîtes des « extern struct » : une allocation = un en-tête à compteur
+ * de références (union à alignement maximal, pour que les données qui
+ * suivent héritent de l'alignement maximal de la plateforme), suivi des
+ * données dans la disposition C de la structure miroir déclarée par le
+ * code produit. Le pointeur manipulé par TOM et par C est le pointeur
+ * des DONNÉES (en-tête exclu, FFI-E-13).
+ * Signature figée (ABI v1, FFI-E-09) :
+ *   void *tom_ffi_alloc(int64_t size) — boîte zéro-initialisée de
+ *     « size » octets de données, compteur à 1 ; rend le pointeur des
+ *     données (jamais NULL : épuisement = TOM-RUN via tom_rt_oom).
+ *   void tom_ffi_free(void *ptr) — relâche UNE référence de la boîte
+ *     désignée par son pointeur de données ; libère l'allocation quand
+ *     le compteur tombe à 0 ; NULL est un no-op. */
+typedef union {
+    size_t ref;
+    max_align_t align;
+} tom_ffi_hdr;
+
+static inline int64_t tom_ffi_abi_version(void) { return 1; } /* FFI-B-04 */
+
+static void *tom_ffi_alloc(int64_t size) {
+    if (size < 0) size = 0;
+    tom_ffi_hdr *h = calloc(1, sizeof(tom_ffi_hdr) + (size_t)size);
+    if (!h) tom_rt_oom();
+    h->ref = 1;
+    return (void *)(h + 1);
+}
+
+static inline tom_ffi_hdr *tom_ffi_hdr_of(void *ptr) { return ((tom_ffi_hdr *)ptr) - 1; }
+
+static inline void *tom_ffi_retain(void *ptr) {
+    if (ptr) tom_ffi_hdr_of(ptr)->ref++;
+    return ptr;
+}
+
+static void tom_ffi_free(void *ptr) {
+    if (!ptr) return;
+    tom_ffi_hdr *h = tom_ffi_hdr_of(ptr);
+    if (--h->ref == 0) free(h);
+}
+
+/* Données prêtées aux prototypes dérivés (FFI-D-02, FFI-D-03) : pointeur
+ * sur les données contiguës et longueur. Un tableau vide a un pointeur
+ * valide non NULL (l'allocation de l'en-tête existe) ; une valeur NULL
+ * (défensive) rend un pointeur sur une chaîne vide statique. */
+static inline void *tom_ffi_arr_data(void *a) {
+    return a ? (void *)((tom_arr)a)->data : (void *)"";
+}
+static inline const char *tom_ffi_str_data(void *s) {
+    return s ? ((tom_str)s)->data : "";
+}
+
+/* Conversions FFI du prélude (FFI-E-17). cstr_to_string copie jusqu'au
+ * premier NUL ; str_as_cstr rend un pointeur emprunté sur les octets de
+ * la chaîne TOM (le NUL après le dernier octet est garanti). */
+static tom_str tom_b_cstr_to_string(const char *p) {
+    size_t n = p ? strlen(p) : 0;
+    tom_str s = tom_str_alloc((int64_t)n);
+    if (n > 0) memcpy(s->data, p, n);
+    return s;
+}
+
+static inline const char *tom_b_str_as_cstr(tom_str s) { return s ? s->data : ""; }
 
 /* ---- Opérations bit à bit sur UInt (DR-05, 0.2) ---- */
 

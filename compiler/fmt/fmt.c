@@ -556,7 +556,7 @@ static void emit_type_decl(Fmt *f, const TomNode *d, bool first) {
     if (!first) sb_putc(&f->out, '\n'); /* une ligne vide entre déclarations */
     flush_standalone_before(f, d->span.line, 0);
     if (d->is_pub) sb_puts(&f->line, "pub ");
-    sb_puts(&f->line, d->is_enum ? "enum " : "struct ");
+    sb_puts(&f->line, d->is_extern_struct ? "extern struct " : d->is_enum ? "enum " : "struct ");
     print_name(f, d);
     if (d->list3.count) {
         sb_putc(&f->line, '[');
@@ -711,6 +711,16 @@ static void emit_extern(Fmt *f, const TomNode *d, bool first) {
     flush_line(f, 0, d->span.line, d->span.line);
 }
 
+/* Type opaque (1.3, FFI-E-01) : « [pub] extern type Nom ». */
+static void emit_extern_type(Fmt *f, const TomNode *d, bool first) {
+    if (!first) sb_putc(&f->out, '\n');
+    flush_standalone_before(f, d->span.line, 0);
+    if (d->is_pub) sb_puts(&f->line, "pub ");
+    sb_puts(&f->line, "extern type ");
+    print_name(f, d);
+    flush_line(f, 0, d->span.line, d->span.line);
+}
+
 static void emit_import(Fmt *f, const TomNode *d, bool first) {
     if (!first) sb_putc(&f->out, '\n');
     flush_standalone_before(f, d->span.line, 0);
@@ -816,6 +826,7 @@ bool tom_fmt(const unsigned char *src, size_t len, char **out, TomDiagList *diag
         else if (d->kind == TOM_N_TRAIT) emit_trait(&f, d, first);
         else if (d->kind == TOM_N_IMPL) emit_impl(&f, d, first);
         else if (d->kind == TOM_N_EXTERN) emit_extern(&f, d, first);
+        else if (d->kind == TOM_N_EXTERN_TYPE) emit_extern_type(&f, d, first);
         else if (d->kind == TOM_N_ZETA_DECL) emit_zeta(&f, d, first);
         else if (d->kind == TOM_N_CHAIN_DECL) emit_chain_decl(&f, d, first);
         else emit_function(&f, d, first);

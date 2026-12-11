@@ -744,6 +744,8 @@ static void register_type(Resolver *r, const TomNode *d) {
     info->name = d->name;
     info->name_len = d->name_len;
     info->is_enum = d->is_enum;
+    info->is_opaque = d->kind == TOM_N_EXTERN_TYPE;
+    info->is_extern_struct = d->kind == TOM_N_TYPE_DECL && d->is_extern_struct;
     info->ntype_params = (uint32_t)d->list3.count;
     info->module = r->module;
 }
@@ -888,10 +890,11 @@ static void resolve_decls_a(Resolver *r) {
             r->nvariants++;
         }
     }
-    /* Passe T1a : noms de types (uniques dans le fichier). */
+    /* Passe T1a : noms de types (uniques dans le fichier).
+     * 1.3 : les « extern type » partagent l'espace des noms de types. */
     for (size_t i = 0; i < items->count; i++) {
         const TomNode *d = items->items[i];
-        if (d->kind != TOM_N_TYPE_DECL) continue;
+        if (d->kind != TOM_N_TYPE_DECL && d->kind != TOM_N_EXTERN_TYPE) continue;
         bool dup = is_builtin_type_name(d->name, d->name_len) ||
                    tom_type_decl_of(res, d->name, d->name_len) != NULL;
         if (!dup) {
