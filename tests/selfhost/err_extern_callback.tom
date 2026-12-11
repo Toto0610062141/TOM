@@ -1,0 +1,6 @@
+unsafe module
+
+extern def applique(n: Int, f: fn(Int) -> Int) -> Int
+
+def main() -> Int:
+    return 0

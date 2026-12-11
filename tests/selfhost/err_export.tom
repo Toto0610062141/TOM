@@ -1,0 +1,7 @@
+unsafe module
+
+export def carre(x: Int) -> Int:
+    return x * x
+
+def main() -> Int:
+    return 0

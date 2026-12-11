@@ -1286,8 +1286,8 @@ pub def parse_module(path: String, toks: Array[ast.Token]) -> ParseRes:
                     p = r.p
                     if r.node.kind == "import":
                         modnode = ast.push_kid(modnode, r.node)
-            elif k == "unsafe" or k == "extern" or k == "trait" or k == "impl":
-                p = err_cur(p, "TOM-BUILD-005", "construction hors sous-ensemble TOM-SH 1.0 (extern / trait / impl / module non sûr)")
+            elif k == "unsafe" or k == "extern" or k == "export" or k == "trait" or k == "impl":
+                p = err_cur(p, "TOM-BUILD-005", "construction hors sous-ensemble TOM-SH 1.0 (extern / export / trait / impl / module non sûr)")
                 seen_decl = true
                 p = skip_line_block(p)
             elif k == "pub" or k == "pure" or k == "def" or k == "struct" or k == "enum":
