@@ -410,18 +410,20 @@ extern def point_norme(p: PointC) -> Float
   scalaires qu'on en extrait. Le compteur de références de
   l'en-tête gouverne la libération du stockage côté TOM ; le mode
   `owned` (§6.3) peut transférer cette charge à C.
-- **FFI-E-11.** Construction : par littéral nommé
-  `Nom { champ = expr, ... }` (voir la grammaire, `spec/grammar.ebnf`,
-  `extern_struct_literal`). Les champs omis valent **zéro** (0,
-  0.0, `false`, pointeur nul pour un opaque, boîte zéro pour un
-  `extern struct` imbriqué). Un nom de champ inconnu, un champ
-  répété ou une expression d'un type différent du champ déclaré
-  sont refusés (TOM-TYPE-001 pour le type, TOM-NAME-001 pour un
-  champ inconnu — régime ordinaire des noms). Le littéral alloue
-  une boîte fraîche (FFI-E-09). La construction est une expression
-  ordinaire du module non sûr ; elle n'exige pas un bloc `unsafe:`
-  (aucun accès C n'a encore lieu) — seuls les **accès aux champs**
-  l'exigent (FFI-E-12).
+- **FFI-E-11.** Construction : forme **positionnelle**, identique à
+  celle des `struct` TOM — `Nom()` alloue une boîte **zéro** (tous
+  les champs à 0, 0.0, `false`, pointeur nul pour un opaque, boîte
+  zéro pour un `extern struct` imbriqué), et `Nom(v1, ..., vn)`
+  fournit **tous** les champs dans l'ordre de déclaration (aucune
+  fourniture partielle : un nombre d'arguments fautif ou une
+  expression d'un type différent du champ déclaré relève du régime
+  ordinaire des constructions de struct). TOM n'a aucun littéral à
+  accolades et la FFI n'en introduit pas (forme arrêtée à la revue
+  de spécification du chantier, 2026-12-11). La construction alloue
+  une boîte fraîche (FFI-E-09). C'est une expression ordinaire du
+  module non sûr ; elle n'exige pas un bloc `unsafe:` (aucun accès
+  C n'a encore lieu) — seuls les **accès aux champs** l'exigent
+  (FFI-E-12).
 - **FFI-E-12.** Accès aux champs : la lecture `p.champ` et
   l'écriture `p.champ = expr` (et les affectations composées sur un
   champ scalaire) ne sont admises qu'à l'intérieur d'un bloc
@@ -788,8 +790,7 @@ export def carre(x: Int) -> Int:
   TOM-PARSE-013 couvre : `extern type` sans nom ou avec un corps,
   `extern struct` sans champ ou champ mal formé, `export` non suivi
   de `def`, mode écrit à une place non analysable comme paramètre
-  FFI, littéral d'`extern struct` mal formé (accolade non fermée,
-  champ sans `=`). Toute forme **analysable** mais sémantiquement
+  FFI. Toute forme **analysable** mais sémantiquement
   fautive relève des codes TYPE du tableau FFI-I-01, pas de
   TOM-PARSE-013.
 - **FFI-I-03.** Codes existants dont le résumé est mis à jour sans

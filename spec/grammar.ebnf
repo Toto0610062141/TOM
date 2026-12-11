@@ -4,8 +4,8 @@
 (* « out », types Byte, CString, opaques, extern struct, Array, String,  *)
 (* Option[opaque], fn(...) -> ... en paramètre) ; nouvelles productions  *)
 (* extern_type_decl (« extern type »), extern_struct_decl                 *)
-(* (« extern struct »), export_decl (« export def ») et littéral          *)
-(* d'extern struct « Nom { champ = expr, ... } ». « export » devient un  *)
+(* (« extern struct »), export_decl (« export def ») ; la construction *)
+(* d'un extern struct est positionnelle, comme celle des struct TOM.   *)
 (* mot-clé actif (il était réservé). Le reste est la révision ZÊTA.      *)
 (* Révision 2026-12-10 (jalon ZÊTA ; OD-082 à OD-093, spec/zeta.md) :    *)
 (* déclarations « zeta » et « chain », clauses « context » et « effects » *)
@@ -297,22 +297,13 @@ member_suffix    = "." identifier ;
 index_suffix     = "[" expression "]" ;
 primary          = identifier | integer_literal | float_literal | string_literal
                  | "true" | "false" | "(" expression ")" | array_literal
-                 | lambda | zeta_ref | extern_struct_literal ;
-(* Littéral d'extern struct (OD-097, spec/ffi.md FFI-E-11) :
-   « Nom { champ = expr, ... } » alloue une boîte fraîche ; les
-   champs omis valent zéro. C'est la seule construction du langage
-   délimitée par des accolades (voir le lexique ci-dessous : « { »
-   et « } » ne sont reconnus par le lexer que dans cette position,
-   après le nom d'un extern struct déclaré). Forme mal formée :
-   TOM-PARSE-013 ; champ inconnu : TOM-NAME-001 ; type d'un champ
-   différent du type déclaré : TOM-TYPE-001. Le parser tranche par
-   anticipation : un identifiant désignant un extern struct suivi
-   de « { » ouvre un littéral ; tout autre « { » est TOM-PARSE-013. *)
-extern_struct_literal
-                 = identifier "{" [ extern_field_init
-                     { "," extern_field_init } ] "}" ;
-extern_field_init
-                 = identifier "=" expression ;
+                 | lambda | zeta_ref ;
+(* Construction d'un extern struct (OD-097, spec/ffi.md FFI-E-11) :
+   forme positionnelle ordinaire, identique à celle des struct TOM —
+   « Nom() » alloue une boîte zéro, « Nom(v1, ..., vn) » fournit tous
+   les champs dans l'ordre de déclaration. TOM n'a aucun littéral à
+   accolades et la FFI n'en introduit pas. Nombre d'arguments ou type
+   d'un champ fautif : régime ordinaire des constructions de struct. *)
 (* Référence de zêta (spec/zeta.md §3) : désigne la déclaration sans
    l'exécuter ; le nom peut être qualifié par un alias d'import.
    Un nom qui ne désigne pas une zêta est TOM-NAME-012. *)

@@ -582,7 +582,7 @@ status = "registered"
 [[diagnostic]]
 code = "TOM-PARSE-013"
 severity = "error"
-summary = "Déclaration FFI 1.3 mal formée (OD-097, spec/ffi.md FFI-I-02) : « extern type » sans nom ou avec un corps, « extern struct » sans champ ou champ mal formé, « export » non suivi de « def », mode de propriété (« mut », « owned », « out ») écrit à une place qui n'est pas un paramètre de déclaration « extern » / « export », ou littéral d'« extern struct » mal formé (accolade non fermée, champ sans « = »)"
+summary = "Déclaration FFI 1.3 mal formée (OD-097, spec/ffi.md FFI-I-02) : « extern type » sans nom ou avec un corps, « extern struct » sans champ ou champ mal formé, « export » non suivi de « def », mode de propriété (« mut », « owned », « out ») écrit à une place qui n'est pas un paramètre de déclaration « extern » / « export »"
 help = "Écrire « extern type Nom », « extern struct Nom: » suivi de champs indentés « nom: Type », « export def nom(...) », et les modes uniquement en préfixe d'un paramètre d'une déclaration « extern » ou « export »"
 status = "registered"
 

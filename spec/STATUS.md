@@ -605,8 +605,9 @@ compilateur : **1.0.0**. Critère central atteint et prouvé :
   `i8` ; hors TOM-SH) ; types opaques `extern type Nom`
   (représentation C11 `typedef struct tom_opaque_Nom *Nom`,
   `Option[Nom]` = NULL ↔ None) ; `extern struct` (boîte sur le tas,
-  sémantique de référence documentée, littéral
-  `Nom { champ = expr, ... }`, champs accessibles uniquement en
+  sémantique de référence documentée, construction positionnelle
+  `Nom()` / `Nom(v1, ..., vn)` comme les struct TOM, champs
+  accessibles uniquement en
   bloc `unsafe:`, passage par pointeur) ; `Array[T]` et `String`
   en paramètres par prototypes dérivés (pointeur + longueur, sans
   copie) ; `CString` et conversions `cstr_to_string` /
@@ -632,16 +633,16 @@ compilateur : **1.0.0**. Critère central atteint et prouvé :
 - **Fichiers mis à jour** : `spec/ffi.md` (nouveau),
   `spec/OPEN_DECISIONS.md` (OD-097), `spec/grammar.ebnf`
   (extern_decl étendu, extern_type_decl, extern_struct_decl,
-  export_decl, littéral d'extern struct, types Byte/CString),
+  export_decl, construction des extern struct, types Byte/CString),
   `spec/types.toml` ([primitive.Byte], [ffi.*]),
   `spec/diagnostics.toml`, `spec/cli.toml` (--header, --shared,
   version 1.3.0 ; au passage, fusion du double en-tête
   `[commands.check]` préexistant qui rendait le fichier invalide
   pour un parseur TOML strict — contenu inchangé).
 - **Reste à faire (chantier 1.3, étapes suivantes)** : tests de
-  conformité (un par règle FFI), implémentation (lexer : accolades
-  du littéral d'extern struct et mot-clé `export` actif —
-  `spec/keywords.txt` à mettre à jour à ce moment-là ; parser,
+  conformité (un par règle FFI), implémentation (mot-clé `export`
+  actif — `spec/keywords.txt` à mettre à jour à ce moment-là ;
+  parser,
   typechecker, deux backends, en-tête généré), documentation et
   rapport de jalon `docs/milestones/1.3.md`. Horizons nommés, non
   livrés : Syzygy/Fathom pour SYBIL-TOM, pont Rust de TOM UI
