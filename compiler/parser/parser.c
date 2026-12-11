@@ -1677,6 +1677,65 @@ fail:
     return NULL;
 }
 
+/* Export (1.3 niveau C, OD-097, spec/ffi.md §7.2, FFI-G-06) :
+ * « export » « def » identifier « ( » [ ffi_parameters ] « ) »
+ * [ « -> » type ] « : » block. Nœud TOM_N_FUNC ordinaire avec
+ * is_export : le resolver l'enregistre comme une fonction, le corps
+ * suit les règles ordinaires ; la conformité de la signature (types
+ * FFI, modes, module principal seul) est vérifiée au typage
+ * (TOM-TYPE-034 / TOM-TYPE-031). « export » non suivi de « def » :
+ * TOM-PARSE-013 (FFI-I-02). */
+static TomNode *parse_export_decl(Parser *p) {
+    const TomToken *first = peek(p);
+    TomNode *f = node_new(p, TOM_N_FUNC, first);
+    f->is_export = true;
+    advance(p); /* export */
+    if (!at(p, TOM_TK_KW_DEF)) {
+        error_at(p, peek(p), "TOM-PARSE-013",
+                 "écrire « export def nom(paramètres) -> Type: » suivi du corps",
+                 "« export » non suivi de « def »");
+        sync_line(p);
+        return NULL;
+    }
+    advance(p); /* def */
+    {
+        const TomToken *name = peek(p);
+        if (!expect(p, TOM_TK_IDENT, "un nom de fonction")) goto fail;
+        set_name(f, name);
+    }
+    if (!expect(p, TOM_TK_LPAREN, "« ( »")) goto fail;
+    if (!at(p, TOM_TK_RPAREN)) {
+        do {
+            /* Modes de propriété admis, comme pour « extern def »
+             * (FFI-F-01, FFI-G-06). */
+            int mode = ffi_mode_peek(p);
+            if (mode != TOM_FFI_BORROW) advance(p);
+            const TomToken *pn = peek(p);
+            if (!expect(p, TOM_TK_IDENT, "un nom de paramètre")) goto fail;
+            TomNode *param = node_new(p, TOM_N_PARAM, pn);
+            param->ffi_mode = (uint8_t)mode;
+            set_name(param, pn);
+            if (!expect(p, TOM_TK_COLON, "« : » et le type du paramètre")) goto fail;
+            param->a = parse_type(p);
+            if (!param->a) goto fail;
+            list_push(&f->list, finish(p, param));
+        } while (at(p, TOM_TK_COMMA) && advance(p));
+    }
+    if (!expect(p, TOM_TK_RPAREN, "« , » ou « ) »")) goto fail;
+    if (at(p, TOM_TK_ARROW)) {
+        advance(p);
+        if (reject_mode_return(p)) goto fail;
+        f->a = parse_type(p);
+        if (!f->a) goto fail;
+    }
+    if (!expect(p, TOM_TK_COLON, "« : »")) goto fail;
+    if (!parse_block(p, &f->list2, true)) return NULL;
+    return finish(p, f);
+fail:
+    sync_line(p);
+    return NULL;
+}
+
 /* ------------------------------------------------------------------ */
 /* Imports, traits, implémentations (0.5, DR-07, DR-02 partie 2)       */
 
@@ -2112,6 +2171,12 @@ bool tom_parse(const TomTokenList *toks, TomAst *ast, TomDiagList *diags) {
         }
         case TOM_TK_KW_EXTERN: {
             TomNode *d = parse_extern_decl(&p);
+            seen_decl = true;
+            if (d) list_push(&ast->root->list, d);
+            break;
+        }
+        case TOM_TK_KW_EXPORT: {
+            TomNode *d = parse_export_decl(&p);
             seen_decl = true;
             if (d) list_push(&ast->root->list, d);
             break;
@@ -2641,8 +2706,8 @@ static void dump_type_decl(FILE *out, const TomNode *d) {
  * parenthèse fermante de la déclaration englobante. */
 static void dump_func_decl(FILE *out, const TomNode *f, int level) {
     indent(out, level);
-    fprintf(out, "(def%s%s %.*s", f->is_pub ? " pub" : "", f->is_pure ? " pure" : "",
-            (int)f->name_len, f->name);
+    fprintf(out, "(def%s%s%s %.*s", f->is_pub ? " pub" : "", f->is_pure ? " pure" : "",
+            f->is_export ? " export" : "", (int)f->name_len, f->name);
     if (f->list3.count) dump_type_params(out, f);
     fputc(' ', out);
     dump_pos(out, f);
@@ -2651,7 +2716,12 @@ static void dump_func_decl(FILE *out, const TomNode *f, int level) {
     fputs("(params", out);
     for (size_t j = 0; j < f->list.count; j++) {
         const TomNode *prm = f->list.items[j];
-        fprintf(out, " (%.*s : ", (int)prm->name_len, prm->name);
+        fprintf(out, " (");
+        /* 1.3 niveau C : les modes des paramètres d'un « export def »
+         * figurent au dump, comme pour « extern def ». */
+        if (f->is_export && prm->ffi_mode != TOM_FFI_BORROW)
+            fprintf(out, "%s ", tom_ffi_mode_name(prm->ffi_mode));
+        fprintf(out, "%.*s : ", (int)prm->name_len, prm->name);
         dump_type(out, prm->a);
         fputc(' ', out);
         dump_pos(out, prm);

@@ -7,6 +7,8 @@
 # OD-071, OD-072, spécifiés au jalon 0.5 ;
 # unsafe/extern actifs : OD-079, spécifiés au jalon 0.6 — « module » reste
 # réservé seul, il n'est reconnu que dans la ligne « unsafe module » ;
+# export actif : OD-097, chantier 1.3 niveau C (spec/ffi.md §7.2) —
+# il était réservé avant la 1.3 ;
 # zeta/context/effects/chain actifs : OD-084, spécifiés au jalon ZÊTA —
 # voir spec/zeta.md)
 # Tous sont réservés : ils ne peuvent pas servir d'identifiants.
@@ -47,6 +49,7 @@ fn         active
 Self       active
 unsafe     active
 extern     active
+export     active
 zeta       active
 context    active
 effects    active
@@ -61,7 +64,6 @@ type       reserved
 class      reserved
 interface  reserved
 module     reserved
-export     reserved
 const      reserved
 case       reserved
 do         reserved

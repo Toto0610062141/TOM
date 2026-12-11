@@ -151,6 +151,9 @@ struct TomNode {
     const TomToken *token;  /* littéraux (non possédé : la liste de tokens doit survivre à l'AST) */
     bool is_pub, is_mut, is_pure, has_else, bool_value, has_args, is_enum, is_requires;
     bool is_unsafe_module;  /* 0.6 (OD-079) : PROGRAM seulement */
+    bool is_export;         /* 1.3 niveau C (OD-097, FFI-G-06) : FUNC déclarée
+                               * « export def » — signature FFI, symbole C exact
+                               * exposé par le programme produit */
     bool is_extern_struct;  /* 1.3 (OD-097, FFI-E-07) : TYPE_DECL déclaré
                                * « extern struct » (boîte tas, disposition C) */
     bool is_abstract;       /* 0.5 : vrai pour une signature de trait (FUNC

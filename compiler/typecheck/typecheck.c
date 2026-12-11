@@ -179,6 +179,131 @@ static bool type_is_option_opaque(Checker *c, TomType t) {
     return tom_type_kind(t) == TOM_TYK_OPTION && type_is_opaque(c, tom_type_arg(t, 0));
 }
 
+/* 1.3 niveau C (FFI-G-01) : type admis comme paramètre (is_ret faux)
+ * ou retour (is_ret vrai) d'un callback — scalaires, Byte, types
+ * opaques ; Unit admis en retour seulement (le pointeur C est alors
+ * « void (*)(…) »). */
+static bool ffi_cb_type_ok(Checker *c, TomType t, bool is_ret) {
+    if (t == TOM_TY_INT || t == TOM_TY_UINT || t == TOM_TY_FLOAT || t == TOM_TY_BOOL ||
+        t == TOM_TY_BYTE || t == TOM_TY_ERROR)
+        return true;
+    if (is_ret && t == TOM_TY_UNIT) return true;
+    return type_is_opaque(c, t);
+}
+
+/* 1.3 niveau C (FFI-G-01, FFI-C-02) : statut d'un type de paramètre
+ * dans une signature « extern » / « export ». */
+enum {
+    FFI_P_BAD = 0,    /* type non admis dans la signature */
+    FFI_P_OK = 1,     /* type admis */
+    FFI_P_CB_BAD = 2  /* callback « fn(…) » dont un type interne est non admis */
+};
+
+static int ffi_param_status(Checker *c, TomType t) {
+    if (t == TOM_TY_INT || t == TOM_TY_UINT || t == TOM_TY_FLOAT || t == TOM_TY_BOOL ||
+        t == TOM_TY_BYTE || t == TOM_TY_CSTRING || t == TOM_TY_STRING ||
+        t == TOM_TY_ERROR || type_is_opaque(c, t) || type_is_extern_struct(c, t) ||
+        type_is_option_opaque(c, t))
+        return FFI_P_OK;
+    if (tom_type_kind(t) == TOM_TYK_ARRAY) {
+        TomType el = tom_type_arg(t, 0);
+        return el == TOM_TY_INT || el == TOM_TY_UINT || el == TOM_TY_FLOAT ||
+                       el == TOM_TY_BOOL || el == TOM_TY_BYTE
+                   ? FFI_P_OK
+                   : FFI_P_BAD;
+    }
+    if (tom_type_kind(t) == TOM_TYK_FUNC) {
+        /* Callback (FFI-G-01) : chaque type de la signature du
+         * callback doit être échangeable ; sinon TOM-TYPE-030. */
+        size_t np = tom_type_nparams(t);
+        for (size_t i = 0; i < np; i++)
+            if (!ffi_cb_type_ok(c, tom_type_arg(t, (int)i), false)) return FFI_P_CB_BAD;
+        if (!ffi_cb_type_ok(c, tom_type_func_ret(t), true)) return FFI_P_CB_BAD;
+        return FFI_P_OK;
+    }
+    return FFI_P_BAD;
+}
+
+/* 1.3 niveau C (FFI-G-06, FFI-G-07) : conformité d'une signature
+ * « export def » — mêmes ensembles que « extern def » (FFI-C-01,
+ * FFI-D-06), mais tout refus de type relève de TOM-TYPE-034 (qui
+ * prime sur TOM-TYPE-023 et TOM-TYPE-030 pour les exports), sauf un
+ * mode incompatible, qui reste TOM-TYPE-031 (matrice FFI-F-08).
+ * L'export n'est admis que dans le module principal du programme
+ * (FFI-G-07) ; « main » ne peut pas être exporté (FFI-G-12). */
+static void check_export_sig(Checker *c, const TomNode *d) {
+    if (c->prog && c->module != c->prog->entry)
+        err(c, "TOM-TYPE-034", d->span,
+            "déplacer la déclaration dans le fichier d'entrée du programme "
+            "(module principal), ou retirer « export »",
+            "« export def » « %.*s » hors du module principal du programme",
+            (int)d->name_len, d->name);
+    if (d->name_len == 4 && memcmp(d->name, "main", 4) == 0)
+        err(c, "TOM-TYPE-034", d->span,
+            "« main » est le point d'entrée du programme, pas un export : "
+            "retirer « export »",
+            "« export def main » non admis (spec/ffi.md FFI-G-12)");
+    for (size_t j = 0; j < d->list.count; j++) {
+        const TomNode *prm = d->list.items[j];
+        TomType t = c->ty->node_type[prm->id];
+        int st = ffi_param_status(c, t);
+        if (st != FFI_P_OK) {
+            err(c, "TOM-TYPE-034", prm->a->span,
+                "utiliser un type de l'ensemble admis 1.3 (spec/ffi.md "
+                "§3.1) : scalaires, Byte, CString, String et Array[T] en "
+                "paramètre, types opaques, « extern struct », Option[opaque], "
+                "callback « fn(…) » aux types échangeables",
+                "type %s non admis dans une signature « export »",
+                tom_type_name(t));
+            continue;
+        }
+        if (prm->ffi_mode != TOM_FFI_BORROW) {
+            bool mok;
+            bool is_scalar = t == TOM_TY_INT || t == TOM_TY_UINT || t == TOM_TY_FLOAT ||
+                             t == TOM_TY_BOOL || t == TOM_TY_BYTE;
+            switch (prm->ffi_mode) {
+            case TOM_FFI_MUT:
+                mok = tom_type_kind(t) == TOM_TYK_ARRAY || t == TOM_TY_STRING ||
+                      type_is_extern_struct(c, t);
+                break;
+            case TOM_FFI_OWNED:
+                mok = type_is_opaque(c, t) || type_is_extern_struct(c, t);
+                break;
+            case TOM_FFI_OUT:
+                mok = is_scalar || type_is_opaque(c, t) || type_is_option_opaque(c, t) ||
+                      type_is_extern_struct(c, t);
+                break;
+            default:
+                mok = true;
+                break;
+            }
+            if (!mok)
+                err(c, "TOM-TYPE-031", prm->a->span,
+                    "choisir un mode admis pour ce type par la matrice de "
+                    "spec/ffi.md §6.5, ou retirer le mode (emprunt en "
+                    "lecture par défaut)",
+                    "mode « %s » incompatible avec le type %s d'un "
+                    "paramètre « export »",
+                    tom_ffi_mode_name(prm->ffi_mode), tom_type_name(t));
+        }
+    }
+    if (d->a) {
+        TomType t = c->ty->fn_ret[d->id];
+        bool ok = t == TOM_TY_INT || t == TOM_TY_UINT || t == TOM_TY_FLOAT ||
+                  t == TOM_TY_BOOL || t == TOM_TY_BYTE || t == TOM_TY_UNIT ||
+                  t == TOM_TY_CSTRING || t == TOM_TY_ERROR || type_is_opaque(c, t) ||
+                  type_is_option_opaque(c, t);
+        if (!ok)
+            err(c, "TOM-TYPE-034", d->a->span,
+                "utiliser un type de l'ensemble admis 1.3 (spec/ffi.md "
+                "§3.1) : scalaires, Byte, Unit, CString, types opaques, "
+                "Option[opaque] ; ni Array, ni String, ni « extern struct » "
+                "par valeur en retour",
+                "type %s non admis dans une signature « export »",
+                tom_type_name(t));
+    }
+}
+
 /* Type d'une annotation ; TOM_TY_ERROR (avec diagnostic) si refusée. */
 static TomType annotation(Checker *c, const TomNode *t) {
     /* 0.5 : type fonction « fn(P…) -> R » (OD-071). */
@@ -1001,10 +1126,78 @@ static TomType named_call(Checker *c, const TomNode *e, const TomSymbol *s,
             np, np > 1 ? "s" : "", e->list.count, e->list.count > 1 ? "s" : "");
         return set(c, e, ret);
     }
+    /* 1.3 niveau C (FFI-G-02) : l'argument d'un paramètre callback
+     * d'un appel « extern » doit être le nom d'une « def » de niveau
+     * fichier (non générique, non abstraite) de signature
+     * correspondante, ou une lambda SANS capture — un pointeur de
+     * fonction C ne porte pas d'environnement. Toute autre forme,
+     * une lambda avec captures ou une signature incompatible :
+     * TOM-TYPE-033 (qui prime sur le TOM-TYPE-001 ordinaire pour ces
+     * arguments). */
+    bool is_cb[64];
+    bool cb_bad[64];
+    for (int i = 0; i < 64; i++) is_cb[i] = cb_bad[i] = false;
+    if (s->kind == TOM_SYM_FUNC && s->decl->kind == TOM_N_EXTERN) {
+        for (int i = 0; i < np && i < 64; i++) {
+            if (tom_type_kind(params[i]) != TOM_TYK_FUNC) continue;
+            is_cb[i] = true;
+            const TomNode *arg = e->list.items[i];
+            const TomNode *prm = s->decl->list.items[i];
+            if (arg->kind == TOM_N_LAMBDA) {
+                if (c->res->captures[arg->id].count > 0) {
+                    err(c, "TOM-TYPE-033", arg->span,
+                        "retirer les captures (n'utiliser que les paramètres "
+                        "de la lambda), ou passer le nom d'une « def » de "
+                        "niveau fichier",
+                        "lambda avec captures passée comme callback du "
+                        "paramètre « %.*s » : un pointeur de fonction C ne "
+                        "peut pas porter l'environnement d'une fermeture",
+                        (int)prm->name_len, prm->name);
+                    cb_bad[i] = true;
+                }
+            } else if (arg->kind == TOM_N_IDENT && arg->parens == 0) {
+                const TomSymbol *as = tom_symbol_of(c->res, arg);
+                if (!as || as->kind != TOM_SYM_FUNC || as->decl->kind != TOM_N_FUNC ||
+                    as->decl->is_abstract || as->decl->list3.count > 0) {
+                    err(c, "TOM-TYPE-033", arg->span,
+                        "passer le nom d'une « def » de niveau fichier de "
+                        "même signature, ou une lambda sans capture",
+                        "argument du paramètre callback « %.*s » non "
+                        "conforme : le nom d'une « def » de niveau fichier "
+                        "est attendu",
+                        (int)prm->name_len, prm->name);
+                    cb_bad[i] = true;
+                }
+            } else {
+                err(c, "TOM-TYPE-033", arg->span,
+                    "passer le nom d'une « def » de niveau fichier de même "
+                    "signature, ou une lambda sans capture",
+                    "argument du paramètre callback « %.*s » non conforme : "
+                    "le nom d'une « def » de niveau fichier ou une lambda "
+                    "sans capture est attendu",
+                    (int)prm->name_len, prm->name);
+                cb_bad[i] = true;
+            }
+        }
+    }
     for (int i = 0; i < np; i++) {
         const TomNode *arg = e->list.items[i];
         TomType t = expr(c, arg, params[i]);
-        if (t != params[i]) mismatch(c, arg->span, params[i], t);
+        if (t != params[i]) {
+            if (is_cb[i]) {
+                if (!cb_bad[i])
+                    err(c, "TOM-TYPE-033", arg->span,
+                        "aligner la signature sur celle du paramètre "
+                        "callback (types FFI de spec/ffi.md §7.1)",
+                        "signature incompatible avec le callback attendu "
+                        "pour le paramètre « %.*s » : attendu %s, trouvé %s",
+                        (int)s->decl->list.items[i]->name_len,
+                        s->decl->list.items[i]->name, tom_type_name(params[i]),
+                        tom_type_name(t));
+            } else {
+                mismatch(c, arg->span, params[i], t);
+            }
+        }
     }
     /* 1.3 niveau B (FFI-F-07) : l'argument d'un paramètre « out »
      * d'un appel « extern » doit être le nom d'une variable locale
@@ -2717,6 +2910,10 @@ static void signatures_phase(Checker *c) {
                         "type CString non admis comme paramètre d'une fonction "
                         "ordinaire");
             }
+            /* 1.3 niveau C (FFI-G-06, FFI-G-07) : un « export def » est
+             * une fonction ordinaire dont la signature suit les règles
+             * FFI des « extern def ». */
+            if (d->is_export) check_export_sig(c, d);
             c->tparams = NULL;
         } else if (d->kind == TOM_N_EXTERN_TYPE) {
             /* 1.3 (FFI-E-01) : type opaque — module non sûr seulement. */
@@ -2825,16 +3022,19 @@ static void signatures_phase(Checker *c) {
             for (size_t j = 0; j < d->list.count; j++) {
                 const TomNode *prm = d->list.items[j];
                 TomType t = c->ty->node_type[prm->id];
-                bool ok = t == TOM_TY_INT || t == TOM_TY_UINT || t == TOM_TY_FLOAT ||
-                          t == TOM_TY_BOOL || t == TOM_TY_BYTE || t == TOM_TY_CSTRING ||
-                          t == TOM_TY_STRING || t == TOM_TY_ERROR ||
-                          type_is_opaque(c, t) || type_is_extern_struct(c, t) ||
-                          type_is_option_opaque(c, t);
-                if (!ok && tom_type_kind(t) == TOM_TYK_ARRAY) {
-                    TomType el = tom_type_arg(t, 0);
-                    ok = el == TOM_TY_INT || el == TOM_TY_UINT || el == TOM_TY_FLOAT ||
-                         el == TOM_TY_BOOL || el == TOM_TY_BYTE;
-                }
+                /* 1.3 niveau C : un paramètre « fn(…) » est un callback
+                 * (FFI-G-01) — admis si sa signature interne n'emploie
+                 * que des types échangeables, TOM-TYPE-030 sinon
+                 * (FFI-C-02). */
+                int pst = ffi_param_status(c, t);
+                bool ok = pst != FFI_P_BAD;
+                if (pst == FFI_P_CB_BAD)
+                    err(c, "TOM-TYPE-030", prm->a->span,
+                        "n'employer que des scalaires, Byte et des types "
+                        "opaques dans la signature du callback (spec/ffi.md "
+                        "§7.1)",
+                        "type non admis dans la signature du callback %s",
+                        tom_type_name(t));
                 if (!ok)
                     err(c, "TOM-TYPE-023", prm->a->span,
                         "utiliser un type de l'ensemble admis 1.3 (spec/ffi.md "
