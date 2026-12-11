@@ -1,6 +1,6 @@
 --- stdout
 --- stderr
-tomc 1.2.0 — compilateur TOM
+tomc 1.3.0 — compilateur TOM
 
 usage :
   tomc check <source.tom> [--format human|json] [--contracts]
@@ -9,6 +9,7 @@ usage :
              [--emit-llvm <fichier.ll>] [--backend c11|llvm]
              [--target native] [--format human|json]
              [--manifest <fichier.json>] [--link <fichier>]...
+             [--header <fichier.h>] [--shared]
              [--zeta-trace] [--zeta-graph dot|json] [--no-pgo]
   tomc run <source.tom> [--backend c11|llvm] [--link <fichier>]...
              [--zeta-trace] [--no-pgo] [-- arguments du programme...]
