@@ -1,0 +1,13 @@
+unsafe module
+
+extern def somme_callbacks(n: Int, f: fn(Int) -> Int) -> Int
+
+def double(x: Int) -> Int:
+    return x * 2
+
+def main() -> Int:
+    unsafe:
+        let r = somme_callbacks(5, double)
+        stdout_write(to_string(r))
+        stdout_write("\n")
+    return 0

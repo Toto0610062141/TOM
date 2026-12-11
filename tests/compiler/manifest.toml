@@ -2247,3 +2247,31 @@ file = "K151_mode_param_def_ordinaire.tom"
 mode = "REJECT"
 object = "1.3 niveau B : mode « mut » sur un paramètre de « def » ordinaire : TOM-PARSE-013"
 rule = "FFI-F-01 / TOM-PARSE-013 (OD-097)"
+
+[[case]]
+id = "K152"
+file = "K152_callback_capture.tom"
+mode = "REJECT"
+object = "1.3 niveau C : lambda avec captures passée comme callback : TOM-TYPE-033"
+rule = "FFI-G-02 / TOM-TYPE-033 (OD-097)"
+
+[[case]]
+id = "K153"
+file = "K153_callback_signature.tom"
+mode = "REJECT"
+object = "1.3 niveau C : def de signature incompatible passée comme callback : TOM-TYPE-033"
+rule = "FFI-G-02 / TOM-TYPE-033 (OD-097)"
+
+[[case]]
+id = "K154"
+file = "K154_callback_type_interdit.tom"
+mode = "REJECT"
+object = "1.3 niveau C : type String dans la signature d'un callback extern : TOM-TYPE-030"
+rule = "FFI-G-01 / TOM-TYPE-030 (OD-097)"
+
+[[case]]
+id = "K155"
+file = "K155_export_retour_string.tom"
+mode = "REJECT"
+object = "1.3 niveau C : export def à retour String : TOM-TYPE-034"
+rule = "FFI-G-05 / TOM-TYPE-034 (OD-097)"

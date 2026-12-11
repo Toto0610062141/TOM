@@ -1,0 +1,9 @@
+--- stdout
+--- stderr
+K152_callback_capture.tom:8:29: erreur[TOM-TYPE-033]: lambda avec captures passée comme callback du paramètre « f » : un pointeur de fonction C ne peut pas porter l'environnement d'une fermeture
+  aide : retirer les captures (n'utiliser que les paramètres de la lambda), ou passer le nom d'une « def » de niveau fichier
+K152_callback_capture.tom:9:9: avertissement[TOM-TYPE-007]: valeur Result ignorée
+  aide : examiner le Result avec match ou le propager avec ? (OD-065)
+K152_callback_capture.tom:10:9: avertissement[TOM-TYPE-007]: valeur Result ignorée
+  aide : examiner le Result avec match ou le propager avec ? (OD-065)
+--- exit 1

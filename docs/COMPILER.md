@@ -707,6 +707,97 @@ SYBIL TOM validé de bout en bout sous backend LLVM
   `tom_ffi_free` déclarée chez lui). Le runtime reste inclus une
   seule fois par programme produit — aucune définition dupliquée.
 
+## FFI 1.3 niveau C — implémenté (OD-097, callbacks et exports)
+
+- **Typage** : un paramètre `extern def` de type `fn(P…) -> R` est
+  un callback si P et R sont des types FFI du §7.1 (scalaires,
+  `Unit`, opaques) ; tout autre type dans la signature du callback
+  est refusé par **TOM-TYPE-030** (un type par ailleurs non
+  échangeable dans la signature `extern` reste TOM-TYPE-023). Au
+  site d'appel (bloc `unsafe:`), l'argument d'un paramètre callback
+  doit être le nom d'une `def` de niveau fichier de signature
+  exactement égale (types FFI) ou une lambda **sans capture** ;
+  lambda avec captures, signature incompatible ou autre forme :
+  **TOM-TYPE-033**. Un `export def` n'est admis que dans le module
+  principal ; sa signature suit les règles FFI des `extern def`
+  (modes compris) : toute non-conformité est **TOM-TYPE-034**,
+  sauf un mode incompatible avec un type par ailleurs admis, qui
+  reste **TOM-TYPE-031** (la matrice des modes est partagée avec
+  les `extern`). `export def main` est refusé par TOM-TYPE-034
+  (FFI-G-12). Un `export def` est aussi une `def` ordinaire :
+  **appelable depuis TOM** en plus d'être exporté (décision
+  consignée, la spec ne le précisait pas). Point de langage à
+  connaître : les paramètres TOM sont immuables — un paramètre
+  `out` scalaire d'un export ne peut pas être réaffecté par le
+  corps (sa valeur finale est sa valeur d'entrée) ; le cas utile
+  de `out` est l'`extern struct`, dont le corps écrit les champs
+  à travers un alias local (`let mut q = p`), la boîte étant
+  partagée.
+- **Callbacks, backend C11** : les fonctions TOM générées ne sont
+  pas directement des pointeurs C du type du callback (une `def`
+  est `static` et rend `tom_unit` pour `Unit` ; une lambda générée
+  prend un paramètre d'environnement `void *` en tête). Pour
+  chaque cible utilisée comme callback, le backend émet un
+  **trampoline** `tom_cb_…` : fonction C ordinaire, sans
+  environnement, de signature exactement celle du callback, qui
+  appelle la `def` interne, ou la lambda interne avec un
+  environnement `NULL` (sans capture, vérifié par TOM-TYPE-033).
+  Le pointeur transmis à C est celui du trampoline, stable pendant
+  toute l'exécution (FFI-G-03). Symétriquement, un callback **reçu**
+  par un `export def` devient une fermeture TOM dont la fonction
+  est un **adaptateur d'entrée** `tom_cbin_<mangle du type>` et
+  l'environnement le pointeur C lui-même.
+- **Callbacks, backend LLVM** : l'IR ne change pas (l'argument
+  reste la fermeture produite par l'instruction `closure`). Le
+  backend suit, par fonction, le registre de chaque fermeture et
+  sa cible ; au site d'appel `extern`, l'argument transmis est le
+  pointeur du trampoline `@tom_cb_<cible>`, qui appelle
+  l'adaptateur de fermeture `@tom_clo_<cible>` avec un
+  environnement nul. Les adaptateurs d'entrée des exports sont
+  `@tom_cbin_<k>` (un par type fonction distinct, dans l'ordre de
+  première rencontre).
+- **Exports** : l'IR porte une ligne d'en-tête par export du
+  module principal, `export def @<nom exact> = @<nom interne
+  manglé>(<types, modes>) -> <R>` (spec/ir.md) ; chaque backend
+  émet une **fonction enveloppe** de nom C exactement le nom TOM
+  qui convertit les arguments (Array/String : copie dans une
+  allocation TOM fraîche par `tom_ffi_arr_from` /
+  `tom_ffi_str_from`, la fonction TOM consomme la référence ;
+  `extern struct` emprunté : `tom_ffi_retain`, équilibrant la
+  libération du paramètre par l'appelé ; `owned` : transfert sans
+  retenue ; `Option[opaque]` : pointeur ou NULL ; callback :
+  fermeture sur l'adaptateur d'entrée), appelle la fonction
+  interne, répercute les modes `mut` (recopie des octets vers le
+  tampon C, puis libération de la retenue) et `out` (valeur finale
+  du paramètre écrite à l'adresse ; pour un `extern struct`,
+  boîte fraîche allouée si l'adresse contient NULL), et convertit
+  le retour. En C11, les enveloppes sont émises avec le programme
+  (elles existent aussi dans un exécutable ordinaire) ; en mode
+  `--shared`, aucun `main` C n'est émis.
+- **Pilote** : `--header <chemin>` écrit l'en-tête des exports
+  dès que le programme compile : garde d'inclusion dérivée du nom
+  de fichier, `#define TOM_FFI_ABI_VERSION 1` précédé d'une garde
+  qui rejette (`#error`) une version majeure différente déjà
+  définie, typedefs des opaques et des structures miroirs
+  référencés par les signatures, prototypes dérivés complets
+  (expansions Array/String et modes compris, paramètres nommés
+  `p0`, `p0_len`, …), déclarations de `tom_ffi_alloc`,
+  `tom_ffi_free`, `tom_ffi_retain` et `tom_ffi_abi_version`. Il ne
+  requiert que `<stdbool.h>`, `<stddef.h>`, `<stdint.h>`.
+  `--shared` lève l'exigence d'un `main` (un `main` présent reste
+  une fonction interne, jamais exporté) ; backend C11 : le code
+  produit est compilé par `cc -shared -fPIC` ; backend LLVM : le
+  bitcode du runtime et du programme est produit avec `-fPIC`,
+  lié par `llvm-link-18`, puis assemblé par `clang-18 -shared`.
+  Aucun script de version ni `-fvisibility=hidden` : les symboles
+  TOM internes restent visibles dans la bibliothèque (la spec ne
+  l'interdit pas) ; seuls les exports et les aides publiques du
+  runtime sont le contrat. `tom_ffi_abi_version` est un symbole
+  public non statique du runtime pour être résoluble dans la
+  bibliothèque partagée. `--header` et `--shared` sont refusés
+  (code d'usage 2) hors `build` ; `--shared` est incompatible
+  avec `--manifest`.
+
 ## Limites annoncées (0.3 et 0.4)
 
 - **1.0 / tomc-sh** : périmètre TOM-SH seulement (voir ci-dessus) —

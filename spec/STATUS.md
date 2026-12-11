@@ -707,16 +707,48 @@ compilateur : **1.0.0**. Critère central atteint et prouvé :
   (les seuls rapports sont les fuites de temporaires de chaînes
   préexistantes du backend C11, régime `detect_leaks=0` de
   `make sanitize` ; le backend LLVM est intégralement propre).
-  Reste spécifié, non implémenté : niveau C (callbacks, `export`,
-  `--header`, `--shared`).
-- **Reste à faire (chantier 1.3, étapes suivantes)** : niveau B
-  (modes), niveau C (callbacks, mot-clé `export` actif —
-  `spec/keywords.txt` à mettre à jour à ce moment-là ; en-tête
-  généré), tests de conformité restants (un par règle FFI),
-  documentation et
-  rapport de jalon `docs/milestones/1.3.md`. Horizons nommés, non
-  livrés : Syzygy/Fathom pour SYBIL-TOM, pont Rust de TOM UI
-  (spec/ffi.md §11).
+- **Niveau C implémenté (1.3, 2026-12-11) — la FFI 1.3 est
+  complète** : callbacks (`fn(P…) -> R` en paramètre `extern def`,
+  types du §7.1 sinon TOM-TYPE-030 ; à l'appel, `def` de niveau
+  fichier de signature exacte ou lambda sans capture, sinon
+  TOM-TYPE-033 ; trampolines sans environnement sur les deux
+  backends — C11 `tom_cb_…`, LLVM `@tom_cb_<cible>` appelant
+  l'adaptateur de fermeture à environnement nul ; patron contexte
+  à poignée opaque et invocation différée couvert par un test) ;
+  exports `export def` (mot-clé `export` actif,
+  `spec/keywords.txt` à jour ; module principal seulement et
+  signature conforme, sinon TOM-TYPE-034 ; mode incompatible
+  TOM-TYPE-031 ; symbole C de nom exact par fonction enveloppe —
+  C11 directe, LLVM depuis les lignes `export def` de l'en-tête
+  IR, spec/ir.md ; conversions Array/String par copie
+  `tom_ffi_arr_from` / `tom_ffi_str_from`, `extern struct` par
+  retenue, callbacks reçus par adaptateurs d'entrée
+  `tom_cbin_…`, répercussions `mut` / `out` ; un `export def`
+  reste appelable depuis TOM comme une `def` ordinaire) ;
+  en-tête généré `tomc build --header` (autonome C11 : garde
+  d'inclusion, `TOM_FFI_ABI_VERSION 1` et garde de version
+  majeure, typedefs opaques/miroirs des signatures, prototypes
+  dérivés, aides publiques `tom_ffi_alloc` / `tom_ffi_free` /
+  `tom_ffi_retain` / `tom_ffi_abi_version`) ; bibliothèque
+  partagée `tomc build --shared` (exigence de `main` levée,
+  FFI-G-12 ; C11 `cc -shared -fPIC` ; LLVM bitcode `-fPIC` puis
+  `clang-18 -shared` sur le bitcode lié ; refus d'usage code 2
+  hors `build` et avec `--manifest`). `tom_ffi_abi_version` est
+  désormais un symbole public non statique du runtime (résoluble
+  dans la bibliothèque partagée). TOM-SH : `export` et les
+  signatures `extern` à callback refusés par TOM-BUILD-005
+  (`err_export`, `err_extern_callback`), point fixe maintenu.
+  Tests : harnais dédié `scripts/run_ffi_export_tests.sh`
+  (callbacks synchrone/lambda/contexte et consommateur C sur
+  en-tête généré, × 2 backends = 8 PASS) ; rejets K152–K155
+  (033 ×2, 030, 034), module M008 (export en module importé,
+  034) ; parseur P178 (TOM-PARSE-013) et P179. Version tomc
+  **1.3.0**.
+- **Reste à faire (chantier 1.3, étapes suivantes)** : validation
+  bout en bout sur une bibliothèque C réelle (zlib) et rapport de
+  jalon `docs/milestones/1.3.md` (phases suivantes, hors
+  implémentation). Horizons nommés, non livrés : Syzygy/Fathom
+  pour SYBIL-TOM, pont Rust de TOM UI (spec/ffi.md §11).
 
 ## Baseline vérifiée le 2026-12-09 (étape 0 de la mission 0.1 → 1.0)
 

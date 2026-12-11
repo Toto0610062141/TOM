@@ -1,0 +1,9 @@
+(program
+  (unsafe-module)
+  (def export somme @3:1
+    (params (tab : Array[Int] @3:18) (out total : Int @3:39))
+    (returns Int)
+    (body
+      (return (ident total @4:12) @4:5)
+    ))
+)

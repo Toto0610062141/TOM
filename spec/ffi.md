@@ -7,9 +7,10 @@ la FFI 1.3 ; il étend le socle 0.6 (OD-079) sans le contredire :
 tout ce que la 0.6 admettait reste admis, avec les mêmes
 diagnostics, sauf le résumé de TOM-TYPE-023, mis à jour (§3.1).
 **État d'implémentation** (voir `spec/STATUS.md`) : spécifié
-avant tomc 1.2.0 ; le type `Byte`, le niveau A (§5) et le niveau B
-(§6, modes de propriété) sont implémentés ; le niveau C (§7,
-callbacks, exports, `--header`, `--shared`) reste à implémenter.
+avant tomc 1.2.0 ; le type `Byte`, le niveau A (§5), le niveau B
+(§6, modes de propriété) et le niveau C (§7, callbacks, exports,
+`--header`, `--shared`) sont implémentés dans **tomc 1.3.0** —
+la FFI 1.3 est complète.
 
 **Principe directeur.** La frontière C reste entièrement contenue
 dans le monde `unsafe` (module déclaré, blocs `unsafe:`). La 1.3

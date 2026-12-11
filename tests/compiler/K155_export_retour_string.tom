@@ -1,0 +1,7 @@
+unsafe module
+
+export def nom() -> String:
+    return "x"
+
+def main() -> Int:
+    return 0

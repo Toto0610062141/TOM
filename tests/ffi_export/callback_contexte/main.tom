@@ -1,0 +1,23 @@
+unsafe module
+
+extern type Contexte
+
+extern def fabrique_contexte(v: Int) -> Contexte
+extern def enregistre(f: fn(Contexte, Int) -> Int, ctx: Contexte)
+extern def declenche(x: Int) -> Int
+extern def lis_contexte(c: Contexte) -> Int
+
+def sur_evenement(ctx: Contexte, x: Int) -> Int:
+    let mut base = 0
+    unsafe:
+        base = lis_contexte(ctx)
+    return base + x
+
+def main() -> Int:
+    unsafe:
+        let ctx = fabrique_contexte(40)
+        enregistre(sur_evenement, ctx)
+        let r = declenche(2)
+        stdout_write(to_string(r))
+        stdout_write("\n")
+    return 0

@@ -1,0 +1,4 @@
+unsafe module
+
+export carre(x: Int) -> Int:
+    return x * x

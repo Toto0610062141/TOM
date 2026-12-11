@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+K155_export_retour_string.tom:3:21: erreur[TOM-TYPE-034]: type String non admis dans une signature « export »
+  aide : utiliser un type de l'ensemble admis 1.3 (spec/ffi.md §3.1) : scalaires, Byte, Unit, CString, types opaques, Option[opaque] ; ni Array, ni String, ni « extern struct » par valeur en retour
+--- exit 1

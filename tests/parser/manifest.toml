@@ -792,3 +792,19 @@ file = "P177_mode_def_ordinaire.tom"
 mode = "REJECT"
 object = "1.3 niveau B : mode « owned » sur un paramètre de « def » ordinaire → TOM-PARSE-013"
 rule = "FFI-F-01 / TOM-PARSE-013 (OD-097)"
+
+[[case]]
+id = "P178"
+alias = "PARSE-178"
+file = "P178_export_sans_def.tom"
+mode = "REJECT"
+object = "1.3 niveau C : « export » non suivi de « def » → TOM-PARSE-013"
+rule = "FFI-G-04 / TOM-PARSE-013 (OD-097)"
+
+[[case]]
+id = "P179"
+alias = "PARSE-179"
+file = "P179_export_def.tom"
+mode = "ACCEPT"
+object = "1.3 niveau C : « export def » avec mode « out » (production export_decl)"
+rule = "FFI-G-04 / spec/grammar.ebnf export_decl (OD-097)"

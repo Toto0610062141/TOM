@@ -1,0 +1,11 @@
+unsafe module
+
+extern def applique(n: Int, f: fn(Int) -> Int) -> Int
+
+def main() -> Int:
+    let base = 10
+    unsafe:
+        let r = applique(3, (x: Int) => x + base)
+        stdout_write(to_string(r))
+        stdout_write("\n")
+    return 0

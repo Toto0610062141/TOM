@@ -1,0 +1,4 @@
+unsafe module
+
+export def somme(tab: Array[Int], out total: Int) -> Int:
+    return total

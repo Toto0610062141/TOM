@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+./bibliotheque.tom:3:1: erreur[TOM-TYPE-034]: « export def » « carre » hors du module principal du programme
+  aide : déplacer la déclaration dans le fichier d'entrée du programme (module principal), ou retirer « export »
+--- exit 1

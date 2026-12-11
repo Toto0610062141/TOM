@@ -1,0 +1,6 @@
+unsafe module
+
+extern def installe(cb: fn(String) -> Int) -> Int
+
+def main() -> Int:
+    return 0

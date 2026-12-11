@@ -1,0 +1,10 @@
+unsafe module
+
+extern def somme_callbacks(n: Int, f: fn(Int) -> Int) -> Int
+
+def main() -> Int:
+    unsafe:
+        let r = somme_callbacks(4, (x: Int) => x + 10)
+        stdout_write(to_string(r))
+        stdout_write("\n")
+    return 0

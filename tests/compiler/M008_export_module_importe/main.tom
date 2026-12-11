@@ -1,0 +1,4 @@
+import bibliotheque
+
+def main() -> Int:
+    return 0

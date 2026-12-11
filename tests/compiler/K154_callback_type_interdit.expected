@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+K154_callback_type_interdit.tom:3:25: erreur[TOM-TYPE-030]: type non admis dans la signature du callback fn(String) -> Int
+  aide : n'employer que des scalaires, Byte et des types opaques dans la signature du callback (spec/ffi.md §7.1)
+--- exit 1

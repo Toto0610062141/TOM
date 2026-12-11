@@ -1,0 +1,9 @@
+--- stdout
+--- stderr
+K153_callback_signature.tom:10:29: erreur[TOM-TYPE-033]: signature incompatible avec le callback attendu pour le paramètre « f » : attendu fn(Int) -> Int, trouvé fn(Int) -> Float
+  aide : aligner la signature sur celle du paramètre callback (types FFI de spec/ffi.md §7.1)
+K153_callback_signature.tom:11:9: avertissement[TOM-TYPE-007]: valeur Result ignorée
+  aide : examiner le Result avec match ou le propager avec ? (OD-065)
+K153_callback_signature.tom:12:9: avertissement[TOM-TYPE-007]: valeur Result ignorée
+  aide : examiner le Result avec match ou le propager avec ? (OD-065)
+--- exit 1

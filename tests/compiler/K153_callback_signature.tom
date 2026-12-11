@@ -1,0 +1,13 @@
+unsafe module
+
+extern def applique(n: Int, f: fn(Int) -> Int) -> Int
+
+def mauvais(x: Int) -> Float:
+    return int_to_float(x)
+
+def main() -> Int:
+    unsafe:
+        let r = applique(3, mauvais)
+        stdout_write(to_string(r))
+        stdout_write("\n")
+    return 0

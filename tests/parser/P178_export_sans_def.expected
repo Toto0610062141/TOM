@@ -1,0 +1,6 @@
+(program
+  (unsafe-module)
+)
+--- diagnostics
+P178_export_sans_def.tom:3:8: erreur[TOM-PARSE-013]: « export » non suivi de « def »
+  aide : écrire « export def nom(paramètres) -> Type: » suivi du corps
