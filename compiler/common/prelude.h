@@ -192,6 +192,20 @@ typedef enum {
     TOM_B_CREATE_DIR,   /* 1.4 : create_dir(String) -> Result[Unit, IoError], impure */
     TOM_B_REMOVE_FILE,  /* 1.4 : remove_file(String) -> Result[Unit, IoError], impure */
     TOM_B_REMOVE_DIR,   /* 1.4 : remove_dir(String) -> Result[Unit, IoError], impure */
+    /* 1.5 ([prelude_1_5], OD-100) : fonctions libm manquantes (pures,
+     * sémantique IEEE-754/libm) et horloge temps réel (impure). */
+    TOM_B_EXP,          /* exp(Float) -> Float */
+    TOM_B_TAN,          /* tan(Float) -> Float */
+    TOM_B_ASIN,         /* asin(Float) -> Float */
+    TOM_B_ACOS,         /* acos(Float) -> Float */
+    TOM_B_ATAN,         /* atan(Float) -> Float */
+    TOM_B_ATAN2,        /* atan2(Float, Float) -> Float */
+    TOM_B_HYPOT,        /* hypot(Float, Float) -> Float */
+    TOM_B_FLOOR,        /* floor(Float) -> Float */
+    TOM_B_CEIL,         /* ceil(Float) -> Float */
+    TOM_B_TRUNC,        /* trunc(Float) -> Float */
+    TOM_B_ROUND,        /* round(Float) -> Float */
+    TOM_B_REALTIME_NS,  /* realtime_ns() -> Int, impure (CLOCK_REALTIME) */
     TOM_B__COUNT
 } TomBuiltinId;
 

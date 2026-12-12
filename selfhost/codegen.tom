@@ -1297,6 +1297,30 @@ def builtin_expr(g: Gen, id: Int, ats: Array[String], n: ast.Node, rt: ast.Ty) -
         return concat("tom_b_remove_file(", concat(a0, ")"))
     if id == 48:
         return concat("tom_b_remove_dir(", concat(a0, ")"))
+    if id == 49:
+        return concat("exp(", concat(a0, ")"))
+    if id == 50:
+        return concat("tan(", concat(a0, ")"))
+    if id == 51:
+        return concat("asin(", concat(a0, ")"))
+    if id == 52:
+        return concat("acos(", concat(a0, ")"))
+    if id == 53:
+        return concat("atan(", concat(a0, ")"))
+    if id == 54:
+        return concat("atan2(", concat(a0, concat(", ", concat(a1, ")"))))
+    if id == 55:
+        return concat("hypot(", concat(a0, concat(", ", concat(a1, ")"))))
+    if id == 56:
+        return concat("floor(", concat(a0, ")"))
+    if id == 57:
+        return concat("ceil(", concat(a0, ")"))
+    if id == 58:
+        return concat("trunc(", concat(a0, ")"))
+    if id == 59:
+        return concat("round(", concat(a0, ")"))
+    if id == 60:
+        return "tom_b_realtime_ns()"
     return "0"
 
 def func_c_name(g: Gen, sig: ast.FuncSig) -> String:

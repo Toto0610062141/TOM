@@ -853,6 +853,18 @@ static int64_t tom_b_monotonic_ns(void) {
     return (int64_t)ts.tv_sec * INT64_C(1000000000) + (int64_t)ts.tv_nsec;
 }
 
+/* Horloge temps réel en nanosecondes depuis l'époque Unix (1.5,
+ * [prelude_1_5], OD-100 point 2). Le produit tv_sec * 1e9 est calculé
+ * en arithmétique non signée puis converti : pour les dates avant
+ * l'époque, clock_gettime rend tv_sec négatif avec tv_nsec positif,
+ * et le calcul doit rester exact (modulo 2^64, comme l'arithmétique
+ * des pointeurs de temps du système). */
+static int64_t tom_b_realtime_ns(void) {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_REALTIME, &ts) != 0) return 0;
+    return (int64_t)((uint64_t)ts.tv_sec * UINT64_C(1000000000) + (uint64_t)ts.tv_nsec);
+}
+
 /* ---- FFI 1.3, niveau A (OD-097, spec/ffi.md §2 et §5) ----
  * Boîtes des « extern struct » : une allocation = un en-tête à compteur
  * de références (union à alignement maximal, pour que les données qui

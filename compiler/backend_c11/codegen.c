@@ -2866,6 +2866,19 @@ static unsigned call(Gen *g, const TomNode *e) {
         case TOM_B_CREATE_DIR: fprintf(g->out, "tom_b_create_dir(t%u);\n", args[0]); break;
         case TOM_B_REMOVE_FILE: fprintf(g->out, "tom_b_remove_file(t%u);\n", args[0]); break;
         case TOM_B_REMOVE_DIR: fprintf(g->out, "tom_b_remove_dir(t%u);\n", args[0]); break;
+        /* 1.5 ([prelude_1_5], OD-100) : libm direct, comme sqrt/sin. */
+        case TOM_B_EXP: fprintf(g->out, "exp(t%u);\n", args[0]); break;
+        case TOM_B_TAN: fprintf(g->out, "tan(t%u);\n", args[0]); break;
+        case TOM_B_ASIN: fprintf(g->out, "asin(t%u);\n", args[0]); break;
+        case TOM_B_ACOS: fprintf(g->out, "acos(t%u);\n", args[0]); break;
+        case TOM_B_ATAN: fprintf(g->out, "atan(t%u);\n", args[0]); break;
+        case TOM_B_ATAN2: fprintf(g->out, "atan2(t%u, t%u);\n", args[0], args[1]); break;
+        case TOM_B_HYPOT: fprintf(g->out, "hypot(t%u, t%u);\n", args[0], args[1]); break;
+        case TOM_B_FLOOR: fprintf(g->out, "floor(t%u);\n", args[0]); break;
+        case TOM_B_CEIL: fprintf(g->out, "ceil(t%u);\n", args[0]); break;
+        case TOM_B_TRUNC: fprintf(g->out, "trunc(t%u);\n", args[0]); break;
+        case TOM_B_ROUND: fprintf(g->out, "round(t%u);\n", args[0]); break;
+        case TOM_B_REALTIME_NS: fputs("tom_b_realtime_ns();\n", g->out); break;
         case TOM_B_MAP_OPTION:
         case TOM_B_FLAT_MAP_OPTION:
         case TOM_B_FILTER_OPTION:
@@ -4704,6 +4717,18 @@ static bool builtin_expr(TomBuiltinId b, Str *out) {
     case TOM_B_CREATE_DIR: str_add(out, "tom_b_create_dir(a0)"); return true;
     case TOM_B_REMOVE_FILE: str_add(out, "tom_b_remove_file(a0)"); return true;
     case TOM_B_REMOVE_DIR: str_add(out, "tom_b_remove_dir(a0)"); return true;
+    case TOM_B_EXP: str_add(out, "exp(a0)"); return true;
+    case TOM_B_TAN: str_add(out, "tan(a0)"); return true;
+    case TOM_B_ASIN: str_add(out, "asin(a0)"); return true;
+    case TOM_B_ACOS: str_add(out, "acos(a0)"); return true;
+    case TOM_B_ATAN: str_add(out, "atan(a0)"); return true;
+    case TOM_B_ATAN2: str_add(out, "atan2(a0, a1)"); return true;
+    case TOM_B_HYPOT: str_add(out, "hypot(a0, a1)"); return true;
+    case TOM_B_FLOOR: str_add(out, "floor(a0)"); return true;
+    case TOM_B_CEIL: str_add(out, "ceil(a0)"); return true;
+    case TOM_B_TRUNC: str_add(out, "trunc(a0)"); return true;
+    case TOM_B_ROUND: str_add(out, "round(a0)"); return true;
+    case TOM_B_REALTIME_NS: str_add(out, "tom_b_realtime_ns()"); return true;
     default: return false;
     }
 }

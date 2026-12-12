@@ -747,6 +747,21 @@ void tom_prelude_init(void) {
         TOM_TY_STRING, E, false);
     def(TOM_B_REMOVE_DIR, "remove_dir", tom_type_result(TOM_TY_UNIT, TOM_TY_IOERROR), 1,
         TOM_TY_STRING, E, false);
+    /* Prélude 1.5 ([prelude_1_5], OD-100 points 1 et 2) : fonctions
+     * libm manquantes, pures (sémantique IEEE-754/libm, comme sqrt,
+     * sin, cos, log, pow), et horloge temps réel, impure. */
+    def(TOM_B_EXP, "exp", TOM_TY_FLOAT, 1, TOM_TY_FLOAT, E, true);
+    def(TOM_B_TAN, "tan", TOM_TY_FLOAT, 1, TOM_TY_FLOAT, E, true);
+    def(TOM_B_ASIN, "asin", TOM_TY_FLOAT, 1, TOM_TY_FLOAT, E, true);
+    def(TOM_B_ACOS, "acos", TOM_TY_FLOAT, 1, TOM_TY_FLOAT, E, true);
+    def(TOM_B_ATAN, "atan", TOM_TY_FLOAT, 1, TOM_TY_FLOAT, E, true);
+    def(TOM_B_ATAN2, "atan2", TOM_TY_FLOAT, 2, TOM_TY_FLOAT, TOM_TY_FLOAT, true);
+    def(TOM_B_HYPOT, "hypot", TOM_TY_FLOAT, 2, TOM_TY_FLOAT, TOM_TY_FLOAT, true);
+    def(TOM_B_FLOOR, "floor", TOM_TY_FLOAT, 1, TOM_TY_FLOAT, E, true);
+    def(TOM_B_CEIL, "ceil", TOM_TY_FLOAT, 1, TOM_TY_FLOAT, E, true);
+    def(TOM_B_TRUNC, "trunc", TOM_TY_FLOAT, 1, TOM_TY_FLOAT, E, true);
+    def(TOM_B_ROUND, "round", TOM_TY_FLOAT, 1, TOM_TY_FLOAT, E, true);
+    def(TOM_B_REALTIME_NS, "realtime_ns", TOM_TY_INT, 0, E, E, false);
     /* Prélude 0.6 (DR-13, OD-076 ; spec/stdlib-api.toml
      * [functional_ops_0_6]) : opérations fonctionnelles. Les paramètres
      * de type sont numérotés dans l'ordre de la signature ; les types

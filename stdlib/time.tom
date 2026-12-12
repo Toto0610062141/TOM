@@ -29,3 +29,177 @@ pub pure def add(d1: Duration, d2: Duration) -> Duration:
 
 pub pure def sub(d1: Duration, d2: Duration) -> Duration:
     return Duration(d1.ns - d2.ns)
+
+# --- Extension 1.5 (OD-100 point 5) : horloge murale et formatage ---
+# WallTime est un instant de l'horloge murale (primitive realtime_ns,
+# époque Unix), type distinct de Instant (horloge monotone) pour que
+# les deux familles ne se mélangent pas dans between. Toutes les
+# conversions civiles sont en UTC : les fuseaux horaires sont HORS
+# périmètre. La conversion jours <-> (année, mois, jour) est
+# l'algorithme civil de H. Hinnant, en TOM pur, avec divisions
+# plancher explicites (la division de TOM tronque vers zéro) : les
+# dates avant l'époque (ns négatifs) sont admises et exactes.
+
+pub struct WallTime:
+    ns: Int
+
+pub struct Civil:
+    year: Int
+    month: Int
+    day: Int
+    hour: Int
+    minute: Int
+    second: Int
+    ns: Int
+
+pub def wall_now() -> WallTime:
+    return WallTime(realtime_ns())
+
+pub pure def wall_ns(w: WallTime) -> Int:
+    return w.ns
+
+pure def ns_par_jour() -> Int:
+    return 86400000000000
+
+pure def div_plancher(a: Int, b: Int) -> Int:
+    # Division plancher pour b > 0 (la division de TOM tronque).
+    if a >= 0:
+        return a / b
+    return -((-a + b - 1) / b)
+
+pure def civil_depuis_jours(z0: Int) -> Civil:
+    let z = z0 + 719468
+    let era = div_plancher(z, 146097)
+    let doe = z - era * 146097
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    let y = yoe + era * 400
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    let mp = (5 * doy + 2) / 153
+    let d = doy - (153 * mp + 2) / 5 + 1
+    let m = mois_depuis_mp(mp)
+    if m <= 2:
+        return Civil(y + 1, m, d, 0, 0, 0, 0)
+    return Civil(y, m, d, 0, 0, 0, 0)
+
+pure def mois_depuis_mp(mp: Int) -> Int:
+    if mp < 10:
+        return mp + 3
+    return mp - 9
+
+pure def mp_depuis_mois(m: Int) -> Int:
+    if m > 2:
+        return m - 3
+    return m + 9
+
+pure def jours_depuis_civil(y0: Int, m: Int, d: Int) -> Int:
+    let y = annee_ajustee(y0, m)
+    let era = div_plancher(y, 400)
+    let yoe = y - era * 400
+    let mp = mp_depuis_mois(m)
+    let doy = (153 * mp + 2) / 5 + d - 1
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+    return era * 146097 + doe - 719468
+
+pub pure def to_civil(w: WallTime) -> Civil:
+    let jours = div_plancher(w.ns, ns_par_jour())
+    let reste = w.ns - jours * ns_par_jour()
+    let c = civil_depuis_jours(jours)
+    let h = reste / 3600000000000
+    let r2 = reste - h * 3600000000000
+    let mi = r2 / 60000000000
+    let r3 = r2 - mi * 60000000000
+    let s = r3 / 1000000000
+    let ns = r3 - s * 1000000000
+    return Civil(c.year, c.month, c.day, h, mi, s, ns)
+
+pub pure def from_civil(c: Civil) -> WallTime:
+    let jours = jours_depuis_civil(c.year, c.month, c.day)
+    let ns = (((jours * 24 + c.hour) * 60 + c.minute) * 60 + c.second) * 1000000000 + c.ns
+    return WallTime(ns)
+
+pure def annee_ajustee(y0: Int, m: Int) -> Int:
+    if m <= 2:
+        return y0 - 1
+    return y0
+
+pure def valeur_absolue(x: Int) -> Int:
+    if x < 0:
+        return -x
+    return x
+
+pure def pad2(x: Int) -> String:
+    if x >= 0 and x < 10:
+        return concat("0", to_string(x))
+    return to_string(x)
+
+pure def pad3(x: Int) -> String:
+    if x >= 0 and x < 10:
+        return concat("00", to_string(x))
+    if x >= 0 and x < 100:
+        return concat("0", to_string(x))
+    return to_string(x)
+
+pure def pad_annee(y: Int) -> String:
+    if y >= 0 and y < 10:
+        return concat("000", to_string(y))
+    if y >= 0 and y < 100:
+        return concat("00", to_string(y))
+    if y >= 0 and y < 1000:
+        return concat("0", to_string(y))
+    return to_string(y)
+
+pub pure def format_iso(w: WallTime) -> String:
+    let c = to_civil(w)
+    let mut r = pad_annee(c.year)
+    r = concat(r, "-")
+    r = concat(r, pad2(c.month))
+    r = concat(r, "-")
+    r = concat(r, pad2(c.day))
+    r = concat(r, "T")
+    r = concat(r, pad2(c.hour))
+    r = concat(r, ":")
+    r = concat(r, pad2(c.minute))
+    r = concat(r, ":")
+    r = concat(r, pad2(c.second))
+    r = concat(r, "Z")
+    return r
+
+pub pure def format_duration(d: Duration) -> String:
+    # Format figé au catalogue : composantes de la plus grande non
+    # nulle jusqu'aux secondes (toujours montrées), millisecondes
+    # tronquées en « .mmm » si le reste sous la seconde est non nul.
+    let negatif = d.ns < 0
+    let total = valeur_absolue(d.ns)
+    let jours = total / ns_par_jour()
+    let r1 = total - jours * ns_par_jour()
+    let heures = r1 / 3600000000000
+    let r2 = r1 - heures * 3600000000000
+    let minutes = r2 / 60000000000
+    let r3 = r2 - minutes * 60000000000
+    let secondes = r3 / 1000000000
+    let sous = r3 - secondes * 1000000000
+    let mut sec = to_string(secondes)
+    if sous > 0:
+        sec = concat(sec, concat(".", pad3(sous / 1000000)))
+    sec = concat(sec, "s")
+    let mut r = ""
+    let mut commence = false
+    if jours > 0:
+        r = concat(r, concat(to_string(jours), "d"))
+        commence = true
+    if jours > 0 or heures > 0:
+        if commence:
+            r = concat(r, " ")
+        r = concat(r, concat(to_string(heures), "h"))
+        commence = true
+    if jours > 0 or heures > 0 or minutes > 0:
+        if commence:
+            r = concat(r, " ")
+        r = concat(r, concat(to_string(minutes), "m"))
+        commence = true
+    if commence:
+        r = concat(r, " ")
+    r = concat(r, sec)
+    if negatif:
+        return concat("-", r)
+    return r

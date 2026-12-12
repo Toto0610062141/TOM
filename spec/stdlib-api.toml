@@ -240,3 +240,81 @@ semantics = [
   "make_dir(chemin) = create_dir du prélude : un seul niveau ; delete_file(chemin) = remove_file du prélude : fichier seulement ; delete_dir(chemin) = remove_dir du prélude : répertoire vide seulement",
   "noms (OD-098 point 9) : les enveloppes ne portent jamais le nom de la primitive qu'elles enveloppent — une fonction de module masque la fonction du prélude de même nom dans tout le module (TOM-NAME-003) et s'appellerait elle-même ; précédent : std.io (read_text / read_file_text)",
 ]
+
+[prelude_1_5]
+status = "decided-2026-12-12"   # jalon 1.5 (OD-100) : fonctions libm manquantes et horloge temps réel
+note = "Primitives ajoutées en 1.5, disponibles sans import (prélude). Pas de surcharge. Les fonctions mathématiques sont pures et suivent la sémantique IEEE-754/libm de la plateforme, comme sqrt, sin, cos, log et pow de [prelude_0_1] : elles sont ajoutées en primitives plutôt que dérivées en TOM parce que les dérivations perdraient en précision ou en domaine (OD-100 point 1). realtime_ns est impure (DR-01), au précédent de monotonic_ns. Toutes entrent dans le sous-ensemble TOM-SH (identifiants 49 à 60 de tomc-sh ; OD-100 point 3)."
+apis = ["exp(Float) -> Float", "tan(Float) -> Float", "asin(Float) -> Float", "acos(Float) -> Float", "atan(Float) -> Float", "atan2(Float, Float) -> Float", "hypot(Float, Float) -> Float", "floor(Float) -> Float", "ceil(Float) -> Float", "trunc(Float) -> Float", "round(Float) -> Float", "realtime_ns() -> Int"]
+semantics = [
+  "exp(x) : exponentielle ; débordement vers +infini au-delà d'environ 709.78 ; sous-flux vers 0.0 en dessous d'environ -745.13 ; exp(NaN) = NaN",
+  "tan(x) : tangente (radians) ; tan(±infini) = NaN ; tan(NaN) = NaN",
+  "asin(x) : arc sinus en radians, résultat dans [-pi/2, pi/2] ; |x| > 1 : NaN ; acos(x) : arc cosinus en radians, résultat dans [0, pi] ; |x| > 1 : NaN",
+  "atan(x) : arc tangente en radians, résultat dans (-pi/2, pi/2) ; atan(±infini) = ±pi/2",
+  "atan2(y, x) : arc tangente de y/x en radians, résultat dans (-pi, pi], signe et quadrant déterminés par les signes de y et de x ; atan2(0.0, 0.0) = 0.0 ; atan2(±0.0, -0.0) = ±pi (conventions IEEE-754/libm)",
+  "hypot(x, y) : sqrt(x*x + y*y) calculé sans débordement intermédiaire : hypot(1e308, 1e308) est fini (environ 1.414e308) là où la formule naïve donnerait l'infini ; un argument infini donne +infini, même si l'autre est NaN (IEEE-754)",
+  "floor(x) : plus grand entier (rendu en Float) inférieur ou égal à x ; ceil(x) : plus petit entier supérieur ou égal à x ; trunc(x) : partie entière, troncature vers zéro ; round(x) : entier le plus proche, les demis étant arrondis en s'éloignant de zéro (round(2.5) = 3.0, round(-2.5) = -3.0) ; les quatre propagent NaN et les infinis, et conservent le signe de zéro (floor(-0.0) = -0.0) ; le résultat est un Float, donc exact seulement jusqu'à 2^53 en valeur absolue",
+  "realtime_ns : nanosecondes écoulées depuis l'époque Unix (1970-01-01T00:00:00Z), horloge murale du système (CLOCK_REALTIME) ; peut reculer si l'horloge système est réglée ; destinée à l'heure civile (std.time, WallTime), pas aux mesures de durée (utiliser monotonic_ns)",
+  "pureté (DR-01) : pures — exp, tan, asin, acos, atan, atan2, hypot, floor, ceil, trunc, round ; impure — realtime_ns",
+]
+
+[stdlib_1_5]
+status = "decided-2026-12-12"   # jalon 1.5 (OD-100) : std.math, std.time étendu, std.encoding ; std.collections mis au niveau ; std.regex, std.process, std.env reportés
+note = "Modules écrits en TOM (répertoire stdlib/ du kit), embarqués dans tomc et importables par « import std.<nom> ». Tous leurs noms publics sont « pub ». Les signatures ci-dessous sont celles des sources stdlib/*.tom, qui font foi avec elles. Aucun de ces modules n'entre dans le sous-ensemble TOM-SH : tomc-sh refuse tout « import std.* » (TOM-BUILD-005), comme pour les modules 0.5 et 1.4 ; seules les primitives [prelude_1_5] y entrent."
+
+[[stdlib_module]]
+name = "std.math"
+apis = ["pi() -> Float", "e() -> Float", "tau() -> Float", "log10(Float) -> Float", "log2(Float) -> Float", "abs_float(Float) -> Float", "min_float(Float, Float) -> Float", "max_float(Float, Float) -> Float", "clamp(Float, Float, Float) -> Float", "to_radians(Float) -> Float", "to_degrees(Float) -> Float", "is_nan(Float) -> Bool", "is_inf(Float) -> Bool", "is_finite(Float) -> Bool", "gcd(Int, Int) -> Int", "lcm(Int, Int) -> Int"]
+semantics = [
+  "module de fonctions PURES écrit en TOM au-dessus du prélude (sqrt, sin, cos, log, pow de [prelude_0_1] et les fonctions libm de [prelude_1_5], utilisées directement sous leur nom du prélude : exp, tan, asin, acos, atan, atan2, hypot, floor, ceil, trunc, round ne sont PAS redéfinies ici — une fonction de module masquerait la fonction du prélude de même nom et s'appellerait elle-même, précédent OD-098 point 9)",
+  "pi() : le Float le plus proche de pi (3.141592653589793) ; e() : le Float le plus proche de e (2.718281828459045) ; tau() : le Float le plus proche de 2*pi (6.283185307179586) ; TOM n'a pas de constantes de module, ce sont des fonctions sans argument",
+  "log10(x) = log(x) / log(10.0) et log2(x) = log(x) / log(2.0), dérivés en TOM pur (OD-100 point 1) : mêmes domaines que log — x < 0 : NaN ; x = 0.0 : -infini ; x = +infini : +infini ; NaN propagé ; la précision est celle de log suivie d'une division IEEE (perte bornée à quelques ulp, documentée)",
+  "abs_float(x) : valeur absolue ; abs_float(-0.0) = 0.0 ; abs_float(NaN) = NaN ; abs_float(±infini) = +infini",
+  "min_float(a, b) / max_float(a, b) : le plus petit / le plus grand des deux ; si l'un des opérandes est NaN, le résultat est NaN (propagation explicite, choix documenté) ; min_float(-0.0, 0.0) et max_float(-0.0, 0.0) rendent l'un des deux zéros, sans garantie de signe",
+  "clamp(x, lo, hi) = min_float(max_float(x, lo), hi) : x ramené dans [lo, hi] ; NaN (en x, lo ou hi) propagé en NaN ; si lo > hi, le résultat est hi (conséquence de la définition, documentée)",
+  "to_radians(d) = d * pi() / 180.0 ; to_degrees(r) = r * 180.0 / pi() ; conversions approchées à la précision Float, aller-retour à quelques ulp près",
+  "is_nan(x) : x != x (IEEE-754 : NaN est la seule valeur différente d'elle-même) ; is_inf(x) : x égal à +infini ou -infini (infinis obtenus par débordement IEEE de pow(10.0, 400.0)) ; is_finite(x) : ni NaN ni infini",
+  "gcd(a, b) : plus grand commun diviseur, par l'algorithme d'Euclide sur les valeurs absolues ; résultat toujours positif ou nul ; gcd(0, 0) = 0 ; gcd(a, 0) = abs(a) ; les signes des arguments sont ignorés ; abs(INT_MIN) lève TOM-RUN-001 (comportement hérité de abs du prélude, documenté)",
+  "lcm(a, b) : plus petit commun multiple, toujours positif ou nul ; lcm(0, b) = lcm(a, 0) = 0 ; sinon abs(a) / gcd(a, b) * abs(b), la division étant faite AVANT la multiplication pour reculer le débordement ; si le résultat exact dépasse Int, la multiplication vérifiée lève TOM-RUN-001 (arithmétique vérifiée de TOM : jamais de débordement silencieux)",
+]
+
+[[stdlib_module]]
+name = "std.time (extension 1.5)"
+apis = ["struct WallTime (ns: Int)", "struct Civil (year: Int, month: Int, day: Int, hour: Int, minute: Int, second: Int, ns: Int)", "wall_now() -> WallTime", "wall_ns(WallTime) -> Int", "to_civil(WallTime) -> Civil", "from_civil(Civil) -> WallTime", "format_iso(WallTime) -> String", "format_duration(Duration) -> String"]
+semantics = [
+  "extension du module 0.5 (Instant, Duration et leurs fonctions sont INCHANGÉS) : WallTime est un instant de l'horloge MURALE (realtime_ns, époque Unix), type distinct de Instant (horloge monotone) pour que les deux familles ne se mélangent pas dans between ; wall_now est impure, les autres fonctions ajoutées sont pures",
+  "fuseaux horaires HORS périmètre : toutes les conversions civiles sont en UTC, sans exception ; aucune fonction ne lit le fuseau du système",
+  "to_civil(w) : décomposition de w.ns en date et heure civiles UTC ; la conversion jours vers (année, mois, jour) est l'algorithme civil de H. Hinnant en TOM pur, avec divisions plancher explicites : les dates AVANT l'époque (ns négatifs) sont admises et exactes (1969-12-31T23:59:59 pour ns = -1_000_000_000) ; années bissextiles selon la règle grégorienne (divisible par 4, sauf les siècles non divisibles par 400 : 2000 bissextile, 1900 et 2100 non) ; Civil.ns est le reste sous la seconde, toujours dans [0, 999_999_999]",
+  "from_civil(c) : inverse de to_civil pour une date valide ; AUCUNE validation n'est faite : un champ hors de sa plage (mois hors [1, 12], jour hors du mois, heure >= 24...) produit le résultat arithmétique de la formule, sans signification garantie (documenté) ; pour toute date valide, from_civil(to_civil(w)) == w et to_civil(from_civil(c)) == c",
+  "format_iso(w) : format ISO 8601 UTC figé « AAAA-MM-JJTHH:MM:SSZ » — année complétée par des zéros à 4 chiffres si elle est dans [0, 9999], écrite en décimal simple sinon (années négatives ou à plus de 4 chiffres) ; mois, jour, heure, minute, seconde complétés à 2 chiffres ; pas de fraction de seconde (la partie sous la seconde est tronquée à l'affichage, la valeur Civil la conserve) ; exemples : format_iso(WallTime(0)) = « 1970-01-01T00:00:00Z » ; format_iso(WallTime(951782400000000000)) = « 2000-02-29T00:00:00Z » (2000 est bissextile)",
+  "format_duration(d) : format lisible figé — signe « - » en tête si la durée est négative, puis les composantes de la plus grande non nulle (jours, puis heures, puis minutes) jusqu'aux secondes, qui sont TOUJOURS montrées ; les composantes intermédiaires sont montrées même nulles ; unités « d », « h », « m », « s » jointes par des espaces, sans complétion ; exemples : format_duration(Duration(0)) = « 0s » ; format_duration(Duration(5000000000)) = « 5s » ; format_duration(Duration(125000000000)) = « 2m 5s » ; format_duration(Duration(3723000000000)) = « 1h 2m 3s » ; format_duration(Duration(90061000000000)) = « 1d 1h 1m 1s » ; format_duration(Duration(86405000000000)) = « 1d 0h 0m 5s » ; si le reste sous la seconde est non nul, la composante des secondes porte des millisecondes tronquées sur trois chiffres : format_duration(Duration(1500000000)) = « 1.500s » ; format_duration(Duration(-90000000000)) = « -1m 30s » ; la décomposition porte sur la valeur absolue (division tronquée de TOM sur des durées négatives évitée) ; INT_MIN en ns lève TOM-RUN-001 via la négation vérifiée (documenté)",
+]
+
+[[stdlib_module]]
+name = "std.encoding"
+apis = ["hex_encode(Array[UInt]) -> String", "hex_decode(String) -> Option[Array[UInt]]", "base64_encode(Array[UInt]) -> String", "base64_decode(String) -> Option[Array[UInt]]", "hex_encode_string(String) -> String", "hex_decode_string(String) -> Option[String]", "base64_encode_string(String) -> String", "base64_decode_string(String) -> Option[String]"]
+semantics = [
+  "module de fonctions PURES écrit en TOM pur : encodages hexadécimal et base64 (RFC 4648, alphabet standard « A-Za-z0-9+/ », avec padding « = ») sur des octets représentés par Array[UInt] — la représentation de string_bytes et read_file ; chaque élément d'entrée est pris modulo 256 (précédent write_file du prélude) et le décodage ne produit que des valeurs dans [0, 255] ; une String TOM étant de l'UTF-8 valide, elle ne peut pas porter d'octets arbitraires : les enveloppes *_string convertissent par string_bytes / string_from_bytes",
+  "hex_encode(data) : deux chiffres hexadécimaux minuscules par octet, dans l'ordre ; hex_encode([]) = « » ; hex_encode([0, 255, 16]) = « 00ff10 »",
+  "hex_decode(s) : longueur impaire : None ; caractère hors [0-9a-fA-F] : None (majuscules et minuscules acceptées) ; sinon Some(octets) ; hex_decode(« ») = Some([])",
+  "base64_encode(data) : groupes de trois octets en quatre caractères, dernier groupe complété par « = » (un octet restant : deux caractères et « == » ; deux octets : trois caractères et « = ») ; base64_encode([]) = « » ; exemples RFC 4648 : « f » -> « Zg== », « fo » -> « Zm8= », « foo » -> « Zm9v », « foobar » -> « Zm9vYmFy » (sur les octets UTF-8 des chaînes)",
+  "base64_decode(s) : longueur non multiple de 4 : None ; caractère hors alphabet : None ; padding « = » admis seulement en fin, une ou deux fois, et seulement là où la longueur du groupe l'exige (les bits excédentaires du dernier caractère significatif ne sont PAS vérifiés : « Zh== » se décode comme « Zg== », choix documenté) ; espaces et retours à la ligne : None (pas de variante MIME) ; sinon Some(octets)",
+  "aller-retour : pour tout tableau d'octets x, hex_decode(hex_encode(x)) == Some(x) et base64_decode(base64_encode(x)) == Some(x), y compris le tableau vide et les longueurs 1 et 2 modulo 3 en base64",
+  "enveloppes *_string : hex_encode_string(s) = hex_encode(string_bytes(s)) (octets UTF-8 de s, donc les caractères non ASCII occupent plusieurs octets : hex_encode_string(« é ») = « c3a9 ») ; hex_decode_string et base64_decode_string rendent None si le décodage échoue OU si les octets décodés ne forment pas de l'UTF-8 valide ; pour toute chaîne s, hex_decode_string(hex_encode_string(s)) == Some(s) et base64_decode_string(base64_encode_string(s)) == Some(s)",
+  "erreurs en valeur (précédent std.json, OD-100 point 6) : aucune entrée ne provoque ni crash ni erreur d'exécution TOM ; tout échec de décodage est un None",
+]
+
+[[stdlib_module]]
+name = "std.collections (mise au niveau 1.5)"
+apis = ["fold[T, U](Array[T], U, fn(U, T) -> U) -> U", "find[T](Array[T], fn(T) -> Bool) -> Option[T]", "count_if[T](Array[T], fn(T) -> Bool) -> Int", "reverse[T](Array[T]) -> Array[T]", "concat_arrays[T](Array[T], Array[T]) -> Array[T]", "slice_array[T](Array[T], Int, Int) -> Array[T]"]
+semantics = [
+  "module 0.5 INCHANGÉ dans son API et sa sémantique (voir [stdlib_0_5]) ; la 1.5 (OD-100 point 7) ajoute seulement sa couverture par le corpus tests/stdlib/collections, au même niveau que les modules 1.4 : chaque fonction sur les deux backends, cas limites compris (tableau vide, singleton, bornes négatives et débordantes de slice_array, entrée non modifiée par reverse et concat_arrays)",
+]
+
+[[stdlib_module]]
+name = "std.regex / std.process / std.env (reportés en 1.5)"
+apis = []
+semantics = [
+  "std.regex : REPORTÉ (OD-100 point 8) — aucun moteur d'expressions régulières n'existe dans TOM ; la syntaxe des motifs, la sémantique de correspondance et les garanties de complexité exigent une décision de conception dédiée",
+  "std.process : REPORTÉ (OD-100 point 9) — surface impure non spécifiée (modèle d'exécution, capture des flux, code de sortie, isolement système) ; aucune primitive de processus n'existe",
+  "std.env : REPORTÉ (OD-100 point 10) — aucune primitive d'accès à l'environnement n'existe ; le modèle (lecture/écriture, absence, effet sur la pureté et la reproductibilité) reste à trancher",
+]

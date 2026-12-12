@@ -174,6 +174,12 @@ static TomModule *load_import(Loader *ld, TomModule *importer, const TomNode *in
         } else if (!strcmp(dbuf, "std.fs")) {
             text = (const char *)tom_embedded_std_fs_bytes;
             tlen = (size_t)tom_embedded_std_fs_len;
+        } else if (!strcmp(dbuf, "std.math")) {
+            text = (const char *)tom_embedded_std_math_bytes;
+            tlen = (size_t)tom_embedded_std_math_len;
+        } else if (!strcmp(dbuf, "std.encoding")) {
+            text = (const char *)tom_embedded_std_encoding_bytes;
+            tlen = (size_t)tom_embedded_std_encoding_len;
         }
         if (!text) {
             tom_diag_add(&importer->diags, "TOM-NAME-007", TOM_SEV_ERROR, inode->span, NULL,

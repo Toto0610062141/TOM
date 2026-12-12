@@ -1,0 +1,176 @@
+# Module std.encoding : encodages hexadécimal et base64 (jalon 1.5,
+# OD-100 point 6). Voir spec/stdlib-api.toml [stdlib_1_5].
+#
+# TOM pur, fonctions pures. Les octets sont des Array[UInt] (la
+# représentation de string_bytes et read_file) : une String TOM est
+# de l'UTF-8 valide et ne peut pas porter d'octets arbitraires.
+# Chaque élément d'entrée est pris modulo 256 (précédent write_file
+# du prélude) via un masque bit à bit, qui évite toute conversion
+# risquée. Les décodages invalides rendent None — erreurs en valeur,
+# au précédent de std.json : aucun crash, aucune erreur d'exécution.
+
+pure def octet_de(u: UInt) -> Int:
+    return uint_to_int(bit_and(u, 255))
+
+pure def vers_chaine(octets: Array[UInt]) -> String:
+    match string_from_bytes(octets):
+        Ok(t):
+            return t
+        Err(_):
+            return ""
+
+pure def chiffre_hexa(d: Int) -> UInt:
+    if d < 10:
+        return int_to_uint(48 + d)
+    return int_to_uint(87 + d)
+
+pure def valeur_hexa(b: Int) -> Int:
+    if b >= 48 and b <= 57:
+        return b - 48
+    if b >= 97 and b <= 102:
+        return b - 87
+    if b >= 65 and b <= 70:
+        return b - 55
+    return -1
+
+pub pure def hex_encode(data: Array[UInt]) -> String:
+    let mut r = array_new[UInt]()
+    for u in data:
+        let v = octet_de(u)
+        r = array_push[UInt](r, chiffre_hexa(v / 16))
+        r = array_push[UInt](r, chiffre_hexa(v % 16))
+    return vers_chaine(r)
+
+pub pure def hex_decode(s: String) -> Option[Array[UInt]]:
+    let n = byte_len(s)
+    if n % 2 != 0:
+        return None
+    let mut r = array_new[UInt]()
+    let mut i = 0
+    while i < n:
+        let hi = valeur_hexa(byte_at(s, i))
+        let lo = valeur_hexa(byte_at(s, i + 1))
+        if hi < 0 or lo < 0:
+            return None
+        r = array_push[UInt](r, int_to_uint(hi * 16 + lo))
+        i += 2
+    return Some(r)
+
+# Alphabet base64 standard (RFC 4648) ; l'indice d'un caractère dans
+# cette chaîne est sa valeur, l'accès se fait par byte_at.
+pure def alphabet() -> String:
+    return "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+pure def valeur_b64(b: Int) -> Int:
+    let a = alphabet()
+    let mut i = 0
+    while i < 64:
+        if byte_at(a, i) == b:
+            return i
+        i += 1
+    return -1
+
+pure def pousse_char(acc: Array[UInt], idx: Int) -> Array[UInt]:
+    return array_push[UInt](acc, int_to_uint(byte_at(alphabet(), idx)))
+
+pub pure def base64_encode(data: Array[UInt]) -> String:
+    let n = array_len[UInt](data)
+    let mut r = array_new[UInt]()
+    let mut i = 0
+    while i < n:
+        let b0 = octet_de(data[i])
+        let reste = n - i
+        let mut b1 = 0
+        let mut b2 = 0
+        if reste >= 2:
+            b1 = octet_de(data[i + 1])
+        if reste >= 3:
+            b2 = octet_de(data[i + 2])
+        r = pousse_char(r, b0 / 4)
+        r = pousse_char(r, (b0 % 4) * 16 + b1 / 16)
+        if reste >= 2:
+            r = pousse_char(r, (b1 % 16) * 4 + b2 / 64)
+        else:
+            r = array_push[UInt](r, int_to_uint(61))
+        if reste >= 3:
+            r = pousse_char(r, b2 % 64)
+        else:
+            r = array_push[UInt](r, int_to_uint(61))
+        i += 3
+    return vers_chaine(r)
+
+pub pure def base64_decode(s: String) -> Option[Array[UInt]]:
+    let n = byte_len(s)
+    if n % 4 != 0:
+        return None
+    let mut r = array_new[UInt]()
+    let mut g = 0
+    while g < n:
+        let dernier = g + 4 == n
+        let c0 = byte_at(s, g)
+        let c1 = byte_at(s, g + 1)
+        let c2 = byte_at(s, g + 2)
+        let c3 = byte_at(s, g + 3)
+        # Le padding « = » n'est admis que dans le dernier groupe,
+        # en position 2 (avec position 3 aussi « = ») ou 3.
+        if c0 == 61 or c1 == 61:
+            return None
+        let mut pad = 0
+        if c2 == 61:
+            if dernier == false or c3 != 61:
+                return None
+            pad = 2
+        elif c3 == 61:
+            if dernier == false:
+                return None
+            pad = 1
+        let v0 = valeur_b64(c0)
+        let v1 = valeur_b64(c1)
+        let mut v2 = 0
+        let mut v3 = 0
+        if pad < 2:
+            v2 = valeur_b64(c2)
+            if v2 < 0:
+                return None
+        if pad < 1:
+            v3 = valeur_b64(c3)
+            if v3 < 0:
+                return None
+        if v0 < 0 or v1 < 0:
+            return None
+        let v = v0 * 262144 + v1 * 4096 + v2 * 64 + v3
+        r = array_push[UInt](r, int_to_uint(v / 65536))
+        if pad < 2:
+            r = array_push[UInt](r, int_to_uint((v / 256) % 256))
+        if pad < 1:
+            r = array_push[UInt](r, int_to_uint(v % 256))
+        g += 4
+    return Some(r)
+
+pub pure def hex_encode_string(s: String) -> String:
+    return hex_encode(string_bytes(s))
+
+pub pure def base64_encode_string(s: String) -> String:
+    return base64_encode(string_bytes(s))
+
+pub pure def hex_decode_string(s: String) -> Option[String]:
+    match hex_decode(s):
+        Some(octets):
+            match string_from_bytes(octets):
+                Ok(t):
+                    return Some(t)
+                Err(_):
+                    return None
+        None:
+            return None
+
+pub pure def base64_decode_string(s: String) -> Option[String]:
+    match base64_decode(s):
+        Some(octets):
+            match string_from_bytes(octets):
+                Ok(t):
+                    return Some(t)
+                Err(_):
+                    return None
+        None:
+            return None

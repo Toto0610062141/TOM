@@ -2086,10 +2086,15 @@ static void translate_builtin(Fn *f, const char *name, char **args, TType **argt
     } else if (!strcmp(name, "abs"))
         emitf(f, "%s = call i64 @tom_b_abs(i64 %s, i32 %ld, i32 %ld)", resreg, args[0], line, col);
     else if (!strcmp(name, "sqrt") || !strcmp(name, "sin") || !strcmp(name, "cos") ||
-             !strcmp(name, "log"))
+             !strcmp(name, "log") || !strcmp(name, "exp") || !strcmp(name, "tan") ||
+             !strcmp(name, "asin") || !strcmp(name, "acos") || !strcmp(name, "atan") ||
+             !strcmp(name, "floor") || !strcmp(name, "ceil") || !strcmp(name, "trunc") ||
+             !strcmp(name, "round"))
         emitf(f, "%s = call double @%s(double %s)", resreg, name, args[0]);
-    else if (!strcmp(name, "pow"))
-        emitf(f, "%s = call double @pow(double %s, double %s)", resreg, args[0], args[1]);
+    else if (!strcmp(name, "pow") || !strcmp(name, "atan2") || !strcmp(name, "hypot"))
+        emitf(f, "%s = call double @%s(double %s, double %s)", resreg, name, args[0], args[1]);
+    else if (!strcmp(name, "realtime_ns"))
+        emitf(f, "%s = call i64 @tom_b_realtime_ns()", resreg);
     else if (!strcmp(name, "stdin_read_line"))
         emit_sret_call(f, "@tom_b_stdin_read_line", resreg, restype, args, 0);
     else if (!strcmp(name, "parse_int"))
@@ -4561,6 +4566,19 @@ static const char RT_DECLS[] =
     "declare double @cos(double)\n"
     "declare double @log(double)\n"
     "declare double @pow(double, double)\n"
+    /* 1.5 ([prelude_1_5], OD-100) : libm et horloge temps réel. */
+    "declare double @exp(double)\n"
+    "declare double @tan(double)\n"
+    "declare double @asin(double)\n"
+    "declare double @acos(double)\n"
+    "declare double @atan(double)\n"
+    "declare double @atan2(double, double)\n"
+    "declare double @hypot(double, double)\n"
+    "declare double @floor(double)\n"
+    "declare double @ceil(double)\n"
+    "declare double @trunc(double)\n"
+    "declare double @round(double)\n"
+    "declare i64 @tom_b_realtime_ns()\n"
     "declare void @tom_b_stdin_read_line(ptr)\n"
     "declare void @tom_b_parse_int(ptr, ptr)\n"
     "declare void @tom_b_parse_float(ptr, ptr)\n"

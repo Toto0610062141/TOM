@@ -44,7 +44,7 @@ $(EMBED): tools/embed.c
 	@mkdir -p $(BUILD)
 	$(CC) $(CSTD) $(WARN) -O1 -o $@ tools/embed.c
 
-$(GEN): $(EMBED) runtime/tom_runtime.h spec/diagnostics.toml stdlib/text.tom stdlib/collections.tom stdlib/io.tom stdlib/time.tom stdlib/json.tom stdlib/path.tom stdlib/fs.tom
+$(GEN): $(EMBED) runtime/tom_runtime.h spec/diagnostics.toml stdlib/text.tom stdlib/collections.tom stdlib/io.tom stdlib/time.tom stdlib/json.tom stdlib/path.tom stdlib/fs.tom stdlib/math.tom stdlib/encoding.tom
 	@mkdir -p $(BUILD)/gen
 	$(EMBED) tom_embedded_runtime runtime/tom_runtime.h > $@.tmp
 	$(EMBED) tom_embedded_diagnostics spec/diagnostics.toml >> $@.tmp
@@ -55,6 +55,8 @@ $(GEN): $(EMBED) runtime/tom_runtime.h spec/diagnostics.toml stdlib/text.tom std
 	$(EMBED) tom_embedded_std_json stdlib/json.tom >> $@.tmp
 	$(EMBED) tom_embedded_std_path stdlib/path.tom >> $@.tmp
 	$(EMBED) tom_embedded_std_fs stdlib/fs.tom >> $@.tmp
+	$(EMBED) tom_embedded_std_math stdlib/math.tom >> $@.tmp
+	$(EMBED) tom_embedded_std_encoding stdlib/encoding.tom >> $@.tmp
 	mv $@.tmp $@
 
 $(TOMC): $(LIB) $(HDR) compiler/ir/ir.c compiler/ir/ir.h compiler/ir/optimizer.c compiler/ir/optimizer.h compiler/driver/tomc.c compiler/driver/program.c compiler/driver/embedded.h $(GEN)

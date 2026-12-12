@@ -369,6 +369,19 @@ def builtin_funcs() -> Array[ast.FuncSig]:
     f = array_push[ast.FuncSig](f, bf1("create_dir", false, 46, "path", ts, res_ty(tun, ast.t_ioerror())))
     f = array_push[ast.FuncSig](f, bf1("remove_file", false, 47, "path", ts, res_ty(tun, ast.t_ioerror())))
     f = array_push[ast.FuncSig](f, bf1("remove_dir", false, 48, "path", ts, res_ty(tun, ast.t_ioerror())))
+    # Prélude 1.5 ([prelude_1_5], OD-100) : identifiants 49 à 60.
+    f = array_push[ast.FuncSig](f, bf1("exp", true, 49, "x", tf, tf))
+    f = array_push[ast.FuncSig](f, bf1("tan", true, 50, "x", tf, tf))
+    f = array_push[ast.FuncSig](f, bf1("asin", true, 51, "x", tf, tf))
+    f = array_push[ast.FuncSig](f, bf1("acos", true, 52, "x", tf, tf))
+    f = array_push[ast.FuncSig](f, bf1("atan", true, 53, "x", tf, tf))
+    f = array_push[ast.FuncSig](f, bf2("atan2", true, 54, "y", tf, "x", tf, tf))
+    f = array_push[ast.FuncSig](f, bf2("hypot", true, 55, "x", tf, "y", tf, tf))
+    f = array_push[ast.FuncSig](f, bf1("floor", true, 56, "x", tf, tf))
+    f = array_push[ast.FuncSig](f, bf1("ceil", true, 57, "x", tf, tf))
+    f = array_push[ast.FuncSig](f, bf1("trunc", true, 58, "x", tf, tf))
+    f = array_push[ast.FuncSig](f, bf1("round", true, 59, "x", tf, tf))
+    f = array_push[ast.FuncSig](f, bf0("realtime_ns", false, 60, ti))
     return f
 
 # ---------------------------------------------------------------------------

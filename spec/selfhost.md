@@ -82,7 +82,12 @@ la même sémantique (y compris les codes d'erreur d'exécution et le
 code de sortie 101), ainsi que les six primitives de la section
 `[prelude_1_4]` (`path_exists`, `path_is_dir`, `list_dir`,
 `create_dir`, `remove_file`, `remove_dir` ; OD-098 point 8 — les
-modules `std.*` de 1.4 restent, eux, hors sous-ensemble). Les
+modules `std.*` de 1.4 restent, eux, hors sous-ensemble), ainsi que
+les douze primitives de la section `[prelude_1_5]` (`exp`, `tan`,
+`asin`, `acos`, `atan`, `atan2`, `hypot`, `floor`, `ceil`, `trunc`,
+`round`, `realtime_ns` ; identifiants 49 à 60 de tomc-sh, OD-100
+point 3 — les modules `std.*` de 1.5 restent, eux, hors
+sous-ensemble). Les
 opérations `[functional_ops_0_6]` sont hors sous-ensemble (§2.2).
 
 ## 3. Architecture de tomc-sh (six passes, pas de septième)

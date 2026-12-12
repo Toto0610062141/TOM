@@ -1,0 +1,100 @@
+# Module std.math : fonctions mathématiques usuelles (jalon 1.5,
+# OD-100 points 1 et 4). Voir spec/stdlib-api.toml [stdlib_1_5].
+#
+# Fonctions pures écrites en TOM au-dessus du prélude : sqrt, sin,
+# cos, log, pow ([prelude_0_1]) et les fonctions libm de
+# [prelude_1_5] (exp, tan, asin, acos, atan, atan2, hypot, floor,
+# ceil, trunc, round), utilisées directement sous leur nom du
+# prélude. Elles ne sont PAS redéfinies ici : une fonction de module
+# masque la fonction du prélude de même nom dans tout le module
+# (TOM-NAME-003) et une enveloppe de même nom s'appellerait
+# elle-même — précédent OD-098 point 9 (std.fs).
+
+pub pure def pi() -> Float:
+    return 3.141592653589793
+
+pub pure def e() -> Float:
+    return 2.718281828459045
+
+pub pure def tau() -> Float:
+    return 6.283185307179586
+
+# log10 et log2 sont dérivés de log (OD-100 point 1) : log libm est
+# correctement arrondi sur la plateforme de référence et la division
+# est l'opération IEEE au plus proche ; perte bornée à quelques ulp.
+pub pure def log10(x: Float) -> Float:
+    return log(x) / log(10.0)
+
+pub pure def log2(x: Float) -> Float:
+    return log(x) / log(2.0)
+
+pub pure def abs_float(x: Float) -> Float:
+    if x == 0.0:
+        return 0.0
+    if x < 0.0:
+        return -x
+    return x
+
+pub pure def is_nan(x: Float) -> Bool:
+    # IEEE-754 : NaN est la seule valeur différente d'elle-même.
+    return x != x
+
+pure def valeur_nan() -> Float:
+    return sqrt(-1.0)
+
+pure def valeur_inf() -> Float:
+    # Débordement IEEE de pow vers +infini (OD-100 point 4).
+    return pow(10.0, 400.0)
+
+pub pure def is_inf(x: Float) -> Bool:
+    let p = valeur_inf()
+    return x == p or x == -p
+
+pub pure def is_finite(x: Float) -> Bool:
+    return is_nan(x) == false and is_inf(x) == false
+
+pub pure def min_float(a: Float, b: Float) -> Float:
+    if is_nan(a) or is_nan(b):
+        return valeur_nan()
+    if a < b:
+        return a
+    return b
+
+pub pure def max_float(a: Float, b: Float) -> Float:
+    if is_nan(a) or is_nan(b):
+        return valeur_nan()
+    if a > b:
+        return a
+    return b
+
+pub pure def clamp(x: Float, lo: Float, hi: Float) -> Float:
+    # Définition figée au catalogue : min_float(max_float(x, lo), hi) ;
+    # si lo > hi, le résultat est donc hi.
+    return min_float(max_float(x, lo), hi)
+
+pub pure def to_radians(d: Float) -> Float:
+    return d * pi() / 180.0
+
+pub pure def to_degrees(r: Float) -> Float:
+    return r * 180.0 / pi()
+
+pub pure def gcd(a: Int, b: Int) -> Int:
+    # Euclide sur les valeurs absolues ; résultat toujours >= 0 ;
+    # gcd(0, 0) = 0. abs(INT_MIN) lève TOM-RUN-001 (prélude).
+    let mut x = abs(a)
+    let mut y = abs(b)
+    while y != 0:
+        let r = x % y
+        x = y
+        y = r
+    return x
+
+pub pure def lcm(a: Int, b: Int) -> Int:
+    # lcm(0, b) = lcm(a, 0) = 0 ; sinon abs(a)/gcd*abs(b), division
+    # AVANT multiplication ; un résultat hors plage de Int lève
+    # TOM-RUN-001 (multiplication vérifiée), jamais de débordement
+    # silencieux.
+    if a == 0 or b == 0:
+        return 0
+    let g = gcd(a, b)
+    return abs(a) / g * abs(b)
