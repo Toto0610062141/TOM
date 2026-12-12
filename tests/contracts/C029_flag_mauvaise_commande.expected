@@ -10,11 +10,11 @@ usage :
              [--target native] [--format human|json]
              [--manifest <fichier.json>] [--link <fichier>]...
              [--header <fichier.h>] [--shared]
-             [--zeta-trace] [--zeta-graph dot|json] [--no-pgo]
+             [--zeta-trace] [--zeta-graph dot|json] [--no-pgo] [--no-opt]
   tomc run <source.tom> [--backend c11|llvm] [--link <fichier>]...
-             [--zeta-trace] [--no-pgo] [-- arguments du programme...]
+             [--zeta-trace] [--no-pgo] [--no-opt] [-- arguments du programme...]
   tomc lint <source.tom> [--format human|json]
-  tomc ir <source.tom> [--no-pgo]
+  tomc ir <source.tom> [--no-pgo] [--no-opt]
   tomc test [racine-du-projet]
   tomc fmt [--check] <fichier.tom>...
   tomc explain <code-de-diagnostic>
@@ -25,5 +25,7 @@ usage :
 c11 et --emit-llvm le backend llvm.
 --no-pgo (build, run, ir) désactive le Proof-Guided Optimization
 (1.2, OD-096) : émission intégralement vérifiée, comme en 1.1.2.
+--no-opt (build, run, ir) désactive la couche TOM Optimizer
+(1.5, OD-099) : IR strictement identique à celle de la 1.4.0.
 Compilateur C : variable TOM_CC, sinon cc.
 --- exit 2

@@ -829,6 +829,38 @@ SYBIL TOM validé de bout en bout sous backend LLVM
   (code d'usage 2) hors `build` ; `--shared` est incompatible
   avec `--manifest`.
 
+## Écosystème 1.5, volet Optimizer — implémenté (OD-099)
+
+- **Couche TOM Optimizer** (`spec/optimizer.md`) : transformations
+  sur la TOM-IR en fin de passe 5 (`compiler/ir/optimizer.c`),
+  appliquées une seule fois après l'émission, avant la
+  sérialisation (`tomc ir`) et le backend LLVM. Le PGO de la 1.2
+  est la première analyse de cette couche (situé, non modifié).
+  Le backend C11 consomme toujours l'AST typée (OD-077) : la
+  parité est comportementale.
+- **Pliage de constantes gardé** (OPT-F) : deux opérandes `const`
+  ⇒ constante résultat (`cmp`/`eq`/`not` compris, `cbr` constant
+  ⇒ `br`). L'arithmétique entière vérifiée n'est pliée que si
+  l'opération ne peut pas échouer, jugée en arithmétique élargie
+  exacte (`__int128`) : débordement, diviseur nul, `INT64_MIN/-1`
+  et négation de `INT64_MIN` laissent l'instruction intacte et
+  l'erreur TOM-RUN-001/002 est levée à l'exécution. Formes
+  natives et flottants : pliage libre (Float réémis en `%a`,
+  aller-retour exact).
+- **Code mort** (OPT-D) : blocs inaccessibles depuis `entry`
+  supprimés ; instructions à résultat inutilisé supprimées pour
+  la seule liste blanche sans effet de bord et non fautive
+  (`const`, `load`, natif, flottant, `cmp`/`eq`/`not`,
+  `get.tag`/`get.field`). Arithmétique vérifiée, `get.index`,
+  appels, `retain`/`release`, `make.*`, `store` et
+  `check.contract` ne sont jamais éliminés.
+- **`--no-opt`** (build, run, ir) désactive la couche : IR
+  strictement identique à la 1.4.0. Validation : corpus
+  différentiel `tests/optimizer/` (13 cas × 3 configurations,
+  + configuration croisée `--no-opt --no-pgo` pour les cas PGO),
+  branché dans `make test` et la section 8 de la conformité.
+  tomc-sh n'implémente pas l'Optimizer (parité comportementale).
+
 ## Limites annoncées (0.3 et 0.4)
 
 - **1.0 / tomc-sh** : périmètre TOM-SH seulement (voir ci-dessus) —
