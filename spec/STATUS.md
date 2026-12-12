@@ -1,6 +1,8 @@
 # État de la spécification TOM
 
-Révision 2026-12-11 (version 1.3.0 « FFI » livrée : OD-097, `spec/ffi.md`, rapport `docs/milestones/1.3.md` ;
+Révision 2026-12-12 (version 1.4.0 « Stdlib » livrée : OD-098, `spec/stdlib-api.toml`
+[prelude_1_4]/[stdlib_1_4], rapport `docs/milestones/1.4.md` ;
+révision antérieure 2026-12-11, version 1.3.0 « FFI » livrée : OD-097, `spec/ffi.md`, rapport `docs/milestones/1.3.md` ;
 révision antérieure 2026-12-10, jalon 1.0 livré : édition 1.0.0 figée ; révisions
 antérieures 2026-12-09, audit T0 et ratifications, voir
 `OPEN_DECISIONS.md`).
@@ -804,6 +806,63 @@ compilateur : **1.0.0**. Critère central atteint et prouvé :
   depuis l'extraction, `tomc --version` = 1.3.0). Horizons
   nommés, non livrés : Syzygy/Fathom pour SYBIL-TOM, pont Rust de
   TOM UI (spec/ffi.md §11).
+
+- **Version 1.4.0 livrée le 2026-12-12 — Bibliothèque standard
+  (clôture du chantier 1.4)** : rapport de jalon
+  `docs/milestones/1.4.md` (OD-098 points 1 à 9, matrice de parité
+  C11/LLVM des modules, limites honnêtes). Trois modules écrits en
+  TOM, embarqués dans tomc : `std.json` (`enum JsonValue` en liste
+  ordonnée de paires `JsonEntry` — ordre du texte et doublons
+  conservés, recherche linéaire, première occurrence ; deux
+  variants nombres `Integer`/`Floating` ; `JsonError` positionnée
+  `offset`/`message` ; grammaire stricte RFC 8259, profondeur bornée
+  à 128 ; `parse`/`stringify`/`pretty`, accesseurs
+  `get`/`has`/`as_int`/`as_float`/`as_string`/`as_bool`, fonctions
+  pures ; correctif d'aller-retour : les `Floating` entiers sont
+  réémis avec « .0 » par `stringify` pour être relus `Floating`),
+  `std.path` (`join`, `normalize`, `filename`, `dirname`,
+  `extension`, `stem` — POSIX purement lexical, sémantique Windows
+  non promise, écart assumé à la feuille de route) et `std.fs`
+  (dix fonctions impures : `exists`, `is_dir`, `read_text`,
+  `write_text`, `read_bytes`, `write_bytes`, `read_dir`,
+  `make_dir`, `delete_file`, `delete_dir` — enveloppes renommées
+  par le point 9 d'OD-098, au précédent de `std.io`, la primitive
+  masquée de même nom s'appelant elle-même). Six primitives du
+  prélude [prelude_1_4], toutes impures : `path_exists`,
+  `path_is_dir`, `list_dir` (noms seuls, tri par ordre d'octets),
+  `create_dir` (un seul niveau), `remove_file`, `remove_dir`
+  (répertoire vide seulement) ; elles entrent dans TOM-SH
+  (identifiants 43 à 48), les modules `std.*` 1.4 restent hors
+  TOM-SH (TOM-BUILD-005), point fixe stage2.c ≡ stage3.c maintenu.
+  Correctif resolver : la construction qualifiée des variants d'un
+  `enum pub` étranger était refusée à tort par TOM-NAME-006 (la
+  visibilité se lisait sur le nœud du variant, qui ne porte jamais
+  `pub`) — `pub` se lit désormais sur la déclaration du type, dans
+  le bootstrap comme dans tomc-sh (cas M009–M011, corpus selfhost
+  `enum_qualifie`/`enum_nonpub`). Divergence connue préexistante,
+  hors périmètre 1.4, consignée dans `spec/selfhost.md` : tomc-sh
+  refuse un motif non qualifié portant sur un enum étranger
+  (TOM-NAME-001) là où le bootstrap l'accepte. Tests : corpus
+  `tests/stdlib/` branché dans `make test` (json 11 cas, path
+  5 cas, fs 4 cas ; chaque cas sur les deux backends, répertoire
+  vierge : 40 PASS) ; fuzz JSON à graine fixe (2 500 entrées,
+  0 crash) ; section 7 de `make conformance` (corpus stdlib et
+  fuzz JSON en contrôles croisés rattachés au catalogue). Portes :
+  `make test` gcc **1 225 PASS, 0 FAIL** (1 179 de la 1.3, +46 au
+  total, dont corpus stdlib 40, modules M009–M011 3 et corpus
+  selfhost 2) ;
+  `make test` clang-18 **1 225 PASS, 0 FAIL** ; `make sanitize`
+  **1 225 PASS, 0 FAIL** ; `make fuzz` vert (lexer 3 000, parser
+  1 500 + 300, différentiel 500 programmes, 0 échec) ;
+  `make conformance` **9 PASS, 0 FAIL** (7 de la 1.3 + 2 de la
+  section stdlib 1.4 ; livre 211/211 blocs). Livre « Apprendre
+  TOM » mis à jour : chapitre 12 (sections `std.json`, `std.path`,
+  `std.fs` et la règle de nommage du point 9 racontée comme leçon),
+  annexe C (aide-mémoire), PDF régénéré (206 pages, 211/211
+  blocs) ; PDF du kit TOM_02 régénéré par `make pdf`. Archive
+  `~/workspace/your_files/TOM-Developer-Kit-1.4.zip` vérifiée
+  depuis une extraction fraîche (build + `make test` complets
+  depuis l'extraction, `tomc --version` = 1.4.0).
 
 ## Baseline vérifiée le 2026-12-09 (étape 0 de la mission 0.1 → 1.0)
 
