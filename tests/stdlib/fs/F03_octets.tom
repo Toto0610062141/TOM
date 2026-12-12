@@ -1,0 +1,22 @@
+import std.fs
+
+def ligne(s: String):
+    let _r = stdout_write(concat(s, "\n"))
+
+def main() -> Int:
+    let octets: Array[UInt] = [0, 255, 65, 128, 0, 255]
+    match fs.write_bytes("donnees.bin", octets):
+        Ok(_):
+            ligne("write_bytes: Ok")
+        Err(_):
+            ligne("write_bytes: Err")
+    match fs.read_bytes("donnees.bin"):
+        Ok(lus):
+            ligne(concat("longueur: ", to_string(array_len[UInt](lus))))
+            let mut i = 0
+            while i < array_len[UInt](lus):
+                ligne(concat(concat("octet ", to_string(i)), concat(": ", uint_to_string(lus[i]))))
+                i += 1
+        Err(_):
+            ligne("read_bytes: Err")
+    return 0

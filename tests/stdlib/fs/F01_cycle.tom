@@ -1,0 +1,45 @@
+import std.fs
+
+def ligne(s: String):
+    let _r = stdout_write(concat(s, "\n"))
+
+def affiche_bool(etiquette: String, b: Bool):
+    ligne(concat(etiquette, bool_to_string(b)))
+
+def affiche_unit(etiquette: String, r: Result[Unit, IoError]):
+    match r:
+        Ok(_):
+            ligne(concat(etiquette, "Ok"))
+        Err(_):
+            ligne(concat(etiquette, "Err"))
+
+def main() -> Int:
+    affiche_bool("exists avant: ", fs.exists("fichier.txt"))
+    affiche_unit("write_text: ", fs.write_text("fichier.txt", "bonjour"))
+    affiche_bool("exists apres: ", fs.exists("fichier.txt"))
+    affiche_bool("is_dir fichier: ", fs.is_dir("fichier.txt"))
+    match fs.read_text("fichier.txt"):
+        Ok(s):
+            ligne(concat("read_text: ", s))
+        Err(_):
+            ligne("read_text: Err")
+    affiche_unit("make_dir: ", fs.make_dir("dossier"))
+    affiche_bool("is_dir dossier: ", fs.is_dir("dossier"))
+    affiche_unit("write zeta: ", fs.write_text("dossier/zeta.txt", "z"))
+    affiche_unit("write alpha: ", fs.write_text("dossier/alpha.txt", "a"))
+    affiche_unit("write milieu: ", fs.write_text("dossier/milieu.txt", "m"))
+    match fs.read_dir("dossier"):
+        Ok(noms):
+            for nom in noms:
+                ligne(concat("entree: ", nom))
+        Err(_):
+            ligne("read_dir: Err")
+    affiche_unit("delete_dir non vide: ", fs.delete_dir("dossier"))
+    affiche_unit("delete alpha: ", fs.delete_file("dossier/alpha.txt"))
+    affiche_unit("delete milieu: ", fs.delete_file("dossier/milieu.txt"))
+    affiche_unit("delete zeta: ", fs.delete_file("dossier/zeta.txt"))
+    affiche_unit("delete_dir: ", fs.delete_dir("dossier"))
+    affiche_bool("exists dossier apres: ", fs.exists("dossier"))
+    affiche_unit("delete fichier: ", fs.delete_file("fichier.txt"))
+    affiche_bool("exists fichier apres: ", fs.exists("fichier.txt"))
+    return 0

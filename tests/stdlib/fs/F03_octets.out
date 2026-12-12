@@ -1,0 +1,8 @@
+write_bytes: Ok
+longueur: 6
+octet 0: 0
+octet 1: 255
+octet 2: 65
+octet 3: 128
+octet 4: 0
+octet 5: 255

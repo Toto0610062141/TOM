@@ -1,0 +1,10 @@
+fs.write_text: Ok
+io.read_text: contenu partage
+fs.read_text: contenu partage
+textes egaux: true
+io.write_bytes: Ok
+fs.read_bytes longueur: 3
+fs.read_bytes[0]: 0
+fs.read_bytes[1]: 255
+fs.read_bytes[2]: 42
+octets egaux: true

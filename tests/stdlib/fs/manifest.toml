@@ -1,0 +1,33 @@
+# Corpus std.fs (bibliothèque standard 1.4) : chaque cas est compilé
+# et exécuté sous les deux backends (c11 et llvm) par
+# scripts/run_stdlib_tests.sh, dans un répertoire temporaire vierge ;
+# chemins relatifs uniquement, stdout comparé octet pour octet.
+version = "1.4.0"
+
+[[case]]
+id = "F01"
+file = "F01_cycle.tom"
+mode = "RUN"
+object = "Cycle complet : exists false, write_text Ok, exists true, is_dir false, read_text identique, make_dir Ok, is_dir true, read_dir trié (entrées créées dans le désordre), écriture dans le sous-répertoire, delete_dir non vide en Err, delete_file, delete_dir Ok, exists false"
+rule = "OD-098 points 7 et 9 / stdlib-api.toml [stdlib_1_4] std.fs"
+
+[[case]]
+id = "F02"
+file = "F02_erreurs.tom"
+mode = "RUN"
+object = "Erreurs sans crash (Err affiché, code 0) : read_text absent, read_dir absent, read_dir sur un fichier, make_dir existant, make_dir à parent manquant, delete_file absent, delete_file sur un répertoire, delete_dir absent, delete_dir sur un fichier"
+rule = "OD-098 points 7 et 9 / stdlib-api.toml [stdlib_1_4] std.fs"
+
+[[case]]
+id = "F03"
+file = "F03_octets.tom"
+mode = "RUN"
+object = "Aller-retour binaire write_bytes/read_bytes : octets 0 et 255 compris, longueur et valeurs affichées"
+rule = "OD-098 points 7 et 9 / stdlib-api.toml [stdlib_1_4] std.fs read_bytes, write_bytes"
+
+[[case]]
+id = "F04"
+file = "F04_equivalence_io.tom"
+mode = "RUN"
+object = "Équivalence std.io : fichier écrit par fs.write_text lu par io.read_text et fs.read_text (contenus égaux) ; io.write_bytes lu par fs.read_bytes (octets égaux)"
+rule = "OD-098 points 7 et 9 / stdlib-api.toml [stdlib_1_4] std.fs ; std.io inchangé et équivalent"

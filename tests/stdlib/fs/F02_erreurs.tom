@@ -1,0 +1,37 @@
+import std.fs
+
+def ligne(s: String):
+    let _r = stdout_write(concat(s, "\n"))
+
+def affiche_unit(etiquette: String, r: Result[Unit, IoError]):
+    match r:
+        Ok(_):
+            ligne(concat(etiquette, "Ok"))
+        Err(_):
+            ligne(concat(etiquette, "Err"))
+
+def main() -> Int:
+    match fs.read_text("absent.txt"):
+        Ok(_):
+            ligne("read_text absent: Ok")
+        Err(_):
+            ligne("read_text absent: Err")
+    match fs.read_dir("absent_dir"):
+        Ok(_):
+            ligne("read_dir absent: Ok")
+        Err(_):
+            ligne("read_dir absent: Err")
+    affiche_unit("write_text prep: ", fs.write_text("ordinaire.txt", "x"))
+    match fs.read_dir("ordinaire.txt"):
+        Ok(_):
+            ligne("read_dir sur fichier: Ok")
+        Err(_):
+            ligne("read_dir sur fichier: Err")
+    affiche_unit("make_dir prep: ", fs.make_dir("repertoire"))
+    affiche_unit("make_dir existant: ", fs.make_dir("repertoire"))
+    affiche_unit("make_dir parent manquant: ", fs.make_dir("fantome/enfant"))
+    affiche_unit("delete_file absent: ", fs.delete_file("absent.txt"))
+    affiche_unit("delete_file sur repertoire: ", fs.delete_file("repertoire"))
+    affiche_unit("delete_dir absent: ", fs.delete_dir("absent_dir"))
+    affiche_unit("delete_dir sur fichier: ", fs.delete_dir("ordinaire.txt"))
+    return 0

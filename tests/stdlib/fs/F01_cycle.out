@@ -1,0 +1,21 @@
+exists avant: false
+write_text: Ok
+exists apres: true
+is_dir fichier: false
+read_text: bonjour
+make_dir: Ok
+is_dir dossier: true
+write zeta: Ok
+write alpha: Ok
+write milieu: Ok
+entree: alpha.txt
+entree: milieu.txt
+entree: zeta.txt
+delete_dir non vide: Err
+delete alpha: Ok
+delete milieu: Ok
+delete zeta: Ok
+delete_dir: Ok
+exists dossier apres: false
+delete fichier: Ok
+exists fichier apres: false

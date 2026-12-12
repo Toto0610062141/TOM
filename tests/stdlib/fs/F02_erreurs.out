@@ -1,0 +1,11 @@
+read_text absent: Err
+read_dir absent: Err
+write_text prep: Ok
+read_dir sur fichier: Err
+make_dir prep: Ok
+make_dir existant: Err
+make_dir parent manquant: Err
+delete_file absent: Err
+delete_file sur repertoire: Err
+delete_dir absent: Err
+delete_dir sur fichier: Err

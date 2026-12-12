@@ -1,0 +1,47 @@
+import std.fs
+import std.io
+
+def ligne(s: String):
+    let _r = stdout_write(concat(s, "\n"))
+
+def main() -> Int:
+    match fs.write_text("partage.txt", "contenu partage"):
+        Ok(_):
+            ligne("fs.write_text: Ok")
+        Err(_):
+            ligne("fs.write_text: Err")
+    match io.read_text("partage.txt"):
+        Ok(s):
+            ligne(concat("io.read_text: ", s))
+        Err(_):
+            ligne("io.read_text: Err")
+    match fs.read_text("partage.txt"):
+        Ok(s):
+            ligne(concat("fs.read_text: ", s))
+        Err(_):
+            ligne("fs.read_text: Err")
+    match io.read_text("partage.txt"):
+        Ok(a):
+            match fs.read_text("partage.txt"):
+                Ok(b):
+                    ligne(concat("textes egaux: ", bool_to_string(a == b)))
+                Err(_):
+                    ligne("textes egaux: Err fs")
+        Err(_):
+            ligne("textes egaux: Err io")
+    let octets: Array[UInt] = [0, 255, 42]
+    match io.write_bytes("partage.bin", octets):
+        Ok(_):
+            ligne("io.write_bytes: Ok")
+        Err(_):
+            ligne("io.write_bytes: Err")
+    match fs.read_bytes("partage.bin"):
+        Ok(lus):
+            ligne(concat("fs.read_bytes longueur: ", to_string(array_len[UInt](lus))))
+            ligne(concat("fs.read_bytes[0]: ", uint_to_string(lus[0])))
+            ligne(concat("fs.read_bytes[1]: ", uint_to_string(lus[1])))
+            ligne(concat("fs.read_bytes[2]: ", uint_to_string(lus[2])))
+            ligne(concat("octets egaux: ", bool_to_string(lus == octets)))
+        Err(_):
+            ligne("fs.read_bytes: Err")
+    return 0

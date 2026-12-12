@@ -1,4 +1,48 @@
-# Module std.fs : système de fichiers (jalon 1.4, OD-098).
-# Enveloppes TOM des primitives du prélude (contenu : 0.5 ;
-# existence et répertoires : [prelude_1_4]). Voir spec/stdlib-api.toml
-# [stdlib_1_4]. Fonctions impures ; échecs en Err(IoError).
+# Module std.fs : système de fichiers (jalon 1.4, OD-098 points 7
+# et 9). Enveloppes directes des primitives du prélude : contenu des
+# fichiers (0.5 : read_file_text, write_file_text, read_file,
+# write_file) et existence et répertoires (1.4, [prelude_1_4] :
+# path_exists, path_is_dir, list_dir, create_dir, remove_file,
+# remove_dir). Voir spec/stdlib-api.toml [stdlib_1_4].
+#
+# Noms (OD-098 point 9) : les enveloppes ne portent jamais le nom de
+# la primitive qu'elles enveloppent — une fonction de module masque
+# la fonction du prélude de même nom dans tout le module
+# (TOM-NAME-003) et s'appellerait elle-même. D'où read_dir pour
+# list_dir, make_dir pour create_dir, delete_file pour remove_file
+# et delete_dir pour remove_dir (précédent std.io : read_text pour
+# read_file_text).
+#
+# Fonctions NON pures : elles interrogent ou modifient l'état du
+# système de fichiers. Aucun échec ne provoque de crash : les
+# erreurs sont des Err(IoError), les interrogations des Bool.
+
+pub def exists(chemin: String) -> Bool:
+    return path_exists(chemin)
+
+pub def is_dir(chemin: String) -> Bool:
+    return path_is_dir(chemin)
+
+pub def read_text(chemin: String) -> Result[String, IoError]:
+    return read_file_text(chemin)
+
+pub def write_text(chemin: String, contenu: String) -> Result[Unit, IoError]:
+    return write_file_text(chemin, contenu)
+
+pub def read_bytes(chemin: String) -> Result[Array[UInt], IoError]:
+    return read_file(chemin)
+
+pub def write_bytes(chemin: String, octets: Array[UInt]) -> Result[Unit, IoError]:
+    return write_file(chemin, octets)
+
+pub def read_dir(chemin: String) -> Result[Array[String], IoError]:
+    return list_dir(chemin)
+
+pub def make_dir(chemin: String) -> Result[Unit, IoError]:
+    return create_dir(chemin)
+
+pub def delete_file(chemin: String) -> Result[Unit, IoError]:
+    return remove_file(chemin)
+
+pub def delete_dir(chemin: String) -> Result[Unit, IoError]:
+    return remove_dir(chemin)
