@@ -1,0 +1,1 @@
+{"contracts":{"obligations":[{"function":"cherche","kind":"ensures","clause":"result == Some(1)","position":{"file":"C054_zeta_egalite_option.tom","line":2,"column":5},"status":"RUNTIME_CHECKED","level":"P3","rules":[],"reason":""}]}}

@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+K163_zeta_effects_dans_def.tom:3:5: erreur[TOM-PARSE-012]: clause « effects » mal placée : elle n'est admise qu'en tête d'un corps de zêta
+  aide : placer les clauses « context » / « effects » juste après la ligne « zeta …: », avant la première instruction du corps
+--- exit 1

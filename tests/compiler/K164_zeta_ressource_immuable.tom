@@ -1,0 +1,11 @@
+# ZÊTA : une ressource de contexte est immuable, comme un paramètre — TOM-MUT-001 (§2.1).
+struct Cfg:
+    v: Int
+
+zeta f(x: Int) -> Int:
+    context cfg: Cfg
+    cfg = Cfg(9)
+    return x + cfg.v
+
+def main() -> Int:
+    return run(zeta f, 1, cfg = Cfg(1))

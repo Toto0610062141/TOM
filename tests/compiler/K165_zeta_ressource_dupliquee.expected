@@ -1,0 +1,6 @@
+--- stdout
+--- stderr
+K165_zeta_ressource_dupliquee.tom:6:23: erreur[TOM-NAME-002]: « cfg » est déjà déclaré dans cette portée
+  note : K165_zeta_ressource_dupliquee.tom:6:13: première déclaration
+  aide : première déclaration en 6:13
+--- exit 1

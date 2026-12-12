@@ -1,0 +1,4 @@
+--- stdout
+--- stderr
+K164_zeta_ressource_immuable.tom:7:5: erreur[TOM-MUT-001]: réaffectation impossible : « cfg » est un paramètre (immuable)
+--- exit 1

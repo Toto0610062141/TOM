@@ -1,0 +1,11 @@
+# ZÊTA : plusieurs clauses « effects » s'unissent (§2.2) — IO exercé sous la première, Database déclaratif sous la seconde.
+zeta f(x: Int) -> Int:
+    effects IO
+    effects Database
+    let ignore = stdout_write("vu\n")
+    return x + 1
+
+def main() -> Int:
+    let r = run(zeta f, 41)
+    let _r = stdout_write(concat(to_string(r), "\n"))
+    return 0

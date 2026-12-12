@@ -417,3 +417,19 @@ file = "C052_r4_diviseur_zero.tom"
 mode = "CONTRACT"
 object = "1.5 conformance : R4 (§6.8) — l'intervalle du diviseur y ∈ [-1, 1] contient 0 : x / y reçoit l'intervalle plein, qui ne décide rien ; ensures result >= 5 → RUNTIME_CHECKED"
 rule = "R4, §6.8"
+
+[[case]]
+id = "C053"
+alias = "RUN-156"
+file = "C053_faits_requires_successifs.tom"
+mode = "CONTRACT"
+object = "1.5 conformance : faits d'une obligation requires (§6.5) : la clause n° 2 (x > -1) est PROVED (R2) par la clause n° 1 supposée vraie ; intervalles qui se chevauchent (§6.3) : ensures result <= 10 avec x >= 0 sans borne haute → RUNTIME_CHECKED, ni PROVED ni FAILED"
+rule = "R2, §6.3, §6.5"
+
+[[case]]
+id = "C054"
+alias = "RUN-157"
+file = "C054_zeta_egalite_option.tom"
+mode = "CONTRACT"
+object = "1.5 conformance : contrats sur les zêtas (spec/zeta.md §8) et égalité structurelle (OD-073) : ensures result == Some(1) sur une zêta → obligation au rapport sous le nom de la zêta, RUNTIME_CHECKED, jamais PROVED (égalité composite)"
+rule = "spec/zeta.md §8, OD-073"

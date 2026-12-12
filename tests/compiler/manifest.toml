@@ -2359,3 +2359,31 @@ file = "X140_zeta_effet_declare_inutilise.tom"
 mode = "RUN"
 object = "ZÊTA : effet déclaratif déclaré et non utilisé — aucun diagnostic"
 rule = "spec/zeta.md §7 / D-09 (OD-090)"
+
+[[case]]
+id = "K163"
+file = "K163_zeta_effects_dans_def.tom"
+mode = "REJECT"
+object = "ZÊTA : clause « effects » hors d'un corps de zêta"
+rule = "TOM-PARSE-012 / spec/zeta.md §2"
+
+[[case]]
+id = "K164"
+file = "K164_zeta_ressource_immuable.tom"
+mode = "REJECT"
+object = "ZÊTA : réaffectation d'une ressource de contexte"
+rule = "TOM-MUT-001 / spec/zeta.md §2.1"
+
+[[case]]
+id = "K165"
+file = "K165_zeta_ressource_dupliquee.tom"
+mode = "REJECT"
+object = "ZÊTA : ressource de contexte déclarée deux fois"
+rule = "TOM-NAME-002 / spec/zeta.md §2.1"
+
+[[case]]
+id = "X141"
+file = "X141_zeta_effets_union_clauses.tom"
+mode = "RUN"
+object = "ZÊTA : union de plusieurs clauses « effects »"
+rule = "spec/zeta.md §2.2"

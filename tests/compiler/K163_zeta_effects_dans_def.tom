@@ -1,0 +1,7 @@
+# ZÊTA : clause « effects » dans un corps de fonction — TOM-PARSE-012 (§2).
+def f(x: Int) -> Int:
+    effects IO
+    return x
+
+def main() -> Int:
+    return 0

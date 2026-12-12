@@ -24,6 +24,8 @@
 #      invalide (code 2), comme « build --contracts ».
 #   8. déterminisme du graphe (§10.2) : deux émissions du même
 #      programme donnent le même graphe, octet pour octet.
+#   9. chaîne publique qualifiée (§4.3) : une « pub chain » d'un
+#      module importé s'exécute sous la forme « alias.nom ».
 set -u
 TOMC=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -96,6 +98,10 @@ if [ "$code" -eq 2 ]; then ok; else ko "zeta-trace sur check: code $code, 2 atte
 "$TOMC" check --zeta-graph dot graph.tom > "$TMP/g1.dot" 2>/dev/null
 "$TOMC" check --zeta-graph dot graph.tom > "$TMP/g2.dot" 2>/dev/null
 if cmp -s "$TMP/g1.json" "$TMP/g2.json" && cmp -s "$TMP/g1.dot" "$TMP/g2.dot"; then ok; else ko "graphe: déterminisme octet pour octet"; fi
+
+# 9. Chaîne publique d'un module importé, forme qualifiée.
+"$TOMC" run chain_import.tom > "$TMP/out" 2> "$TMP/err"; code=$?
+if [ "$code" -eq 0 ] && [ "$(cat "$TMP/out")" = "40" ]; then ok; else ko "chaîne qualifiée: exécution (code $code, sortie $(cat "$TMP/out"))"; cat "$TMP/err"; fi
 
 echo "zeta : $pass PASS, $fail FAIL"
 [ "$fail" -eq 0 ]

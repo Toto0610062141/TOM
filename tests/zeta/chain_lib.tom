@@ -1,0 +1,8 @@
+# Module importé par chain_import.tom : sa chaîne publique doit être
+# utilisable sous forme qualifiée (« chain_lib.tuyau ») par le module
+# important (spec/zeta.md §4.3).
+
+pub zeta double(x: Int) -> Int:
+    return x * 2
+
+pub chain tuyau = zeta double >> zeta double

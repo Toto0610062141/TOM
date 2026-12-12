@@ -1,0 +1,10 @@
+# ZÊTA : deux ressources du même nom dans une même clause — TOM-NAME-002 (§2.1).
+struct Cfg:
+    v: Int
+
+zeta f(x: Int) -> Int:
+    context cfg: Cfg, cfg: Cfg
+    return x + cfg.v
+
+def main() -> Int:
+    return 0
