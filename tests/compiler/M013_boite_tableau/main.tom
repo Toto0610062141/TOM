@@ -1,0 +1,6 @@
+import flow
+
+def main() -> Int:
+    let bs = flow.singleton[String]("solo")
+    let _r = stdout_write(concat(bs[0].elements[0], "\n"))
+    return 0

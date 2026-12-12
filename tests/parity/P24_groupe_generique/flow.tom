@@ -1,0 +1,35 @@
+# Sonde D9-c — group_by avec un trait d'égalité défini par la bibliothèque
+# elle-même (le module possède le trait : les implémentations pour Int et
+# String respectent la règle d'orphelin, DR-13).
+
+pub trait Egalite:
+    pure def egal(a: Self, b: Self) -> Bool
+
+impl Egalite for Int:
+    pure def egal(a: Int, b: Int) -> Bool:
+        return a == b
+
+impl Egalite for String:
+    pure def egal(a: String, b: String) -> Bool:
+        return a == b
+
+pub struct Groupe[K, T]:
+    cle: K
+    elements: Array[T]
+
+pub def group_by[T, K: Egalite](a: Array[T], cle: fn(T) -> K) -> Array[Groupe[K, T]]:
+    let mut groupes: Array[Groupe[K, T]] = array_new[Groupe[K, T]]()
+    for x in a:
+        let k = cle(x)
+        let mut idx = -1
+        let mut i = 0
+        while i < array_len[Groupe[K, T]](groupes):
+            if egal(groupes[i].cle, k):
+                idx = i
+            i += 1
+        if idx >= 0:
+            let g = groupes[idx]
+            groupes[idx] = Groupe[K, T](g.cle, array_push[T](g.elements, x))
+        else:
+            groupes = array_push[Groupe[K, T]](groupes, Groupe[K, T](k, [x]))
+    return groupes

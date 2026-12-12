@@ -1,0 +1,13 @@
+# Non-régression 1.5.2 : tableau de tableaux d'une struct générique à
+# champ Array, manipulé depuis un corps générique (backend C11).
+
+struct Boite[T]:
+    elements: Array[T]
+
+def paires[T](x: T) -> Array[Array[Boite[T]]]:
+    return [[Boite[T]([x])]]
+
+def main() -> Int:
+    let bs = paires[String]("solo")
+    let _r = stdout_write(concat(bs[0][0].elements[0], "\n"))
+    return 0

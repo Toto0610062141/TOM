@@ -1,0 +1,17 @@
+# Non-régression 1.5.2 : tableau d'Option d'une struct générique à
+# champ Array, manipulé depuis un corps générique (backend C11).
+
+struct Boite[T]:
+    elements: Array[T]
+
+def peut_etre[T](x: T) -> Array[Option[Boite[T]]]:
+    return [Some(Boite[T]([x])), None]
+
+def main() -> Int:
+    let bs = peut_etre[String]("solo")
+    match bs[0]:
+        Some(b):
+            let _r = stdout_write(concat(b.elements[0], "\n"))
+        None:
+            let _s = stdout_write("rien\n")
+    return 0

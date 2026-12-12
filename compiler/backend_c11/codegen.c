@@ -699,6 +699,14 @@ static void emit_type_rec(Gen *g, TomType t) {
     ensure_type_emitted(g, (size_t)t + 1);
     if (g->type_emitted[t]) return;
     g->type_emitted[t] = true; /* avant les dépendances : coupe les cycles */
+    /* Correctif 1.5.2 (suite) : un type contenant un paramètre de type
+     * est une spécialisation abstraite — jamais émise, pour tous les
+     * genres composites. Les branches OPTION/RESULT/FUNC émettaient
+     * leur typedef en référençant le type abstrait de l'argument
+     * (par exemple Option[Boite[T]]), que la branche USER refusait
+     * déjà d'émettre : TOM-BUILD-001. Seules les spécialisations
+     * concrètes sont émises. */
+    if (type_has_param(t)) return;
     TomTypeKind k = tom_type_kind(t);
     if (k == TOM_TYK_BASE || k == TOM_TYK_ARRAY || k == TOM_TYK_TYPE_PARAM) return;
     if (predefined(t)) return;
@@ -727,7 +735,7 @@ static void emit_type_rec(Gen *g, TomType t) {
         return;
     }
     if (k == TOM_TYK_USER) {
-        if (type_has_param(t)) return; /* type abstrait : jamais émis */
+        /* (les types abstraits sont déjà écartés par le garde d'entrée) */
         const TomTypeInfo *info = user_decl_of(g, t);
         if (!info) return;
         /* Dépendances d'abord (types des champs/charges). */
@@ -1305,6 +1313,16 @@ static void emit_helpers(Gen *g) {
     for (TomType t = TOM_TY__BASE_COUNT; t < tom_type_count(); t++) {
         if (tom_type_kind(t) != TOM_TYK_ARRAY) continue;
         TomType elem = tom_type_arg(t, 0);
+        /* Correctif 1.5.2 : même discipline que les typedefs et les
+         * helpers composites ci-dessus — un élément contenant un
+         * paramètre de type désigne une spécialisation abstraite, qui
+         * n'est jamais émise ; ses spécialisations concrètes émettent
+         * leurs propres callbacks. Sans ce garde, le callback émis
+         * référençait le type abstrait et ses aides retain/release,
+         * inexistants (TOM-BUILD-001 sur tout corps générique
+         * manipulant un tableau d'un type générique à composante
+         * comptée, par exemple une struct générique à champ Array). */
+        if (type_has_param(elem)) continue;
         if (!has_refcount(g, elem)) continue;
         char rb[256], lb[256];
         arr_cb_name(elem, rb, sizeof rb, lb, sizeof lb);
@@ -1403,6 +1421,7 @@ static void emit_helpers(Gen *g) {
     for (TomType t = TOM_TY__BASE_COUNT; t < tom_type_count(); t++) {
         if (tom_type_kind(t) != TOM_TYK_ARRAY) continue;
         TomType elem = tom_type_arg(t, 0);
+        if (type_has_param(elem)) continue; /* correctif 1.5.2 : voir les prototypes */
         if (!has_refcount(g, elem)) continue;
         char rb[256], lb[256];
         arr_cb_name(elem, rb, sizeof rb, lb, sizeof lb);
@@ -1509,10 +1528,21 @@ static void emit_eq_helpers(Gen *g) {
             g->ind++;
             Str cmp;
             str_init(&cmp);
-            char ea[64], eb[64];
-            snprintf(ea, sizeof ea, "((%s *)a->data)[i]", ctype(elem));
-            snprintf(eb, sizeof eb, "((%s *)b->data)[i]", ctype(elem));
-            eq_expr(g, elem, ea, eb, &cmp);
+            /* Correctif 1.5.2 (défaut voisin) : l'expression d'accès à
+             * l'élément était formée dans un tampon de 64 octets ; un
+             * nom C de type plus long (module ou déclaration longs,
+             * génériques imbriqués) la tronquait en plein milieu et le
+             * C émis ne compilait pas (TOM-BUILD-001). Les noms C de
+             * types sont de longueur non bornée : construction
+             * dynamique, comme pour cmp. */
+            Str ea, eb;
+            str_init(&ea);
+            str_init(&eb);
+            str_addf(&ea, "((%s *)a->data)[i]", ctype(elem));
+            str_addf(&eb, "((%s *)b->data)[i]", ctype(elem));
+            eq_expr(g, elem, ea.buf, eb.buf, &cmp);
+            str_free(&ea);
+            str_free(&eb);
             line(g);
             fprintf(out, "if (!(%s)) return false;\n", cmp.buf);
             str_free(&cmp);

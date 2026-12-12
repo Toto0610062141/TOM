@@ -1,0 +1,17 @@
+# Non-régression 1.5.2 : tableau de Result d'une struct générique à
+# champ Array, manipulé depuis un corps générique (backend C11).
+
+struct Boite[T]:
+    elements: Array[T]
+
+def enveloppe[T](x: T) -> Array[Result[Boite[T], String]]:
+    return [Ok(Boite[T]([x])), Err("non")]
+
+def main() -> Int:
+    let rs = enveloppe[String]("solo")
+    match rs[0]:
+        Ok(b):
+            let _r = stdout_write(concat(b.elements[0], "\n"))
+        Err(m):
+            let _s = stdout_write(concat(m, "\n"))
+    return 0

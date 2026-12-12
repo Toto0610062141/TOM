@@ -1,0 +1,20 @@
+# Non-régression 1.5.2 : tableau d'un enum générique à charge Array,
+# manipulé depuis un corps générique (backend C11).
+
+enum Coffre[T]:
+    Plein(Array[T])
+    Vide
+
+def coffres[T](x: T) -> Array[Coffre[T]]:
+    let mut r = array_new[Coffre[T]]()
+    r = array_push[Coffre[T]](r, Plein[T]([x]))
+    return r
+
+def main() -> Int:
+    let cs = coffres[String]("solo")
+    match cs[0]:
+        Plein(v):
+            let _r = stdout_write(concat(v[0], "\n"))
+        Vide:
+            let _s = stdout_write("vide\n")
+    return 0

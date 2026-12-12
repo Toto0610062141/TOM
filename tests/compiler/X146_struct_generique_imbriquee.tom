@@ -1,0 +1,13 @@
+# Non-régression 1.5.2 : tableau d'une struct générique imbriquée
+# (Boite[Boite[T]]), manipulé depuis un corps générique (backend C11).
+
+struct Boite[T]:
+    elements: Array[T]
+
+def double_boite[T](x: T) -> Array[Boite[Boite[T]]]:
+    return [Boite[Boite[T]]([Boite[T]([x])])]
+
+def main() -> Int:
+    let bs = double_boite[String]("solo")
+    let _r = stdout_write(concat(bs[0].elements[0].elements[0], "\n"))
+    return 0

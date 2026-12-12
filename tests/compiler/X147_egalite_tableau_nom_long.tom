@@ -1,0 +1,18 @@
+# Non-régression 1.5.2 : égalité de tableaux dont le type élément a un
+# nom C long — l'expression d'accès de l'aide d'égalité ne doit pas
+# être tronquée (backend C11).
+
+struct EnregistrementComptableDetaille:
+    montant: Int
+    libelle: String
+
+def main() -> Int:
+    let a = [EnregistrementComptableDetaille(3, "x")]
+    let b = [EnregistrementComptableDetaille(3, "x")]
+    let c = [EnregistrementComptableDetaille(4, "x")]
+    if a == b:
+        let _r = stdout_write("egaux\n")
+    if a == c:
+        let _s = stdout_write("trompe\n")
+        return 1
+    return 0

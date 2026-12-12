@@ -1,0 +1,7 @@
+--- stdout
+2: un 
+4: deux cinq 
+5: trois 
+6: quatre 
+--- stderr
+--- exit 0

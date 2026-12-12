@@ -1,0 +1,14 @@
+import flow
+
+def affiche_groupes(groupes: Array[flow.Groupe[Int, String]]):
+    for g in groupes:
+        let _r1 = stdout_write(concat(to_string(g.cle), ": "))
+        for m in g.elements:
+            let _r2 = stdout_write(concat(m, " "))
+        let _r3 = stdout_write("\n")
+
+def main() -> Int:
+    let mots = ["un", "deux", "trois", "quatre", "cinq"]
+    let groupes = flow.group_by[String, Int](mots, m => byte_len(m))
+    affiche_groupes(groupes)
+    return 0

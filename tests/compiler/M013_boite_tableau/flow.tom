@@ -1,0 +1,9 @@
+# Non-régression 1.5.2 (sonde s-d9d-v2 de la vérification TOM Flow 0.2) :
+# struct générique à UN paramètre AVEC champ Array, manipulée depuis un
+# corps générique (Array[Boite[T]] construit et lu) — backend C11.
+
+pub struct Boite[T]:
+    elements: Array[T]
+
+pub def singleton[T](x: T) -> Array[Boite[T]]:
+    return [Boite[T]([x])]

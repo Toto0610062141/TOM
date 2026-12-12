@@ -2415,3 +2415,45 @@ file = "X141_zeta_effets_union_clauses.tom"
 mode = "RUN"
 object = "ZÊTA : union de plusieurs clauses « effects »"
 rule = "spec/zeta.md §2.2"
+
+[[case]]
+id = "X142"
+file = "X142_tableau_tableau_generique.tom"
+mode = "RUN"
+object = "1.5.2 non-régression : Array[Array[Boite[T]]] depuis un corps générique (backend C11)"
+rule = "OD-007"
+
+[[case]]
+id = "X143"
+file = "X143_tableau_option_generique.tom"
+mode = "RUN"
+object = "1.5.2 non-régression : Array[Option[Boite[T]]] depuis un corps générique (backend C11)"
+rule = "OD-007"
+
+[[case]]
+id = "X144"
+file = "X144_tableau_result_generique.tom"
+mode = "RUN"
+object = "1.5.2 non-régression : Array[Result[Boite[T], String]] depuis un corps générique (backend C11)"
+rule = "OD-007"
+
+[[case]]
+id = "X145"
+file = "X145_enum_generique_charge_tableau.tom"
+mode = "RUN"
+object = "1.5.2 non-régression : Array[Coffre[T]] (enum générique à charge Array) depuis un corps générique (backend C11)"
+rule = "OD-007"
+
+[[case]]
+id = "X146"
+file = "X146_struct_generique_imbriquee.tom"
+mode = "RUN"
+object = "1.5.2 non-régression : Array[Boite[Boite[T]]] depuis un corps générique (backend C11)"
+rule = "OD-007"
+
+[[case]]
+id = "X147"
+file = "X147_egalite_tableau_nom_long.tom"
+mode = "RUN"
+object = "1.5.2 non-régression : égalité de tableaux à type élément de nom C long (aide d'égalité non tronquée, backend C11)"
+rule = "OD-073"
