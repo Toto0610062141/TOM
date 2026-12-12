@@ -1,6 +1,13 @@
 # État de la spécification TOM
 
-Révision 2026-12-12 (version 1.5.2 « Backend C11 : types génériques
+Révision 2026-12-12 (version 1.6.0 « TOM Flow » livrée : module
+`std.flow` de la bibliothèque standard intégré au kit — TOM Flow
+étapes 0.3 (core et passerelles) et 0.4 (regroupement), catalogue
+`spec/stdlib-api.toml` [stdlib_flow], corpus `tests/stdlib/flow`
+F01–F12 ; aucun changement du compilateur ni d'aucune règle du
+langage, seule la bibliothèque livrée s'enrichit ; rapport
+`docs/milestones/1.6.0.md` ;
+révision antérieure 2026-12-12, version 1.5.2 « Backend C11 : types génériques
 abstraits » livrée : correctif du backend C11 isolé par la vérification
 TOM Flow 0.2 — les types contenant un paramètre de type ne sont jamais
 émis (callbacks d'éléments de tableau et typedefs Option/Result/fn
@@ -1014,6 +1021,29 @@ compilateur : **1.0.0**. Critère central atteint et prouvé :
   statut de preuve. Le backend LLVM n'est pas modifié ; sa limite
   TOM-BUILD-004 sur les structs génériques imbriquées en argument de
   type (OD-078) est inchangée.
+
+- **Version 1.6.0 livrée le 2026-12-12 — TOM Flow (bibliothèque
+  standard)** : rapport de jalon `docs/milestones/1.6.0.md`. Ajout
+  d'un module de bibliothèque standard, sans aucun changement du
+  compilateur ni d'aucune règle du langage : `std.flow`
+  (`stdlib/flow.tom`, embarqué dans tomc, importable par
+  `import std.flow`), issu du cahier des charges TOM Flow 0.1/0.2 et
+  des arbitrages D1–D10 de Thomas. Étape 0.3 (core) : `where`,
+  `map`, `first`, `last`, `each`, trait `Ordre` et `sort_by`,
+  `render`, `sum_int`, `sum_float`, `mean`, erreur unifiée
+  `DataError` et passerelles `read_json`/`write_json`. Étape 0.4
+  (regroupement, rendue possible par le correctif C11 de la 1.5.2) :
+  struct `Groupe[K, T]`, trait `Egalite`, `group_by`, `count_by` —
+  ce dernier en lecture « positions » : ses `Groupe[K, Int]`
+  regroupent les indices des occurrences, l'effectif d'une clé est
+  `array_len(elements)`, cohérent avec `group_by` par construction ;
+  lecture à faire ratifier par Thomas. Corpus
+  `tests/stdlib/flow` F01–F12 sur les deux backends ; le cas F13
+  (type clé utilisateur à égalité définie) passe sur C11 mais reste
+  hors corpus, bloqué sur LLVM par la frontière préexistante OD-078
+  (TOM-BUILD-004), preuve dans
+  `tests/stdlib/flow/hors-corpus-od078/`. Statut « Testée (Linux) »
+  inchangé.
 
 ## Baseline vérifiée le 2026-12-09 (étape 0 de la mission 0.1 → 1.0)
 

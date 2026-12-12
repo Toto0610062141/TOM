@@ -951,6 +951,53 @@ Spécification : `spec/stdlib-api.toml` ([prelude_1_5] et
   s-d9c et s-d9d-v2), compilateur X142–X147, parité P24. Voir
   `docs/milestones/1.5.2.md`.
 
+## Bibliothèque standard 1.6 — TOM Flow, `std.flow` livré
+
+Spécification : `spec/stdlib-api.toml` ([stdlib_flow]), cahier des
+charges TOM Flow 0.1/0.2 et arbitrages D1–D10 de Thomas ; rapport :
+`docs/milestones/1.6.0.md`. Aucun changement du compilateur ni
+d'aucune règle du langage : seule la bibliothèque livrée
+s'enrichit d'un module écrit en TOM (`stdlib/flow.tom`, embarqué
+dans tomc comme les modules 0.5/1.4/1.5, importable par
+`import std.flow`, noms publics qualifiés par `flow.`).
+
+- **Core (étape 0.3)** : sélections et transformations — `where`
+  (délègue à `filter_array` du prélude), `map` (délègue à
+  `map_array`), `first`, `last`, `each` ; tri par clé — trait
+  `Ordre` défini par le module (implémentations `Int`, `Float`,
+  `String` fournies par le module, DR-13) et `sort_by` (tri
+  croissant, stable) ; rendu texte `render` (D10, texte seulement) ;
+  statistiques `sum_int`, `sum_float`, `mean` ; passerelles de
+  données — erreur unifiée `DataError` (D8 : variants `Fichier` et
+  `Json` portant l'erreur d'origine elle-même et le chemin) et
+  `read_json`/`write_json` sur `std.fs` et `std.json`. Règles :
+  immutabilité stricte (D4, aucune variante mutante), un seul nom
+  par opération (D5), erreurs en valeurs (`Option`/`Result`).
+  Contrats de `where`/`map`/`sort_by` en RUNTIME_CHECKED.
+- **Regroupement (étape 0.4)** : struct générique `Groupe[K, T]`
+  (D9, champs `cle` et `elements`), trait `Egalite` (implémentations
+  `Int` et `String` fournies par le module), `group_by` (groupes
+  dans l'ordre de première apparition de leur clé, éléments dans
+  l'ordre d'origine, partition de l'entrée) et `count_by`.
+  `count_by` rend des `Groupe[K, Int]` : lecture retenue — chaque
+  groupe regroupe les **positions** (indices dans l'entrée) des
+  éléments de sa clé ; l'effectif d'une clé est
+  `array_len(elements)`, égal par construction à la taille du
+  groupe `group_by` correspondant. Cette lecture, forcée par la
+  signature figée, reste à faire ratifier par Thomas.
+- **Tests** : corpus `tests/stdlib/flow` (12 cas F01–F12, 24/24
+  sur les deux backends, branché dans `make test` par le harnais
+  stdlib). Le cas F13 (type clé utilisateur à égalité définie,
+  égalité lâche sur un seul champ) est conservé **hors corpus**
+  dans `tests/stdlib/flow/hors-corpus-od078/` : il passe sur le
+  backend C11 mais le backend LLVM le refuse (TOM-BUILD-004,
+  frontière préexistante OD-078 sur les structs génériques à
+  argument de type struct, inchangée en 1.5.2) ; il rejoindra le
+  corpus à la levée d'OD-078, qui relève d'un chantier compilateur.
+- Reportés (décisions D5/D6/D7) : `drop`, `min_opt`/`max_opt`,
+  `grab` (nom réservé). Comme les autres modules `std.*`,
+  `std.flow` reste hors TOM-SH.
+
 ## Limites annoncées (0.3 et 0.4)
 
 - **1.0 / tomc-sh** : périmètre TOM-SH seulement (voir ci-dessus) —

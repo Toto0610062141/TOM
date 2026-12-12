@@ -1,7 +1,7 @@
 title: TOM 0.6 — Bibliothèque standard
 subtitle: Le prélude disponible en 0.5, les modules de la bibliothèque standard écrite en TOM, et le catalogue des modules prévus.
 short: Bibliothèque standard
-status: **Statut.** Le prélude (section 2) est ratifié (OD-058, étendu par OD-066 et OD-067, puis DR-03, DR-05 et DR-06) et implémenté ; le jalon 0.5 y ajoute huit primitives (fichiers, octets, horloge monotone) et les modules écrits en TOM `std.text`, `std.collections`, `std.io`, `std.time` (`spec/stdlib-api.toml`). La version 1.4 (OD-098) y ajoute six primitives de système de fichiers (section 2.6) et trois modules écrits en TOM : `std.json`, `std.path`, `std.fs` (section 3). La version 1.5 (OD-100) y ajoute douze primitives (section 2.7 : onze fonctions libm et l'horloge temps réel), deux modules écrits en TOM — `std.math`, `std.encoding` — et l'extension civile de `std.time` (section 3.4) ; `std.regex`, `std.process` et `std.env` sont reportés par décision motivée (OD-100 points 8 à 10). Le catalogue de la section 5 reste une proposition de conception pour ce qui n'a pas été réalisé depuis : ces fonctions n'existent pas encore et ne doivent pas être codées avant la ratification des décisions dont elles dépendent (alias, Option/Result manipulables).
+status: **Statut.** Le prélude (section 2) est ratifié (OD-058, étendu par OD-066 et OD-067, puis DR-03, DR-05 et DR-06) et implémenté ; le jalon 0.5 y ajoute huit primitives (fichiers, octets, horloge monotone) et les modules écrits en TOM `std.text`, `std.collections`, `std.io`, `std.time` (`spec/stdlib-api.toml`). La version 1.4 (OD-098) y ajoute six primitives de système de fichiers (section 2.6) et trois modules écrits en TOM : `std.json`, `std.path`, `std.fs` (section 3). La version 1.5 (OD-100) y ajoute douze primitives (section 2.7 : onze fonctions libm et l'horloge temps réel), deux modules écrits en TOM — `std.math`, `std.encoding` — et l'extension civile de `std.time` (section 3.4) ; `std.regex`, `std.process` et `std.env` sont reportés par décision motivée (OD-100 points 8 à 10). La version 1.6 y ajoute un module écrit en TOM, `std.flow` — TOM Flow, la bibliothèque de confort et de composition (section 3.5) — sans aucune primitive ni règle du langage nouvelle. Le catalogue de la section 5 reste une proposition de conception pour ce qui n'a pas été réalisé depuis : ces fonctions n'existent pas encore et ne doivent pas être codées avant la ratification des décisions dont elles dépendent (alias, Option/Result manipulables).
 
 # 1. Principes
 
@@ -365,6 +365,48 @@ les modules 1.4. `std.regex`, `std.process` et `std.env` sont
 régulières à concevoir, surface impure de processus non spécifiée,
 modèle d'environnement à trancher — un report justifié plutôt qu'un
 module bâclé.
+
+## 3.5 Le module 1.6 : std.flow — TOM Flow (cahier 0.2, D1–D10)
+
+Un module écrit en TOM, au même régime que ceux des 1.4 et 1.5
+(catalogue `spec/stdlib-api.toml` [stdlib_flow], corpus
+`tests/stdlib/flow` F01–F12 sur les deux backends) : la
+bibliothèque de confort et de composition, issue du cahier des
+charges TOM Flow 0.1/0.2 et des arbitrages D1–D10. Règles du
+module : immutabilité stricte (aucune variante mutante), un seul
+nom par opération, erreurs en valeurs (`Option`/`Result`).
+
+- **Core** : `where` (filtrage, délègue à `filter_array` du
+  prélude), `map` (transformation, délègue à `map_array`),
+  `first`, `last` (tableau vide : `None`), `each` (parcours
+  terminal pour agir).
+- **Tri** : le trait `Ordre` (`compare` rend négatif, zéro ou
+  positif ; implémentations `Int`, `Float`, `String` fournies par
+  le module) et `sort_by` (tri croissant par clé extraite, stable,
+  entrée inchangée).
+- **Regroupement** : la struct générique `Groupe[K, T]` (champs
+  `cle` et `elements`), le trait `Egalite` (implémentations `Int`
+  et `String` fournies par le module) et `group_by` — groupes dans
+  l'ordre de première apparition de leur clé, éléments dans
+  l'ordre d'origine. `count_by` rend des `Groupe[K, Int]` : chaque
+  groupe y regroupe les **positions** (indices dans l'entrée) des
+  éléments de sa clé, et l'effectif d'une clé est la longueur de
+  son tableau `elements`, égale à la taille du groupe `group_by`
+  correspondant.
+- **Données** : `render` (rendu texte : éléments convertis par
+  `std.text.Affichable`, joints par un séparateur, texte
+  seulement), `sum_int`, `sum_float`, `mean` (tableau vide :
+  `None`), et les passerelles `read_json` / `write_json` sous
+  l'erreur unifiée `DataError` — variants `Fichier(IoError, String)`
+  et `Json(JsonError, String)`, qui portent l'erreur d'origine
+  elle-même et le chemin en cause.
+
+Reportés par décision : `drop`, `min_opt`/`max_opt` et le nom
+`grab` (réservé). Limite connue, qui relève du compilateur et non
+de la bibliothèque : une clé ou un élément de regroupement de type
+struct défini par l'utilisateur n'est générable que sur le
+backend C11 (le backend LLVM refuse les structs génériques à
+argument de type struct, TOM-BUILD-004, frontière OD-078).
 
 # 4. Mémoire (OD-010, DR-06)
 
