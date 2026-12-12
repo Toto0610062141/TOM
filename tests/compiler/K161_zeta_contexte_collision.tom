@@ -1,0 +1,7 @@
+# ZÊTA : ressource de contexte en collision avec un paramètre — redéclaration ordinaire TOM-NAME-002 (§2.1).
+zeta f(x: Int) -> Int:
+    context x: Int
+    return x
+
+def main() -> Int:
+    return 0

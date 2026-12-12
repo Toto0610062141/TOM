@@ -1,0 +1,1 @@
+{"contracts":{"obligations":[{"function":"f","kind":"requires","clause":"1 == 2 and g(x) > 0","position":{"file":"C050_et_appel_hors_fragment.tom","line":5,"column":5},"status":"FAILED","level":"P0","rules":["R1"],"reason":"constante fausse"}]}}

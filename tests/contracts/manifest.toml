@@ -337,3 +337,83 @@ file = "C042_r4_refute.tom"
 mode = "CONTRACT"
 object = "1.2 (OD-096) : requires x >= 2 ; ensures x * x <= 3 → FAILED, règle R4, niveau P0, TOM-VERIFY-002 (intervalle de x * x : [4, +inf), disjoint de (-inf, 3])"
 rule = "R4, §6.8, TOM-VERIFY-002"
+
+[[case]]
+id = "C043"
+alias = "RUN-146"
+file = "C043_fait_not.tom"
+mode = "CONTRACT"
+object = "1.5 conformance : fait « not (x < 0) » retourné en x >= 0 (§6.3) ; ensures result >= 0 → PROVED (R2), la clause requires elle-même reste RUNTIME_CHECKED (composition « not » d'une comparaison indécise, §6.6)"
+rule = "R2, §6.3, §6.6"
+
+[[case]]
+id = "C044"
+alias = "RUN-147"
+file = "C044_disjonction_sans_fait.tom"
+mode = "CONTRACT"
+object = "1.5 conformance : PIÈGE — une disjonction (or) ne fournit AUCUN intervalle (§6.3) : requires x >= 0 or x <= -10, ensures result >= 0 or result <= -9 → RUNTIME_CHECKED des deux côtés"
+rule = "R2, §6.3"
+
+[[case]]
+id = "C045"
+alias = "RUN-148"
+file = "C045_decalage_lineaire.tom"
+mode = "CONTRACT"
+object = "1.5 conformance : comparaison entre deux expressions linéaires (§6.3) : faits x <= y et y <= 10 bornent x par décalage ; ensures result <= 10 → PROVED (R2)"
+rule = "R2, §6.3"
+
+[[case]]
+id = "C046"
+alias = "RUN-149"
+file = "C046_not_constante.tom"
+mode = "CONTRACT"
+object = "1.5 conformance : composition « not » (§6.6) : requires not (1 == 2) → PROVED (R1 : not d'une sous-expression FAILED)"
+rule = "R1, §6.6"
+
+[[case]]
+id = "C047"
+alias = "RUN-150"
+file = "C047_ensures_avant_requires.tom"
+mode = "CONTRACT"
+object = "1.5 conformance : faits selon l'obligation (§6.5) : ensures écrit AVANT requires reçoit quand même TOUTES les clauses requires comme faits → PROVED (R2) ; la clause requires ne reçoit aucun fait de ensures → RUNTIME_CHECKED"
+rule = "R2, §6.5"
+
+[[case]]
+id = "C048"
+alias = "RUN-151"
+file = "C048_refutee_une_sortie.tom"
+mode = "CONTRACT"
+object = "1.5 conformance : ensures doit tenir pour CHAQUE sortie (§6.5/§6.6) : un return -1 sous le fait x > 100 réfute result >= 0 → FAILED (R2+R3), niveau P0, TOM-VERIFY-002"
+rule = "R2, R3, §6.5, §6.6, TOM-VERIFY-002"
+
+[[case]]
+id = "C049"
+alias = "RUN-152"
+file = "C049_faits_elif_else.tom"
+mode = "CONTRACT"
+object = "1.5 conformance : faits des branches elif/else (§6.4) : elif fournit not c1 et c2, else fournit not c1 et not c2 ; ensures result >= 0 → PROVED (R2+R3) sur les trois sorties"
+rule = "R2, R3, §6.4"
+
+[[case]]
+id = "C050"
+alias = "RUN-153"
+file = "C050_et_appel_hors_fragment.tom"
+mode = "CONTRACT"
+object = "1.5 conformance : une partie hors fragment (appel g(x)) n'empêche pas la réfutation par l'autre partie (§6.6) : requires 1 == 2 and g(x) > 0 → FAILED (R1), TOM-VERIFY-002"
+rule = "R1, §6.6, TOM-VERIFY-002"
+
+[[case]]
+id = "C051"
+alias = "RUN-154"
+file = "C051_borne_sans_debordement.tom"
+mode = "CONTRACT"
+object = "1.5 conformance : borne haute à INT64_MAX - 1 (§6.3, débordement) : result + 1 ne peut pas déborder ; ensures result + 1 > result → PROVED (R2)"
+rule = "R2, §6.3"
+
+[[case]]
+id = "C052"
+alias = "RUN-155"
+file = "C052_r4_diviseur_zero.tom"
+mode = "CONTRACT"
+object = "1.5 conformance : R4 (§6.8) — l'intervalle du diviseur y ∈ [-1, 1] contient 0 : x / y reçoit l'intervalle plein, qui ne décide rien ; ensures result >= 5 → RUNTIME_CHECKED"
+rule = "R4, §6.8"

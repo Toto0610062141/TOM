@@ -1,0 +1,21 @@
+# Trace (spec/zeta.md §10.1) : une étape court-circuitée par « >>? »
+# ne produit AUCUNE ligne de trace (elle n'est pas exécutée).
+# Ici « cherche » rend None : « double » ne doit apparaître ni en
+# « début » ni en « fin » dans la trace.
+
+zeta cherche(x: Int) -> Option[Int]:
+    if x > 0:
+        return Some(x)
+    return None
+
+zeta double(x: Int) -> Int:
+    return x * 2
+
+def main() -> Int:
+    let r = run(zeta cherche >>? zeta double, -1)
+    match r:
+        Some(v):
+            let _r = stdout_write(concat(to_string(v), "\n"))
+        None:
+            let _r = stdout_write("none\n")
+    return 0

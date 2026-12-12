@@ -1,0 +1,4 @@
+--- stdout
+--- stderr
+K157_zeta_run_injection_type.tom:10:33: erreur[TOM-TYPE-027]: injection « cfg » incompatible : attendu Cfg, obtenu Int
+--- exit 1

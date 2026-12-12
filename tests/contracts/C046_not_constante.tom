@@ -1,0 +1,6 @@
+def f(x: Int) -> Int:
+    requires not (1 == 2)
+    return x
+
+def main() -> Int:
+    return 0

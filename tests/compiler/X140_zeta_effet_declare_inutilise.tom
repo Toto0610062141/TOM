@@ -1,0 +1,9 @@
+# ZÊTA : un effet déclaré n'a pas à être utilisé (aucun diagnostic en v1, §7) ; les catégories déclaratives State/Database/Network se déclarent sans être exigées par un corps (§7, D-09).
+zeta f(x: Int) -> Int:
+    effects Database
+    return x
+
+def main() -> Int:
+    let r = run(zeta f, 41)
+    let _r = stdout_write(concat(to_string(r + 1), "\n"))
+    return 0

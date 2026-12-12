@@ -1,0 +1,5 @@
+# ZÊTA : membre droit de « chain » non Zeta — TOM-TYPE-028 (§4.3).
+chain c = 42
+
+def main() -> Int:
+    return 0

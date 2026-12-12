@@ -1,0 +1,19 @@
+# ZÊTA : clause « context » à plusieurs ressources (§2.1) et fusion insensible à l'ordre de déclaration — même nom, même type : une seule ressource, signature en forme normale triée (§6). Sortie : (1 + 10 + 100) + 10 + 100 = 221.
+struct A:
+    v: Int
+
+struct B:
+    w: Int
+
+zeta un(x: Int) -> Int:
+    context a: A, b: B
+    return x + a.v + b.w
+
+zeta deux(x: Int) -> Int:
+    context b: B, a: A
+    return x + a.v + b.w
+
+def main() -> Int:
+    let r = run(zeta un >> zeta deux, 1, a = A(10), b = B(100))
+    let _r = stdout_write(concat(to_string(r), "\n"))
+    return 0

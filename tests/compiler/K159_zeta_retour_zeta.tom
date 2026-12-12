@@ -1,0 +1,9 @@
+# ZÊTA : une fonction ne peut pas rendre une valeur Zeta — TOM-TYPE-028 (§3).
+zeta double(x: Int) -> Int:
+    return x * 2
+
+def rend(x: Int) -> Int:
+    return zeta double
+
+def main() -> Int:
+    return 0

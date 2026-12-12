@@ -1,0 +1,1 @@
+{"contracts":{"obligations":[{"function":"f","kind":"requires","clause":"not (1 == 2)","position":{"file":"C046_not_constante.tom","line":2,"column":5},"status":"PROVED","level":"P4","rules":["R1"],"reason":"constante vraie"}]}}

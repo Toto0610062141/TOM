@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+K162_zeta_run_effets_englobante.tom:7:1: erreur[TOM-TYPE-024]: la zêta « relais » utilise l'effet IO sans le déclarer
+  aide : ajouter l'effet à la clause « effects » de la zêta, ou retirer l'opération qui le produit
+--- exit 1

@@ -2296,3 +2296,66 @@ file = "M011_enum_non_pub_nu/main.tom"
 mode = "REJECT"
 object = "Variant sans charge d'un enum non « pub » utilisé nu sous forme qualifiée depuis un autre module : refusé TOM-NAME-006 ; exécuté par scripts/run_module_tests.sh"
 rule = "spec/types.toml [modules] visibility et rule (« seuls les noms « pub » sont accessibles (TOM-NAME-006) ») ; correctif 1.4 resolver"
+
+[[case]]
+id = "K156"
+file = "K156_zeta_run_entree_type.tom"
+mode = "REJECT"
+object = "ZÊTA : entrée de « run » incompatible"
+rule = "TOM-TYPE-027 / spec/zeta.md §5"
+
+[[case]]
+id = "K157"
+file = "K157_zeta_run_injection_type.tom"
+mode = "REJECT"
+object = "ZÊTA : injection de contexte incompatible"
+rule = "TOM-TYPE-027 / spec/zeta.md §5"
+
+[[case]]
+id = "K158"
+file = "K158_zeta_chain_non_zeta.tom"
+mode = "REJECT"
+object = "ZÊTA : membre droit de « chain » non Zeta"
+rule = "TOM-TYPE-028 / spec/zeta.md §4.3"
+
+[[case]]
+id = "K159"
+file = "K159_zeta_retour_zeta.tom"
+mode = "REJECT"
+object = "ZÊTA : retour d'une valeur Zeta par une fonction"
+rule = "TOM-TYPE-028 / spec/zeta.md §3"
+
+[[case]]
+id = "K160"
+file = "K160_zeta_zero_parametre.tom"
+mode = "REJECT"
+object = "ZÊTA : zêta à zéro paramètre"
+rule = "TOM-TYPE-028 / spec/zeta.md §1"
+
+[[case]]
+id = "K161"
+file = "K161_zeta_contexte_collision.tom"
+mode = "REJECT"
+object = "ZÊTA : ressource de contexte en collision avec un paramètre"
+rule = "TOM-NAME-002 / spec/zeta.md §2.1"
+
+[[case]]
+id = "K162"
+file = "K162_zeta_run_effets_englobante.tom"
+mode = "REJECT"
+object = "ZÊTA : effets d'une chaîne exécutée non inclus dans les effets de la zêta englobante"
+rule = "TOM-TYPE-024 / spec/zeta.md §5 et §7"
+
+[[case]]
+id = "X139"
+file = "X139_zeta_contexte_ordre.tom"
+mode = "RUN"
+object = "ZÊTA : clause context à plusieurs ressources et fusion insensible à l'ordre de déclaration (forme normale)"
+rule = "spec/zeta.md §2.1 et §6"
+
+[[case]]
+id = "X140"
+file = "X140_zeta_effet_declare_inutilise.tom"
+mode = "RUN"
+object = "ZÊTA : effet déclaratif déclaré et non utilisé — aucun diagnostic"
+rule = "spec/zeta.md §7 / D-09 (OD-090)"

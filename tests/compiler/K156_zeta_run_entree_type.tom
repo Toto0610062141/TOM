@@ -1,0 +1,6 @@
+# ZÊTA : entrée de « run » d'un mauvais type — TOM-TYPE-027 (§5).
+zeta double(x: Int) -> Int:
+    return x * 2
+
+def main() -> Int:
+    return run(zeta double, "s")

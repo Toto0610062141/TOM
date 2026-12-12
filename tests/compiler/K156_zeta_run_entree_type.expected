@@ -1,0 +1,4 @@
+--- stdout
+--- stderr
+K156_zeta_run_entree_type.tom:6:29: erreur[TOM-TYPE-027]: entrée de « run » incompatible : attendu Int, obtenu String
+--- exit 1

@@ -1,0 +1,10 @@
+# ZÊTA : injection de contexte d'un mauvais type — TOM-TYPE-027 (§5).
+struct Cfg:
+    v: Int
+
+zeta f(x: Int) -> Int:
+    context cfg: Cfg
+    return x + cfg.v
+
+def main() -> Int:
+    return run(zeta f, 1, cfg = 3)

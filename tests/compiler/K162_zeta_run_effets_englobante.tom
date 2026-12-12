@@ -1,0 +1,11 @@
+# ZÊTA : les effets d'une chaîne exécutée dans un corps de zêta doivent être inclus dans les effets déclarés de la zêta englobante — TOM-TYPE-024 (§5, §7).
+zeta affiche(x: Int) -> Int:
+    effects IO
+    let ignore = stdout_write("vu\n")
+    return x
+
+zeta relais(x: Int) -> Int:
+    return run(zeta affiche, x)
+
+def main() -> Int:
+    return run(zeta relais, 1)

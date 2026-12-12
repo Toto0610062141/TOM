@@ -1,0 +1,2 @@
+C048_refutee_une_sortie.tom:3:5: avertissement[TOM-VERIFY-002]: obligation de contrat prouvée fausse dans « f » : ensures result >= 0
+  aide : corriger la clause ou le corps de la fonction ; le détail (fonction, clause, règle) figure dans le rapport « tomc check --contracts »

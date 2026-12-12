@@ -1,0 +1,9 @@
+def f(x: Int) -> Int:
+    requires x >= 0
+    ensures result >= 0
+    if x > 100:
+        return -1
+    return x
+
+def main() -> Int:
+    return 0

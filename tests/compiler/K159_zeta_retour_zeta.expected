@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+K159_zeta_retour_zeta.tom:6:12: erreur[TOM-TYPE-028]: « return » d'une valeur de type Zeta[Int, Int]
+  aide : composer la valeur dans le corps, puis exécuter la chaîne par « run »
+--- exit 1

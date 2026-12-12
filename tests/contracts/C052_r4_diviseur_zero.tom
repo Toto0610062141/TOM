@@ -1,0 +1,9 @@
+def f(x: Int, y: Int) -> Int:
+    requires x >= 10
+    requires y >= -1
+    requires y <= 1
+    ensures result >= 5
+    return x / y
+
+def main() -> Int:
+    return 0

@@ -1,0 +1,2 @@
+C050_et_appel_hors_fragment.tom:5:5: avertissement[TOM-VERIFY-002]: obligation de contrat prouvée fausse dans « f » : requires 1 == 2 and g(x) > 0
+  aide : corriger la clause ou le corps de la fonction ; le détail (fonction, clause, règle) figure dans le rapport « tomc check --contracts »

@@ -1,0 +1,4 @@
+--- stdout
+--- stderr
+K158_zeta_chain_non_zeta.tom:2:11: erreur[TOM-TYPE-028]: le membre droit d'une « chain » doit être une composition de zêtas
+--- exit 1

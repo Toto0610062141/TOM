@@ -1,0 +1,6 @@
+--- stdout
+--- stderr
+K161_zeta_contexte_collision.tom:3:13: erreur[TOM-NAME-002]: « x » est déjà déclaré dans cette portée
+  note : K161_zeta_contexte_collision.tom:2:8: première déclaration
+  aide : première déclaration en 2:8
+--- exit 1

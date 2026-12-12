@@ -1,0 +1,9 @@
+pure def g(x: Int) -> Int:
+    return x + 1
+
+def f(x: Int) -> Int:
+    requires 1 == 2 and g(x) > 0
+    return x
+
+def main() -> Int:
+    return 0

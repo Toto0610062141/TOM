@@ -18,6 +18,12 @@
 #      Array[Float] partagé par deux étapes et réutilisé en boucle —
 #      sortie vérifiée, puis build ASan du C émis (quand cc le permet)
 #      qui doit rester silencieux (double libération historique).
+#   6. trace et court-circuit (1.5 conformance, §10.1) : une étape
+#      court-circuitée par « >>? » ne produit aucune ligne de trace.
+#   7. drapeau refusé (§10.1) : « check --zeta-trace » est un usage
+#      invalide (code 2), comme « build --contracts ».
+#   8. déterminisme du graphe (§10.2) : deux émissions du même
+#      programme donnent le même graphe, octet pour octet.
 set -u
 TOMC=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -74,6 +80,22 @@ if cc -std=c11 -O0 -g -fsanitize=address "$TMP/ctx-array.c" -o "$TMP/ctx-array-a
 else
     echo "SKIP ctx-array ASan (cc sans -fsanitize=address)"
 fi
+
+# 6. Trace et court-circuit : l'étape « double » n'est pas exécutée.
+"$TOMC" run --zeta-trace trace_court_circuit.tom > "$TMP/out" 2> "$TMP/err"; code=$?
+if [ "$code" -eq 0 ] && [ "$(cat "$TMP/out")" = "none" ]; then ok; else ko "trace court-circuit: exécution (code $code)"; fi
+if grep -q '^zeta-trace: début cherche$' "$TMP/err" && grep -q '^zeta-trace: fin cherche statut=ok' "$TMP/err" && ! grep -q 'double' "$TMP/err"; then ok; else ko "trace court-circuit: l'étape sautée ne doit produire aucune ligne"; cat "$TMP/err"; fi
+
+# 7. « --zeta-trace » refusé avec « check » (code 2, usage).
+"$TOMC" check --zeta-trace trace.tom > "$TMP/out" 2> "$TMP/err"; code=$?
+if [ "$code" -eq 2 ]; then ok; else ko "zeta-trace sur check: code $code, 2 attendu"; fi
+
+# 8. Déterminisme du graphe : même programme, même graphe (json et dot).
+"$TOMC" check --zeta-graph json graph.tom > "$TMP/g1.json" 2>/dev/null
+"$TOMC" check --zeta-graph json graph.tom > "$TMP/g2.json" 2>/dev/null
+"$TOMC" check --zeta-graph dot graph.tom > "$TMP/g1.dot" 2>/dev/null
+"$TOMC" check --zeta-graph dot graph.tom > "$TMP/g2.dot" 2>/dev/null
+if cmp -s "$TMP/g1.json" "$TMP/g2.json" && cmp -s "$TMP/g1.dot" "$TMP/g2.dot"; then ok; else ko "graphe: déterminisme octet pour octet"; fi
 
 echo "zeta : $pass PASS, $fail FAIL"
 [ "$fail" -eq 0 ]
