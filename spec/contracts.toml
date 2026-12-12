@@ -24,7 +24,7 @@
 #   runtime, comme les autres contrôles TOM-RUN-*.
 
 version = "0.4.0"
-revision = "2026-12-11 (1.2, OD-096 : R2 admet la multiplication par une constante, §6.3 ; nouvelle règle R4 — intervalles compositionnels, §6.8 ; le PGO fait l'objet de spec/pgo.md et ne change aucun statut d'obligation)"
+revision = "2026-12-12 (1.5.1 : arbitrage EC-2, OD-101 — marquage « débordement possible » absolu au §6.3, annulation symbolique refusée ; R4 §6.8 appliqué à la liaison de `result`, écart EC-1 corrigé) ; 2026-12-11 (1.2, OD-096 : R2 admet la multiplication par une constante, §6.3 ; nouvelle règle R4 — intervalles compositionnels, §6.8 ; le PGO fait l'objet de spec/pgo.md et ne change aucun statut d'obligation)"
 status = "implemented-2026-12-09"
 
 # ======================================================================
@@ -388,7 +388,12 @@ semantics = "aucune : présentation seulement"
 # est ramené à la plage `Int` ET la (sous-)expression concernée est
 # marquée « débordement possible » : aucune preuve R2 ne peut
 # l'utiliser. Le prouveur ne suppose JAMAIS un dépassement silencieux
-# (l'arithmétique `Int` est toujours vérifiée, OD-053).
+# (l'arithmétique `Int` est toujours vérifiée, OD-053). Le marquage
+# est absolu (arbitrage EC-2, OD-101, 2026-12-12) : il interdit
+# aussi la décision par annulation symbolique de termes identiques
+# dans une différence de formes — R2 décide sur les intervalles des
+# membres de la comparaison, et un membre marqué interdit la preuve,
+# même si la différence des formes se simplifie en une constante.
 # Faits contradictoires : si l'ensemble de faits donne un intervalle
 # vide à une variable (ex. `x >= 0` et `x < 0`), la sortie concernée
 # est inatteignable : l'obligation est PROVED pour cette sortie

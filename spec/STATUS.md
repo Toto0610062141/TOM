@@ -1,6 +1,9 @@
 # État de la spécification TOM
 
-Révision 2026-12-12 (version 1.5.0 « Écosystème » livrée : OD-099 et OD-100,
+Révision 2026-12-12 (version 1.5.1 « Conformité du prouveur » livrée :
+OD-101, arbitrage EC-2 ratifié par Thomas, écarts EC-1/EC-2/EC-3
+corrigés, rapport `docs/milestones/1.5.1.md` ;
+révision antérieure 2026-12-12, version 1.5.0 « Écosystème » livrée : OD-099 et OD-100,
 `spec/optimizer.md`, `spec/stdlib-api.toml` [prelude_1_5]/[stdlib_1_5],
 matrice `docs/conformance/matrice-contrats-zeta.md`, rapport
 `docs/milestones/1.5.md` ;
@@ -947,6 +950,35 @@ compilateur : **1.0.0**. Critère central atteint et prouvé :
   sur la machine, et `std.process`/`std.env` reportés (OD-100) si
   un besoin d'outillage les réclame. La feuille de route déléguée
   s'arrête à la 1.5 : aucun chantier ultérieur n'est lancé.
+
+- **Version 1.5.1 livrée le 2026-12-12 — Conformité du prouveur
+  (correctif)** : rapport de jalon `docs/milestones/1.5.1.md`.
+  Les trois écarts consignés en 1.5 sont corrigés, le compilateur
+  rejoint la spec dans les trois cas. **EC-2 (arbitrage OD-101,
+  ratifié par Thomas le 2026-12-12, lecture A)** : le marquage
+  « débordement possible » du §6.3 est absolu — R2 renonce à toute
+  décision utilisant une sous-expression marquée, annulation
+  symbolique comprise ; le cas limite `x <= INT64_MAX` /
+  `result + 1 > result` retombe en RUNTIME_CHECKED (cas permanent
+  C055) ; clarification rédactionnelle au §6.3, fond inchangé.
+  Seul changement sur les cas existants : C031, PROVED inchangé,
+  crédit R2 → R4 (la sous-expression `2 * x` est marquée faute de
+  borne basse sur `x` ; R4 décide par sa borne haute exacte sous
+  son régime §6.8). **EC-1** : R4 applique désormais §6.8 à la
+  liaison de `result` (intervalle compositionnel de l'expression
+  de retour) — division et modulo à diviseur sans zéro prouvés
+  via `result`, signes couverts (cas C056 à C059) ; CT-6.8-02
+  passe COUVERT. **EC-3** : une valeur Zeta passée en paramètre
+  (fonction ordinaire ou builtin), fournie pour un champ de
+  struct ou affectée est refusée par TOM-TYPE-028 comme prescrit
+  par `spec/zeta.md` §3 (cas K166 à K169) ; ZT-3-05 passe
+  COUVERT. Matrice après correctif : 148 COUVERT, 20 PARTIEL,
+  6 TROU. Portes : `make test` gcc, clang-18 et `make sanitize`
+  **1 317 contrôles, 0 FAIL** (1 308 de la 1.5, +9 cas : C055–C059,
+  K166–K169) ; `make fuzz` vert ; `make conformance` **13 PASS,
+  0 FAIL** (matrice cohérente, livre 217/217 blocs) ; point fixe
+  stage2.c ≡ stage3.c maintenu ; mutations du prouveur : 4/4
+  toujours détectées.
 
 ## Baseline vérifiée le 2026-12-09 (étape 0 de la mission 0.1 → 1.0)
 

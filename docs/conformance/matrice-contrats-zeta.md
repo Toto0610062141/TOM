@@ -79,7 +79,7 @@ se masquent pas (AGENT_MISSION.md).
 | CT-6.3-04 | R2 : une comparaison entre deux expressions linéaires dont l'une a un intervalle connu borne l'autre par décalage | `tests/contracts/C045_decalage_lineaire.tom` | rapport --contracts | COUVERT |
 | CT-6.3-05 | R2 : décision dans le sens vrai (PROVED), dans le sens faux (FAILED), ou intervalles qui se chevauchent (ni l'un ni l'autre) | `tests/contracts/C014_intervalles.tom` `tests/contracts/C015_intervalles_refutation.tom` `tests/contracts/C053_faits_requires_successifs.tom` | rapport --contracts | COUVERT |
 | CT-6.3-06 | R2 (1.2, OD-096) : la multiplication par une constante non nulle est admise dans les formes linéaires ; la division et le reste en restent exclus (voir CT-6.8-02) | `tests/contracts/C031_multiplication_non_lineaire.tom` `tests/contracts/C038_r2_constante.tom` `tests/contracts/C039_r2_constante_negative.tom` | rapport --contracts | COUVERT |
-| CT-6.3-07 | R2 : bornes calculées en entiers exacts ; une borne qui sort de la plage Int est ramenée et la sous-expression est marquée « débordement possible » — aucune preuve R2 ne peut l'utiliser (voir l'écart EC-2 dans le rapport de volet) | `tests/contracts/C033_uint_fausse_vacuite.tom` `tests/contracts/C051_borne_sans_debordement.tom` | rapport --contracts | PARTIEL |
+| CT-6.3-07 | R2 : bornes calculées en entiers exacts ; une borne qui sort de la plage Int est ramenée et la sous-expression est marquée « débordement possible » — aucune preuve R2 ne peut l'utiliser, annulation symbolique comprise (écart EC-2 tranché par l'arbitrage OD-101 et corrigé en 1.5.1 : le cas limite `x <= INT64_MAX` retombe en RUNTIME_CHECKED, cas C055) | `tests/contracts/C033_uint_fausse_vacuite.tom` `tests/contracts/C051_borne_sans_debordement.tom` `tests/contracts/C055_ec2_debordement_annulation.tom` | rapport --contracts | COUVERT |
 | CT-6.3-08 | R2 : faits contradictoires → intervalle vide → sortie inatteignable, obligation PROVED par vacuité, raison explicite au rapport | `tests/contracts/C016_faits_contradictoires.tom` | rapport --contracts | COUVERT |
 | CT-6.3-09 | R2 ne touche jamais aux UInt, flottants, chaînes, tableaux ni appels | `tests/contracts/C017_uint_non_prouve.tom` `tests/contracts/C033_uint_fausse_vacuite.tom` | rapport --contracts | COUVERT |
 | CT-6.4-01 | R3 : la branche `if c:` fournit le fait `c` pour les sorties situées dans la branche | `tests/contracts/C004_if_sans_requires.tom` `tests/contracts/C003_preuve_combinee.tom` | rapport --contracts | COUVERT |
@@ -106,7 +106,7 @@ se masquent pas (AGENT_MISSION.md).
 | CT-6.7-08 | Jamais prouvé : ce qui porte sur une valeur de type `T` abstrait (fonction générique), hors passage tel quel | `tests/contracts/C024_generique_rapport.tom` | rapport --contracts | COUVERT |
 | CT-6.7-09 | Jamais prouvé : ce qui dépend d'une sortie par `?` mentionnant `result` | `tests/contracts/C022_question_constante.tom` | rapport --contracts | PARTIEL |
 | CT-6.8-01 | R4 : arithmétique d'intervalles compositionnelle sur les expressions arithmétiques Int quelconques (`+`, `-`, `*`) ; décision comme R2 | `tests/contracts/C040_r4_prouve.tom` `tests/contracts/C041_r4_non_prouve.tom` `tests/contracts/C042_r4_refute.tom` | rapport --contracts | COUVERT |
-| CT-6.8-02 | R4 : intervalle d'une division et d'un modulo à diviseur sans zéro (enveloppe des quotients des bornes ; modulo borné par le module maximal du diviseur et le signe du dividende) — ÉCART EC-1 : le compilateur rend l'intervalle plein, la spec décide (voir le rapport de volet) | — | — | TROU |
+| CT-6.8-02 | R4 : intervalle d'une division et d'un modulo à diviseur sans zéro (enveloppe des quotients des bornes ; modulo borné par le module maximal du diviseur et le signe du dividende) — écart EC-1 corrigé en 1.5.1 : la liaison de `result` reçoit l'intervalle compositionnel de l'expression de retour, la spec décide PROVED | `tests/contracts/C056_ec1_result_division.tom` `tests/contracts/C057_ec1_result_modulo.tom` `tests/contracts/C058_ec1_result_division_negative.tom` `tests/contracts/C059_ec1_result_modulo_negatif.tom` | rapport --contracts | COUVERT |
 | CT-6.8-03 | R4 : si l'intervalle du diviseur contient 0, la division et le modulo reçoivent l'intervalle plein, qui ne décide rien | `tests/contracts/C052_r4_diviseur_zero.tom` | rapport --contracts | COUVERT |
 | CT-6.8-04 | R4 : Int seulement, mêmes faits que R2, aucune analyse du corps (l'analyse de spec/pgo.md est un mécanisme distinct, sans effet sur les statuts) | `tests/contracts/C017_uint_non_prouve.tom` `scripts/run_conformance.sh` | rapport --contracts + conformité (section 5, PGO) | COUVERT |
 | CT-7-01 | Violation : TOM-RUN-011, code dédié (TOM-RUN-003 non réutilisé) ; position du mot-clé de la clause ; message avec le texte de la clause tel qu'écrit | `tests/compiler/X079_requires_faux.tom` `tests/compiler/X081_ensures_faux.tom` | exécution (stderr exacte) | COUVERT |
@@ -151,11 +151,6 @@ Notes contrats :
   liaison, pas une l-value ; l'affectation est exclue par la
   grammaire des expressions (voir CT-2-05), aucun diagnostic dédié
   n'existe à vérifier.
-- CT-6.3-07 (PARTIEL) : le cas C051 couvre la borne sûre
-  (INT64_MAX − 1, preuve légitime) et C033 le piège de la fausse
-  vacuité UInt ; la branche « borne ramenée puis marquage » n'est
-  pas démontrée conforme dans le cas limite `x <= INT64_MAX` —
-  écart EC-2, en attente d'arbitrage (voir le rapport de volet).
 - CT-6.4-05 (PARTIEL) : la condition (a) est structurelle — un fait
   hors fragment ne peut pas entrer dans les intervalles ; aucun cas
   ne l'isole dans une condition de `if` (le cas cité la couvre dans
@@ -164,12 +159,6 @@ Notes contrats :
   sortie par `?` est couverte (C022, C023) ; la branche « suit des
   faits R2/R3 sans mentionner `result` » sur une sortie par `?`
   n'est pas isolée par un cas dédié.
-- CT-6.8-02 (TROU, écart EC-1) : la spec (§6.8) définit
-  l'intervalle d'une division et d'un modulo à diviseur sans zéro ;
-  le compilateur 1.4.0 rend l'intervalle plein (RUNTIME_CHECKED là
-  où la spec décide PROVED). Aucun cas ne fige ce comportement :
-  reproduction minimale dans le rapport de volet
-  `docs/milestones/1.5-conformance-travail.md`.
 - CT-10-02 (TROU) : non testable par un cas d'exécution — une
   clause PROVED ne peut pas être fausse à l'exécution si le
   prouveur est sain ; la conservation du contrôle ne s'observe que
@@ -201,7 +190,7 @@ Notes contrats :
 | ZT-3-02 | `zeta <nom>` ne désignant pas une déclaration de zêta : TOM-NAME-012 | `tests/compiler/K130_zeta_reference_inconnue.tom` | rejeté (diagnostic) | COUVERT |
 | ZT-3-03 | Type d'une référence : `Zeta[Input, Output]` (nom affiché), signature de contexte et effets attachés | `tests/compiler/K125_zeta_let_mut.tom` | rejeté (diagnostic, message nommant le type) | COUVERT |
 | ZT-3-04 | Usages légaux d'une valeur Zeta : opérande de composition, premier argument de `run`, `let` immuable ensuite ainsi utilisé, membre droit d'une `chain` | `tests/compiler/X125_zeta_simple.tom` `tests/compiler/X132_zeta_chaine_let.tom` | exécution | COUVERT |
-| ZT-3-05 | Tout autre usage est TOM-TYPE-028 : `let mut`, retour de fonction, membre droit de `chain` non Zeta, nom seul ; les variantes paramètre de fonction, élément de tableau, champ de struct et affectation ne sont pas isolées (voir la note) | `tests/compiler/K125_zeta_let_mut.tom` `tests/compiler/K159_zeta_retour_zeta.tom` `tests/compiler/K124_zeta_nom_seul.tom` | rejeté (diagnostic) | PARTIEL |
+| ZT-3-05 | Tout autre usage est TOM-TYPE-028 : `let mut`, retour de fonction, membre droit de `chain` non Zeta, nom seul, paramètre de fonction, champ de struct, élément de tableau et affectation (variantes paramètre, champ, tableau et affectation isolées et conformées en 1.5.1, écart EC-3 corrigé : cas K166 à K169) | `tests/compiler/K125_zeta_let_mut.tom` `tests/compiler/K159_zeta_retour_zeta.tom` `tests/compiler/K124_zeta_nom_seul.tom` `tests/compiler/K166_zeta_parametre.tom` `tests/compiler/K167_zeta_champ_struct.tom` `tests/compiler/K168_zeta_tableau.tom` `tests/compiler/K169_zeta_affectation.tom` | rejeté (diagnostic) | COUVERT |
 | ZT-3-06 | Aucune représentation runtime des valeurs Zeta : objets de compilation éliminés par l'abaissement statique (D-07) | `scripts/run_zeta_tests.sh` | harnais (section 3, facultativité des symboles) | PARTIEL |
 | ZT-4-01 | `>>` exige `O1 == I2` exactement (aucune conversion implicite), sinon TOM-TYPE-025 ; le résultat est `Zeta[I1, O2]` | `tests/compiler/K117_zeta_composition_incompatible.tom` `tests/compiler/X126_zeta_composition.tom` | rejeté (diagnostic) + exécution | COUVERT |
 | ZT-4-02 | `>>` : contexte du résultat = fusion des contextes, effets = union des effets | `tests/compiler/X129_zeta_contexte.tom` `tests/zeta/graph.tom` | exécution + graphe | COUVERT |
@@ -272,12 +261,12 @@ Notes zêtas :
   propriété de la grammaire (aucun mot-clé ni opérateur `yield`
   dans `spec/grammar.ebnf`), pas un comportement qu'un cas
   d'exécution distinguerait.
-- ZT-3-05 (PARTIEL) : couvertes — `let mut`, retour de fonction,
-  nom seul. Non isolées : paramètre de fonction (le compilateur y
-  répond par le diagnostic ordinaire d'incompatibilité de types
-  TOM-TYPE-001 plutôt que TOM-TYPE-028 — divergence mineure de
-  code de diagnostic, voir l'écart EC-3 du rapport de volet),
-  élément de tableau, champ de struct, affectation.
+- ZT-3-05 : résolu en 1.5.1 (écart EC-3) — les variantes paramètre
+  de fonction (ordinaire et builtin), champ de struct, élément de
+  tableau et affectation d'une valeur Zeta sont isolées par les cas
+  K166 à K169 et refusées par TOM-TYPE-028, comme le prescrivent
+  §3 et les branches historiques (`let mut` K125, retour K159, nom
+  seul K124).
 - ZT-3-06 / ZT-D-07 (PARTIEL) : la face observable — aucun symbole
   runtime Zêta dans le C d'un programme classique, auxiliaires
   statiques dans celui d'un programme Zêta — est couverte par le

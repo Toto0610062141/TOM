@@ -903,6 +903,31 @@ Spécification : `spec/stdlib-api.toml` ([prelude_1_5] et
   (marquage de débordement §6.3), EC-3 (code TOM-TYPE-028) — voir
   `docs/milestones/1.5.md`.
 
+## Correctif 1.5.1 — conformité du prouveur (OD-101)
+
+- **EC-2 (R2, §6.3)** : garde de marquage dans `prove_expr`
+  (`compiler/verifier/verifier.c`) — si un côté d'une comparaison
+  contient une sous-expression dont une borne d'intervalle sort de
+  la plage `Int` (ou dont une variable porte le marqueur de
+  débordement), R2 s'abstient entièrement (ni décision directe ni
+  décision par intervalles de la différence) et la main passe à
+  R4, inchangé. Arbitrage OD-101 : le marquage est absolu,
+  l'annulation symbolique est refusée.
+- **EC-1 (R4, §6.8)** : le contexte de preuve (`PCtx`) porte
+  l'intervalle compositionnel de l'expression de retour ; `result`
+  est résolu par cet intervalle dans `comp_interval`, ce qui rend
+  la division et le modulo prouvables via `result` comme la spec
+  le décide. Sorties par `?` et implicites : aucun intervalle
+  (§6.5), inchangé.
+- **EC-3 (typecheck, zeta.md §3)** : branches TOM-TYPE-028 pour
+  une valeur Zeta en argument d'appel (fonction ordinaire ou
+  builtin), en champ de struct et en affectation, au même patron
+  que les branches historiques (retour, `let mut`, tableau).
+- Matrice après correctif : 148 COUVERT, 20 PARTIEL, 6 TROU ;
+  cas ajoutés : contrats C055–C059, compilateur K166–K169 ;
+  seul cas existant modifié : C031 (crédit R2 → R4, statut
+  PROVED inchangé). Voir `docs/milestones/1.5.1.md`.
+
 ## Limites annoncées (0.3 et 0.4)
 
 - **1.0 / tomc-sh** : périmètre TOM-SH seulement (voir ci-dessus) —
