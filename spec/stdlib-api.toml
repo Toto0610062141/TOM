@@ -231,11 +231,12 @@ semantics = [
 
 [[stdlib_module]]
 name = "std.fs"
-apis = ["exists(String) -> Bool", "is_dir(String) -> Bool", "read_text(String) -> Result[String, IoError]", "write_text(String, String) -> Result[Unit, IoError]", "read_bytes(String) -> Result[Array[UInt], IoError]", "write_bytes(String, Array[UInt]) -> Result[Unit, IoError]", "list_dir(String) -> Result[Array[String], IoError]", "create_dir(String) -> Result[Unit, IoError]", "remove_file(String) -> Result[Unit, IoError]", "remove_dir(String) -> Result[Unit, IoError]"]
+apis = ["exists(String) -> Bool", "is_dir(String) -> Bool", "read_text(String) -> Result[String, IoError]", "write_text(String, String) -> Result[Unit, IoError]", "read_bytes(String) -> Result[Array[UInt], IoError]", "write_bytes(String, Array[UInt]) -> Result[Unit, IoError]", "read_dir(String) -> Result[Array[String], IoError]", "make_dir(String) -> Result[Unit, IoError]", "delete_file(String) -> Result[Unit, IoError]", "delete_dir(String) -> Result[Unit, IoError]"]
 semantics = [
-  "module du système de fichiers (OD-098 point 7) : enveloppes TOM des primitives du prélude (0.5 pour le contenu, [prelude_1_4] pour l'existence et les répertoires) ; toutes les fonctions sont impures ; aucun échec ne provoque de crash : les erreurs sont des Err(IoError), les interrogations des Bool",
+  "module du système de fichiers (OD-098 point 7, noms amendés par le point 9) : enveloppes TOM des primitives du prélude (0.5 pour le contenu, [prelude_1_4] pour l'existence et les répertoires) ; toutes les fonctions sont impures ; aucun échec ne provoque de crash : les erreurs sont des Err(IoError), les interrogations des Bool",
   "exists(chemin) = path_exists(chemin) ; is_dir(chemin) = path_is_dir(chemin)",
   "read_text, write_text, read_bytes, write_bytes : mêmes sémantiques que les fonctions de même nom de std.io (enveloppes de read_file_text, write_file_text, read_file, write_file) ; std.io reste inchangé et équivalent",
-  "list_dir(chemin) = list_dir du prélude : noms seuls, « . » et « .. » exclus, tri par ordre d'octets",
-  "create_dir(chemin) : un seul niveau ; remove_file(chemin) : fichier seulement ; remove_dir(chemin) : répertoire vide seulement ; sémantiques des primitives [prelude_1_4]",
+  "read_dir(chemin) = list_dir du prélude : noms seuls, « . » et « .. » exclus, tri par ordre d'octets",
+  "make_dir(chemin) = create_dir du prélude : un seul niveau ; delete_file(chemin) = remove_file du prélude : fichier seulement ; delete_dir(chemin) = remove_dir du prélude : répertoire vide seulement",
+  "noms (OD-098 point 9) : les enveloppes ne portent jamais le nom de la primitive qu'elles enveloppent — une fonction de module masque la fonction du prélude de même nom dans tout le module (TOM-NAME-003) et s'appellerait elle-même ; précédent : std.io (read_text / read_file_text)",
 ]

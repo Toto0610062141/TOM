@@ -2,3 +2,602 @@
 # Voir spec/stdlib-api.toml [stdlib_1_4] : enum JsonValue en liste
 # ordonnée de paires, deux variants nombres, erreurs JsonError
 # positionnées. Module écrit en TOM, fonctions pures.
+#
+# Le parseur travaille au niveau octet (byte_at / byte_len) et valide
+# chaque jeton par balayage avant toute conversion : aucune
+# accumulation risquée, aucune indexation non gardée, donc aucune
+# entrée ne provoque d'erreur d'exécution TOM — tout échec est un
+# Err(JsonError) dont offset est l'indice d'octet du point de
+# détection et message un texte français stable par catégorie :
+#   « valeur attendue », « littéral invalide », « chaîne non
+#   terminée », « chaîne invalide », « échappement invalide »,
+#   « surrégat isolé », « caractère de contrôle dans une chaîne »,
+#   « nombre malformé », « nombre hors plage », « clé d'objet
+#   attendue », « deux-points attendus », « virgule ou crochet
+#   fermant attendu », « virgule ou accolade fermante attendue »,
+#   « profondeur maximale dépassée », « contenu après la valeur ».
+# La génération construit un Array[UInt] d'octets UTF-8, converti en
+# une seule fois par string_from_bytes (les octets produits sont
+# toujours de l'UTF-8 valide : ils proviennent de chaînes TOM, donc
+# valides, et d'échappements ASCII construits ici).
+#
+# Forme des Floating (audit 1.4) : float_to_string rend la plus
+# courte représentation qui se relit à l'identique, mais pour une
+# valeur entière elle ne contient ni point ni exposant (« 2 »,
+# « 0 », « -0 ») : émise telle quelle, elle serait relue par parse
+# comme un Integer, ce qui casserait l'aller-retour exigé par
+# OD-098 point 2 (parse(stringify(v)) == v). On ajoute donc « .0 »
+# quand la représentation n'a ni « . » ni exposant : « 2.0 »,
+# « 0.0 », « -0.0 » se relisent en Floating, à la même valeur.
+
+pub enum JsonValue:
+    Null
+    Boolean(Bool)
+    Integer(Int)
+    Floating(Float)
+    Text(String)
+    List(Array[JsonValue])
+    Object(Array[JsonEntry])
+
+pub struct JsonEntry:
+    key: String
+    value: JsonValue
+
+pub struct JsonError:
+    offset: Int
+    message: String
+
+# Résultats internes du parseur récursif : la position courante, un
+# drapeau d'erreur avec son offset et son message, et la charge
+# utile (valeur JSON, texte de chaîne, ou octets accumulés). Les
+# erreurs sont propagées telles quelles, sans être réécrites.
+
+struct ResV:
+    pos: Int
+    err: Bool
+    eoff: Int
+    emsg: String
+    valeur: JsonValue
+
+struct ResS:
+    pos: Int
+    err: Bool
+    eoff: Int
+    emsg: String
+    texte: String
+
+struct ResE:
+    pos: Int
+    err: Bool
+    eoff: Int
+    emsg: String
+    octets: Array[UInt]
+
+struct ResH:
+    err: Bool
+    eoff: Int
+    emsg: String
+    valeur: Int
+    pos: Int
+
+pure def resv_ok(pos: Int, v: JsonValue) -> ResV:
+    return ResV(pos, false, 0, "", v)
+
+pure def resv_err(off: Int, msg: String) -> ResV:
+    return ResV(0, true, off, msg, Null)
+
+pure def ress_ok(pos: Int, t: String) -> ResS:
+    return ResS(pos, false, 0, "", t)
+
+pure def ress_err(off: Int, msg: String) -> ResS:
+    return ResS(0, true, off, msg, "")
+
+pure def est_espace(b: Int) -> Bool:
+    return b == 32 or b == 9 or b == 10 or b == 13
+
+pure def est_chiffre(b: Int) -> Bool:
+    return b >= 48 and b <= 57
+
+pure def saute_espaces(s: String, pos: Int) -> Int:
+    let n = byte_len(s)
+    let mut i = pos
+    while i < n and est_espace(byte_at(s, i)):
+        i += 1
+    return i
+
+pure def valeur_hexa(b: Int) -> Int:
+    if b >= 48 and b <= 57:
+        return b - 48
+    if b >= 97 and b <= 102:
+        return b - 87
+    if b >= 65 and b <= 70:
+        return b - 55
+    return -1
+
+# Lit exactement quatre chiffres hexadécimaux à partir de l'indice i.
+pure def p_hex4(s: String, i: Int) -> ResH:
+    let n = byte_len(s)
+    let mut cp = 0
+    let mut k = 0
+    while k < 4:
+        let idx = i + k
+        if idx >= n:
+            return ResH(true, idx, "échappement invalide", 0, 0)
+        let d = valeur_hexa(byte_at(s, idx))
+        if d < 0:
+            return ResH(true, idx, "échappement invalide", 0, 0)
+        cp = cp * 16 + d
+        k += 1
+    return ResH(false, 0, "", cp, i + 4)
+
+# Ajoute l'encodage UTF-8 du point de code cp (<= 0x10FFFF, jamais
+# un surrégat : l'appelant les a combinés ou rejetés) à acc. Les
+# décompositions sont arithmétiques : TOM n'a pas d'opérateurs bit
+# à bit sur Int.
+pure def utf8_ajoute(acc: Array[UInt], cp: Int) -> Array[UInt]:
+    let mut r = acc
+    if cp < 128:
+        r = array_push[UInt](r, int_to_uint(cp))
+    elif cp < 2048:
+        r = array_push[UInt](r, int_to_uint(192 + cp / 64))
+        r = array_push[UInt](r, int_to_uint(128 + cp % 64))
+    elif cp < 65536:
+        r = array_push[UInt](r, int_to_uint(224 + cp / 4096))
+        r = array_push[UInt](r, int_to_uint(128 + (cp / 64) % 64))
+        r = array_push[UInt](r, int_to_uint(128 + cp % 64))
+    else:
+        r = array_push[UInt](r, int_to_uint(240 + cp / 262144))
+        r = array_push[UInt](r, int_to_uint(128 + (cp / 4096) % 64))
+        r = array_push[UInt](r, int_to_uint(128 + (cp / 64) % 64))
+        r = array_push[UInt](r, int_to_uint(128 + cp % 64))
+    return r
+
+# Traite un échappement dont l'antislash est à l'indice bs ; ajoute
+# les octets produits à acc et rend la position après l'échappement.
+pure def p_echappement(s: String, bs: Int, acc: Array[UInt]) -> ResE:
+    let n = byte_len(s)
+    if bs + 1 >= n:
+        return ResE(0, true, n, "chaîne non terminée", acc)
+    let c = byte_at(s, bs + 1)
+    if c == 34:
+        return ResE(bs + 2, false, 0, "", array_push[UInt](acc, int_to_uint(34)))
+    if c == 92:
+        return ResE(bs + 2, false, 0, "", array_push[UInt](acc, int_to_uint(92)))
+    if c == 47:
+        return ResE(bs + 2, false, 0, "", array_push[UInt](acc, int_to_uint(47)))
+    if c == 98:
+        return ResE(bs + 2, false, 0, "", array_push[UInt](acc, int_to_uint(8)))
+    if c == 102:
+        return ResE(bs + 2, false, 0, "", array_push[UInt](acc, int_to_uint(12)))
+    if c == 110:
+        return ResE(bs + 2, false, 0, "", array_push[UInt](acc, int_to_uint(10)))
+    if c == 114:
+        return ResE(bs + 2, false, 0, "", array_push[UInt](acc, int_to_uint(13)))
+    if c == 116:
+        return ResE(bs + 2, false, 0, "", array_push[UInt](acc, int_to_uint(9)))
+    if c == 117:
+        let h = p_hex4(s, bs + 2)
+        if h.err:
+            return ResE(0, true, h.eoff, h.emsg, acc)
+        let cp = h.valeur
+        if cp >= 55296 and cp <= 56319:
+            # Surrégat haut : un échappement \uXXXX bas doit suivre.
+            let j = h.pos
+            if j + 1 < n and byte_at(s, j) == 92 and byte_at(s, j + 1) == 117:
+                let h2 = p_hex4(s, j + 2)
+                if h2.err:
+                    return ResE(0, true, h2.eoff, h2.emsg, acc)
+                if h2.valeur >= 56320 and h2.valeur <= 57343:
+                    let comb = 65536 + (cp - 55296) * 1024 + (h2.valeur - 56320)
+                    return ResE(h2.pos, false, 0, "", utf8_ajoute(acc, comb))
+                return ResE(0, true, bs, "surrégat isolé", acc)
+            return ResE(0, true, bs, "surrégat isolé", acc)
+        if cp >= 56320 and cp <= 57343:
+            return ResE(0, true, bs, "surrégat isolé", acc)
+        return ResE(h.pos, false, 0, "", utf8_ajoute(acc, cp))
+    return ResE(0, true, bs + 1, "échappement invalide", acc)
+
+# Lit une chaîne dont le guillemet ouvrant est à l'indice pos.
+pure def p_chaine(s: String, pos: Int) -> ResS:
+    let n = byte_len(s)
+    let mut octets = array_new[UInt]()
+    let mut i = pos + 1
+    while i < n:
+        let b = byte_at(s, i)
+        if b == 34:
+            match string_from_bytes(octets):
+                Ok(t):
+                    return ress_ok(i + 1, t)
+                Err(_):
+                    return ress_err(pos, "chaîne invalide")
+        elif b == 92:
+            let r = p_echappement(s, i, octets)
+            if r.err:
+                return ress_err(r.eoff, r.emsg)
+            octets = r.octets
+            i = r.pos
+        elif b < 32:
+            return ress_err(i, "caractère de contrôle dans une chaîne")
+        else:
+            octets = array_push[UInt](octets, int_to_uint(b))
+            i += 1
+    return ress_err(n, "chaîne non terminée")
+
+pure def p_litteral(s: String, pos: Int, mot: String, v: JsonValue) -> ResV:
+    let n = byte_len(s)
+    let m = byte_len(mot)
+    let mut k = 0
+    while k < m:
+        if pos + k >= n or byte_at(s, pos + k) != byte_at(mot, k):
+            return resv_err(pos + k, "littéral invalide")
+        k += 1
+    return resv_ok(pos + m, v)
+
+# Extrait la sous-chaîne d'octets [debut, fin) ; les octets visés
+# sont toujours ASCII ici (jetons de nombres), donc valides.
+pure def extrait(s: String, debut: Int, fin: Int) -> String:
+    let mut octets = array_new[UInt]()
+    let mut i = debut
+    while i < fin:
+        octets = array_push[UInt](octets, int_to_uint(byte_at(s, i)))
+        i += 1
+    match string_from_bytes(octets):
+        Ok(t):
+            return t
+        Err(_):
+            return ""
+
+# Lit un nombre dont le premier octet est à l'indice pos : le jeton
+# est d'abord validé par balayage selon la grammaire JSON stricte,
+# puis converti (OD-098 point 2).
+pure def p_nombre(s: String, pos: Int) -> ResV:
+    let n = byte_len(s)
+    let mut i = pos
+    if i < n and byte_at(s, i) == 45:
+        i += 1
+    if i >= n or est_chiffre(byte_at(s, i)) == false:
+        return resv_err(i, "nombre malformé")
+    if byte_at(s, i) == 48:
+        i += 1
+        if i < n and est_chiffre(byte_at(s, i)):
+            return resv_err(i, "nombre malformé")
+    else:
+        while i < n and est_chiffre(byte_at(s, i)):
+            i += 1
+    let mut entier = true
+    if i < n and byte_at(s, i) == 46:
+        entier = false
+        i += 1
+        if i >= n or est_chiffre(byte_at(s, i)) == false:
+            return resv_err(i, "nombre malformé")
+        while i < n and est_chiffre(byte_at(s, i)):
+            i += 1
+    if i < n and (byte_at(s, i) == 101 or byte_at(s, i) == 69):
+        entier = false
+        i += 1
+        if i < n and (byte_at(s, i) == 43 or byte_at(s, i) == 45):
+            i += 1
+        if i >= n or est_chiffre(byte_at(s, i)) == false:
+            return resv_err(i, "nombre malformé")
+        while i < n and est_chiffre(byte_at(s, i)):
+            i += 1
+    let jeton = extrait(s, pos, i)
+    if entier:
+        match parse_int(jeton):
+            Ok(x):
+                return resv_ok(i, Integer(x))
+            Err(_):
+                match parse_float(jeton):
+                    Ok(f):
+                        return resv_ok(i, Floating(f))
+                    Err(_):
+                        return resv_err(pos, "nombre hors plage")
+    match parse_float(jeton):
+        Ok(f):
+            return resv_ok(i, Floating(f))
+        Err(_):
+            return resv_err(pos, "nombre hors plage")
+
+pure def p_tableau(s: String, pos: Int, profondeur: Int) -> ResV:
+    let n = byte_len(s)
+    let mut elements = array_new[JsonValue]()
+    let mut i = saute_espaces(s, pos + 1)
+    if i < n and byte_at(s, i) == 93:
+        return resv_ok(i + 1, List(elements))
+    while true:
+        let r = p_valeur(s, i, profondeur)
+        if r.err:
+            return r
+        elements = array_push[JsonValue](elements, r.valeur)
+        i = saute_espaces(s, r.pos)
+        if i < n and byte_at(s, i) == 44:
+            i += 1
+        elif i < n and byte_at(s, i) == 93:
+            return resv_ok(i + 1, List(elements))
+        else:
+            return resv_err(i, "virgule ou crochet fermant attendu")
+
+pure def p_objet(s: String, pos: Int, profondeur: Int) -> ResV:
+    let n = byte_len(s)
+    let mut entrees = array_new[JsonEntry]()
+    let mut i = saute_espaces(s, pos + 1)
+    if i < n and byte_at(s, i) == 125:
+        return resv_ok(i + 1, Object(entrees))
+    while true:
+        i = saute_espaces(s, i)
+        if i >= n or byte_at(s, i) != 34:
+            return resv_err(i, "clé d'objet attendue")
+        let rc = p_chaine(s, i)
+        if rc.err:
+            return resv_err(rc.eoff, rc.emsg)
+        i = saute_espaces(s, rc.pos)
+        if i >= n or byte_at(s, i) != 58:
+            return resv_err(i, "deux-points attendus")
+        let r = p_valeur(s, i + 1, profondeur)
+        if r.err:
+            return r
+        entrees = array_push[JsonEntry](entrees, JsonEntry(rc.texte, r.valeur))
+        i = saute_espaces(s, r.pos)
+        if i < n and byte_at(s, i) == 44:
+            i += 1
+        elif i < n and byte_at(s, i) == 125:
+            return resv_ok(i + 1, Object(entrees))
+        else:
+            return resv_err(i, "virgule ou accolade fermante attendue")
+
+# profondeur = nombre de conteneurs englobants ; un nouveau
+# conteneur qui porterait la profondeur à 129 est refusé.
+pure def p_valeur(s: String, pos: Int, profondeur: Int) -> ResV:
+    let i = saute_espaces(s, pos)
+    let n = byte_len(s)
+    if i >= n:
+        return resv_err(i, "valeur attendue")
+    let b = byte_at(s, i)
+    if b == 123:
+        if profondeur + 1 > 128:
+            return resv_err(i, "profondeur maximale dépassée")
+        return p_objet(s, i, profondeur + 1)
+    if b == 91:
+        if profondeur + 1 > 128:
+            return resv_err(i, "profondeur maximale dépassée")
+        return p_tableau(s, i, profondeur + 1)
+    if b == 34:
+        let r = p_chaine(s, i)
+        if r.err:
+            return resv_err(r.eoff, r.emsg)
+        return resv_ok(r.pos, Text(r.texte))
+    if b == 116:
+        return p_litteral(s, i, "true", Boolean(true))
+    if b == 102:
+        return p_litteral(s, i, "false", Boolean(false))
+    if b == 110:
+        return p_litteral(s, i, "null", Null)
+    if b == 45 or est_chiffre(b):
+        return p_nombre(s, i)
+    return resv_err(i, "valeur attendue")
+
+pub pure def parse(texte: String) -> Result[JsonValue, JsonError]:
+    let r = p_valeur(texte, 0, 0)
+    if r.err:
+        return Err(JsonError(r.eoff, r.emsg))
+    let i = saute_espaces(texte, r.pos)
+    if i < byte_len(texte):
+        return Err(JsonError(i, "contenu après la valeur"))
+    return Ok(r.valeur)
+
+# --- Génération ---
+
+# Vrai si la représentation décimale s n'a ni point ni exposant :
+# elle a alors la forme d'un littéral entier JSON.
+pure def forme_entiere(s: String) -> Bool:
+    for b in string_bytes(s):
+        let v = uint_to_int(b)
+        if v == 46 or v == 101 or v == 69:
+            return false
+    return true
+
+pure def ecrit_mot(acc: Array[UInt], mot: String) -> Array[UInt]:
+    let mut r = acc
+    for b in string_bytes(mot):
+        r = array_push[UInt](r, b)
+    return r
+
+pure def chiffre_hexa(d: Int) -> UInt:
+    if d < 10:
+        return int_to_uint(48 + d)
+    return int_to_uint(87 + d)
+
+pure def ecrit_chaine(acc: Array[UInt], s: String) -> Array[UInt]:
+    let mut r = array_push[UInt](acc, int_to_uint(34))
+    for b in string_bytes(s):
+        let v = uint_to_int(b)
+        if v == 34:
+            r = array_push[UInt](r, int_to_uint(92))
+            r = array_push[UInt](r, int_to_uint(34))
+        elif v == 92:
+            r = array_push[UInt](r, int_to_uint(92))
+            r = array_push[UInt](r, int_to_uint(92))
+        elif v == 8:
+            r = array_push[UInt](r, int_to_uint(92))
+            r = array_push[UInt](r, int_to_uint(98))
+        elif v == 12:
+            r = array_push[UInt](r, int_to_uint(92))
+            r = array_push[UInt](r, int_to_uint(102))
+        elif v == 10:
+            r = array_push[UInt](r, int_to_uint(92))
+            r = array_push[UInt](r, int_to_uint(110))
+        elif v == 13:
+            r = array_push[UInt](r, int_to_uint(92))
+            r = array_push[UInt](r, int_to_uint(114))
+        elif v == 9:
+            r = array_push[UInt](r, int_to_uint(92))
+            r = array_push[UInt](r, int_to_uint(116))
+        elif v < 32:
+            r = array_push[UInt](r, int_to_uint(92))
+            r = array_push[UInt](r, int_to_uint(117))
+            r = array_push[UInt](r, int_to_uint(48))
+            r = array_push[UInt](r, int_to_uint(48))
+            r = array_push[UInt](r, chiffre_hexa(v / 16))
+            r = array_push[UInt](r, chiffre_hexa(v % 16))
+        else:
+            r = array_push[UInt](r, b)
+    return array_push[UInt](r, int_to_uint(34))
+
+pure def ecrit_valeur(acc: Array[UInt], v: JsonValue) -> Array[UInt]:
+    match v:
+        Null:
+            return ecrit_mot(acc, "null")
+        Boolean(b):
+            if b:
+                return ecrit_mot(acc, "true")
+            return ecrit_mot(acc, "false")
+        Integer(x):
+            return ecrit_mot(acc, to_string(x))
+        Floating(f):
+            let fs = float_to_string(f)
+            if fs == "inf" or fs == "-inf" or fs == "nan":
+                return ecrit_mot(acc, "null")
+            if forme_entiere(fs):
+                return ecrit_mot(acc, concat(fs, ".0"))
+            return ecrit_mot(acc, fs)
+        Text(t):
+            return ecrit_chaine(acc, t)
+        List(elements):
+            let mut r = array_push[UInt](acc, int_to_uint(91))
+            let mut premier = true
+            for el in elements:
+                if premier:
+                    premier = false
+                else:
+                    r = array_push[UInt](r, int_to_uint(44))
+                r = ecrit_valeur(r, el)
+            return array_push[UInt](r, int_to_uint(93))
+        Object(entrees):
+            let mut r = array_push[UInt](acc, int_to_uint(123))
+            let mut premier = true
+            for e in entrees:
+                if premier:
+                    premier = false
+                else:
+                    r = array_push[UInt](r, int_to_uint(44))
+                r = ecrit_chaine(r, e.key)
+                r = array_push[UInt](r, int_to_uint(58))
+                r = ecrit_valeur(r, e.value)
+            return array_push[UInt](r, int_to_uint(125))
+
+pub pure def stringify(v: JsonValue) -> String:
+    match string_from_bytes(ecrit_valeur(array_new[UInt](), v)):
+        Ok(t):
+            return t
+        Err(_):
+            return ""
+
+pure def indentation(niveau: Int) -> String:
+    let mut r = ""
+    let mut i = 0
+    while i < niveau:
+        r = concat(r, "  ")
+        i += 1
+    return r
+
+pure def joli(v: JsonValue, niveau: Int) -> String:
+    match v:
+        List(elements):
+            if array_len[JsonValue](elements) == 0:
+                return "[]"
+            let mut r = "["
+            let mut premier = true
+            for el in elements:
+                if premier:
+                    premier = false
+                else:
+                    r = concat(r, ",")
+                r = concat(r, "\n")
+                r = concat(r, indentation(niveau + 1))
+                r = concat(r, joli(el, niveau + 1))
+            r = concat(r, "\n")
+            r = concat(r, indentation(niveau))
+            r = concat(r, "]")
+            return r
+        Object(entrees):
+            if array_len[JsonEntry](entrees) == 0:
+                return "{}"
+            let mut r = "{"
+            let mut premier = true
+            for e in entrees:
+                if premier:
+                    premier = false
+                else:
+                    r = concat(r, ",")
+                r = concat(r, "\n")
+                r = concat(r, indentation(niveau + 1))
+                r = concat(r, stringify(Text(e.key)))
+                r = concat(r, " : ")
+                r = concat(r, joli(e.value, niveau + 1))
+            r = concat(r, "\n")
+            r = concat(r, indentation(niveau))
+            r = concat(r, "}")
+            return r
+        _:
+            return stringify(v)
+
+pub pure def pretty(v: JsonValue) -> String:
+    return joli(v, 0)
+
+# --- Accesseurs ---
+
+pub pure def get(v: JsonValue, cle: String) -> Option[JsonValue]:
+    match v:
+        Object(entrees):
+            for e in entrees:
+                if e.key == cle:
+                    return Some(e.value)
+            return None
+        _:
+            return None
+
+pub pure def has(v: JsonValue, cle: String) -> Bool:
+    match get(v, cle):
+        Some(_):
+            return true
+        None:
+            return false
+
+pub pure def as_int(v: JsonValue) -> Option[Int]:
+    match v:
+        Integer(x):
+            return Some(x)
+        Floating(f):
+            if f != f:
+                return None
+            if f < -9223372036854775808.0 or f >= 9223372036854775808.0:
+                return None
+            let t = float_to_int(f)
+            if int_to_float(t) == f:
+                return Some(t)
+            return None
+        _:
+            return None
+
+pub pure def as_float(v: JsonValue) -> Option[Float]:
+    match v:
+        Integer(x):
+            return Some(int_to_float(x))
+        Floating(f):
+            return Some(f)
+        _:
+            return None
+
+pub pure def as_string(v: JsonValue) -> Option[String]:
+    match v:
+        Text(t):
+            return Some(t)
+        _:
+            return None
+
+pub pure def as_bool(v: JsonValue) -> Option[Bool]:
+    match v:
+        Boolean(b):
+            return Some(b)
+        _:
+            return None
