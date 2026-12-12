@@ -142,3 +142,33 @@ runtime C compilé en bitcode (`clang-18`, `llvm-link-18`), ce qui
 garantit la même sémantique d'exécution des deux côtés. La parité
 est vérifiée par un test différentiel C11 contre LLVM sur un corpus
 de programmes (sorties et codes comparés octet pour octet).
+
+# 11. Couche TOM Optimizer (1.5, OD-099)
+
+Depuis la 1.5, l'architecture est documentée comme une couche
+d'optimisation intermédiaire — TOM-IR → TOM Optimizer → backends
+(`spec/optimizer.md`) — qui regroupe les analyses et transformations
+opérant une seule fois sur l'IR ou l'alimentant, au lieu d'être
+réimplémentées par backend. Deux familles y vivent :
+
+- les **analyses de la passe 5** : le prouveur de contrats et le
+  PGO (1.2, OD-096, `spec/pgo.md`), qui annotent l'émission sans
+  changer de comportement ;
+- les **passes sur l'IR** (`compiler/ir/optimizer.c`, fin de
+  passe 5) : pliage de constantes **gardé** (une opération entière
+  vérifiée n'est pliée que si elle ne peut pas échouer — débordement,
+  diviseur nul et cas `INT64_MIN / -1` jugés en arithmétique exacte ;
+  sinon l'instruction reste et lève TOM-RUN-001/002 à l'exécution)
+  et élimination de code mort **à liste blanche** (blocs
+  inaccessibles ; instructions inutilisées non fautives et sans
+  effet de bord seulement — les opérations vérifiées, les appels,
+  `retain`/`release` et `check.contract` ne sont jamais éliminés).
+
+L'Optimizer est actif par défaut et désactivable par `--no-opt`
+(IR alors strictement identique à celle de la 1.4.0). Chaque passe
+est validée différentiellement (corpus `tests/optimizer/` : C11,
+LLVM optimisé, LLVM `--no-opt` — sorties, codes de sortie et codes
+d'erreur identiques). Règle permanente : aucune optimisation ne
+sacrifie silencieusement une garantie du langage ; les contrôles de
+contrats et l'arithmétique vérifiée restent régis par OD-069 et
+OD-096, hors de portée de l'Optimizer.

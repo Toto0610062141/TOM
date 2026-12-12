@@ -1,7 +1,7 @@
 title: TOM 0.6 — Bibliothèque standard
 subtitle: Le prélude disponible en 0.5, les modules de la bibliothèque standard écrite en TOM, et le catalogue des modules prévus.
 short: Bibliothèque standard
-status: **Statut.** Le prélude (section 2) est ratifié (OD-058, étendu par OD-066 et OD-067, puis DR-03, DR-05 et DR-06) et implémenté ; le jalon 0.5 y ajoute huit primitives (fichiers, octets, horloge monotone) et les modules écrits en TOM `std.text`, `std.collections`, `std.io`, `std.time` (`spec/stdlib-api.toml`). La version 1.4 (OD-098) y ajoute six primitives de système de fichiers (section 2.6) et trois modules écrits en TOM : `std.json`, `std.path`, `std.fs` (section 3). Le catalogue de la section 5 reste une proposition de conception pour ce qui n'a pas été réalisé depuis : ces fonctions n'existent pas encore et ne doivent pas être codées avant la ratification des décisions dont elles dépendent (alias, Option/Result manipulables).
+status: **Statut.** Le prélude (section 2) est ratifié (OD-058, étendu par OD-066 et OD-067, puis DR-03, DR-05 et DR-06) et implémenté ; le jalon 0.5 y ajoute huit primitives (fichiers, octets, horloge monotone) et les modules écrits en TOM `std.text`, `std.collections`, `std.io`, `std.time` (`spec/stdlib-api.toml`). La version 1.4 (OD-098) y ajoute six primitives de système de fichiers (section 2.6) et trois modules écrits en TOM : `std.json`, `std.path`, `std.fs` (section 3). La version 1.5 (OD-100) y ajoute douze primitives (section 2.7 : onze fonctions libm et l'horloge temps réel), deux modules écrits en TOM — `std.math`, `std.encoding` — et l'extension civile de `std.time` (section 3.4) ; `std.regex`, `std.process` et `std.env` sont reportés par décision motivée (OD-100 points 8 à 10). Le catalogue de la section 5 reste une proposition de conception pour ce qui n'a pas été réalisé depuis : ces fonctions n'existent pas encore et ne doivent pas être codées avant la ratification des décisions dont elles dépendent (alias, Option/Result manipulables).
 
 # 1. Principes
 
@@ -159,6 +159,33 @@ def main() -> Int:
 ```
 
 
+## 2.7 Primitives mathématiques et horloge temps réel (1.5, OD-100)
+
+Douze primitives [prelude_1_5], disponibles sans `import`. Onze sont
+pures et reprennent la sémantique IEEE-754 / libm des fonctions de
+0.1 (`sqrt`, `sin`, `cos`, `log`, `pow`) : `exp(Float) -> Float`,
+`tan(Float) -> Float`, `asin(Float) -> Float`, `acos(Float) ->
+Float`, `atan(Float) -> Float`, `atan2(Float, Float) -> Float`,
+`hypot(Float, Float) -> Float`, `floor(Float) -> Float`,
+`ceil(Float) -> Float`, `trunc(Float) -> Float`, `round(Float) ->
+Float`. Elles sont des primitives et non des dérivations en TOM :
+`floor` et consorts doivent rendre un `Float` pour toute entrée
+(infinis et NaN compris), ce que `float_to_int` — qui lève
+TOM-RUN-009 hors plage — ne permet pas ; `exp` par `pow(e, x)`
+subirait un double arrondi. La douzième, impure, est
+`realtime_ns() -> Int` : nanosecondes de l'horloge temps réel
+(CLOCK_REALTIME) depuis l'époque Unix, au précédent de
+`monotonic_ns` (0.5).
+
+```tom
+def main() -> Int:
+    assert(floor(2.7) == 2.0 and ceil(2.1) == 3.0, "arrondis")
+    assert(round(2.5) == 3.0 and round(-2.5) == -3.0, "demis : en s'éloignant de zéro")
+    assert(trunc(-2.7) == -2.0, "troncature")
+    return 0
+```
+
+
 # 3. Les modules 1.4 : std.json, std.path, std.fs (OD-098)
 
 Trois modules écrits en TOM, embarqués dans tomc et importables par
@@ -302,6 +329,43 @@ def main() -> Int:
             return 1
 ```
 
+## 3.4 Les modules 1.5 : std.math, std.encoding, std.time étendu (OD-100)
+
+Trois modules écrits en TOM, au même régime que ceux de la 1.4
+(catalogue `spec/stdlib-api.toml` [stdlib_1_5], corpus
+`tests/stdlib` sur les deux backends).
+
+- `std.math` (nouveau, pur) : `pi()`, `e()`, `tau()` — des
+  fonctions, TOM n'ayant pas de constantes de module —, `log10`,
+  `log2` (dérivés de `log`, perte bornée à quelques ulp documentée),
+  `abs_float`, `min_float`, `max_float` (NaN propagé), `clamp`,
+  `to_radians`, `to_degrees`, `is_nan`, `is_inf`, `is_finite`,
+  `gcd`, `lcm` (signes ignorés, `gcd(0, 0) = 0`, débordements en
+  TOM-RUN-001, jamais silencieux). Les fonctions libm de la
+  section 2.7 sont celles du prélude, utilisées sous leur nom, non
+  ré-enveloppées (masquage TOM-NAME-003, précédent OD-098 point 9).
+- `std.encoding` (nouveau, pur) : `hex_encode`, `hex_decode`,
+  `base64_encode`, `base64_decode` (RFC 4648, alphabet standard,
+  avec padding) sur `Array[UInt]`, plus les enveloppes `*_string`.
+  Tout décodage invalide rend `None` — erreurs en valeur, aucun
+  crash. Aller-retour vérifié par le corpus, octets non-ASCII
+  compris.
+- `std.time` (étendu, API 0.5 inchangée) : l'horloge murale
+  s'ajoute à l'horloge monotone — `WallTime` (distinct d'`Instant`),
+  `wall_now()`, conversion civile `to_civil` / `from_civil`
+  (algorithme de Hinnant en TOM pur), `format_iso` (« 2026-12-12T03:08:34Z »)
+  et `format_duration`. **UTC seulement** : les fuseaux horaires
+  sont hors périmètre, et le domaine représentable est borné par
+  les nanosecondes de `Int` (environ les années 1677 à 2262).
+
+`std.collections` (0.5) est audité et consigné sain ; il reçoit un
+corpus `tests/stdlib/collections` qui le couvre au même niveau que
+les modules 1.4. `std.regex`, `std.process` et `std.env` sont
+**reportés** par OD-100 (points 8 à 10) : moteur d'expressions
+régulières à concevoir, surface impure de processus non spécifiée,
+modèle d'environnement à trancher — un report justifié plutôt qu'un
+module bâclé.
+
 # 4. Mémoire (OD-010, DR-06)
 
 Il n'y a pas de ramasse-miettes en 0.3. Les chaînes et les tableaux sont gérés par comptage de références : `let b = a` partage le stockage (compteur +1), une écriture dans un tableau partagé détache d'abord une copie (copie à l'écriture), une réaffectation ou une sortie de portée décrémente le compteur. Les littéraux de chaîne sont immortels. Limite 0.3 : les temporaires (résultats intermédiaires d'expressions, valeurs rendues puis ignorées) ne sont jamais libérés ; la mémoire est rendue au système à la fin du processus. Un programme qui appelle `to_string` dans une très longue boucle consomme donc de la mémoire proportionnellement. C'est une limite annoncée, pas une garantie du langage.
@@ -316,9 +380,9 @@ Organisation des modules prévue par les documents de conception :
 | `collections` | `Array`, `Map`, `Set`, `Queue`, `Stack` | `Array` existe depuis 0.3 (DR-06) ; `Map`, `Set`, `Queue`, `Stack` attendent les alias (OD-005) |
 | `text` | chaînes, Unicode, analyse et formatage | `parse_int` déjà disponible ; surcharge (OD-058) ; **réalisé en partie en 1.4** : l'analyse et le formatage JSON vivent dans `std.json` (section 3.1) |
 | `io` | fichiers, flux, chemins, erreurs | **réalisé** : contenu des fichiers en 0.5 (`std.io`, primitives `read_file` et consorts), système de fichiers en 1.4 (`std.fs`, section 3.3) et chemins lexicaux en 1.4 (`std.path`, section 3.2) ; les flux restent proposés |
-| `math` | fonctions numériques et constantes | — |
-| `time` | durées, instants, horloges | effets (OD-006) |
-| `process` | arguments, environnement, code de sortie | `arg_count`/`arg` déjà disponibles ; modules (OD-014) |
+| `math` | fonctions numériques et constantes | **réalisé en 1.5** : primitives libm [prelude_1_5] (section 2.7) et module `std.math` (section 3.4) |
+| `time` | durées, instants, horloges | **réalisé** : horloge monotone en 0.5 (`std.time`), horloge murale et temps civil UTC en 1.5 (section 3.4) ; fuseaux horaires non traités |
+| `process` | arguments, environnement, code de sortie | `arg_count`/`arg` déjà disponibles ; module **reporté en 1.5** (OD-100 point 9 : surface impure non spécifiée) |
 | `sync` | mutex, atomiques, canaux | concurrence (OD-013) |
 | `net` | sockets, HTTP | phase ultérieure |
 | `crypto` | hachage via implémentation auditée | phase ultérieure |

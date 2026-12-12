@@ -1,6 +1,10 @@
 # État de la spécification TOM
 
-Révision 2026-12-12 (version 1.4.0 « Stdlib » livrée : OD-098, `spec/stdlib-api.toml`
+Révision 2026-12-12 (version 1.5.0 « Écosystème » livrée : OD-099 et OD-100,
+`spec/optimizer.md`, `spec/stdlib-api.toml` [prelude_1_5]/[stdlib_1_5],
+matrice `docs/conformance/matrice-contrats-zeta.md`, rapport
+`docs/milestones/1.5.md` ;
+révision antérieure 2026-12-12, version 1.4.0 « Stdlib » livrée : OD-098, `spec/stdlib-api.toml`
 [prelude_1_4]/[stdlib_1_4], rapport `docs/milestones/1.4.md` ;
 révision antérieure 2026-12-11, version 1.3.0 « FFI » livrée : OD-097, `spec/ffi.md`, rapport `docs/milestones/1.3.md` ;
 révision antérieure 2026-12-10, jalon 1.0 livré : édition 1.0.0 figée ; révisions
@@ -863,6 +867,86 @@ compilateur : **1.0.0**. Critère central atteint et prouvé :
   `~/workspace/your_files/TOM-Developer-Kit-1.4.zip` vérifiée
   depuis une extraction fraîche (build + `make test` complets
   depuis l'extraction, `tomc --version` = 1.4.0).
+
+- **Version 1.5.0 livrée le 2026-12-12 — Écosystème (clôture de la
+  feuille de route déléguée)** : rapport de jalon
+  `docs/milestones/1.5.md` (rapports de travail des trois volets :
+  `1.5-optimizer-travail.md`, `1.5-stdlib-travail.md`,
+  `1.5-conformance-travail.md`). **Volet Optimizer (OD-099)** :
+  couche TOM Optimizer formalisée dans `spec/optimizer.md`
+  (architecture TOM-IR → TOM Optimizer → backends ; le PGO de la
+  1.2 y prend sa place comme analyse de la couche, comportement
+  inchangé) ; passes sur l'IR en fin de passe 5
+  (`compiler/ir/optimizer.c`) : pliage de constantes gardé (une
+  opération entière vérifiée n'est pliée que si elle ne peut pas
+  échouer — débordement, diviseur nul, `INT64_MIN / -1` jugés en
+  `__int128` exact ; sinon l'instruction reste et lève
+  TOM-RUN-001/002) et élimination de code mort à liste blanche
+  (blocs inaccessibles ; instructions inutilisées non fautives et
+  sans effet seulement — opérations vérifiées, `get.index`,
+  appels, `retain`/`release`, `make.*`, `store`, `check.contract`
+  jamais éliminés) ; `--no-opt` (build, run, ir) rend l'IR
+  strictement identique à celle de la 1.4.0 ; corpus différentiel
+  `tests/optimizer/` (13 cas × 3 configurations + croisé PGO).
+  tomc-sh n'implémente pas l'Optimizer (précédent OD-093).
+  **Volet Stdlib (OD-100)** : douze primitives [prelude_1_5] —
+  onze libm pures (`exp`, `tan`, `asin`, `acos`, `atan`, `atan2`,
+  `hypot`, `floor`, `ceil`, `trunc`, `round` ; primitives car non
+  dérivables proprement : domaine IEEE complet, pas de double
+  arrondi) et `realtime_ns` (impure, CLOCK_REALTIME) — câblées
+  partout, TOM-SH compris (identifiants 49–60) ; modules écrits en
+  TOM : `std.math` (nouveau : `pi`/`e`/`tau` en fonctions,
+  `log10`/`log2` dérivés de `log` avec perte bornée documentée,
+  `abs_float`, `min_float`/`max_float`, `clamp`, degrés/radians,
+  `is_nan`/`is_inf`/`is_finite`, `gcd`/`lcm`), `std.encoding`
+  (nouveau, TOM pur : hexadécimal et base64 RFC 4648 sur
+  `Array[UInt]` et enveloppes String, erreurs en valeur `None`),
+  `std.time` étendu (`WallTime` distinct d'`Instant`, `Civil`,
+  `to_civil`/`from_civil` en TOM pur, `format_iso`,
+  `format_duration` — UTC seulement, fuseaux hors périmètre,
+  domaine ≈ années 1677–2262) ; `std.collections` audité sain et
+  couvert par un corpus dédié ; `std.regex`, `std.process`,
+  `std.env` **reportés** par OD-100 points 8 à 10 (raisons
+  consignées). Corpus `tests/stdlib/` : 7 modules, 74 PASS sur les
+  deux backends. **Volet Conformance** : matrice
+  `docs/conformance/matrice-contrats-zeta.md` — 174 règles
+  normatives des deux piliers (92 contrats, 82 zêtas dont
+  D-01 à D-12), statuts à la livraison : 145 COUVERT, 22 PARTIEL,
+  7 TROU nommés ; 25 cas ajoutés (contrats C043–C054, compilateur
+  K156–K165 et X139–X141, harnais zêta étendu) ; contrôle mécanique
+  `scripts/check_matrice_conformance.py` (section 10 de la
+  conformité). Trois écarts spec/compilateur consignés, **non
+  corrigés** et non maquillés : EC-1 (R4 ne calcule pas les
+  intervalles de la division et du modulo à diviseur sans zéro —
+  TROU CT-6.8-02), EC-2 (marquage « débordement possible » du
+  §6.3 contre annulation symbolique de R2 — PARTIEL CT-6.3-07,
+  arbitrage requis), EC-3 (valeur Zeta en paramètre refusée par
+  TOM-TYPE-001 au lieu du TOM-TYPE-028 prescrit — mineur,
+  ZT-3-05). Portes : `make test` gcc **1 308 contrôles, 0 FAIL**
+  (1 225 de la 1.4, +83 : corpus optimizer 13, corpus stdlib +34,
+  contrats +12, compilateur +13, zêta +5, solde réparti sur les
+  autres harnais) ;
+  `make test` clang-18 **1 308, 0 FAIL** ; `make sanitize`
+  **1 308, 0 FAIL** ; `make fuzz` vert (différentiel 500
+  programmes, 0 échec) ; `make conformance` **13 PASS, 0 FAIL**
+  (10 sections, livre 215/215 blocs, matrice cohérente) ; point
+  fixe stage2.c ≡ stage3.c maintenu. Livre « Apprendre TOM » :
+  chapitre 12 (horloge murale, sections `std.math` et
+  `std.encoding`, exercice 7), chapitre 14 (PGO et Optimizer en
+  §14.10, conformité en §14.13, exercice 6), annexes A (corrigés
+  des exercices ajoutés) et C, PDF régénéré (209 pages, 215/215
+  blocs vérifiés) ; PDF du kit TOM_02, TOM_04, TOM_05 régénérés
+  par `make pdf`. Archive
+  `~/workspace/your_files/TOM-Developer-Kit-1.5.zip` vérifiée
+  depuis une extraction fraîche (build + `make test` complets
+  depuis l'extraction, `tomc --version` = 1.5.0). **État de
+  préparation TOM UI** (mission séparée du 18 déc.) : prérequis en
+  place — FFI 1.3 (niveaux A/B/C, ABI versionnée, callbacks,
+  exports, bibliothèques partagées) pour le pont Rust, stdlib 1.4
+  et 1.5 ; restent hors langage : l'installation de cargo/rustc
+  sur la machine, et `std.process`/`std.env` reportés (OD-100) si
+  un besoin d'outillage les réclame. La feuille de route déléguée
+  s'arrête à la 1.5 : aucun chantier ultérieur n'est lancé.
 
 ## Baseline vérifiée le 2026-12-09 (étape 0 de la mission 0.1 → 1.0)
 

@@ -861,6 +861,48 @@ SYBIL TOM validé de bout en bout sous backend LLVM
   branché dans `make test` et la section 8 de la conformité.
   tomc-sh n'implémente pas l'Optimizer (parité comportementale).
 
+## Écosystème 1.5, volet Stdlib — implémenté (OD-100)
+
+Spécification : `spec/stdlib-api.toml` ([prelude_1_5] et
+[stdlib_1_5]), décision OD-100 ; rapport :
+`docs/milestones/1.5.md`.
+
+- **Primitives [prelude_1_5]** : onze fonctions libm pures (`exp`,
+  `tan`, `asin`, `acos`, `atan`, `atan2`, `hypot`, `floor`, `ceil`,
+  `trunc`, `round` — primitives car non dérivables proprement en
+  TOM : domaine IEEE complet, pas de double arrondi) et
+  `realtime_ns` (impure, CLOCK_REALTIME). Câblage complet :
+  prélude, runtime, backends C11 et LLVM, et TOM-SH
+  (identifiants 49–60, `spec/selfhost.md` §2.5) — point fixe
+  d'auto-hébergement maintenu.
+- **Modules en TOM** : `std.math` (nouveau : constantes en
+  fonctions, `log10`/`log2` dérivés, `clamp`, `gcd`/`lcm`,
+  classification des flottants), `std.encoding` (nouveau :
+  hexadécimal et base64 RFC 4648 sur `Array[UInt]`, erreurs en
+  valeur `None`), `std.time` étendu (horloge murale `WallTime`,
+  temps civil UTC `to_civil`/`from_civil`, `format_iso`,
+  `format_duration` — UTC seulement). `std.collections` audité
+  sain et couvert par un corpus dédié. `std.regex`, `std.process`
+  et `std.env` reportés par OD-100 (points 8 à 10, raisons
+  consignées).
+- **Tests** : corpus `tests/stdlib/` étendu à 7 modules (74 PASS,
+  deux backends) ; section 9 de la conformité.
+
+## Écosystème 1.5, volet Conformance — implémenté
+
+- **Matrice de couverture** `docs/conformance/matrice-contrats-zeta.md` :
+  174 règles normatives des deux piliers (contrats :
+  `spec/contracts.toml` ; zêtas : `spec/zeta.md` et D-01 à D-12),
+  chacune avec son statut (145 COUVERT, 22 PARTIEL, 7 TROU nommés)
+  et ses cas. Corpus étendus : contrats C043–C054, compilateur
+  K156–K165 et X139–X141, harnais zêta étendu.
+- **Contrôle mécanique** `scripts/check_matrice_conformance.py`
+  (section 10 de la conformité) : cohérence matrice ↔ disque dans
+  les deux sens. Trois écarts spec/compilateur consignés, non
+  corrigés en silence : EC-1 (R4 et division/modulo), EC-2
+  (marquage de débordement §6.3), EC-3 (code TOM-TYPE-028) — voir
+  `docs/milestones/1.5.md`.
+
 ## Limites annoncées (0.3 et 0.4)
 
 - **1.0 / tomc-sh** : périmètre TOM-SH seulement (voir ci-dessus) —

@@ -82,3 +82,29 @@ Après l'audit du 9 décembre 2026, les campagnes ont été relancées sous ASan
 - `make sanitize` et `make fuzz` au moins chaque jour, avec rotation des graines.
 - Tout échec de fuzzing devient un cas permanent du corpus.
 - Les mesures de performance seront suivies séparément, sur plusieurs exécutions, sans seuil universel.
+
+# 7. Révision 1.5 — TOM Conformance (2026-12-12, OD-099, OD-100)
+
+Ce document décrit l'état historique de la suite (0.4) ; l'état
+courant de la conformité est tenu par `make conformance`
+(`scripts/run_conformance.sh`, 10 sections : graphe zêta, ASan
+LLVM, canari `array_push`, exemples du livre, PGO, FFI, stdlib 1.4,
+Optimizer, stdlib 1.5, contrats et zêta) — **13 PASS, 0 FAIL** à la
+livraison de la 1.5, et par la suite complète `make test`
+(**1 308 contrôles, 0 FAIL** sous gcc ; voir
+`docs/milestones/1.5.md`).
+
+Nouveauté de méthode en 1.5 : la couverture des deux piliers du
+langage est mesurée règle par règle. La matrice
+`docs/conformance/matrice-contrats-zeta.md` inventorie **174
+règles** normatives (92 de `spec/contracts.toml`, 82 de
+`spec/zeta.md` et des décisions D-01 à D-12) et donne pour chacune
+son statut — à la livraison : 145 COUVERT, 22 PARTIEL, 7 TROU, les
+trous nommés avec leur raison — et les cas qui la couvrent. Un
+contrôle mécanique (`scripts/check_matrice_conformance.py`,
+section 10 de la conformité) échoue si un cas référencé disparaît
+ou si une règle perd sa couverture déclarée. Le corpus différentiel
+de l'Optimizer (`tests/optimizer/`) et le corpus stdlib étendu
+(74 PASS sur les deux backends, modules 0.5, 1.4 et 1.5) complètent
+le dispositif ; `std.text` et `std.io` restent sans corpus dédié,
+nommés comme tels dans l'en-tête du script de conformité.
