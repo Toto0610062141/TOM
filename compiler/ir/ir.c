@@ -13,6 +13,7 @@
  * nœud phi : les valeurs qui traversent les blocs (if, and/or, for)
  * transitent par des emplacements temporaires créés par l'émetteur. */
 #include "ir.h"
+#include "optimizer.h" /* 1.5 (OD-099) : couche TOM Optimizer */
 
 #include "../typecheck/typecheck.h"
 #include "../verifier/verifier.h" /* PGO 1.2 : TomPgoInfo / tom_pgo_proven */
@@ -3278,7 +3279,7 @@ static void collect_type_decls(IrGen *g) {
 /* ------------------------------------------------------------------ */
 /* Construction, sérialisation, libération                             */
 
-TomIrModule *tom_ir_build(const TomProgram *prog, const char *source_name, bool pgo) {
+TomIrModule *tom_ir_build(const TomProgram *prog, const char *source_name, bool pgo, bool opt) {
     IrGen g;
     memset(&g, 0, sizeof g);
     g.prog = prog;
@@ -3406,6 +3407,10 @@ TomIrModule *tom_ir_build(const TomProgram *prog, const char *source_name, bool 
     free(g.slot_types);
     free(g.sym_slot);
     free(g.node_slot);
+    /* 1.5 (OD-099, spec/optimizer.md) : couche TOM Optimizer, en fin
+     * de passe 5, une seule fois pour tous les consommateurs de
+     * l'IR. --no-opt (opt == false) : module de la 1.4.0, inchangé. */
+    if (opt) tom_ir_optimize(m);
     return m;
 }
 
@@ -3458,8 +3463,8 @@ void tom_ir_free(TomIrModule *m) {
     free(m);
 }
 
-void tom_ir_program(FILE *out, const TomProgram *prog, const char *source_name, bool pgo) {
-    TomIrModule *m = tom_ir_build(prog, source_name, pgo);
+void tom_ir_program(FILE *out, const TomProgram *prog, const char *source_name, bool pgo, bool opt) {
+    TomIrModule *m = tom_ir_build(prog, source_name, pgo, opt);
     tom_ir_write(out, m);
     tom_ir_free(m);
 }

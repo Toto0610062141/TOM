@@ -221,6 +221,14 @@ comparaisons du §5, dans un répertoire de travail neuf.
   chantier ultérieur éventuel. (Les constructions qualifiées, elles,
   sont alignées depuis le correctif 1.4 de `resolve_member` :
   variant qualifié nu et visibilité `pub`, TOM-NAME-006.)
+- **TOM Optimizer (1.5, OD-099)** : tomc-sh n'implémente pas la
+  couche TOM Optimizer (pliage de constantes et élimination de code
+  mort sur l'IR, `spec/optimizer.md`), au même titre qu'il
+  n'implémente ni le PGO (OD-096 point 7) ni ZÊTA (OD-093) :
+  l'Optimizer n'agit que sur l'IR produite par le bootstrap C, la
+  parité d'auto-hébergement est comportementale (corpus exécuté),
+  et le point fixe stage2.c ≡ stage3.c est insensible à
+  l'Optimizer.
 - La mission §1.2 dit « tomc est réécrit en TOM » sans restriction ;
   la 1.0 livre la réécriture sur le sous-ensemble TOM-SH 1.0 (§2).
   La parité fonctionnelle complète (génériques utilisateur, traits,

@@ -57,9 +57,9 @@ $(GEN): $(EMBED) runtime/tom_runtime.h spec/diagnostics.toml stdlib/text.tom std
 	$(EMBED) tom_embedded_std_fs stdlib/fs.tom >> $@.tmp
 	mv $@.tmp $@
 
-$(TOMC): $(LIB) $(HDR) compiler/ir/ir.c compiler/ir/ir.h compiler/driver/tomc.c compiler/driver/program.c compiler/driver/embedded.h $(GEN)
+$(TOMC): $(LIB) $(HDR) compiler/ir/ir.c compiler/ir/ir.h compiler/ir/optimizer.c compiler/ir/optimizer.h compiler/driver/tomc.c compiler/driver/program.c compiler/driver/embedded.h $(GEN)
 	@mkdir -p $(BUILD)
-	$(CC) $(CSTD) $(WARN) $(CFLAGS) $(EXTRA) -o $@ $(LIB) compiler/ir/ir.c compiler/driver/tomc.c compiler/driver/program.c $(GEN)
+	$(CC) $(CSTD) $(WARN) $(CFLAGS) $(EXTRA) -o $@ $(LIB) compiler/ir/ir.c compiler/ir/optimizer.c compiler/driver/tomc.c compiler/driver/program.c $(GEN)
 
 $(TOMLEX): $(LIB) $(HDR) tools/tomlex.c
 	@mkdir -p $(BUILD)

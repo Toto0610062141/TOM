@@ -13,6 +13,15 @@ par le test différentiel C11 contre LLVM.
 (`spec/cli.toml`). Le format est **stable** : même programme, même IR,
 octet pour octet.
 
+Depuis la 1.5 (OD-099), l'IR écrite par `tomc ir` et consommée par
+le backend LLVM est l'IR **optimisée** : entre l'émission et la
+consommation, la couche TOM Optimizer (`spec/optimizer.md` — pliage
+de constantes, élimination de code mort) transforme l'IR sans en
+changer le format ni la sémantique. `--no-opt` (`spec/cli.toml`)
+produit l'IR non optimisée, strictement identique à celle de la
+1.4.0. Le présent document reste la source de vérité du format ;
+`spec/optimizer.md` est celle des transformations.
+
 ## 1. Structure d'un module IR
 
 ```text

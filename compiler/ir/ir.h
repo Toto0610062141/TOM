@@ -83,8 +83,12 @@ typedef struct {
  * base du fichier d'entrée (en-tête seulement, aucun chemin).
  * PGO (1.2, OD-096, spec/pgo.md §4) : pgo autorise les formes natives
  * suffixées « n » pour les opérations prouvées ; pgo == false n'émet
- * aucune forme « n » (IR intégralement vérifiée, comme en 1.1.2). */
-TomIrModule *tom_ir_build(const TomProgram *prog, const char *source_name, bool pgo);
+ * aucune forme « n » (IR intégralement vérifiée, comme en 1.1.2).
+ * Optimizer (1.5, OD-099, spec/optimizer.md) : opt applique la
+ * couche TOM Optimizer au module construit (pliage de constantes,
+ * code mort) ; opt == false rend le module strictement identique à
+ * celui de la 1.4.0, à PGO égal. */
+TomIrModule *tom_ir_build(const TomProgram *prog, const char *source_name, bool pgo, bool opt);
 
 /* Sérialise le module IR sur out, exactement selon spec/ir.md §1. */
 void tom_ir_write(FILE *out, const TomIrModule *m);
@@ -93,6 +97,6 @@ void tom_ir_write(FILE *out, const TomIrModule *m);
 void tom_ir_free(TomIrModule *m);
 
 /* Raccourci du pilote : construit puis écrit l'IR du programme. */
-void tom_ir_program(FILE *out, const TomProgram *prog, const char *source_name, bool pgo);
+void tom_ir_program(FILE *out, const TomProgram *prog, const char *source_name, bool pgo, bool opt);
 
 #endif
