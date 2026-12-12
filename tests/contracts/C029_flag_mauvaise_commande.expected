@@ -1,6 +1,6 @@
 --- stdout
 --- stderr
-tomc 1.5.1 — compilateur TOM
+tomc 1.5.2 — compilateur TOM
 
 usage :
   tomc check <source.tom> [--format human|json] [--contracts]

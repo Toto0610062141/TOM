@@ -32,7 +32,7 @@
 #include "manifest.h"
 #include "program.h"
 
-#define TOMC_VERSION "1.5.1"
+#define TOMC_VERSION "1.5.2"
 
 enum { EXIT_OK = 0, EXIT_COMPILE = 1, EXIT_USAGE = 2, EXIT_CC = 3 };
 

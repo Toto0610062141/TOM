@@ -928,6 +928,29 @@ Spécification : `spec/stdlib-api.toml` ([prelude_1_5] et
   seul cas existant modifié : C031 (crédit R2 → R4, statut
   PROVED inchangé). Voir `docs/milestones/1.5.1.md`.
 
+## Correctif 1.5.2 — backend C11 : types génériques abstraits
+
+- **Discipline d'émission** (`compiler/backend_c11/codegen.c`) :
+  un type contenant un paramètre de type est une spécialisation
+  abstraite et n'est jamais émis ; trois sites la violaient et
+  produisaient un C invalide (TOM-BUILD-001) pour des programmes
+  légaux qu' LLVM compilait : les callbacks d'éléments de tableau
+  `tom_arr_retain/release_<élément>` d'`emit_helpers` (prototypes
+  et définitions) et les typedefs des branches OPTION/RESULT/FUNC
+  d'`emit_type_rec`. Gardes `type_has_param` ajoutés aux trois
+  sites, comme les appliquaient déjà les typedefs de types
+  utilisateur, les helpers composites, les aides d'égalité et
+  `collect_op_specs`. Déclencheur type : une struct générique à
+  champ `Array` (`Groupe[K, T]` de TOM Flow) manipulée depuis un
+  corps générique.
+- **Défaut voisin** : l'expression d'accès à l'élément de l'aide
+  d'égalité d'un tableau, formée dans un tampon de 64 octets,
+  était tronquée pour les noms C de types longs (les noms C sont
+  de longueur non bornée) ; construction dynamique (`Str`).
+- Cas ajoutés : modules M012/M013 (reprises des sondes TOM Flow
+  s-d9c et s-d9d-v2), compilateur X142–X147, parité P24. Voir
+  `docs/milestones/1.5.2.md`.
+
 ## Limites annoncées (0.3 et 0.4)
 
 - **1.0 / tomc-sh** : périmètre TOM-SH seulement (voir ci-dessus) —

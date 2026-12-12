@@ -1,6 +1,12 @@
 # État de la spécification TOM
 
-Révision 2026-12-12 (version 1.5.1 « Conformité du prouveur » livrée :
+Révision 2026-12-12 (version 1.5.2 « Backend C11 : types génériques
+abstraits » livrée : correctif du backend C11 isolé par la vérification
+TOM Flow 0.2 — les types contenant un paramètre de type ne sont jamais
+émis (callbacks d'éléments de tableau et typedefs Option/Result/fn
+gardés), expression d'égalité de tableau construite dynamiquement ;
+rapport `docs/milestones/1.5.2.md` ;
+révision antérieure 2026-12-12, version 1.5.1 « Conformité du prouveur » livrée :
 OD-101, arbitrage EC-2 ratifié par Thomas, écarts EC-1/EC-2/EC-3
 corrigés, rapport `docs/milestones/1.5.1.md` ;
 révision antérieure 2026-12-12, version 1.5.0 « Écosystème » livrée : OD-099 et OD-100,
@@ -979,6 +985,35 @@ compilateur : **1.0.0**. Critère central atteint et prouvé :
   0 FAIL** (matrice cohérente, livre 217/217 blocs) ; point fixe
   stage2.c ≡ stage3.c maintenu ; mutations du prouveur : 4/4
   toujours détectées.
+
+- **Version 1.5.2 livrée le 2026-12-12 — Backend C11 : types
+  génériques abstraits (correctif)** : rapport de jalon
+  `docs/milestones/1.5.2.md`. Défaut isolé par la vérification par la
+  compilation de la spécification 0.2 de TOM Flow (sondes s-d9c et
+  s-d9d-v2) : une struct générique à champ `Array` manipulée depuis
+  un corps générique produisait un C invalide (TOM-BUILD-001) sur le
+  backend C11, alors que le code est légal (OD-007) et que le backend
+  LLVM l'exécutait correctement. Cause racine : trois sites du
+  backend C11 émettaient des références à des spécialisations
+  abstraites (types contenant un paramètre de type), que le backend
+  n'émet jamais par ailleurs — les callbacks
+  `tom_arr_retain/release_<élément>` d'`emit_helpers` et les typedefs
+  Option/Result/fn d'`emit_type_rec` ; gardes `type_has_param`
+  ajoutés, en cohérence avec la discipline déjà appliquée aux
+  typedefs de types utilisateur, aux helpers composites, aux aides
+  d'égalité et à `collect_op_specs`. Défaut voisin corrigé dans le
+  même chantier : l'expression d'accès à l'élément de l'aide
+  d'égalité d'un tableau était formée dans un tampon de 64 octets et
+  tronquée pour les noms C de types longs (programme légal sans
+  génériques, TOM-BUILD-001) ; construction dynamique désormais.
+  Famille couverte et figée par les cas permanents M012 (reprise de
+  s-d9c), M013 (reprise de s-d9d-v2), X142 à X146 (variantes :
+  tableaux imbriqués, Option, Result, enum générique à charge Array,
+  struct générique imbriquée), X147 (égalité, nom long) et le cas de
+  parité P24. Aucun changement de langage, de spécification ni de
+  statut de preuve. Le backend LLVM n'est pas modifié ; sa limite
+  TOM-BUILD-004 sur les structs génériques imbriquées en argument de
+  type (OD-078) est inchangée.
 
 ## Baseline vérifiée le 2026-12-09 (étape 0 de la mission 0.1 → 1.0)
 
