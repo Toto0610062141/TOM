@@ -194,3 +194,9 @@ dans `spec/selfhost.md` §6).
 - Les instantanés `tests/ir` ne changent que par un pliage ou une
   élimination conforme à ce document ; chaque changement est relu
   contre cette spécification.
+- Corpus PGO préexistant (`tests/pgo/`) : ses motifs d'émission
+  (`expect_ir` / `expect_checked`) portent sur l'émission de la
+  passe 5, donc ils sont vérifiés sur l'IR `--no-opt` depuis la
+  1.5 ; ses quatre configurations d'exécution restent inchangées
+  et couvrent l'IR optimisée (amendement documentaire de
+  `spec/pgo.md` §6, sans changement de comportement du PGO).

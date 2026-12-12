@@ -200,3 +200,11 @@ défaut est l'activation du PGO. L'option ne change rien d'autre.
   les instantanés IR ne changent que là où une opération est
   prouvée (forme `n`), et chaque changement est relu contre cette
   spécification.
+- 1.5 (OD-099, `spec/optimizer.md`) : l'IR par défaut étant
+  désormais optimisée, les motifs d'émission du corpus
+  (`expect_ir` / `expect_checked`) sont vérifiés sur l'IR
+  `--no-opt`, qui est l'émission brute de la passe 5 ; une forme
+  native sur constantes peut être pliée en constante dans l'IR
+  optimisée sans que la preuve soit en cause. Le comportement
+  différentiel des quatre configurations, lui, est inchangé et
+  couvre aussi l'IR optimisée.

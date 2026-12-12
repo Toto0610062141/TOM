@@ -11,12 +11,17 @@
 #   - stderr identique dans les 4 configurations ; pour les pièges,
 #     elle doit contenir le code d'erreur du fichier <cas>.expect_err
 #     (TOM-RUN-001 / TOM-RUN-002) ;
-#   - IR : « tomc ir » (PGO) doit contenir chaque motif de
-#     <cas>.expect_ir (formes natives iaddn/imuln/… attendues : sans
-#     elles, le test ne prouve rien) et chaque motif de
-#     <cas>.expect_checked (formes vérifiées attendues pour les
-#     opérations que la preuve ne doit PAS alléger) ; « tomc ir
-#     --no-pgo » ne doit contenir AUCUNE forme native.
+#   - IR : « tomc ir --no-opt » (PGO, émission brute de la passe 5)
+#     doit contenir chaque motif de <cas>.expect_ir (formes natives
+#     iaddn/imuln/… attendues : sans elles, le test ne prouve rien)
+#     et chaque motif de <cas>.expect_checked (formes vérifiées
+#     attendues pour les opérations que la preuve ne doit PAS
+#     alléger) ; « tomc ir --no-pgo » ne doit contenir AUCUNE forme
+#     native. Depuis la 1.5 (OD-099, spec/optimizer.md), l'IR par
+#     défaut est optimisée : une forme native sur constantes peut y
+#     être pliée en constante — c'est l'émission (ici, --no-opt)
+#     qui fait foi pour la preuve, le comportement différentiel
+#     ci-dessous couvre l'IR optimisée comme les autres.
 #
 # Convention de nommage du corpus (tests/pgo/) :
 #   A*.tom : la preuve RÉUSSIT sur les opérations ciblées (.expect_ir) ;
@@ -79,8 +84,9 @@ check_case() {
     cas=$1
     src="tests/pgo/$cas.tom"
     ok=1
-    # --- IR : formes natives / vérifiées, et --no-pgo intégralement vérifié
-    if ! "$TOMC" ir "$src" > "$TMP/ir.pgo" 2> "$TMP/ir.log"; then
+    # --- IR : formes natives / vérifiées (émission --no-opt, cf.
+    # en-tête), et --no-pgo intégralement vérifié
+    if ! "$TOMC" ir "$src" --no-opt > "$TMP/ir.pgo" 2> "$TMP/ir.log"; then
         echo "FAIL $cas : tomc ir en échec"; sed 's/^/    /' "$TMP/ir.log" | head -3; ok=0
     elif ! "$TOMC" ir "$src" --no-pgo > "$TMP/ir.nopgo" 2>> "$TMP/ir.log"; then
         echo "FAIL $cas : tomc ir --no-pgo en échec"; ok=0
