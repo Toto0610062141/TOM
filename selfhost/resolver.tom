@@ -887,9 +887,28 @@ def resolve_member(rc0: RC, noeud: ast.Node) -> RN:
             let nom = noeud.s
             let fidx = r_find_user_func(rc, target, nom)
             if fidx >= 0:
+                if target != rc.curmod and rc.func_pubs[fidx] == false:
+                    rc = rdiag(rc, noeud.line, noeud.col, "TOM-NAME-006", concat("« ", concat(noeud.kids[0].s, concat(".", concat(nom, " » n'est pas public")))))
+                    return RN(rc, rebuild(noeud, noeud.kids, -1, -1, noeud.kind, noeud.s))
                 return RN(rc, rebuild(noeud, noeud.kids, fidx, -1, noeud.kind, noeud.s))
             let cl = ctor_lookup_in(rc, target, nom)
             if cl.didx >= 0:
+                # Visibilité : « pub » se lit sur la déclaration du type
+                # (spec/types.toml [modules] visibility : un type « pub »
+                # expose ses variants), comme dans resolve_call et
+                # resolve_pctor — un variant d'enum « pub » est donc
+                # constructible sous forme qualifiée, un enum non « pub »
+                # reste refusé (TOM-NAME-006).
+                if target != rc.curmod and rc.decls[cl.didx].is_pub == false:
+                    rc = rdiag(rc, noeud.line, noeud.col, "TOM-NAME-006", concat("« ", concat(noeud.kids[0].s, concat(".", concat(nom, " » n'est pas public")))))
+                    return RN(rc, rebuild(noeud, noeud.kids, -1, -1, noeud.kind, noeud.s))
+                # Variant sans charge utilisé nu comme valeur : même
+                # forme « pctor » que le variant nu local (le typecheck
+                # et le codegen la traitent déjà) ; sans cela, le
+                # typecheck refusait tout « member » qualifié en position
+                # de valeur (TOM-NAME-001), même pour un enum « pub ».
+                if cl.vidx >= 0 and cl.vidx < array_len[Array[ast.Ty]](rc.decls[cl.didx].vtypes) and array_len[ast.Ty](rc.decls[cl.didx].vtypes[cl.vidx]) == 0:
+                    return RN(rc, rebuild(noeud, ast.empty_nodes(), cl.didx, cl.vidx, "pctor", noeud.s))
                 return RN(rc, rebuild(noeud, noeud.kids, cl.didx, aux_of(cl), noeud.kind, noeud.s))
             rc = rdiag(rc, noeud.line, noeud.col, "TOM-NAME-001", concat("nom inconnu « ", concat(noeud.kids[0].s, concat(".", concat(nom, " »")))))
             return RN(rc, rebuild(noeud, noeud.kids, -1, -1, noeud.kind, noeud.s))

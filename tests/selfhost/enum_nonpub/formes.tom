@@ -1,0 +1,5 @@
+# Corpus auto-hébergement — enum non « pub » : ses variants doivent
+# rester refusés sous forme qualifiée (TOM-NAME-006, correctif 1.4).
+enum Cache:
+    Secret(Int)
+    Rien

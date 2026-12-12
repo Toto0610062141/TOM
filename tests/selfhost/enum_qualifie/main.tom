@@ -1,0 +1,10 @@
+import formes
+
+def out(s: String):
+    let _r = stdout_write(concat(s, "\n"))
+
+def main() -> Int:
+    out(formes.decris(formes.Cercle(3)))
+    out(formes.decris(formes.Rectangle(2, 5)))
+    out(formes.decris(formes.Point))
+    return 0

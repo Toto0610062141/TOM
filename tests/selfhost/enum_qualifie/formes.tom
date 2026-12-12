@@ -1,0 +1,15 @@
+# Corpus auto-hébergement — enum « pub » construit sous forme
+# qualifiée depuis un autre module (correctif 1.4 resolver).
+pub enum Forme:
+    Cercle(Int)
+    Rectangle(Int, Int)
+    Point
+
+pub def decris(f: Forme) -> String:
+    match f:
+        Cercle(r):
+            return concat("cercle ", to_string(r))
+        Rectangle(l, h):
+            return concat("rectangle ", concat(to_string(l), concat("x", to_string(h))))
+        Point:
+            return "point"

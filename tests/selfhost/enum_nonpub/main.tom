@@ -1,0 +1,5 @@
+import formes
+
+def main() -> Int:
+    let x = formes.Rien
+    return 0
