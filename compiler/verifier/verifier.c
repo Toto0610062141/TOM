@@ -953,7 +953,7 @@ static I128 ci_mod(const I128 *a, const I128 *b) {
 }
 
 static I128 comp_interval(const TomNode *e, const VarIntervals *vis, const TomResolution *res,
-                          const TomTypes *ty, const TomNode *fn) {
+                          const TomTypes *ty, const TomNode *fn, const I128 *result_ci) {
     switch (e->kind) {
     case TOM_N_INT: {
         if (ty->node_type[e->id] != TOM_TY_INT) return ci_full();
@@ -962,6 +962,13 @@ static I128 comp_interval(const TomNode *e, const VarIntervals *vis, const TomRe
     }
     case TOM_N_IDENT: {
         if (ty->node_type[e->id] != TOM_TY_INT) return ci_full();
+        /* EC-1 (§6.8) : `result` reçoit l'intervalle compositionnel de
+         * l'expression de retour, calculé par build_pctx() — c'est lui
+         * qui rend la division et le reste prouvables via `result`,
+         * la liaison linéaire FACT_BIND ne couvrant que les formes
+         * linéaires. */
+        const TomSymbol *sym = tom_symbol_of(res, e);
+        if (sym && sym->kind == TOM_SYM_RESULT && result_ci) return *result_ci;
         const VarInterval *vi = vi_get(vis, ident_key(res, e, fn));
         if (!vi) return ci_full();
         I128 r = ci_full();
@@ -974,7 +981,7 @@ static I128 comp_interval(const TomNode *e, const VarIntervals *vis, const TomRe
     }
     case TOM_N_UNARY: {
         if (e->op != TOM_TK_MINUS) return ci_full();
-        I128 sub = comp_interval(e->a, vis, res, ty, fn);
+        I128 sub = comp_interval(e->a, vis, res, ty, fn, result_ci);
         I128 r = ci_neg(&sub);
         r.overflow = sub.overflow;
         return r;
@@ -984,8 +991,8 @@ static I128 comp_interval(const TomNode *e, const VarIntervals *vis, const TomRe
             e->op != TOM_TK_SLASH && e->op != TOM_TK_PERCENT)
             return ci_full();
         if (ty->node_type[e->id] != TOM_TY_INT) return ci_full();
-        I128 a = comp_interval(e->a, vis, res, ty, fn);
-        I128 b = comp_interval(e->b, vis, res, ty, fn);
+        I128 a = comp_interval(e->a, vis, res, ty, fn, result_ci);
+        I128 b = comp_interval(e->b, vis, res, ty, fn, result_ci);
         I128 r;
         switch (e->op) {
         case TOM_TK_PLUS: r = ci_add(&a, &b); break;
@@ -1422,6 +1429,11 @@ typedef struct {
     VarIntervals vis;
     bool contradictory;
     bool has_if;
+    /* EC-1 (§6.8) : intervalle compositionnel de l'expression de
+     * retour, lié à `result` (absent pour une sortie par `?` ou
+     * implicite, §6.5 : ret_expr vaut alors NULL). */
+    I128 result_ci;
+    bool has_result_ci;
 } PCtx;
 
 static void check_ident_valid(const TomNode *e, const Ctx *ctx, size_t amark, size_t smark,
@@ -1510,6 +1522,76 @@ static void build_pctx(const Ctx *exit_ctx, const TomNode *const *reqs, size_t n
         }
     }
     out->contradictory = !build_intervals(out->linfacts, out->nlin, &out->vis);
+    /* EC-1 (§6.8) : liaison compositionnelle de `result`. La liaison
+     * linéaire ci-dessus (FACT_BIND) ne lie `result` que si
+     * l'expression de retour est une forme linéaire ; pour un retour
+     * non linéaire (division, reste, produit de variables…), `result`
+     * n'avait aucun intervalle et R4 ne pouvait rien décider sur lui.
+     * On calcule donc aussi l'intervalle compositionnel de
+     * l'expression de retour, avec les intervalles de variables du
+     * contexte, et comp_interval() le rend pour `result`. Sorties par
+     * `?` et implicites : ret_expr vaut NULL, `result` reste sans
+     * intervalle (§6.5) ; la liaison linéaire existante n'est pas
+     * touchée. Faits contradictoires : pas de liaison — la vacuité
+     * est traitée en amont et les intervalles du contexte sont vides. */
+    if (!out->contradictory && ret_expr && ty->fn_ret[fn->id] == TOM_TY_INT) {
+        out->result_ci = comp_interval(ret_expr, &out->vis, res, ty, fn, NULL);
+        out->has_result_ci = true;
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* Garde R2 — sous-expressions marquées « débordement possible » (§6.3) */
+/* Arbitrage EC-2, 2026-12-12 : le marquage du §6.3 est absolu. Si une  */
+/* borne d'intervalle d'une (sous-)expression sort de la plage Int,    */
+/* aucune preuve R2 ne peut l'utiliser — y compris quand la forme-     */
+/* différence fait s'annuler symboliquement la variable concernée      */
+/* (ex. `result + 1 > result` avec result pouvant valoir INT64_MAX :   */
+/* la constante 1 restante ne prouve rien, l'addition elle-même peut   */
+/* déborder à l'exécution).                                            */
+
+/* Intervalle d'une forme linéaire où chaque variable vaut, à défaut
+ * de fait, la plage Int pleine (borne basse absente = INT64_MIN,
+ * borne haute absente = INT64_MAX) ; vrai si une variable porte la
+ * marque overflow/empty ou si une borne calculée, en entiers exacts
+ * (tom_i128), sort de [INT64_MIN, INT64_MAX]. */
+static bool lin_marked_overflow(const Lin *f, const VarIntervals *vis) {
+    tom_i128 lo = f->cst, hi = f->cst;
+    for (size_t i = 0; i < f->n; i++) {
+        const VarInterval *vi = vi_get(vis, f->vars[i]);
+        if (vi && (vi->overflow || vi->empty)) return true;
+        tom_i128 vlo = vi && vi->has_lo ? (tom_i128)vi->lo : (tom_i128)INT64_MIN;
+        tom_i128 vhi = vi && vi->has_hi ? (tom_i128)vi->hi : (tom_i128)INT64_MAX;
+        int32_t c = f->coeff[i];
+        if (c > 0) {
+            lo += (tom_i128)c * vlo;
+            hi += (tom_i128)c * vhi;
+        } else {
+            lo += (tom_i128)c * vhi;
+            hi += (tom_i128)c * vlo;
+        }
+    }
+    return lo < (tom_i128)INT64_MIN || hi > (tom_i128)INT64_MAX;
+}
+
+/* Parcours récursif des sous-expressions arithmétiques d'un côté de
+ * comparaison (nœuds binaires +, -, * et unaire -, le côté entier
+ * lui-même et les feuilles compris) : vrai si l'une d'elles, dès que
+ * sa forme linéaire est calculable, est marquée au sens ci-dessus. */
+static bool side_marked_overflow(const TomNode *e, const VarIntervals *vis,
+                                 const TomResolution *res, const TomTypes *ty,
+                                 const TomNode *fn) {
+    if (!e) return false;
+    Lin f;
+    if (lin_from_expr(e, res, ty, fn, &f) && f.ok && lin_marked_overflow(&f, vis))
+        return true;
+    if (e->kind == TOM_N_BINARY &&
+        (e->op == TOM_TK_PLUS || e->op == TOM_TK_MINUS || e->op == TOM_TK_STAR))
+        return side_marked_overflow(e->a, vis, res, ty, fn) ||
+               side_marked_overflow(e->b, vis, res, ty, fn);
+    if (e->kind == TOM_N_UNARY && e->op == TOM_TK_MINUS)
+        return side_marked_overflow(e->a, vis, res, ty, fn);
+    return false;
 }
 
 /* R4 (§6.8) : décide la comparaison `e` depuis les intervalles
@@ -1521,8 +1603,10 @@ static Pr r4_decide(const TomNode *e, const PCtx *ctx, const TomResolution *res,
     if (ty->node_type[e->a->id] != TOM_TY_INT || ty->node_type[e->b->id] != TOM_TY_INT)
         return PR_RUNTIME;
     if (expr_var_overflow(e, &ctx->vis, res, fn)) return PR_RUNTIME;
-    I128 a = comp_interval(e->a, &ctx->vis, res, ty, fn);
-    I128 b = comp_interval(e->b, &ctx->vis, res, ty, fn);
+    /* EC-1 : l'intervalle de `result`, quand build_pctx() l'a lié. */
+    const I128 *result_ci = ctx->has_result_ci ? &ctx->result_ci : NULL;
+    I128 a = comp_interval(e->a, &ctx->vis, res, ty, fn, result_ci);
+    I128 b = comp_interval(e->b, &ctx->vis, res, ty, fn, result_ci);
     if (a.overflow || b.overflow) return PR_RUNTIME;
     return ci_decide(&a, e->op, &b);
 }
@@ -1572,8 +1656,18 @@ static Pr prove_expr(const TomNode *e, const PCtx *ctx, const TomResolution *res
             if (cv.kind == 4) return PR_RUNTIME;
         }
         {
+            /* EC-2 (§6.3, arbitrage EC-2, 2026-12-12) : si un côté de
+             * la comparaison contient une sous-expression marquée
+             * « débordement possible », tout le bloc R2 est sauté
+             * (ni décision directe ni décision par intervalles sur la
+             * forme-différence, dont l'annulation symbolique masquait
+             * le débordement) et l'on passe directement à R4, dont le
+             * régime d'intervalles exacts (§6.8) est inchangé. */
+            bool r2_marked = side_marked_overflow(e->a, &ctx->vis, res, ty, fn) ||
+                             side_marked_overflow(e->b, &ctx->vis, res, ty, fn);
             Lin a, b;
-            if (lin_from_expr(e->a, res, ty, fn, &a) && lin_from_expr(e->b, res, ty, fn, &b)) {
+            if (!r2_marked && lin_from_expr(e->a, res, ty, fn, &a) &&
+                lin_from_expr(e->b, res, ty, fn, &b)) {
                 Lin d = a;
                 lin_add(&d, &b, -1);
                 if (d.ok) {

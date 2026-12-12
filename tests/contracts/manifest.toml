@@ -248,8 +248,8 @@ id = "C031"
 alias = "RUN-135"
 file = "C031_multiplication_non_lineaire.tom"
 mode = "CONTRACT"
-object = "requires x <= 5 ; ensures 2 * x <= 10 avec return x → PROVED depuis la 1.2 (OD-096 : R2 admet la multiplication par une constante ; avant la 1.2 ce cas était RUNTIME_CHECKED, la multiplication étant exclue de R2)"
-rule = "R2"
+object = "requires x <= 5 ; ensures 2 * x <= 10 avec return x → PROVED depuis la 1.2 (OD-096 : R2 admet la multiplication par une constante ; avant la 1.2 ce cas était RUNTIME_CHECKED, la multiplication étant exclue de R2) ; depuis la 1.5.1 (EC-2) le crédit passe à R4 : x n'étant pas borné inférieurement, la borne basse de 2 * x (2 × INT64_MIN) sort de la plage Int, la sous-expression est marquée « débordement possible » (§6.3) et R2 s'abstient ; R4 décide par la borne haute exacte (10 <= 10)"
+rule = "R4, §6.3, EC-2"
 
 [[case]]
 id = "C032"
@@ -433,3 +433,43 @@ file = "C054_zeta_egalite_option.tom"
 mode = "CONTRACT"
 object = "1.5 conformance : contrats sur les zêtas (spec/zeta.md §8) et égalité structurelle (OD-073) : ensures result == Some(1) sur une zêta → obligation au rapport sous le nom de la zêta, RUNTIME_CHECKED, jamais PROVED (égalité composite)"
 rule = "spec/zeta.md §8, OD-073"
+
+[[case]]
+id = "C055"
+alias = "RUN-158"
+file = "C055_ec2_debordement_annulation.tom"
+mode = "CONTRACT"
+object = "1.5.1 (EC-2, arbitrage 2026-12-12) : requires x <= 9223372036854775807 ; ensures result + 1 > result avec return x → RUNTIME_CHECKED, règles [] (la sous-expression result + 1 est marquée « débordement possible » au sens du §6.3 : R2 ne peut pas l'utiliser, annulation symbolique comprise ; R4 ne décide pas)"
+rule = "R2, §6.3, EC-2"
+
+[[case]]
+id = "C056"
+alias = "RUN-159"
+file = "C056_ec1_result_division.tom"
+mode = "CONTRACT"
+object = "1.5.1 (EC-1) : requires x >= 10 et x <= 20 ; ensures result >= 5 avec return x / 2 → PROVED, règle R4 (liaison compositionnelle de result : intervalle de x / 2 = [5, 10], §6.8)"
+rule = "R4, §6.8, EC-1"
+
+[[case]]
+id = "C057"
+alias = "RUN-160"
+file = "C057_ec1_result_modulo.tom"
+mode = "CONTRACT"
+object = "1.5.1 (EC-1) : requires x >= 10 ; ensures result >= 0 et result <= 6 avec return x % 7 → PROVED, règle R4 (intervalle de x % 7 = [0, 6], §6.8)"
+rule = "R4, §6.8, EC-1"
+
+[[case]]
+id = "C058"
+alias = "RUN-161"
+file = "C058_ec1_result_division_negative.tom"
+mode = "CONTRACT"
+object = "1.5.1 (EC-1) : requires y >= -4, y <= -2, x >= 10, x <= 20 ; ensures result <= -2 avec return x / y → PROVED, règle R4 (diviseur d'intervalle négatif : intervalle de x / y = [-10, -2], §6.8)"
+rule = "R4, §6.8, EC-1"
+
+[[case]]
+id = "C059"
+alias = "RUN-162"
+file = "C059_ec1_result_modulo_negatif.tom"
+mode = "CONTRACT"
+object = "1.5.1 (EC-1) : requires x >= -20 et x <= -10 ; ensures result <= 0 et result >= -6 avec return x % 7 → PROVED, règle R4 (dividende négatif : intervalle de x % 7 = [-6, 0], §6.8)"
+rule = "R4, §6.8, EC-1"
