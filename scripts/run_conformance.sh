@@ -51,13 +51,24 @@
 #      programme sur les deux backends, sorties identiques). Le
 #      harnais zlib saute proprement si libz est absente ; son
 #      SKIP est alors consigné comme tel, pas comme un PASS.
+#   7. Stdlib 1.4 (OD-098, spec/stdlib-api.toml [stdlib_1_4] et
+#      [prelude_1_4]) : le corpus tests/stdlib (std.json, std.path,
+#      std.fs — chaque cas compilé et exécuté sur les deux
+#      backends, dans un répertoire vierge) est relancé comme
+#      contrôle croisé, ainsi que le fuzz JSON à graine fixe
+#      (scripts/fuzz_json.py : parse/stringify/pretty aller-retour,
+#      aucun crash admis). « make test » exécute déjà le corpus ;
+#      le relancer ici rattache explicitement la conformité des
+#      modules 1.4 au catalogue.
 #
 # Ce qui n'est PAS encore couvert (à compléter, cf. feuille de
 # route 1.5 « TOM Conformance complet ») : validation automatique
-# de chaque entrée du catalogue stdlib contre son implémentation,
-# corpus de propriété mémoire au-delà des cas de régression,
-# contrôle d'alignement entre la génération PDF du livre et son
-# manifeste.
+# de chaque entrée du catalogue stdlib contre son implémentation
+# pour les modules 0.5 (std.text, std.collections, std.io,
+# std.time — le corpus stdlib 1.4 de la section 7 couvre désormais
+# les modules 1.4, pas ceux-là), corpus de propriété mémoire
+# au-delà des cas de régression, contrôle d'alignement entre la
+# génération PDF du livre et son manifeste.
 #
 # Usage : sh scripts/run_conformance.sh [chemin-de-tomc]
 set -u
@@ -199,6 +210,18 @@ if sh scripts/run_ffi_zlib_tests.sh "$TOMC" > "$TMP/ffi_zlib.log" 2>&1; then
     fi
 else
     ko "FFI zlib : harnais en échec"; grep '^FAIL' "$TMP/ffi_zlib.log" | head -5
+fi
+
+# --- 7. Stdlib 1.4 : corpus stdlib et fuzz JSON en contrôles croisés
+if sh scripts/run_stdlib_tests.sh "$TOMC" > "$TMP/stdlib.log" 2>&1; then
+    ok "Stdlib 1.4 (spec/stdlib-api.toml [stdlib_1_4]/[prelude_1_4]) : $(tail -1 "$TMP/stdlib.log")"
+else
+    ko "Stdlib 1.4 : corpus tests/stdlib en échec"; grep '^FAIL' "$TMP/stdlib.log" | head -5
+fi
+if python3 scripts/fuzz_json.py "$TOMC" > "$TMP/fuzz_json.log" 2>&1; then
+    ok "Stdlib 1.4 fuzz JSON (graine fixe) : $(tail -1 "$TMP/fuzz_json.log")"
+else
+    ko "Stdlib 1.4 : fuzz JSON en échec"; tail -5 "$TMP/fuzz_json.log"
 fi
 
 echo "conformance : $pass PASS, $fail FAIL"
