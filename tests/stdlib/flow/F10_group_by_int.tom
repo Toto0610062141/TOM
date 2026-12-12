@@ -1,0 +1,34 @@
+# F10 — group_by à clés Int : regroupement par longueur de mot et
+# par parité. Vérifie l'ordre de première apparition des groupes,
+# l'ordre d'origine des éléments au sein de chaque groupe, les
+# doublons non adjacents (la clé 4 revient en fin de liste et
+# rejoint son groupe), le tableau vide et l'immutabilité de
+# l'entrée (D4).
+
+import std.flow
+
+def ligne(s: String):
+    let _r = stdout_write(concat(s, "\n"))
+
+def parite(x: Int) -> Int:
+    return x - (x / 2) * 2
+
+def main() -> Int:
+    let mots = ["un", "deux", "trois", "quatre", "cinq"]
+    # Longueurs : 2, 4, 5, 6, 4 — groupes dans l'ordre de première
+    # apparition : 2, 4, 5, 6 ; « cinq » rejoint le groupe 4.
+    let par_longueur = flow.group_by[String, Int](mots, m => byte_len(m))
+    for g in par_longueur:
+        ligne(concat(concat(to_string(g.cle), ": "), flow.render[String](g.elements, " ")))
+    let nombres = [7, 2, 9, 4, 5, 8]
+    # Parités : 1, 0, 1, 0, 1, 0 — deux groupes, éléments dans
+    # l'ordre d'origine.
+    let par_parite = flow.group_by[Int, Int](nombres, parite)
+    for g in par_parite:
+        ligne(concat(concat(to_string(g.cle), ": "), flow.render[Int](g.elements, " ")))
+    # Bord : tableau vide -> aucun groupe.
+    ligne(to_string(array_len[flow.Groupe[Int, String]](flow.group_by[String, Int]([], m => byte_len(m)))))
+    # Immutabilité : les entrées sont inchangées après les appels.
+    ligne(flow.render[String](mots, " "))
+    ligne(flow.render[Int](nombres, " "))
+    return 0

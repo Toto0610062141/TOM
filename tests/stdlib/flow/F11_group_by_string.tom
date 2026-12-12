@@ -1,0 +1,41 @@
+# F11 — group_by à clés String : regroupement de chaînes par
+# elles-mêmes (implémentation Egalite for String fournie par
+# std.flow) et par catégorie extraite d'une chaîne par une
+# fonction. Doublons non adjacents, ordre de première apparition
+# des groupes, ordre d'origine des éléments, immutabilité (D4).
+#
+# Note : le regroupement d'éléments de type struct défini par
+# l'utilisateur (p. ex. des articles par rayon) est bloqué côté
+# LLVM par la frontière préexistante OD-078 de tomc 1.5.2
+# (TOM-BUILD-004 dès qu'un struct générique est instancié avec un
+# type struct en argument, clé ou élément) ; il est documenté,
+# avec programme minimal et diagnostic, dans le dossier
+# hors-corpus-od078/ et dans le commentaire du module std.flow.
+
+import std.flow
+
+def ligne(s: String):
+    let _r = stdout_write(concat(s, "\n"))
+
+def categorie(m: String) -> String:
+    if byte_len(m) <= 3:
+        return "court"
+    return "long"
+
+def main() -> Int:
+    let animaux = ["chat", "chien", "chat", "oiseau", "chien", "chat"]
+    # Clé identité : trois groupes, dans l'ordre chat, chien,
+    # oiseau ; les occurrences répétées rejoignent leur groupe.
+    let par_nom = flow.group_by[String, String](animaux, m => m)
+    for g in par_nom:
+        ligne(concat(concat(g.cle, ": "), flow.render[String](g.elements, " ")))
+    let mots = ["un", "deux", "trois", "quatre", "cinq", "six"]
+    # Clé extraite : « court » (<= 3 octets) d'abord par « un »,
+    # puis « long » par « deux » ; « six » rejoint « court ».
+    let par_categorie = flow.group_by[String, String](mots, categorie)
+    for g in par_categorie:
+        ligne(concat(concat(g.cle, ": "), flow.render[String](g.elements, " ")))
+    # Immutabilité : les entrées sont inchangées après les appels.
+    ligne(flow.render[String](animaux, " "))
+    ligne(flow.render[String](mots, " "))
+    return 0

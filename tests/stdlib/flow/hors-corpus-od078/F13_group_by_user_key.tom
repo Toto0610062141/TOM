@@ -1,0 +1,58 @@
+# F13 — group_by avec un type clé défini par le programme de
+# test : CleVille, dont l'implémentation Egalite (fournie ici, le
+# programme possède le type — règle d'orphelin DR-13) ne compare
+# que le champ nom et ignore le champ code. L'égalité de la clé
+# est donc plus lâche que l'égalité structurelle : deux mesures
+# de même ville mais de codes différents rejoignent le même
+# groupe. Ordre de première apparition, ordre d'origine des
+# éléments, immutabilité (D4).
+#
+# STATUT : cas HORS du corpus double-backend (voir README.md de
+# ce dossier). Il passe intégralement sur le backend C11 (stdout
+# comparé à F13_group_by_user_key.out), mais le backend LLVM de
+# tomc 1.5.2 le refuse par TOM-BUILD-004 : frontière préexistante
+# OD-078 (un struct générique instancié avec un type struct en
+# argument — ici la clé CleVille et l'élément Mesure — n'est pas
+# générable en LLVM IR), indépendante du correctif 1.5.2 et du
+# regroupement lui-même. Aucune forme dégradée n'est substituée ;
+# le cas rejoindra le corpus dès que le compilateur lèvera
+# cette frontière.
+
+import std.flow
+
+struct CleVille:
+    nom: String
+    code: Int
+
+struct Mesure:
+    ville: String
+    code: Int
+    valeur: Int
+
+# Le programme de test possède CleVille : il implémente pour lui
+# le trait Egalite de std.flow, sur le seul champ nom.
+impl flow.Egalite for CleVille:
+    pure def egal(a: CleVille, b: CleVille) -> Bool:
+        return a.nom == b.nom
+
+def ligne(s: String):
+    let _r = stdout_write(concat(s, "\n"))
+
+def cle_mesure(m: Mesure) -> CleVille:
+    return CleVille(m.ville, m.code)
+
+def main() -> Int:
+    let mesures = [Mesure("Paris", 75, 10), Mesure("Lyon", 69, 20), Mesure("Paris", 75001, 30), Mesure("Marseille", 13, 40), Mesure("Lyon", 69001, 50)]
+    # Malgré des codes différents, Paris/75001 rejoint Paris/75 et
+    # Lyon/69001 rejoint Lyon/69 : trois groupes seulement.
+    let groupes = flow.group_by[Mesure, CleVille](mesures, cle_mesure)
+    ligne(concat("groupes=", to_string(array_len[flow.Groupe[CleVille, Mesure]](groupes))))
+    for g in groupes:
+        ligne(concat(concat(g.cle.nom, ": "), flow.render[Int](flow.map[Mesure, Int](g.elements, m => m.valeur), " ")))
+    # count_by sur la même entrée : mêmes villes, mêmes effectifs.
+    let comptes = flow.count_by[Mesure, CleVille](mesures, cle_mesure)
+    for c in comptes:
+        ligne(concat(concat(c.cle.nom, "="), to_string(array_len[Int](c.elements))))
+    # Immutabilité : l'entrée est inchangée après les appels.
+    ligne(flow.render[Int](flow.map[Mesure, Int](mesures, m => m.valeur), " "))
+    return 0

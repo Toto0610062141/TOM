@@ -1,0 +1,58 @@
+# F12 — count_by : cohérence avec group_by sur la même entrée.
+# count_by regroupe les positions des éléments par leur clé
+# (Groupe[K, Int]) : l'effectif d'une clé est la longueur de son
+# tableau elements. Le cas imprime, pour la même entrée, les
+# effectifs lus des deux fonctions (ils doivent coïncider ligne à
+# ligne), les positions regroupées, le cas vide des deux
+# fonctions, et l'entrée inchangée (immutabilité, D4).
+
+import std.flow
+
+def ligne(s: String):
+    let _r = stdout_write(concat(s, "\n"))
+
+def parite(x: Int) -> Int:
+    return x - (x / 2) * 2
+
+def ints(a: Array[Int]) -> String:
+    return flow.render[Int](a, ",")
+
+def main() -> Int:
+    let nombres = [7, 2, 9, 4, 5, 8, 2]
+    # Parités : 1, 0, 1, 0, 1, 0, 0 — groupe 1 : positions 0, 2, 4
+    # (effectif 3) ; groupe 0 : positions 1, 3, 5, 6 (effectif 4).
+    let groupes = flow.group_by[Int, Int](nombres, parite)
+    let comptes = flow.count_by[Int, Int](nombres, parite)
+    ligne(concat("groupes=", to_string(array_len[flow.Groupe[Int, Int]](groupes))))
+    ligne(concat("comptes=", to_string(array_len[flow.Groupe[Int, Int]](comptes))))
+    # Effectifs selon group_by (tailles des elements), puis selon
+    # count_by (longueurs des tableaux de positions) : mêmes clés,
+    # même ordre, mêmes effectifs.
+    for g in groupes:
+        ligne(concat(concat(to_string(g.cle), "="), to_string(array_len[Int](g.elements))))
+    for c in comptes:
+        ligne(concat(concat(to_string(c.cle), "="), to_string(array_len[Int](c.elements))))
+    # Positions regroupées par count_by, dans l'ordre d'origine.
+    for c in comptes:
+        ligne(concat(concat(to_string(c.cle), ": "), ints(c.elements)))
+    # Cohérence vérifiée par le programme lui-même : nombre de
+    # groupes égal, et pour chaque rang, clé égale (Egalite Int)
+    # et effectif égal à la taille du groupe de group_by.
+    let mut coherent = array_len[flow.Groupe[Int, Int]](groupes) == array_len[flow.Groupe[Int, Int]](comptes)
+    let mut i = 0
+    while i < array_len[flow.Groupe[Int, Int]](groupes):
+        if groupes[i].cle != comptes[i].cle:
+            coherent = false
+        if array_len[Int](groupes[i].elements) != array_len[Int](comptes[i].elements):
+            coherent = false
+        i += 1
+    if coherent:
+        ligne("coherence: ok")
+    else:
+        ligne("coherence: ECHEC")
+    # Bords : tableau vide -> aucun groupe, pour les deux fonctions.
+    ligne(to_string(array_len[flow.Groupe[Int, Int]](flow.group_by[Int, Int]([], parite))))
+    ligne(to_string(array_len[flow.Groupe[Int, Int]](flow.count_by[Int, Int]([], parite))))
+    # Immutabilité : l'entrée est inchangée après les appels.
+    ligne(ints(nombres))
+    return 0

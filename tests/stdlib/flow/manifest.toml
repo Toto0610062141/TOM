@@ -1,10 +1,9 @@
-# Corpus TOM Flow 0.3 (module std.flow, volet core) : chaque cas est
-# compilé et exécuté sous les deux backends (c11 et llvm) par
-# tests/run_flow_tests.sh ; stdout comparé octet pour octet.
-# À l'intégration au kit, ce répertoire devient tests/stdlib/flow/
-# et les cas passent de « import flow » à « import std.flow »
-# (voir ../INTEGRATION.md).
-version = "0.3.0"
+# Corpus TOM Flow (module std.flow) : 0.3, volet core et
+# passerelles (cas F01–F09) ; 0.4, regroupement (cas F10–F13).
+# Chaque cas est compilé et exécuté sous les deux backends (c11 et
+# llvm) par scripts/run_stdlib_tests.sh ; stdout comparé octet
+# pour octet.
+version = "0.4.0"
 
 [[case]]
 id = "F01"
@@ -68,3 +67,32 @@ file = "F09_zeta.tom"
 mode = "RUN"
 object = "zêtas : chaîne « >>? » sur read_json ; court-circuit observé (marqueur de l'étape 2 absent sur erreur), DataError traversant la chaîne sans perte ; confirmé en outre par --zeta-trace (voir journal)"
 rule = "Cahier 0.2 §7 ; plan de tests 0.1 §11 points 5 et 7"
+
+[[case]]
+id = "F10"
+file = "F10_group_by_int.tom"
+mode = "RUN"
+object = "group_by à clés Int (longueur, parité) : ordre de première apparition des groupes, ordre d'origine des éléments, doublons non adjacents rejoignant leur groupe, tableau vide, entrée inchangée"
+rule = "Cahier 0.2 §5.3 (D9, trait Egalite, impl Int de std.flow) ; plan 0.2 §8 point 5"
+
+[[case]]
+id = "F11"
+file = "F11_group_by_string.tom"
+mode = "RUN"
+object = "group_by à clés String : clé identité et clé catégorie extraite d'une chaîne, doublons non adjacents, ordre de première apparition, ordre d'origine des éléments, entrée inchangée"
+rule = "Cahier 0.2 §5.3 (D9, trait Egalite, impl String de std.flow) ; plan 0.2 §8 point 5"
+
+[[case]]
+id = "F12"
+file = "F12_count_by.tom"
+mode = "RUN"
+object = "count_by cohérent avec group_by sur la même entrée (mêmes clés, même ordre, effectifs égaux aux tailles des groupes, vérifiés aussi par le programme) ; positions regroupées ; tableau vide pour les deux fonctions ; entrée inchangée"
+rule = "Cahier 0.2 §5.3 (D9) ; plan 0.2 §8 point 5"
+
+[[case]]
+id = "F13"
+file = "hors-corpus-od078/F13_group_by_user_key.tom"
+mode = "RUN"
+object = "HORS CORPUS double-backend (dossier hors-corpus-od078/, README de preuve) : group_by et count_by avec un type clé défini par le programme (CleVille), implémentation Egalite du programme (propriétaire du type, DR-13) plus lâche que l'égalité structurelle (champ nom seul, code ignoré) — vérifié PASS sur le backend C11 ; backend LLVM bloqué par la frontière préexistante OD-078 de tomc 1.5.2 (TOM-BUILD-004, struct générique à argument de type struct), indépendante du regroupement ; aucune forme dégradée substituée, le cas rejoindra le corpus à la levée de cette frontière"
+rule = "Cahier 0.2 §5.3 (D9, trait Egalite) ; plan 0.2 §8 point 5 ; consigne d'arrêt de la mission 0.4 sur le point bloqué"
+

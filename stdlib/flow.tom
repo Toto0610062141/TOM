@@ -7,13 +7,16 @@
 # transformations (where, map, first, last, each), tri par clé
 # (trait Ordre, sort_by), rendu texte (render), statistiques simples
 # (sum_int, sum_float, mean) et passerelles d'erreurs (DataError,
-# read_json, write_json). Le regroupement (Groupe, trait Egalite,
-# group_by, count_by) relève de l'étape 0.4 : ses signatures sont
-# figées par le cahier 0.2 §5.3, mais son implémentation attend la
-# correction d'un défaut du backend C11 de tomc 1.5.1 (un struct
+# read_json, write_json).
+#
+# Étape 0.4 (regroupement, « data ») : struct Groupe, trait Egalite,
+# group_by et count_by (cahier 0.2 §5.3). Ce volet attendait la
+# correction du défaut du backend C11 de tomc 1.5.1 (un struct
 # générique possédant un champ Array manipulé depuis un corps
-# générique y échoue, TOM-BUILD-001) — TOM Flow exige la parité des
-# backends, aucune forme dégradée n'est substituée.
+# générique y échouait, TOM-BUILD-001) ; le correctif livré en
+# tomc 1.5.2 (cas permanents M012/M013) lève le blocage, et le
+# regroupement est livré ici sous ses signatures figées, sans
+# aucune forme dégradée, avec parité des deux backends.
 #
 # Règles normatives du module :
 # - Immutabilité stricte (D4) : aucune fonction ne mute son entrée ;
@@ -153,6 +156,96 @@ pub def sort_by[T, K: Ordre](a: Array[T], cle: fn(T) -> K) -> Array[T]:
             r2 = array_push[T](r2, x)
         r = r2
     return r
+
+# ----------------------------------------------------------------
+# Regroupement (« data ») — D9, Groupe et le trait Egalite
+# ----------------------------------------------------------------
+
+# Groupe d'éléments partageant une même clé (cahier 0.2 §5.3) :
+# struct générique à deux paramètres, champs cle et elements,
+# telle que Thomas l'a dessinée (D9) — aucun tableau parallèle,
+# aucun contournement.
+pub struct Groupe[K, T]:
+    cle: K
+    elements: Array[T]
+
+# Mécanisme d'égalité des clés de regroupement : comparer des clés
+# par == sur un paramètre de type abstrait est refusé par le
+# vérificateur (TOM-TYPE-001), d'où cette borne de trait. Le trait
+# est défini PAR ce module ; ses implémentations pour Int et String
+# sont fournies ici même (règle d'orphelin DR-13 : l'implémentation
+# vit dans le module qui possède le trait). Un utilisateur
+# implémente Egalite pour ses propres types clés dans le module qui
+# possède ces types — y compris une égalité plus lâche que
+# l'égalité structurelle (p. ex. sur un seul champ).
+pub trait Egalite:
+    pure def egal(a: Self, b: Self) -> Bool
+
+impl Egalite for Int:
+    pure def egal(a: Int, b: Int) -> Bool:
+        return a == b
+
+impl Egalite for String:
+    pure def egal(a: String, b: String) -> Bool:
+        return a == b
+
+# Frontière connue du compilateur (tomc 1.5.2), indépendante de ce
+# module : le backend LLVM refuse (TOM-BUILD-004, périmètre OD-078,
+# limitation préexistante documentée au jalon 1.5.2) tout struct
+# générique instancié avec un type struct en argument de type. Pour
+# le regroupement, group_by/count_by passent donc les deux backends
+# pour les clés et éléments primitifs (Int, String, …), mais une
+# clé ou un élément de type struct défini par l'utilisateur n'est
+# générable que sur le backend C11. Preuve minimale, diagnostic
+# exact et cas de test complet (F13, vérifié sur C11) :
+# tests/stdlib/flow/hors-corpus-od078/README.md. Aucune forme
+# dégradée n'est substituée ; la levée de cette frontière relève
+# d'un chantier du compilateur, pas de la bibliothèque.
+#
+# Regroupe les éléments selon la clé extraite par cle, comparée par
+# le trait Egalite de la clé. Propriétés normatives (cahier 0.2
+# §5.3) : les groupes paraissent dans l'ordre de première apparition
+# de leur clé ; au sein de chaque groupe, les éléments gardent leur
+# ordre d'origine ; le résultat partitionne l'entrée (union des
+# elements = entrée, groupes disjoints) ; l'entrée n'est jamais
+# modifiée (D4) ; tableau vide -> tableau vide.
+pub def group_by[T, K: Egalite](a: Array[T], cle: fn(T) -> K) -> Array[Groupe[K, T]]:
+    let mut groupes: Array[Groupe[K, T]] = array_new[Groupe[K, T]]()
+    for x in a:
+        let k = cle(x)
+        let mut idx = -1
+        let mut i = 0
+        while i < array_len[Groupe[K, T]](groupes):
+            if egal(groupes[i].cle, k):
+                idx = i
+            i += 1
+        if idx >= 0:
+            let g = groupes[idx]
+            groupes[idx] = Groupe[K, T](g.cle, array_push[T](g.elements, x))
+        else:
+            groupes = array_push[Groupe[K, T]](groupes, Groupe[K, T](k, [x]))
+    return groupes
+
+# Comptage par clé : la signature figée rend des Groupe[K, Int] —
+# le paramètre d'élément du groupe vaut Int. Lecture retenue, la
+# seule cohérente avec cette signature : count_by regroupe les
+# POSITIONS (indices dans l'entrée) des éléments par leur clé.
+# Chaque groupe porte donc, dans elements, les indices des
+# occurrences de sa clé, dans l'ordre d'origine, et l'effectif de
+# la clé est array_len(elements) — exactement la taille du groupe
+# correspondant de group_by. Implémentation dérivée de group_by
+# par construction (c'est group_by appliqué au tableau des
+# positions, avec la clé composée) : mêmes clés, même ordre de
+# première apparition, cohérence structurelle — les tests la
+# vérifient en outre sur une même entrée. Entrée jamais modifiée ;
+# tableau vide -> tableau vide.
+pub def count_by[T, K: Egalite](a: Array[T], cle: fn(T) -> K) -> Array[Groupe[K, Int]]:
+    let mut positions: Array[Int] = array_new[Int]()
+    let mut i = 0
+    while i < array_len[T](a):
+        positions = array_push[Int](positions, i)
+        i += 1
+    return group_by[Int, K](positions, j => cle(a[j]))
 
 # ----------------------------------------------------------------
 # Rendu texte (« data ») — D10

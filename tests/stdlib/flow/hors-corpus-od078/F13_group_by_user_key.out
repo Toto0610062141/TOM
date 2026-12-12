@@ -1,0 +1,8 @@
+groupes=3
+Paris: 10 30
+Lyon: 20 50
+Marseille: 40
+Paris=2
+Lyon=2
+Marseille=1
+10 20 30 40 50
