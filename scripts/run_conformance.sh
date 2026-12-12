@@ -68,15 +68,24 @@
 #      en configuration croisée --no-opt --no-pgo), exécuté par
 #      scripts/run_optimizer_tests.sh. Le corpus complet est
 #      exécuté par « make test ».
+#   9. Stdlib 1.5 (OD-100, spec/stdlib-api.toml [stdlib_1_5] et
+#      [prelude_1_5]) : le corpus tests/stdlib des modules touchés
+#      par la 1.5 (std.math, std.time étendu, std.encoding et
+#      std.collections mis au niveau — chaque cas compilé et
+#      exécuté sur les deux backends, dans un répertoire vierge)
+#      est relancé comme contrôle croisé. « make test » exécute
+#      déjà le corpus complet (modules 1.4 compris, section 7) ;
+#      le relancer ici rattache explicitement la conformité des
+#      modules 1.5 au catalogue.
 #
 # Ce qui n'est PAS encore couvert (à compléter, cf. feuille de
 # route 1.5 « TOM Conformance complet ») : validation automatique
 # de chaque entrée du catalogue stdlib contre son implémentation
-# pour les modules 0.5 (std.text, std.collections, std.io,
-# std.time — le corpus stdlib 1.4 de la section 7 couvre désormais
-# les modules 1.4, pas ceux-là), corpus de propriété mémoire
-# au-delà des cas de régression, contrôle d'alignement entre la
-# génération PDF du livre et son manifeste.
+# pour les modules 0.5 std.text et std.io (std.collections et
+# std.time sont désormais couverts par le corpus stdlib, sections
+# 7 et 9), corpus de propriété mémoire au-delà des cas de
+# régression, contrôle d'alignement entre la génération PDF du
+# livre et son manifeste.
 #
 # Usage : sh scripts/run_conformance.sh [chemin-de-tomc]
 set -u
@@ -240,6 +249,13 @@ if sh scripts/run_optimizer_tests.sh "$TOMC" \
     ok "Optimizer (spec/optimizer.md §6) : $(tail -1 "$TMP/optimizer.log") — 5 cas, configurations C11/LLVM × opt/--no-opt (+ croisé PGO)"
 else
     ko "Optimizer : corpus différentiel en échec"; grep '^FAIL' "$TMP/optimizer.log" | head -5
+fi
+
+# --- 9. Stdlib 1.5 : corpus des modules touchés en contrôle croisé --
+if sh scripts/run_stdlib_tests.sh "$TOMC" > "$TMP/stdlib15.log" 2>&1; then
+    ok "Stdlib 1.5 (spec/stdlib-api.toml [stdlib_1_5]/[prelude_1_5]) : $(tail -1 "$TMP/stdlib15.log")"
+else
+    ko "Stdlib 1.5 : corpus tests/stdlib en échec"; grep '^FAIL' "$TMP/stdlib15.log" | head -5
 fi
 
 echo "conformance : $pass PASS, $fail FAIL"

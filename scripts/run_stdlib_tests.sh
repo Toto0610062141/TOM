@@ -1,6 +1,7 @@
 #!/bin/sh
-# Corpus de la bibliothèque standard 1.4 (OD-098) : std.json, std.path,
-# std.fs. Usage : run_stdlib_tests.sh <tomc>
+# Corpus de la bibliothèque standard : 1.4 (OD-098) std.json,
+# std.path, std.fs ; 1.5 (OD-100) std.math, std.time, std.encoding et
+# std.collections (mis au niveau). Usage : run_stdlib_tests.sh <tomc>
 #
 # Chaque cas est un fichier tests/stdlib/<module>/<cas>.tom accompagné
 # de <cas>.out (stdout attendu) et, facultativement, <cas>.code (code
@@ -16,7 +17,7 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 pass=0; fail=0
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
-for module in json path fs; do
+for module in json path fs math time encoding collections; do
     dir="$ROOT/tests/stdlib/$module"
     [ -d "$dir" ] || continue
     for src in "$dir"/*.tom; do
@@ -44,5 +45,5 @@ for module in json path fs; do
         done
     done
 done
-echo "stdlib 1.4 : $pass PASS, $fail FAIL"
+echo "stdlib : $pass PASS, $fail FAIL"
 [ "$fail" -eq 0 ]

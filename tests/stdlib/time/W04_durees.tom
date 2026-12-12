@@ -1,0 +1,26 @@
+import std.time
+
+def ligne(s: String):
+    let _r = stdout_write(concat(s, "\n"))
+
+def ligne_f(x: Float):
+    ligne(float_to_string(x))
+
+def ligne_b(b: Bool):
+    ligne(bool_to_string(b))
+
+def main() -> Int:
+    ligne(time.format_duration(time.Duration(0)))
+    ligne(time.format_duration(time.Duration(5000000000)))
+    ligne(time.format_duration(time.Duration(125000000000)))
+    ligne(time.format_duration(time.Duration(3723000000000)))
+    ligne(time.format_duration(time.Duration(90061000000000)))
+    ligne(time.format_duration(time.Duration(86405000000000)))
+    ligne(time.format_duration(time.Duration(1500000000)))
+    ligne(time.format_duration(time.Duration(-90000000000)))
+    ligne(time.format_duration(time.Duration(999999999)))
+    ligne(to_string(time.duration_ms(time.between(time.Instant(1000000), time.Instant(2500000)))))
+    ligne(to_string(time.duration_ns(time.add(time.Duration(5), time.Duration(7)))))
+    ligne(to_string(time.duration_ns(time.sub(time.Duration(5), time.Duration(7)))))
+    ligne(to_string(time.duration_ns(time.between(time.Instant(10), time.Instant(3)))))
+    return 0

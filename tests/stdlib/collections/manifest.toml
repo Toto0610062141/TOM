@@ -1,0 +1,25 @@
+# Corpus std.collections (module 0.5 mis au niveau en 1.5) : chaque cas
+# est compilé et exécuté sous les deux backends (c11 et llvm) par
+# scripts/run_stdlib_tests.sh ; stdout comparé octet pour octet.
+version = "1.5.0"
+
+[[case]]
+id = "C01"
+file = "C01_fold_find.tom"
+mode = "RUN"
+object = "fold (somme, produit, tableau vide, accumulation String par lambda) et find (premier élément satisfaisant, absent en None, tableau vide)"
+rule = "OD-100 point 7 / stdlib-api.toml [stdlib_0_5] std.collections fold, find"
+
+[[case]]
+id = "C02"
+file = "C02_count_reverse_concat.tom"
+mode = "RUN"
+object = "count_if (dont vide et tous), reverse (entrée non modifiée, vide, singleton), concat_arrays (dont vides)"
+rule = "OD-100 point 7 / stdlib-api.toml [stdlib_0_5] std.collections count_if, reverse, concat_arrays"
+
+[[case]]
+id = "C03"
+file = "C03_slice.tom"
+mode = "RUN"
+object = "slice_array : bornes ramenées (début négatif, longueur débordante, début au-delà, longueur nulle ou négative, tableau vide), entrée non modifiée"
+rule = "OD-100 point 7 / stdlib-api.toml [stdlib_0_5] std.collections slice_array"

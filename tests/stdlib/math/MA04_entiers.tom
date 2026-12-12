@@ -1,0 +1,27 @@
+import std.math
+
+def ligne(s: String):
+    let _r = stdout_write(concat(s, "\n"))
+
+def ligne_f(x: Float):
+    ligne(float_to_string(x))
+
+def ligne_b(b: Bool):
+    ligne(bool_to_string(b))
+
+def main() -> Int:
+    ligne(to_string(math.gcd(12, 18)))
+    ligne(to_string(math.gcd(-12, 18)))
+    ligne(to_string(math.gcd(12, -18)))
+    ligne(to_string(math.gcd(0, 5)))
+    ligne(to_string(math.gcd(5, 0)))
+    ligne(to_string(math.gcd(0, 0)))
+    ligne(to_string(math.gcd(17, 5)))
+    ligne(to_string(math.gcd(1071, 462)))
+    ligne(to_string(math.lcm(4, 6)))
+    ligne(to_string(math.lcm(-4, 6)))
+    ligne(to_string(math.lcm(0, 7)))
+    ligne(to_string(math.lcm(7, 0)))
+    ligne(to_string(math.lcm(0, 0)))
+    ligne(to_string(math.lcm(21, 6)))
+    return 0

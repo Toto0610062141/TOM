@@ -1,0 +1,34 @@
+import std.collections
+
+def ligne(s: String):
+    let _r = stdout_write(concat(s, "\n"))
+
+def ligne_f(x: Float):
+    ligne(float_to_string(x))
+
+def ligne_b(b: Bool):
+    ligne(bool_to_string(b))
+
+def ints(a: Array[Int]) -> String:
+    let mut r = ""
+    let mut premier = true
+    for x in a:
+        if premier:
+            premier = false
+        else:
+            r = concat(r, ",")
+        r = concat(r, to_string(x))
+    return r
+
+def main() -> Int:
+    let a = [10, 20, 30, 40, 50]
+    ligne(ints(collections.slice_array[Int](a, 1, 2)))
+    ligne(ints(collections.slice_array[Int](a, 0, 5)))
+    ligne(ints(collections.slice_array[Int](a, -3, 2)))
+    ligne(ints(collections.slice_array[Int](a, 3, 100)))
+    ligne(ints(collections.slice_array[Int](a, 10, 3)))
+    ligne(ints(collections.slice_array[Int](a, 2, 0)))
+    ligne(ints(collections.slice_array[Int](a, 2, -1)))
+    ligne(ints(collections.slice_array[Int](array_new[Int](), 0, 3)))
+    ligne(ints(a))
+    return 0

@@ -1,0 +1,39 @@
+# Corpus std.encoding (bibliothèque standard 1.5) : chaque cas est
+# compilé et exécuté sous les deux backends (c11 et llvm) par
+# scripts/run_stdlib_tests.sh ; stdout comparé octet pour octet.
+version = "1.5.0"
+
+[[case]]
+id = "E01"
+file = "E01_hex.tom"
+mode = "RUN"
+object = "hex_encode/hex_decode : chaîne vide, ASCII, non-ASCII (é en c3a9), tableau d'octets direct, majuscules acceptées au décodage, enveloppes String"
+rule = "OD-100 point 6 / stdlib-api.toml [stdlib_1_5] std.encoding hexadécimal"
+
+[[case]]
+id = "E02"
+file = "E02_hex_erreurs.tom"
+mode = "RUN"
+object = "Hexadécimal invalide en None sans crash : longueur impaire, caractères hors alphabet, espace, octets décodés non UTF-8 et UTF-8 tronqué pour hex_decode_string"
+rule = "OD-100 point 6 / stdlib-api.toml [stdlib_1_5] std.encoding erreurs en valeur"
+
+[[case]]
+id = "E03"
+file = "E03_base64.tom"
+mode = "RUN"
+object = "base64 : vecteurs RFC 4648 (f, fo, foo, foob, fooba, foobar), chaîne vide, padding == et =, non-ASCII (é en w6k=), tableau d'octets direct, décodages"
+rule = "OD-100 point 6 / stdlib-api.toml [stdlib_1_5] std.encoding base64"
+
+[[case]]
+id = "E04"
+file = "E04_base64_erreurs.tom"
+mode = "RUN"
+object = "base64 invalide en None sans crash : longueur non multiple de 4, padding mal placé ou excessif, espace, caractère hors alphabet ; bits excédentaires non vérifiés (Zh== décode comme Zg==, documenté) ; octets non UTF-8 pour l'enveloppe String"
+rule = "OD-100 point 6 / stdlib-api.toml [stdlib_1_5] std.encoding erreurs en valeur"
+
+[[case]]
+id = "E05"
+file = "E05_aller_retour.tom"
+mode = "RUN"
+object = "Aller-retour decode(encode(x)) == x : les 256 octets, tableau vide, longueurs 1, 2 et 3 modulo 3 en base64, chaînes avec non-ASCII (héllo) en hex et base64"
+rule = "OD-100 point 6 / stdlib-api.toml [stdlib_1_5] std.encoding aller-retour"

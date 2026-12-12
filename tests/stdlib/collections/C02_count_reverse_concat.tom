@@ -1,0 +1,39 @@
+import std.collections
+
+def ligne(s: String):
+    let _r = stdout_write(concat(s, "\n"))
+
+def ligne_f(x: Float):
+    ligne(float_to_string(x))
+
+def ligne_b(b: Bool):
+    ligne(bool_to_string(b))
+
+def ints(a: Array[Int]) -> String:
+    let mut r = ""
+    let mut premier = true
+    for x in a:
+        if premier:
+            premier = false
+        else:
+            r = concat(r, ",")
+        r = concat(r, to_string(x))
+    return r
+
+def pair(x: Int) -> Bool:
+    return x % 2 == 0
+
+def main() -> Int:
+    ligne(to_string(collections.count_if[Int]([1, 2, 3, 4, 5, 6], pair)))
+    ligne(to_string(collections.count_if[Int](array_new[Int](), pair)))
+    ligne(to_string(collections.count_if[Int]([2, 4], pair)))
+    let a = [1, 2, 3]
+    ligne(ints(collections.reverse[Int](a)))
+    ligne(ints(a))
+    ligne(ints(collections.reverse[Int](array_new[Int]())))
+    ligne(ints(collections.reverse[Int]([9])))
+    let b = collections.concat_arrays[Int]([1, 2], [3])
+    ligne(ints(b))
+    ligne(ints(collections.concat_arrays[Int](array_new[Int](), array_new[Int]())))
+    ligne(ints(collections.concat_arrays[Int](array_new[Int](), [5])))
+    return 0

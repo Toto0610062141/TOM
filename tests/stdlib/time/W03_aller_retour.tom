@@ -1,0 +1,37 @@
+import std.time
+
+def ligne(s: String):
+    let _r = stdout_write(concat(s, "\n"))
+
+def ligne_f(x: Float):
+    ligne(float_to_string(x))
+
+def ligne_b(b: Bool):
+    ligne(bool_to_string(b))
+
+def verifie_ns(ns: Int):
+    let w = time.WallTime(ns)
+    let retour = time.from_civil(time.to_civil(w))
+    ligne_b(time.wall_ns(retour) == ns)
+
+def verifie_civil(y: Int, mo: Int, d: Int, h: Int, mi: Int, s: Int, ns: Int):
+    let c = time.Civil(y, mo, d, h, mi, s, ns)
+    let r = time.to_civil(time.from_civil(c))
+    ligne_b(r.year == y and r.month == mo and r.day == d and r.hour == h and r.minute == mi and r.second == s and r.ns == ns)
+
+def main() -> Int:
+    verifie_ns(0)
+    verifie_ns(-1)
+    verifie_ns(-1000000000)
+    verifie_ns(951782400000000000)
+    verifie_ns(1797044914123456789)
+    verifie_ns(-2208988800000000000)
+    verifie_ns(4102444800000000000)
+    verifie_civil(1970, 1, 1, 0, 0, 0, 0)
+    verifie_civil(2000, 2, 29, 23, 59, 59, 999999999)
+    verifie_civil(1900, 3, 1, 0, 0, 0, 1)
+    verifie_civil(1700, 1, 1, 0, 0, 0, 0)
+    verifie_civil(2100, 3, 1, 12, 0, 0, 0)
+    ligne(time.format_iso(time.from_civil(time.Civil(1700, 1, 1, 0, 0, 0, 0))))
+    ligne(time.format_iso(time.from_civil(time.Civil(2026, 7, 4, 5, 6, 7, 0))))
+    return 0

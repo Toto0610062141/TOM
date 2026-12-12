@@ -1,0 +1,32 @@
+# Corpus std.math (bibliothèque standard 1.5) : chaque cas est compilé
+# et exécuté sous les deux backends (c11 et llvm) par
+# scripts/run_stdlib_tests.sh ; stdout comparé octet pour octet.
+version = "1.5.0"
+
+[[case]]
+id = "MA01"
+file = "MA01_constantes_logs.tom"
+mode = "RUN"
+object = "Constantes pi/e/tau (plus courte représentation), log10 et log2 dérivés de log (valeurs et domaines : négatif en NaN, 0 en -inf), conversions degrés/radians aller-retour à 1e-12 près"
+rule = "OD-100 points 1 et 4 / stdlib-api.toml [stdlib_1_5] std.math"
+
+[[case]]
+id = "MA02"
+file = "MA02_libm_limites.tom"
+mode = "RUN"
+object = "Primitives [prelude_1_5] : exp, tan, asin, acos, atan, atan2 (quadrants), hypot (sans débordement intermédiaire, infini contre NaN), floor/ceil/trunc/round (demis loin de zéro, NaN et infinis propagés)"
+rule = "OD-100 point 1 / stdlib-api.toml [prelude_1_5] et [stdlib_1_5] std.math"
+
+[[case]]
+id = "MA03"
+file = "MA03_minmax_clamp.tom"
+mode = "RUN"
+object = "abs_float (dont -0.0 en 0.0), min_float/max_float (NaN propagé), clamp (dont lo > hi rend hi), is_nan/is_inf/is_finite"
+rule = "OD-100 point 4 / stdlib-api.toml [stdlib_1_5] std.math"
+
+[[case]]
+id = "MA04"
+file = "MA04_entiers.tom"
+mode = "RUN"
+object = "gcd (signes ignorés, gcd(0,0) = 0) et lcm (zéros, signes, division avant multiplication)"
+rule = "OD-100 point 4 / stdlib-api.toml [stdlib_1_5] std.math gcd, lcm"

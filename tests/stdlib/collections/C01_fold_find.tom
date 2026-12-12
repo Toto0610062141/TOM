@@ -1,0 +1,47 @@
+import std.collections
+
+def ligne(s: String):
+    let _r = stdout_write(concat(s, "\n"))
+
+def ligne_f(x: Float):
+    ligne(float_to_string(x))
+
+def ligne_b(b: Bool):
+    ligne(bool_to_string(b))
+
+def ints(a: Array[Int]) -> String:
+    let mut r = ""
+    let mut premier = true
+    for x in a:
+        if premier:
+            premier = false
+        else:
+            r = concat(r, ",")
+        r = concat(r, to_string(x))
+    return r
+
+def somme(acc: Int, x: Int) -> Int:
+    return acc + x
+
+def produit(acc: Int, x: Int) -> Int:
+    return acc * x
+
+def pair(x: Int) -> Bool:
+    return x % 2 == 0
+
+def montre(o: Option[Int]):
+    match o:
+        Some(x):
+            ligne(concat("some ", to_string(x)))
+        None:
+            ligne("none")
+
+def main() -> Int:
+    ligne(to_string(collections.fold[Int, Int]([1, 2, 3, 4], 0, somme)))
+    ligne(to_string(collections.fold[Int, Int]([1, 2, 3, 4], 1, produit)))
+    ligne(to_string(collections.fold[Int, Int](array_new[Int](), 42, somme)))
+    ligne(collections.fold[Int, String]([1, 2, 3], "", (acc: String, x: Int) => concat(acc, to_string(x))))
+    montre(collections.find[Int]([1, 3, 4, 6], pair))
+    montre(collections.find[Int]([1, 3, 5], pair))
+    montre(collections.find[Int](array_new[Int](), pair))
+    return 0

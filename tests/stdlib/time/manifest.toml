@@ -1,0 +1,39 @@
+# Corpus std.time étendu (bibliothèque standard 1.5) : chaque cas est
+# compilé et exécuté sous les deux backends (c11 et llvm) par
+# scripts/run_stdlib_tests.sh ; stdout comparé octet pour octet.
+version = "1.5.0"
+
+[[case]]
+id = "W01"
+file = "W01_epoque.tom"
+mode = "RUN"
+object = "format_iso et to_civil : époque 0, avant l'époque (-1 s), fin et début de jour, date complète 2026-12-12T03:08:34Z avec reste ns exact, wall_ns"
+rule = "OD-100 point 5 / stdlib-api.toml [stdlib_1_5] std.time to_civil, format_iso"
+
+[[case]]
+id = "W02"
+file = "W02_bissextiles.tom"
+mode = "RUN"
+object = "Années bissextiles : 2000 bissextile (29 février admis), 1900 et 2100 siècles non bissextiles (28 février + 1 jour = 1er mars), 2024 bissextile, 2023 non, changement d'année, avant l'époque"
+rule = "OD-100 point 5 / stdlib-api.toml [stdlib_1_5] std.time conversion civile"
+
+[[case]]
+id = "W03"
+file = "W03_aller_retour.tom"
+mode = "RUN"
+object = "Aller-retour from_civil(to_civil(w)) == w et to_civil(from_civil(c)) == c sur des dates pièges (époque, ns = -1, 1900, 2100, bornes du domaine ns 1700 et 2026)"
+rule = "OD-100 point 5 / stdlib-api.toml [stdlib_1_5] std.time aller-retour"
+
+[[case]]
+id = "W04"
+file = "W04_durees.tom"
+mode = "RUN"
+object = "format_duration : tous les exemples figés du catalogue (0s, composantes, millisecondes tronquées, négatif) ; API 0.5 inchangée (between, duration_ms, duration_ns, add, sub)"
+rule = "OD-100 point 5 / stdlib-api.toml [stdlib_1_5] std.time format_duration ; [stdlib_0_5] std.time"
+
+[[case]]
+id = "W05"
+file = "W05_horloges.tom"
+mode = "RUN"
+object = "Horloges : wall_now dans une fenêtre temps réel plausible (bornes larges, sortie booléenne déterministe), now/elapsed_since monotones toujours disponibles"
+rule = "OD-100 points 2 et 5 / stdlib-api.toml [prelude_1_5] realtime_ns ; [stdlib_1_5] std.time wall_now"

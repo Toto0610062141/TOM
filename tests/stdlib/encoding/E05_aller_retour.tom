@@ -1,0 +1,73 @@
+import std.encoding
+
+def ligne(s: String):
+    let _r = stdout_write(concat(s, "\n"))
+
+def ligne_f(x: Float):
+    ligne(float_to_string(x))
+
+def ligne_b(b: Bool):
+    ligne(bool_to_string(b))
+
+def octets(a: Array[UInt]) -> String:
+    let mut r = ""
+    let mut premier = true
+    for u in a:
+        if premier:
+            premier = false
+        else:
+            r = concat(r, ",")
+        r = concat(r, uint_to_string(u))
+    return r
+
+def montre_opt(o: Option[Array[UInt]]):
+    match o:
+        Some(a):
+            ligne(concat("some ", octets(a)))
+        None:
+            ligne("none")
+
+def montre_opts(o: Option[String]):
+    match o:
+        Some(t):
+            ligne(concat("some ", t))
+        None:
+            ligne("none")
+
+def egal_opt(a: Option[Array[UInt]], b: Array[UInt]) -> Bool:
+    match a:
+        Some(x):
+            if array_len[UInt](x) != array_len[UInt](b):
+                return false
+            let mut i = 0
+            while i < array_len[UInt](b):
+                if x[i] != b[i]:
+                    return false
+                i += 1
+            return true
+        None:
+            return false
+
+def main() -> Int:
+    let mut tous = array_new[UInt]()
+    let mut i = 0
+    while i < 256:
+        tous = array_push[UInt](tous, int_to_uint(i))
+        i += 1
+    ligne_b(egal_opt(encoding.hex_decode(encoding.hex_encode(tous)), tous))
+    ligne_b(egal_opt(encoding.base64_decode(encoding.base64_encode(tous)), tous))
+    ligne_b(egal_opt(encoding.hex_decode(encoding.hex_encode(array_new[UInt]())), array_new[UInt]()))
+    ligne_b(egal_opt(encoding.base64_decode(encoding.base64_encode([7])), [7]))
+    ligne_b(egal_opt(encoding.base64_decode(encoding.base64_encode([7, 8])), [7, 8]))
+    ligne_b(egal_opt(encoding.base64_decode(encoding.base64_encode([7, 8, 9])), [7, 8, 9]))
+    match encoding.hex_decode_string(encoding.hex_encode_string("héllo")):
+        Some(t):
+            ligne_b(t == "héllo")
+        None:
+            ligne_b(false)
+    match encoding.base64_decode_string(encoding.base64_encode_string("héllo")):
+        Some(t):
+            ligne_b(t == "héllo")
+        None:
+            ligne_b(false)
+    return 0

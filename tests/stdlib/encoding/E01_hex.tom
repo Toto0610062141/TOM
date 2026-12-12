@@ -1,0 +1,48 @@
+import std.encoding
+
+def ligne(s: String):
+    let _r = stdout_write(concat(s, "\n"))
+
+def ligne_f(x: Float):
+    ligne(float_to_string(x))
+
+def ligne_b(b: Bool):
+    ligne(bool_to_string(b))
+
+def octets(a: Array[UInt]) -> String:
+    let mut r = ""
+    let mut premier = true
+    for u in a:
+        if premier:
+            premier = false
+        else:
+            r = concat(r, ",")
+        r = concat(r, uint_to_string(u))
+    return r
+
+def montre_opt(o: Option[Array[UInt]]):
+    match o:
+        Some(a):
+            ligne(concat("some ", octets(a)))
+        None:
+            ligne("none")
+
+def montre_opts(o: Option[String]):
+    match o:
+        Some(t):
+            ligne(concat("some ", t))
+        None:
+            ligne("none")
+
+def main() -> Int:
+    ligne(encoding.hex_encode_string(""))
+    ligne(encoding.hex_encode_string("abc"))
+    ligne(encoding.hex_encode_string("é"))
+    ligne(encoding.hex_encode([0, 255, 16, 127]))
+    montre_opt(encoding.hex_decode(""))
+    montre_opt(encoding.hex_decode("00ff10"))
+    montre_opt(encoding.hex_decode("FF10"))
+    montre_opt(encoding.hex_decode("c3a9"))
+    montre_opts(encoding.hex_decode_string("68656c6c6f"))
+    montre_opts(encoding.hex_decode_string("c3a9"))
+    return 0

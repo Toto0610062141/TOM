@@ -1,0 +1,46 @@
+import std.math
+
+def ligne(s: String):
+    let _r = stdout_write(concat(s, "\n"))
+
+def ligne_f(x: Float):
+    ligne(float_to_string(x))
+
+def ligne_b(b: Bool):
+    ligne(bool_to_string(b))
+
+def main() -> Int:
+    ligne_f(exp(0.0))
+    ligne_f(exp(1.0))
+    ligne_b(math.is_inf(exp(1000.0)))
+    ligne_f(tan(0.0))
+    ligne_b(math.abs_float(tan(math.pi() / 4.0) - 1.0) < 0.000000000001)
+    ligne_b(math.is_nan(tan(pow(10.0, 400.0))))
+    ligne_f(asin(0.0))
+    ligne_f(asin(1.0))
+    ligne_b(math.is_nan(asin(1.5)))
+    ligne_f(acos(1.0))
+    ligne_f(acos(0.0))
+    ligne_b(math.is_nan(acos(0.0 - 2.0)))
+    ligne_f(atan(0.0))
+    ligne_f(atan(pow(10.0, 400.0)))
+    ligne_f(atan2(0.0, 1.0))
+    ligne_f(atan2(1.0, 0.0))
+    ligne_f(atan2(0.0, -1.0))
+    ligne_f(atan2(-1.0, 0.0))
+    ligne_f(hypot(3.0, 4.0))
+    ligne_b(hypot(100000000000000000000000000000000000000.0, 100000000000000000000000000000000000000.0) < pow(10.0, 400.0))
+    ligne_b(math.is_inf(hypot(pow(10.0, 400.0), sqrt(-1.0))))
+    ligne_f(floor(2.7))
+    ligne_f(floor(0.0 - 2.7))
+    ligne_f(ceil(2.1))
+    ligne_f(ceil(0.0 - 2.1))
+    ligne_f(trunc(2.9))
+    ligne_f(trunc(0.0 - 2.9))
+    ligne_f(round(2.5))
+    ligne_f(round(0.0 - 2.5))
+    ligne_f(round(2.4))
+    ligne_f(round(0.0 - 0.5))
+    ligne_b(math.is_nan(floor(sqrt(-1.0))))
+    ligne_b(math.is_inf(ceil(pow(10.0, 400.0))))
+    return 0

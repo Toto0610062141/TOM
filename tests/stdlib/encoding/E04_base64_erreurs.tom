@@ -1,0 +1,47 @@
+import std.encoding
+
+def ligne(s: String):
+    let _r = stdout_write(concat(s, "\n"))
+
+def ligne_f(x: Float):
+    ligne(float_to_string(x))
+
+def ligne_b(b: Bool):
+    ligne(bool_to_string(b))
+
+def octets(a: Array[UInt]) -> String:
+    let mut r = ""
+    let mut premier = true
+    for u in a:
+        if premier:
+            premier = false
+        else:
+            r = concat(r, ",")
+        r = concat(r, uint_to_string(u))
+    return r
+
+def montre_opt(o: Option[Array[UInt]]):
+    match o:
+        Some(a):
+            ligne(concat("some ", octets(a)))
+        None:
+            ligne("none")
+
+def montre_opts(o: Option[String]):
+    match o:
+        Some(t):
+            ligne(concat("some ", t))
+        None:
+            ligne("none")
+
+def main() -> Int:
+    montre_opt(encoding.base64_decode("Zg="))
+    montre_opt(encoding.base64_decode("Zg== "))
+    montre_opt(encoding.base64_decode("Z==="))
+    montre_opt(encoding.base64_decode("===="))
+    montre_opt(encoding.base64_decode("Zg==Zg=="))
+    montre_opt(encoding.base64_decode("Zm9v YmFy"))
+    montre_opt(encoding.base64_decode("Zm9*"))
+    montre_opts(encoding.base64_decode_string("Zh=="))
+    montre_opts(encoding.base64_decode_string("/w=="))
+    return 0

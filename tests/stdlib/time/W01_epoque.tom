@@ -1,0 +1,27 @@
+import std.time
+
+def ligne(s: String):
+    let _r = stdout_write(concat(s, "\n"))
+
+def ligne_f(x: Float):
+    ligne(float_to_string(x))
+
+def ligne_b(b: Bool):
+    ligne(bool_to_string(b))
+
+def main() -> Int:
+    ligne(time.format_iso(time.WallTime(0)))
+    ligne(time.format_iso(time.WallTime(-1000000000)))
+    ligne(time.format_iso(time.WallTime(86399000000000)))
+    ligne(time.format_iso(time.WallTime(86400000000000)))
+    ligne(time.format_iso(time.WallTime(1797044914000000000)))
+    let c = time.to_civil(time.WallTime(1797044914123456789))
+    ligne(to_string(c.year))
+    ligne(to_string(c.month))
+    ligne(to_string(c.day))
+    ligne(to_string(c.hour))
+    ligne(to_string(c.minute))
+    ligne(to_string(c.second))
+    ligne(to_string(c.ns))
+    ligne(to_string(time.wall_ns(time.WallTime(42))))
+    return 0

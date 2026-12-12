@@ -1,0 +1,18 @@
+import std.time
+
+def ligne(s: String):
+    let _r = stdout_write(concat(s, "\n"))
+
+def ligne_f(x: Float):
+    ligne(float_to_string(x))
+
+def ligne_b(b: Bool):
+    ligne(bool_to_string(b))
+
+def main() -> Int:
+    let w = time.wall_now()
+    ligne_b(time.wall_ns(w) > 1700000000000000000 and time.wall_ns(w) < 2000000000000000000)
+    let i = time.now()
+    let d = time.elapsed_since(i)
+    ligne_b(time.duration_ns(d) >= 0)
+    return 0
