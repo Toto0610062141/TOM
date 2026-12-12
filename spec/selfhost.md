@@ -211,6 +211,16 @@ comparaisons du §5, dans un répertoire de travail neuf.
   identiques si le C l'est ; la preuve retenue est le point fixe du
   §5.1, qui est la propriété d'auto-hébergement vérifiable, et
   l'identité des sorties du §5.2. Cet écart est enregistré en OD-080.
+- **Divergence connue préexistante (signalée par le chantier
+  resolver de la 1.4, hors périmètre 1.4)** : tomc-sh refuse un
+  motif non qualifié portant sur un enum étranger (TOM-NAME-001)
+  là où le bootstrap l'accepte. Le bootstrap résout le motif nu
+  d'après le type scruté ; le resolver de tomc-sh ne fait pas cette
+  résolution pour les enums importés. Divergence consignée, non
+  corrigée en 1.4 : la parité des motifs étrangers reste un
+  chantier ultérieur éventuel. (Les constructions qualifiées, elles,
+  sont alignées depuis le correctif 1.4 de `resolve_member` :
+  variant qualifié nu et visibilité `pub`, TOM-NAME-006.)
 - La mission §1.2 dit « tomc est réécrit en TOM » sans restriction ;
   la 1.0 livre la réécriture sur le sous-ensemble TOM-SH 1.0 (§2).
   La parité fonctionnelle complète (génériques utilisateur, traits,

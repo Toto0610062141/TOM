@@ -383,6 +383,37 @@ Spécification : `spec/types.toml` ([modules], [function_types],
   horloge monotone). `Instant`/`Duration` sont des struct de
   `std.time`, plus des noms du prélude.
 
+## Bibliothèque standard 1.4 — implémentée (OD-098)
+
+Spécification : `spec/stdlib-api.toml` ([prelude_1_4] et
+[stdlib_1_4]), décision OD-098 ; rapport :
+`docs/milestones/1.4.md`.
+
+- **Primitives du prélude** (`compiler/common/prelude.c`, runtime) :
+  six primitives impures ajoutées en 1.4 — `path_exists`,
+  `path_is_dir`, `list_dir`, `create_dir`, `remove_file`,
+  `remove_dir` — appels POSIX élémentaires (stat, opendir/readdir,
+  mkdir, unlink, rmdir) ; `list_dir` trie les noms par ordre
+  d'octets dans le runtime, pour un résultat identique sur les deux
+  backends. Elles entrent dans le sous-ensemble TOM-SH
+  (identifiants 43 à 48 de tomc-sh, §2.5 de `spec/selfhost.md`).
+- **Modules en TOM** (`stdlib/`, embarqués dans tomc comme les
+  modules 0.5, par le pilote) : `std.json` (`enum JsonValue` en
+  liste ordonnée de paires `JsonEntry`, `JsonError` positionnée,
+  `parse`/`stringify`/`pretty` et accesseurs `get`/`has`/`as_*`,
+  fonctions pures), `std.path` (`join`, `normalize`, `filename`,
+  `dirname`, `extension`, `stem` — lexical POSIX, fonctions pures),
+  `std.fs` (dix enveloppes des primitives de contenu 0.5 et des
+  primitives 1.4 ; noms distincts des primitives, OD-098 point 9 :
+  `read_dir`, `make_dir`, `delete_file`, `delete_dir`). Les trois
+  modules restent hors TOM-SH (refus de tout `import std.*` par
+  TOM-BUILD-005).
+- **Tests** : harnais `scripts/run_stdlib_tests.sh` branché dans
+  `make test` — corpus `tests/stdlib/` (json 11 cas, path 5 cas,
+  fs 4 cas), chaque cas compilé et exécuté par les deux backends
+  dans un répertoire vierge (40 PASS) ; fuzz JSON à graine fixe
+  `scripts/fuzz_json.py`.
+
 ## Opérations fonctionnelles, IR, LLVM et FFI 0.6 — implémentés (DR-13, DR-09, DR-08 partie B)
 
 Décisions : OD-076 (arbitrage et forme des opérations), OD-077 (IR),

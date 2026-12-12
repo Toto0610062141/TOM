@@ -1,7 +1,7 @@
 title: TOM 0.6 — Bibliothèque standard
 subtitle: Le prélude disponible en 0.5, les modules de la bibliothèque standard écrite en TOM, et le catalogue des modules prévus.
 short: Bibliothèque standard
-status: **Statut.** Le prélude (section 2) est ratifié (OD-058, étendu par OD-066 et OD-067, puis DR-03, DR-05 et DR-06) et implémenté ; le jalon 0.5 y ajoute huit primitives (fichiers, octets, horloge monotone) et les modules écrits en TOM `std.text`, `std.collections`, `std.io`, `std.time` (`spec/stdlib-api.toml`). Le catalogue de la section 4 reste une proposition de conception : ces fonctions n'existent pas encore et ne doivent pas être codées avant la ratification des décisions dont elles dépendent (alias, Option/Result manipulables).
+status: **Statut.** Le prélude (section 2) est ratifié (OD-058, étendu par OD-066 et OD-067, puis DR-03, DR-05 et DR-06) et implémenté ; le jalon 0.5 y ajoute huit primitives (fichiers, octets, horloge monotone) et les modules écrits en TOM `std.text`, `std.collections`, `std.io`, `std.time` (`spec/stdlib-api.toml`). La version 1.4 (OD-098) y ajoute six primitives de système de fichiers (section 2.6) et trois modules écrits en TOM : `std.json`, `std.path`, `std.fs` (section 3). Le catalogue de la section 5 reste une proposition de conception pour ce qui n'a pas été réalisé depuis : ces fonctions n'existent pas encore et ne doivent pas être codées avant la ratification des décisions dont elles dépendent (alias, Option/Result manipulables).
 
 # 1. Principes
 
@@ -131,11 +131,182 @@ def main() -> Int:
 - Pas d'opérateurs bit à bit (`&`, `|`, `<<`…) : seuls les fonctions `bit_*` existent (DR-05, 0.2) ; les opérateurs restent une décision ouverte (OD-004).
 - Pas de `array_get` : l'indexation `a[i]` le remplace depuis 0.3 (DR-06).
 
-# 3. Mémoire (OD-010, DR-06)
+## 2.6 Primitives de système de fichiers (1.4, OD-098)
+
+Six primitives impures, disponibles sans `import` comme tout le
+prélude ; elles étendent la couche de 0.5 (contenu des fichiers) au
+système de fichiers lui-même. Aucune ne crashe sur un chemin absent :
+les interrogations rendent `false`, les opérations un `Err(IoError)`.
+
+| Fonction | Rôle | Comportement aux limites |
+|---|---|---|
+| `path_exists(String) -> Bool` | un élément existe-t-il à ce chemin ? | `false` si absent, et `false` sur toute erreur d'interrogation (indistinguables) |
+| `path_is_dir(String) -> Bool` | le chemin désigne-t-il un répertoire ? | `false` si absent, fichier ordinaire ou erreur |
+| `list_dir(String) -> Result[Array[String], IoError]` | noms des entrées d'un répertoire | noms seuls, sans préfixe ; `.` et `..` exclus ; tri par ordre d'octets croissant (déterministe) ; absent, non-répertoire ou illisible : `Err` |
+| `create_dir(String) -> Result[Unit, IoError]` | crée un répertoire | **un seul niveau** ; cible existante, parent absent ou accès refusé : `Err` |
+| `remove_file(String) -> Result[Unit, IoError]` | supprime un fichier | absent, répertoire ou accès refusé : `Err` |
+| `remove_dir(String) -> Result[Unit, IoError]` | supprime un répertoire vide | absent, non-répertoire, non vide ou accès refusé : `Err` |
+
+```tom
+def main() -> Int:
+    assert(path_exists("build") or not path_exists("build"), "booléen")
+    assert(not path_is_dir("inexistant-1-4"), "absent : pas un répertoire")
+    match list_dir("inexistant-1-4"):
+        Ok(_):
+            return 1
+        Err(_):
+            return 0
+```
+
+
+# 3. Les modules 1.4 : std.json, std.path, std.fs (OD-098)
+
+Trois modules écrits en TOM, embarqués dans tomc et importables par
+`import std.json`, `import std.path`, `import std.fs`. Signatures et
+sémantiques normatives : `spec/stdlib-api.toml`, sections
+[prelude_1_4] et [stdlib_1_4].
+
+## 3.1 std.json — analyse et génération JSON
+
+```text
+enum JsonValue (Null, Boolean(Bool), Integer(Int), Floating(Float),
+                Text(String), List(Array[JsonValue]),
+                Object(Array[JsonEntry]))
+struct JsonEntry (key: String, value: JsonValue)
+struct JsonError (offset: Int, message: String)
+parse(String) -> Result[JsonValue, JsonError]
+stringify(JsonValue) -> String
+pretty(JsonValue) -> String
+get(JsonValue, String) -> Option[JsonValue]
+has(JsonValue, String) -> Bool
+as_int / as_float / as_string / as_bool(JsonValue) -> Option[...]
+```
+
+Un objet JSON est un `Array[JsonEntry]` **dans l'ordre du texte
+source** ; les clés dupliquées sont conservées, `get` et `has`
+portent sur la première occurrence, et la recherche est linéaire.
+Deux variants pour les nombres : un littéral entier qui tient dans
+`Int` devient `Integer` (exact) ; un littéral avec fraction ou
+exposant devient `Floating` ; un littéral entier hors plage de
+`Int` devient `Floating` par conversion (approximation documentée,
+jamais d'échec) ; une magnitude qui dépasse `Float` est une erreur
+de parse. `parse` suit la grammaire stricte RFC 8259, borne la
+profondeur d'imbrication à 128 niveaux, et rend tout échec en valeur
+: `Err(JsonError)` où `offset` est l'indice d'octet du point de
+détection et `message` un texte français stable par catégorie —
+aucune entrée ne provoque de crash. `stringify` émet la forme
+compacte ; un `Floating` non fini (NaN, ±infini, constructible à la
+main, jamais produit par `parse`) est émis `null`. Aller-retour
+garanti et testé : pour toute valeur `v` produite par `parse`,
+`parse(stringify(v)) == v` — y compris pour les `Floating` entiers,
+réémis avec « .0 » pour être relus comme `Floating`. `pretty`
+indente de deux espaces par niveau, sans retour à la ligne final ;
+les conteneurs vides sont émis `{}` et `[]`. Toutes les fonctions
+de `std.json` sont pures.
+
+```tom
+import std.json
+
+def main() -> Int:
+    match json.parse("{\"a\": 1, \"b\": [true, 2.5]}"):
+        Ok(v):
+            let _r = stdout_write(concat(json.stringify(v), "\n"))
+            return 0
+        Err(e):
+            let _r = stdout_write(concat("erreur ", e.message))
+            return 1
+```
+
+## 3.2 std.path — chemins POSIX, purement lexical
+
+```text
+join(String, String) -> String
+normalize(String) -> String
+filename(String) -> String
+dirname(String) -> String
+extension(String) -> String
+stem(String) -> String
+```
+
+Aucune fonction n'accède au système de fichiers : ce sont des
+fonctions pures sur les chaînes, séparateur « / », le caractère
+« \ » étant un caractère ordinaire. La sémantique **Windows n'est
+pas promise** (écart assumé à la feuille de route : la plateforme
+de référence de TOM est Linux). `normalize` élimine les composants
+vides et « . », résout « .. » contre le composant précédent (conservé
+en tête d'un chemin relatif, éliminé à la racine d'un chemin
+absolu) ; un chemin relatif qui se réduit à rien donne « . ».
+`extension` et `stem` portent sur `filename` : un point en première
+position (fichier caché) ou en dernière position ne forme pas
+d'extension. Exemples figés par la spécification :
+`normalize("a/b/../c")` = `"a/c"`, `dirname("/c.txt")` = `"/"`,
+`extension("archive.tar.gz")` = `"gz"`, `stem(".bashrc")` =
+`".bashrc"`.
+
+```tom
+import std.path
+
+def main() -> Int:
+    assert(path.normalize("a//b/./c") == "a/b/c", "normalize")
+    assert(path.join("a/b", "c.txt") == "a/b/c.txt", "join")
+    assert(path.extension("a/b.txt") == "txt", "extension")
+    assert(path.stem("a/b.txt") == "b", "stem")
+    return 0
+```
+
+## 3.3 std.fs — le système de fichiers en TOM
+
+```text
+exists(String) -> Bool
+is_dir(String) -> Bool
+read_text(String) -> Result[String, IoError]
+write_text(String, String) -> Result[Unit, IoError]
+read_bytes(String) -> Result[Array[UInt], IoError]
+write_bytes(String, Array[UInt]) -> Result[Unit, IoError]
+read_dir(String) -> Result[Array[String], IoError]
+make_dir(String) -> Result[Unit, IoError]
+delete_file(String) -> Result[Unit, IoError]
+delete_dir(String) -> Result[Unit, IoError]
+```
+
+Enveloppes TOM des primitives du prélude : contenu (0.5) pour
+`read_text`/`write_text`/`read_bytes`/`write_bytes` — mêmes
+sémantiques que `std.io`, qui reste inchangé et équivalent — et
+primitives 1.4 pour les six autres. Toutes sont impures. Les noms
+des enveloppes ne reprennent jamais le nom de la primitive
+enveloppée (OD-098 point 9) : une fonction de module masque la
+fonction du prélude de même nom dans tout le module (TOM-NAME-003)
+et s'appellerait elle-même ; d'où `read_dir` pour `list_dir`,
+`make_dir` pour `create_dir`, `delete_file` pour `remove_file`,
+`delete_dir` pour `remove_dir` — précédent `std.io` (`read_text`
+pour `read_file_text`). Limites : `make_dir` crée un seul niveau ;
+`delete_dir` ne supprime qu'un répertoire vide ; `read_dir` rend
+les noms triés par ordre d'octets, pas dans l'ordre du système de
+fichiers.
+
+```tom
+import std.fs
+
+def main() -> Int:
+    match fs.make_dir("exemple-1-4"):
+        Ok(_):
+            let ok = fs.is_dir("exemple-1-4")
+            match fs.delete_dir("exemple-1-4"):
+                Ok(_):
+                    if ok:
+                        return 0
+                    return 1
+                Err(_):
+                    return 1
+        Err(_):
+            return 1
+```
+
+# 4. Mémoire (OD-010, DR-06)
 
 Il n'y a pas de ramasse-miettes en 0.3. Les chaînes et les tableaux sont gérés par comptage de références : `let b = a` partage le stockage (compteur +1), une écriture dans un tableau partagé détache d'abord une copie (copie à l'écriture), une réaffectation ou une sortie de portée décrémente le compteur. Les littéraux de chaîne sont immortels. Limite 0.3 : les temporaires (résultats intermédiaires d'expressions, valeurs rendues puis ignorées) ne sont jamais libérés ; la mémoire est rendue au système à la fin du processus. Un programme qui appelle `to_string` dans une très longue boucle consomme donc de la mémoire proportionnellement. C'est une limite annoncée, pas une garantie du langage.
 
-# 4. Catalogue proposé (non normatif)
+# 5. Catalogue proposé (non normatif)
 
 Organisation des modules prévue par les documents de conception :
 
@@ -143,8 +314,8 @@ Organisation des modules prévue par les documents de conception :
 |---|---|---|
 | `core` | types fondamentaux, conversions, assertions | surcharge ou noms (OD-058) |
 | `collections` | `Array`, `Map`, `Set`, `Queue`, `Stack` | `Array` existe depuis 0.3 (DR-06) ; `Map`, `Set`, `Queue`, `Stack` attendent les alias (OD-005) |
-| `text` | chaînes, Unicode, analyse et formatage | `parse_int` déjà disponible ; surcharge (OD-058) |
-| `io` | fichiers, flux, chemins, erreurs | `stdin_read_line` déjà disponible ; effets (OD-006) |
+| `text` | chaînes, Unicode, analyse et formatage | `parse_int` déjà disponible ; surcharge (OD-058) ; **réalisé en partie en 1.4** : l'analyse et le formatage JSON vivent dans `std.json` (section 3.1) |
+| `io` | fichiers, flux, chemins, erreurs | **réalisé** : contenu des fichiers en 0.5 (`std.io`, primitives `read_file` et consorts), système de fichiers en 1.4 (`std.fs`, section 3.3) et chemins lexicaux en 1.4 (`std.path`, section 3.2) ; les flux restent proposés |
 | `math` | fonctions numériques et constantes | — |
 | `time` | durées, instants, horloges | effets (OD-006) |
 | `process` | arguments, environnement, code de sortie | `arg_count`/`arg` déjà disponibles ; modules (OD-014) |
@@ -163,13 +334,13 @@ read_file(path: String) -> Result[Array[UInt], IoError]
 monotonic_now() -> Instant
 ```
 
-`array_new` et `array_len` existent depuis 0.3 (`array_len` rend `Int`, voir section 2) ; `array_get` n'existe plus, remplacé par l'indexation `a[i]`.
+`array_new` et `array_len` existent depuis 0.3 (`array_len` rend `Int`, voir section 2) ; `array_get` n'existe plus, remplacé par l'indexation `a[i]`. `read_file` existe depuis 0.5 comme primitive du prélude (contenu en octets) ; `monotonic_now` n'existe pas sous ce nom : l'horloge monotone est la primitive `monotonic_ns` (0.5), exposée par `std.time`. `map_new` reste proposé (OD-005).
 
-## 4.1 Besoins de SYBIL
+## 5.1 Besoins de SYBIL
 
 Le moteur d'échecs SYBIL sert de programme de référence. Il exige des opérations bit à bit sur 64 bits (OD-004 : opérateurs ou fonctions `bit_and`, `popcount`, `trailing_zeros`…), des tableaux, des tables de hachage, la mesure du temps et des entrées-sorties ligne à ligne pour le protocole UCI. La lecture ligne à ligne (`stdin_read_line`), les fonctions `bit_*` et les tableaux existent désormais ; les tables de hachage et la mesure du temps manquent encore et elles fixent l'ordre des prochaines décisions. Aucune performance ni force de jeu ne sera annoncée sans mesure reproductible.
 
-# 5. Ajouter une fonction à la bibliothèque
+# 6. Ajouter une fonction à la bibliothèque
 
 1. Ouvrir une décision dans `spec/OPEN_DECISIONS.md` : signature, comportement aux limites, erreurs.
 2. Après ratification : l'ajouter à `spec/stdlib-api.toml` puis à `compiler/common/prelude.c`.
