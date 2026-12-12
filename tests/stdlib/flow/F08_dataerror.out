@@ -1,0 +1,7 @@
+fichier absent.json
+json invalide.json 9 clé d'objet attendue
+ecrit
+ok: {"a":42,"b":[1,2]}
+fichier absent.json
+ok: {"a":42,"b":[1,2]}
+fichier pas-de-dossier/x.json

@@ -1,0 +1,24 @@
+# F03 — first / last : cas nominaux, singleton, tableau vide
+# (None des deux côtés, jamais d'erreur fatale).
+
+import std.flow
+
+def ligne(s: String):
+    let _r = stdout_write(concat(s, "\n"))
+
+def montre(o: Option[Int]):
+    match o:
+        Some(x):
+            ligne(concat("some ", to_string(x)))
+        None:
+            ligne("none")
+
+def main() -> Int:
+    let a = [5, 9, 2]
+    montre(flow.first[Int](a))
+    montre(flow.last[Int](a))
+    montre(flow.first[Int]([7]))
+    montre(flow.last[Int]([7]))
+    montre(flow.first[Int]([]))
+    montre(flow.last[Int]([]))
+    return 0

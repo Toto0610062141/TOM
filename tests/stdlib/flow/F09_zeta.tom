@@ -1,0 +1,48 @@
+# F09 — intégration aux zêtas : une chaîne « >>? » dont la première
+# étape est flow.read_json. Le court-circuit est OBSERVÉ : l'étape
+# resume affiche un marqueur quand elle s'exécute ; sur erreur de
+# la première étape, le marqueur ne doit pas apparaître et
+# l'erreur DataError traverse la chaîne sans perte (offset
+# conservé pour le JSON invalide).
+
+import std.flow
+import std.fs
+import std.json
+
+def ligne(s: String):
+    let _r = stdout_write(concat(s, "\n"))
+
+def decrit(e: flow.DataError) -> String:
+    match e:
+        Fichier(_, o):
+            return concat("fichier ", o)
+        Json(je, o):
+            return concat("json ", concat(o, concat(" ", concat(to_string(je.offset), concat(" ", je.message)))))
+
+zeta charge(chemin: String) -> Result[json.JsonValue, flow.DataError]:
+    effects IO
+    return flow.read_json(chemin)
+
+zeta resume(v: json.JsonValue) -> Result[String, flow.DataError]:
+    effects IO
+    let _m = stdout_write("etape2\n")
+    return Ok(json.stringify(v))
+
+def essaie(chemin: String):
+    let r = run(zeta charge >>? zeta resume, chemin)
+    match r:
+        Ok(s):
+            ligne(concat("ok: ", s))
+        Err(e):
+            ligne(decrit(e))
+
+def main() -> Int:
+    let _w1 = fs.write_text("valide.json", "{\"a\": 42}")
+    let _w2 = fs.write_text("invalide.json", "{\"a\": 42,}")
+    # Valide : l'étape 2 s'exécute (marqueur), puis le résumé.
+    essaie("valide.json")
+    # Absent : court-circuit, pas de marqueur.
+    essaie("absent.json")
+    # Invalide : court-circuit, offset de l'erreur conservé.
+    essaie("invalide.json")
+    return 0

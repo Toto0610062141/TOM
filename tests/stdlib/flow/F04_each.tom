@@ -1,0 +1,21 @@
+# F04 — each : parcours terminal dans l'ordre de la collection,
+# effet observé par l'affichage ; tableau vide (aucun effet) ;
+# la collection parcourue n'est pas modifiée.
+
+import std.flow
+
+def ligne(s: String):
+    let _r = stdout_write(concat(s, "\n"))
+
+def affiche(x: Int):
+    ligne(concat("vu ", to_string(x)))
+
+def main() -> Int:
+    let a = [3, 1, 4]
+    flow.each[Int](a, affiche)
+    # Même parcours par une lambda.
+    flow.each[Int](a, x => ligne(concat("lu ", to_string(x))))
+    # Vide : aucun effet.
+    flow.each[Int]([], affiche)
+    ligne("fin")
+    return 0

@@ -17,7 +17,7 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 pass=0; fail=0
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
-for module in json path fs math time encoding collections; do
+for module in json path fs math time encoding collections flow; do
     dir="$ROOT/tests/stdlib/$module"
     [ -d "$dir" ] || continue
     for src in "$dir"/*.tom; do

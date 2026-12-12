@@ -1,0 +1,25 @@
+# F07 — statistiques simples : sum_int, sum_float, mean ;
+# tableaux vides (0, 0.0, None) et singleton pour mean.
+
+import std.flow
+
+def ligne(s: String):
+    let _r = stdout_write(concat(s, "\n"))
+
+def montre(o: Option[Float]):
+    match o:
+        Some(x):
+            ligne(concat("some ", float_to_string(x)))
+        None:
+            ligne("none")
+
+def main() -> Int:
+    ligne(to_string(flow.sum_int([12, 7, 25, 40, 3])))
+    ligne(to_string(flow.sum_int([])))
+    ligne(to_string(flow.sum_int([-5, 5, -10])))
+    ligne(float_to_string(flow.sum_float([1.5, 2.25, 0.75])))
+    ligne(float_to_string(flow.sum_float([])))
+    montre(flow.mean([1.5, 2.5]))
+    montre(flow.mean([4.0]))
+    montre(flow.mean([]))
+    return 0

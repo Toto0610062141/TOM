@@ -1,0 +1,70 @@
+# Corpus TOM Flow 0.3 (module std.flow, volet core) : chaque cas est
+# compilé et exécuté sous les deux backends (c11 et llvm) par
+# tests/run_flow_tests.sh ; stdout comparé octet pour octet.
+# À l'intégration au kit, ce répertoire devient tests/stdlib/flow/
+# et les cas passent de « import flow » à « import std.flow »
+# (voir ../INTEGRATION.md).
+version = "0.3.0"
+
+[[case]]
+id = "F01"
+file = "F01_where.tom"
+mode = "RUN"
+object = "where : filtrage nominal, loi d'idempotence, entrée inchangée, tableau vide, prédicat toujours faux, prédicat toujours vrai"
+rule = "Cahier 0.2 §5.1 (D5) ; plan de tests 0.1 §11 points 2, 3, 4"
+
+[[case]]
+id = "F02"
+file = "F02_map.tom"
+mode = "RUN"
+object = "map : transformation nominale, lois d'identité et de composition, changement de type Int -> String, entrée inchangée, tableau vide"
+rule = "Cahier 0.2 §5.1 (D5) ; plan de tests 0.1 §11 points 2, 3, 4"
+
+[[case]]
+id = "F03"
+file = "F03_first_last.tom"
+mode = "RUN"
+object = "first / last : cas nominaux, singleton, tableau vide (None des deux côtés, jamais d'erreur fatale)"
+rule = "Cahier 0.2 §5.1 ; plan de tests 0.1 §11 point 4"
+
+[[case]]
+id = "F04"
+file = "F04_each.tom"
+mode = "RUN"
+object = "each : parcours terminal dans l'ordre (fonction nommée puis lambda), tableau vide sans effet, collection non modifiée"
+rule = "Cahier 0.2 §5.1 ; plan de tests 0.1 §11 points 2, 4"
+
+[[case]]
+id = "F05"
+file = "F05_sort_by.tom"
+mode = "RUN"
+object = "sort_by : clés Int avec ex æquo (stabilité), clés String (lexicographique par octets), clés Float, clé d'un type utilisateur implémentant flow.Ordre, entrée inchangée, vide, singleton"
+rule = "Cahier 0.2 §5.2 (D7, trait Ordre) ; plan 0.2 §8 point 2"
+
+[[case]]
+id = "F06"
+file = "F06_render.tom"
+mode = "RUN"
+object = "render : exemple D10 de Thomas, tableau vide (chaîne vide), singleton (aucun séparateur), séparateur vide, types Int, Bool, Float via text.Affichable"
+rule = "Cahier 0.2 §5.4 (D10) ; plan 0.2 §8 point 3"
+
+[[case]]
+id = "F07"
+file = "F07_stats.tom"
+mode = "RUN"
+object = "sum_int (nominal, vide, négatifs), sum_float (nominal, vide), mean (nominal, singleton, vide en None)"
+rule = "Cahier 0.2 §5.5 ; plan de tests 0.1 §11 point 4"
+
+[[case]]
+id = "F08"
+file = "F08_dataerror.tom"
+mode = "RUN"
+object = "DataError : fichier absent (Fichier + origine), JSON malformé (Json, offset 9 et message d'origine conservés), aller-retour write_json/read_json, propagation par « ? » sans perte, écriture dans un dossier inexistant (Fichier)"
+rule = "Cahier 0.2 §7 (D8) ; plan 0.2 §8 point 4 ; plan 0.1 §11 point 5"
+
+[[case]]
+id = "F09"
+file = "F09_zeta.tom"
+mode = "RUN"
+object = "zêtas : chaîne « >>? » sur read_json ; court-circuit observé (marqueur de l'étape 2 absent sur erreur), DataError traversant la chaîne sans perte ; confirmé en outre par --zeta-trace (voir journal)"
+rule = "Cahier 0.2 §7 ; plan de tests 0.1 §11 points 5 et 7"

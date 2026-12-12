@@ -1,0 +1,37 @@
+# F01 — where : filtrage nominal, loi d'idempotence, entrée
+# inchangée, tableau vide et prédicats extrêmes.
+# Données : scores de coups, dans l'esprit de l'inventaire SYBIL
+# (cahier 0.1 §4) ; prédicat « coup fort » > 10.
+
+import std.flow
+
+def ligne(s: String):
+    let _r = stdout_write(concat(s, "\n"))
+
+def ints(a: Array[Int]) -> String:
+    let mut r = ""
+    let mut premier = true
+    for x in a:
+        if premier:
+            premier = false
+        else:
+            r = concat(r, ",")
+        r = concat(r, to_string(x))
+    return r
+
+def fort(x: Int) -> Bool:
+    return x > 10
+
+def main() -> Int:
+    let scores = [12, 7, 25, 40, 3, 18]
+    let grands = flow.where[Int](scores, fort)
+    ligne(ints(grands))
+    # Loi : where est idempotente.
+    ligne(ints(flow.where[Int](grands, fort)))
+    # Immutabilité : l'entrée est inchangée après les appels.
+    ligne(ints(scores))
+    # Bords : vide, tout filtré, rien filtré.
+    ligne(ints(flow.where[Int]([], fort)))
+    ligne(ints(flow.where[Int](scores, x => x > 100)))
+    ligne(ints(flow.where[Int](scores, x => x >= 0)))
+    return 0

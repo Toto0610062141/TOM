@@ -1,0 +1,245 @@
+# Module std.flow — TOM Flow, bibliothèque de confort et de
+# composition (cahier des charges 0.2 ; arbitrages D1–D10 de Thomas,
+# 12 décembre 2026). Voir spec/stdlib-api.toml [stdlib_flow] (à
+# l'intégration) et ~/workspace/tq/CAHIER-DES-CHARGES-0.2.md.
+#
+# Étape 0.3 (volet « core » et passerelles) : sélections et
+# transformations (where, map, first, last, each), tri par clé
+# (trait Ordre, sort_by), rendu texte (render), statistiques simples
+# (sum_int, sum_float, mean) et passerelles d'erreurs (DataError,
+# read_json, write_json). Le regroupement (Groupe, trait Egalite,
+# group_by, count_by) relève de l'étape 0.4 : ses signatures sont
+# figées par le cahier 0.2 §5.3, mais son implémentation attend la
+# correction d'un défaut du backend C11 de tomc 1.5.1 (un struct
+# générique possédant un champ Array manipulé depuis un corps
+# générique y échoue, TOM-BUILD-001) — TOM Flow exige la parité des
+# backends, aucune forme dégradée n'est substituée.
+#
+# Règles normatives du module :
+# - Immutabilité stricte (D4) : aucune fonction ne mute son entrée ;
+#   il n'existe ni variante « _mut » ni variante « mut_ », ni
+#   homonyme mutant d'une fonction pure. Toute transformation rend
+#   une nouvelle valeur.
+# - Un seul nom par opération (D5) : where est le nom officiel du
+#   filtrage (délégation à filter_array du prélude, pas de seconde
+#   implémentation), map celui de la transformation (délégation à
+#   map_array). keep et pluck sont écartés, drop est reporté.
+# - Erreurs en valeurs : les fonctions de collection ne lèvent aucune
+#   erreur fatale nouvelle ; les cas vides rendent None (first, last,
+#   mean) ou la collection vide ; les échecs de données sont des
+#   Err(DataError) qui transportent l'erreur d'origine (D8).
+
+import std.text
+import std.fs
+import std.json
+
+# ----------------------------------------------------------------
+# Sélections et transformations (« core »)
+# ----------------------------------------------------------------
+
+# Filtrage par prédicat (D5) : délègue à filter_array du prélude ;
+# l'entrée n'est pas modifiée, le résultat est une nouvelle valeur.
+pub def where[T](a: Array[T], pred: fn(T) -> Bool) -> Array[T]:
+    ensures array_len[T](result) <= array_len[T](a)
+    return filter_array[T](a, pred)
+
+# Transformation élément par élément (D5) : délègue à map_array du
+# prélude ; l'entrée n'est pas modifiée.
+pub def map[T, U](a: Array[T], f: fn(T) -> U) -> Array[U]:
+    ensures array_len[U](result) == array_len[T](a)
+    return map_array[T, U](a, f)
+
+# Premier élément ; tableau vide -> None, jamais d'erreur fatale.
+pub pure def first[T](a: Array[T]) -> Option[T]:
+    if array_len[T](a) == 0:
+        return None
+    return Some(a[0])
+
+# Dernier élément ; tableau vide -> None, jamais d'erreur fatale.
+pub pure def last[T](a: Array[T]) -> Option[T]:
+    let n = array_len[T](a)
+    if n == 0:
+        return None
+    return Some(a[n - 1])
+
+# Parcours terminal « pour agir » : seule fonction du module dont
+# l'effet est le but ; elle ne rend pas de collection et ne modifie
+# pas la collection parcourue.
+pub def each[T](a: Array[T], f: fn(T) -> Unit):
+    for x in a:
+        f(x)
+
+# ----------------------------------------------------------------
+# Tri par clé (« data ») — D7 et le trait Ordre
+# ----------------------------------------------------------------
+
+# Mécanisme d'ordre minimal de TOM Flow (cahier 0.2 §5.2) : le corps
+# d'une fonction générique est vérifié une fois, paramètre abstrait,
+# et aucune comparaison n'y est admise sans borne de trait
+# (TOM-TYPE-001 sinon). Le trait est défini PAR ce module ; ses
+# implémentations pour Int, Float et String sont fournies ici même
+# (règle d'orphelin DR-13 : l'implémentation vit dans le module qui
+# possède le trait). Un utilisateur implémente Ordre pour ses
+# propres types dans le module qui possède ces types.
+#
+# compare(a, b) rend un entier négatif si a précède b, 0 si les deux
+# clés sont équivalentes pour l'ordre, un entier positif sinon.
+pub trait Ordre:
+    pure def compare(a: Self, b: Self) -> Int
+
+impl Ordre for Int:
+    pure def compare(a: Int, b: Int) -> Int:
+        if a < b:
+            return -1
+        if a > b:
+            return 1
+        return 0
+
+impl Ordre for Float:
+    pure def compare(a: Float, b: Float) -> Int:
+        # NaN n'est ni inférieur ni supérieur à quoi que ce soit :
+        # il compare donc égal à toute clé (les deux tests échouent).
+        # C'est le comportement retenu en 0.1 ; les clés NaN ne sont
+        # pas un usage visé du tri.
+        if a < b:
+            return -1
+        if a > b:
+            return 1
+        return 0
+
+impl Ordre for String:
+    pure def compare(a: String, b: String) -> Int:
+        # Ordre lexicographique par octets (celui des chaînes TOM).
+        let na = byte_len(a)
+        let nb = byte_len(b)
+        let mut n = na
+        if nb < n:
+            n = nb
+        let mut i = 0
+        while i < n:
+            let ca = byte_at(a, i)
+            let cb = byte_at(b, i)
+            if ca < cb:
+                return -1
+            if ca > cb:
+                return 1
+            i += 1
+        if na < nb:
+            return -1
+        if na > nb:
+            return 1
+        return 0
+
+# Tri croissant selon les clés extraites par cle, comparées par le
+# trait Ordre de la clé. cle est appelée au moins une fois par
+# élément (le nombre exact d'appels n'est pas spécifié). Tri STABLE :
+# les éléments de clés égales conservent leur ordre relatif
+# d'origine — l'insertion ci-dessous n'insère que devant une clé
+# strictement supérieure, jamais devant une clé égale. Nouvelle
+# valeur rendue ; l'entrée est inchangée ; tableau vide -> vide.
+pub def sort_by[T, K: Ordre](a: Array[T], cle: fn(T) -> K) -> Array[T]:
+    ensures array_len[T](result) == array_len[T](a)
+    let mut r: Array[T] = array_new[T]()
+    for x in a:
+        let kx = cle(x)
+        let mut r2: Array[T] = array_new[T]()
+        let mut place = false
+        for y in r:
+            if not place and compare(kx, cle(y)) < 0:
+                r2 = array_push[T](r2, x)
+                place = true
+            r2 = array_push[T](r2, y)
+        if not place:
+            r2 = array_push[T](r2, x)
+        r = r2
+    return r
+
+# ----------------------------------------------------------------
+# Rendu texte (« data ») — D10
+# ----------------------------------------------------------------
+
+# Joint les éléments, convertis par le trait std.text.Affichable,
+# avec separateur entre eux ; ni préfixe ni suffixe. Tableau vide
+# -> chaîne vide ; un élément -> sa conversion, sans séparateur.
+# Texte seulement : aucun rendu HTML, aucun DOM.
+pub def render[T: text.Affichable](a: Array[T], separateur: String) -> String:
+    let mut s = ""
+    let mut i = 0
+    for x in a:
+        if i > 0:
+            s = concat(s, separateur)
+        s = concat(s, text.vers_chaine[T](x))
+        i += 1
+    return s
+
+# ----------------------------------------------------------------
+# Statistiques simples (« data »)
+# ----------------------------------------------------------------
+
+# Somme en arithmétique vérifiée du langage : un dépassement de la
+# plage Int lève l'erreur du langage (TOM-RUN-001), jamais un
+# débordement silencieux. Tableau vide -> 0.
+pub pure def sum_int(a: Array[Int]) -> Int:
+    let mut s = 0
+    for x in a:
+        s += x
+    return s
+
+# Somme flottante, de gauche à droite. Tableau vide -> 0.0.
+pub pure def sum_float(a: Array[Float]) -> Float:
+    let mut s = 0.0
+    for x in a:
+        s += x
+    return s
+
+# Moyenne arithmétique ; tableau vide -> None.
+pub pure def mean(a: Array[Float]) -> Option[Float]:
+    let n = array_len[Float](a)
+    if n == 0:
+        return None
+    return Some(sum_float(a) / int_to_float(n))
+
+# ----------------------------------------------------------------
+# Passerelles d'erreurs (« data ») — D8
+# ----------------------------------------------------------------
+
+# Erreur unifiée des passerelles de données. Chaque variant porte
+# l'erreur d'origine ELLE-MÊME, plus l'origine (le chemin du
+# fichier) en second champ : l'unification ne reconstruit ni ne
+# résume l'erreur d'origine, elle la transporte — nature (le
+# variant), message et position JSON (les champs offset et message
+# de JsonError sont conservés tels quels). IoError est un type
+# opaque du prélude, sans accesseur : porter la valeur préserve la
+# totalité de ce qui existe et est accessible ; la bibliothèque
+# n'invente pas de message qu'elle ne peut pas connaître.
+#
+# DataError n'est pas comparable par == (le variant Fichier porte
+# une IoError, non comparable) : le déballage se fait par match.
+pub enum DataError:
+    Fichier(IoError, String)
+    Json(json.JsonError, String)
+
+# Lit un fichier et l'analyse en JSON. Un échec de lecture rend
+# Err(Fichier(erreur d'origine, chemin)) ; un échec d'analyse rend
+# Err(Json(erreur d'origine, chemin)), offset et message conservés.
+pub def read_json(chemin: String) -> Result[json.JsonValue, DataError]:
+    match fs.read_text(chemin):
+        Ok(texte):
+            match json.parse(texte):
+                Ok(v):
+                    return Ok(v)
+                Err(je):
+                    return Err(Json(je, chemin))
+        Err(ioe):
+            return Err(Fichier(ioe, chemin))
+
+# Sérialise une valeur JSON et l'écrit dans un fichier. Un échec
+# d'écriture rend Err(Fichier(erreur d'origine, chemin)) ; la
+# sérialisation elle-même ne peut pas échouer (std.json.stringify
+# est totale sur JsonValue).
+pub def write_json(chemin: String, v: json.JsonValue) -> Result[Unit, DataError]:
+    match fs.write_text(chemin, json.stringify(v)):
+        Ok(u):
+            return Ok(u)
+        Err(ioe):
+            return Err(Fichier(ioe, chemin))

@@ -1,0 +1,61 @@
+# F08 — DataError et passerelles read_json / write_json :
+# fichier absent (variant Fichier, origine portée), JSON malformé
+# (variant Json, offset et message de l'erreur d'origine conservés),
+# aller-retour écriture/lecture, propagation par « ? » sans perte,
+# écriture dans un dossier inexistant (variant Fichier).
+# Le programme s'exécute dans un répertoire vierge : il écrit
+# lui-même ses fichiers de cas.
+
+import std.flow
+import std.fs
+import std.json
+
+def ligne(s: String):
+    let _r = stdout_write(concat(s, "\n"))
+
+def decrit(e: flow.DataError) -> String:
+    match e:
+        Fichier(_, o):
+            return concat("fichier ", o)
+        Json(je, o):
+            return concat("json ", concat(o, concat(" ", concat(to_string(je.offset), concat(" ", je.message)))))
+
+def montre(r: Result[json.JsonValue, flow.DataError]):
+    match r:
+        Ok(v):
+            ligne(concat("ok: ", json.stringify(v)))
+        Err(e):
+            ligne(decrit(e))
+
+# Propagation par « ? » : l'erreur doit traverser sans perte
+# (même variant, même origine, même offset).
+def charge(chemin: String) -> Result[json.JsonValue, flow.DataError]:
+    let v = flow.read_json(chemin)?
+    return Ok(v)
+
+def main() -> Int:
+    # 1. Fichier absent.
+    montre(flow.read_json("absent.json"))
+    # 2. JSON malformé : virgule traînante, l'erreur du parseur est
+    # détectée à l'offset 9 (donnée de la sonde s-d8).
+    let _w1 = fs.write_text("invalide.json", "{\"a\": 42,}")
+    montre(flow.read_json("invalide.json"))
+    # 3. Aller-retour : write_json puis read_json.
+    let doc = json.Object([json.JsonEntry("a", json.Integer(42)), json.JsonEntry("b", json.List([json.Integer(1), json.Integer(2)]))])
+    match flow.write_json("aller-retour.json", doc):
+        Ok(_):
+            ligne("ecrit")
+        Err(e):
+            ligne(decrit(e))
+    montre(flow.read_json("aller-retour.json"))
+    # 4. Propagation par « ? » : absent (erreur propagée telle
+    # quelle) puis valide.
+    montre(charge("absent.json"))
+    montre(charge("aller-retour.json"))
+    # 5. Écriture impossible : dossier inexistant.
+    match flow.write_json("pas-de-dossier/x.json", json.Null):
+        Ok(_):
+            ligne("ecrit")
+        Err(e):
+            ligne(decrit(e))
+    return 0

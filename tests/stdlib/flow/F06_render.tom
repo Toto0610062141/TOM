@@ -1,0 +1,26 @@
+# F06 — render : exemple même de la décision D10, tableau vide
+# (chaîne vide), singleton (aucun séparateur), séparateur vide,
+# types Int, Float et Bool via le trait std.text.Affichable.
+
+import std.flow
+
+def ligne(s: String):
+    let _r = stdout_write(concat(s, "\n"))
+
+def encadre(s: String) -> String:
+    return concat("[", concat(s, "]"))
+
+def main() -> Int:
+    # L'exemple de Thomas (D10) : Thomas, Emilie, TOM.
+    ligne(flow.render[String](["Thomas", "Emilie", "TOM"], ", "))
+    # Vide : chaîne vide, ni préfixe ni suffixe.
+    ligne(encadre(flow.render[String]([], ", ")))
+    # Singleton : la conversion seule, sans séparateur.
+    ligne(encadre(flow.render[String](["solo"], ", ")))
+    # Séparateur vide : simple concaténation.
+    ligne(flow.render[String](["a", "b", "c"], ""))
+    # Autres types affichables.
+    ligne(flow.render[Int]([1, 2, 3], "-"))
+    ligne(flow.render[Bool]([true, false], " "))
+    ligne(flow.render[Float]([1.5, 2.0], ", "))
+    return 0

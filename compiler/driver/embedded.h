@@ -26,6 +26,9 @@ extern const unsigned char tom_embedded_std_math_bytes[];
 extern const unsigned long tom_embedded_std_math_len;
 extern const unsigned char tom_embedded_std_encoding_bytes[];
 extern const unsigned long tom_embedded_std_encoding_len;
+/* TOM Flow 0.3 : std.flow. */
+extern const unsigned char tom_embedded_std_flow_bytes[];
+extern const unsigned long tom_embedded_std_flow_len;
 #define tom_embedded_runtime ((const char *)tom_embedded_runtime_bytes)
 #define tom_embedded_diagnostics ((const char *)tom_embedded_diagnostics_bytes)
 #endif

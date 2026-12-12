@@ -1,0 +1,56 @@
+# F05 — sort_by : clés Int avec ex æquo (stabilité exigée), clés
+# String (lexicographique par octets), clés Float, clé d'un type
+# utilisateur implémentant le trait Ordre de std.flow, entrée
+# inchangée, tableau vide et singleton.
+# Données : noms et scores de coups d'échecs (inventaire SYBIL).
+
+import std.flow
+
+struct Coup:
+    nom: String
+    score: Int
+
+struct Tache:
+    nom: String
+    prio: Int
+
+struct Priorite:
+    niveau: Int
+
+# Le programme de test possède le type Priorite : il peut donc
+# implémenter pour lui le trait Ordre de std.flow (règle d'orphelin
+# DR-13 : l'implémentation vit chez le propriétaire du type).
+impl flow.Ordre for Priorite:
+    pure def compare(a: Priorite, b: Priorite) -> Int:
+        if a.niveau < b.niveau:
+            return -1
+        if a.niveau > b.niveau:
+            return 1
+        return 0
+
+def ligne(s: String):
+    let _r = stdout_write(concat(s, "\n"))
+
+def noms(coups: Array[Coup]) -> String:
+    return flow.render[String](flow.map[Coup, String](coups, m => m.nom), " ")
+
+def main() -> Int:
+    let coups = [Coup("e4", 30), Coup("d4", 10), Coup("Cf3", 10), Coup("c4", 20), Coup("g3", 10)]
+    # Tri par score : les trois coups à 10 restent dans leur ordre
+    # d'origine (d4, Cf3, g3) — stabilité.
+    ligne(noms(flow.sort_by[Coup, Int](coups, m => m.score)))
+    # Tri par nom : ordre lexicographique par octets (majuscule
+    # avant minuscules).
+    ligne(noms(flow.sort_by[Coup, String](coups, m => m.nom)))
+    # Immutabilité : l'entrée garde son ordre d'origine.
+    ligne(noms(coups))
+    # Clés Float : tri d'un tableau de flottants par identité.
+    ligne(flow.render[Float](flow.sort_by[Float, Float]([2.5, -1.0, 0.75], x => x), ","))
+    # Clé d'un type utilisateur porteur d'un Ordre propre.
+    let taches = [Tache("relire", 2), Tache("corriger", 1), Tache("archiver", 2), Tache("publier", 1)]
+    let par_prio = flow.sort_by[Tache, Priorite](taches, t => Priorite(t.prio))
+    ligne(flow.render[String](flow.map[Tache, String](par_prio, t => t.nom), " "))
+    # Bords : vide et singleton.
+    ligne(noms(flow.sort_by[Coup, Int]([], m => m.score)))
+    ligne(noms(flow.sort_by[Coup, Int]([Coup("e4", 30)], m => m.score)))
+    return 0

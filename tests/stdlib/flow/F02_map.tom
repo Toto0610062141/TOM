@@ -1,0 +1,37 @@
+# F02 — map : transformation nominale, lois d'identité et de
+# composition, changement de type (Int -> String), entrée inchangée,
+# tableau vide.
+
+import std.flow
+
+def ligne(s: String):
+    let _r = stdout_write(concat(s, "\n"))
+
+def ints(a: Array[Int]) -> String:
+    let mut r = ""
+    let mut premier = true
+    for x in a:
+        if premier:
+            premier = false
+        else:
+            r = concat(r, ",")
+        r = concat(r, to_string(x))
+    return r
+
+def main() -> Int:
+    let nombres = [1, 2, 3, 4]
+    ligne(ints(flow.map[Int, Int](nombres, x => x * 2)))
+    # Loi : map de l'identité est l'identité.
+    ligne(ints(flow.map[Int, Int](nombres, x => x)))
+    # Loi : la composition des maps est la map de la composée.
+    let en_deux_fois = flow.map[Int, Int](flow.map[Int, Int](nombres, x => x + 1), x => x * 10)
+    let en_une_fois = flow.map[Int, Int](nombres, x => (x + 1) * 10)
+    ligne(ints(en_deux_fois))
+    ligne(ints(en_une_fois))
+    # Changement de type : Int -> String, joint par render.
+    ligne(flow.render[String](flow.map[Int, String](nombres, x => to_string(x)), "|"))
+    # Immutabilité.
+    ligne(ints(nombres))
+    # Bord : tableau vide.
+    ligne(ints(flow.map[Int, Int]([], x => x * 2)))
+    return 0
