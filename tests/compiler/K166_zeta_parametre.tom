@@ -1,0 +1,9 @@
+# ZÊTA : une valeur Zeta passée en paramètre d'une fonction — TOM-TYPE-028 (§3).
+zeta double(x: Int) -> Int:
+    return x * 2
+
+def prend(z: Int) -> Int:
+    return z
+
+def main() -> Int:
+    return prend(zeta double)

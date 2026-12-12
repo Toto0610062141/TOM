@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+K166_zeta_parametre.tom:9:18: erreur[TOM-TYPE-028]: valeur de type Zeta[Int, Int] passée en paramètre
+  aide : composer la valeur dans le corps, puis exécuter la chaîne par « run »
+--- exit 1

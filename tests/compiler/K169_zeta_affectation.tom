@@ -1,0 +1,8 @@
+# ZÊTA : pas d'affectation d'une valeur Zeta — TOM-TYPE-028 (§3).
+zeta double(x: Int) -> Int:
+    return x * 2
+
+def main() -> Int:
+    let mut z = 0
+    z = zeta double
+    return z

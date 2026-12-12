@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+K167_zeta_champ_struct.tom:10:19: erreur[TOM-TYPE-028]: valeur de type Zeta[Int, Int] fournie pour un champ
+  aide : composer la valeur dans le corps, puis exécuter la chaîne par « run »
+--- exit 1

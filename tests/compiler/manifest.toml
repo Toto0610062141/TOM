@@ -2382,6 +2382,34 @@ object = "ZÊTA : ressource de contexte déclarée deux fois"
 rule = "TOM-NAME-002 / spec/zeta.md §2.1"
 
 [[case]]
+id = "K166"
+file = "K166_zeta_parametre.tom"
+mode = "REJECT"
+object = "ZÊTA : valeur Zeta passée en paramètre d'une fonction"
+rule = "TOM-TYPE-028 / spec/zeta.md §3"
+
+[[case]]
+id = "K167"
+file = "K167_zeta_champ_struct.tom"
+mode = "REJECT"
+object = "ZÊTA : valeur Zeta fournie pour un champ de struct"
+rule = "TOM-TYPE-028 / spec/zeta.md §3"
+
+[[case]]
+id = "K168"
+file = "K168_zeta_tableau.tom"
+mode = "REJECT"
+object = "ZÊTA : tableau d'éléments de type Zeta"
+rule = "TOM-TYPE-028 / spec/zeta.md §3"
+
+[[case]]
+id = "K169"
+file = "K169_zeta_affectation.tom"
+mode = "REJECT"
+object = "ZÊTA : affectation d'une valeur Zeta à une variable ordinaire"
+rule = "TOM-TYPE-028 / spec/zeta.md §3"
+
+[[case]]
 id = "X141"
 file = "X141_zeta_effets_union_clauses.tom"
 mode = "RUN"

@@ -802,7 +802,17 @@ static TomType user_ctor_call(Checker *c, const TomNode *e, const TomSymbol *s, 
     for (size_t i = 0; i < ncharges; i++) {
         const TomNode *arg = e->list.items[i];
         TomType got = expr(c, arg, charges[i]);
-        if (got != charges[i]) mismatch(c, arg->span, charges[i], got);
+        if (got != charges[i]) {
+            if (tom_type_kind(got) == TOM_TYK_ZETA)
+                /* ZÊTA (spec/zeta.md §3) : pas de valeur Zeta pour
+                 * un champ, comme en paramètre. */
+                err(c, "TOM-TYPE-028", arg->span,
+                    "composer la valeur dans le corps, puis exécuter la "
+                    "chaîne par « run »",
+                    "valeur de type %s fournie pour un champ", tom_type_name(got));
+            else
+                mismatch(c, arg->span, charges[i], got);
+        }
     }
     return set(c, e, result);
 }
@@ -1184,7 +1194,16 @@ static TomType named_call(Checker *c, const TomNode *e, const TomSymbol *s,
         const TomNode *arg = e->list.items[i];
         TomType t = expr(c, arg, params[i]);
         if (t != params[i]) {
-            if (is_cb[i]) {
+            if (!is_cb[i] && tom_type_kind(t) == TOM_TYK_ZETA) {
+                /* ZÊTA (spec/zeta.md §3) : pas de valeur Zeta en
+                 * paramètre, fonction ordinaire ou builtin du
+                 * prélude. La branche callback FFI (TOM-TYPE-033)
+                 * prime, comme ci-dessous. */
+                err(c, "TOM-TYPE-028", arg->span,
+                    "composer la valeur dans le corps, puis exécuter la "
+                    "chaîne par « run »",
+                    "valeur de type %s passée en paramètre", tom_type_name(t));
+            } else if (is_cb[i]) {
                 if (!cb_bad[i])
                     err(c, "TOM-TYPE-033", arg->span,
                         "aligner la signature sur celle du paramètre "
@@ -2535,6 +2554,17 @@ static void stmt_assign(Checker *c, const TomNode *n) {
     }
     TomType v = expr(c, n->b, target);
     if (target == TOM_TY_ERROR || v == TOM_TY_ERROR) return;
+    if (tom_type_kind(v) == TOM_TYK_ZETA) {
+        /* ZÊTA (spec/zeta.md §3) : pas d'affectation d'une valeur Zeta.
+         * La branche ci-dessus ne vise que la cible de type Zeta
+         * (indéclarable en fait) ; une valeur Zeta affectée à une
+         * cible ordinaire tombait sur le TOM-TYPE-001 générique —
+         * aligné sur TOM-TYPE-028 en 1.5.1 (EC-3). */
+        err(c, "TOM-TYPE-028", n->b->span,
+            "une valeur Zeta ne sert qu'à composer (>>, >>?) et à exécuter (run)",
+            "affectation d'une valeur de type %s", tom_type_name(v));
+        return;
+    }
     if (n->op == TOM_TK_ASSIGN) {
         if (v != target) mismatch(c, n->b->span, target, v);
     } else {

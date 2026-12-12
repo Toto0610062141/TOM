@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+K168_zeta_tableau.tom:6:13: erreur[TOM-TYPE-028]: tableau d'éléments de type Zeta[Int, Int]
+  aide : une valeur Zeta ne sert qu'à composer (>>, >>?) et à exécuter (run)
+--- exit 1

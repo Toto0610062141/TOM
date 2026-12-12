@@ -1,0 +1,7 @@
+# ZÊTA : pas de tableau de valeurs Zeta — TOM-TYPE-028 (§3).
+zeta double(x: Int) -> Int:
+    return x * 2
+
+def main() -> Int:
+    let t = [zeta double, zeta double]
+    return 0

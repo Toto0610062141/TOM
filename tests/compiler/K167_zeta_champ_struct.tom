@@ -1,0 +1,11 @@
+# ZÊTA : une valeur Zeta fournie pour un champ de struct — TOM-TYPE-028 (§3).
+zeta double(x: Int) -> Int:
+    return x * 2
+
+struct Point:
+    x: Int
+    y: Int
+
+def main() -> Int:
+    let p = Point(zeta double, 2)
+    return p.x

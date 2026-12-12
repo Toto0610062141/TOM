@@ -1,0 +1,5 @@
+--- stdout
+--- stderr
+K169_zeta_affectation.tom:7:9: erreur[TOM-TYPE-028]: affectation d'une valeur de type Zeta[Int, Int]
+  aide : une valeur Zeta ne sert qu'à composer (>>, >>?) et à exécuter (run)
+--- exit 1
