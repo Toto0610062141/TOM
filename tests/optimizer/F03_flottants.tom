@@ -1,0 +1,19 @@
+# Optimizer F03 — pliages flottants (OPT-F-04) : arithmétique
+# IEEE-754, division par zéro (infini), 0/0 (NaN), comparaisons
+# avec NaN. Aucun échec possible ; tout se plie.
+def ps(s: String):
+    let _r = stdout_write(concat(s, "\n"))
+
+def main() -> Int:
+    ps(float_to_string(1.5 * 4.0 + 0.5))
+    ps(float_to_string(1.0 / 0.0))
+    ps(float_to_string(0.0 - 1.0 / 0.0))
+    ps(float_to_string(0.0 / 0.0))
+    ps(float_to_string(10.0 / 4.0))
+    if 0.0 / 0.0 == 0.0 / 0.0:
+        ps("nan-egaux")
+    else:
+        ps("nan-distincts")
+    if 2.5 < 3.5:
+        ps("cmp-vrai")
+    return 0

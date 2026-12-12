@@ -1,0 +1,17 @@
+# Optimizer D01 — code mort éliminable (OPT-D-02) : la lecture de
+# champ en instruction-expression produit un load + get.field
+# inutilisés, éliminés de l'IR optimisée ; le produit flottant
+# inutilisé de même. Comportement inchangé.
+struct Point:
+    x: Int
+    y: Int
+
+def p(n: Int):
+    let _r = stdout_write(concat(to_string(n), "\n"))
+
+def main() -> Int:
+    let pt = Point(30, 12)
+    pt.x
+    2.5 * 4.0
+    p(pt.x + pt.y)
+    return 0

@@ -60,6 +60,14 @@
 #      aucun crash admis). « make test » exécute déjà le corpus ;
 #      le relancer ici rattache explicitement la conformité des
 #      modules 1.4 au catalogue.
+#   8. Optimizer (1.5, OD-099, spec/optimizer.md §6) : sous-ensemble
+#      représentatif du corpus différentiel tests/optimizer/ (un
+#      pliage entier sûr, un pliage flottant avec infini, un piège
+#      de débordement constant non plié, le débordement inutilisé
+#      qui doit toujours lever TOM-RUN-001, et l'interaction PGO
+#      en configuration croisée --no-opt --no-pgo), exécuté par
+#      scripts/run_optimizer_tests.sh. Le corpus complet est
+#      exécuté par « make test ».
 #
 # Ce qui n'est PAS encore couvert (à compléter, cf. feuille de
 # route 1.5 « TOM Conformance complet ») : validation automatique
@@ -222,6 +230,16 @@ if python3 scripts/fuzz_json.py "$TOMC" > "$TMP/fuzz_json.log" 2>&1; then
     ok "Stdlib 1.4 fuzz JSON (graine fixe) : $(tail -1 "$TMP/fuzz_json.log")"
 else
     ko "Stdlib 1.4 : fuzz JSON en échec"; tail -5 "$TMP/fuzz_json.log"
+fi
+
+# --- 8. Optimizer : sous-ensemble du corpus différentiel ------------
+if sh scripts/run_optimizer_tests.sh "$TOMC" \
+        F01_entiers_surs F03_flottants T01_debordement_constant \
+        D02_mort_non_eliminable P01_pgo_natif_plie \
+        > "$TMP/optimizer.log" 2>&1; then
+    ok "Optimizer (spec/optimizer.md §6) : $(tail -1 "$TMP/optimizer.log") — 5 cas, configurations C11/LLVM × opt/--no-opt (+ croisé PGO)"
+else
+    ko "Optimizer : corpus différentiel en échec"; grep '^FAIL' "$TMP/optimizer.log" | head -5
 fi
 
 echo "conformance : $pass PASS, $fail FAIL"

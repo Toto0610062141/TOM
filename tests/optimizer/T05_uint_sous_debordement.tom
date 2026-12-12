@@ -1,0 +1,7 @@
+# Optimizer T05 — PIÈGE NON PLIÉ (OPT-F-02) : sous-débordement
+# UInt constant 3 - 5 ; l'usub vérifié reste en place et lève
+# TOM-RUN-001 à l'exécution partout.
+def main() -> Int:
+    let a: UInt = 3 - 5
+    let _r = stdout_write(concat(to_string(uint_to_int(a)), "\n"))
+    return 0

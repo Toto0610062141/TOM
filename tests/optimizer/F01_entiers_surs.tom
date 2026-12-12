@@ -1,0 +1,13 @@
+# Optimizer F01 — pliages entiers sûrs (OPT-F-01/02) : toutes les
+# opérations portent sur des littéraux ; résultats pliés attendus
+# dans l'IR optimisée, comportement identique partout.
+def p(n: Int):
+    let _r = stdout_write(concat(to_string(n), "\n"))
+
+def main() -> Int:
+    p(40 + 2 * 3 - 10 / 2)
+    p(17 % 5)
+    p(100 - 250 + 60)
+    p(7 * 8 - 100 / 9)
+    p(-(3 + 4))
+    return 0

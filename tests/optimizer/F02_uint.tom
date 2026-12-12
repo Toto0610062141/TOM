@@ -1,0 +1,18 @@
+# Optimizer F02 — pliages UInt sûrs (OPT-F-02) : additions,
+# soustraction sans sous-débordement, multiplication, division et
+# modulo sur littéraux UInt.
+def p(n: Int):
+    let _r = stdout_write(concat(to_string(n), "\n"))
+
+def main() -> Int:
+    let a: UInt = 200 + 55
+    let b: UInt = 200 - 55
+    let c: UInt = 6 * 7
+    let d: UInt = 100 / 7
+    let e: UInt = 100 % 7
+    p(uint_to_int(a))
+    p(uint_to_int(b))
+    p(uint_to_int(c))
+    p(uint_to_int(d))
+    p(uint_to_int(e))
+    return 0

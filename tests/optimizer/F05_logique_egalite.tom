@@ -1,0 +1,15 @@
+# Optimizer F05 — pliages cmp/eq/not (OPT-F-05) : comparaisons sur
+# littéraux, égalité de chaînes littérales, négation logique.
+def ps(s: String):
+    let _r = stdout_write(concat(s, "\n"))
+
+def main() -> Int:
+    if not (5 >= 6):
+        ps("not-plie")
+    if "tom" == "tom":
+        ps("eq-chaine")
+    if 42 != 42:
+        ps("jamais")
+    else:
+        ps("eq-faux")
+    return 0

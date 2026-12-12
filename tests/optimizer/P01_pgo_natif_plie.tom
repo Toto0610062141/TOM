@@ -1,0 +1,16 @@
+# Optimizer P01 — interaction PGO (OPT-F-03) : sous requires, le
+# PGO émet des formes natives ; la division littérale 20 / 4 est
+# native (idivn) et pliée par l'Optimizer en constante 5. Le
+# produit x * 3 reste natif (opérande non constant).
+def p(n: Int):
+    let _r = stdout_write(concat(to_string(n), "\n"))
+
+def f(x: Int) -> Int:
+    requires x >= 0
+    requires x <= 100
+    return x * 3 + 20 / 4
+
+def main() -> Int:
+    p(f(10))
+    p(f(0))
+    return 0

@@ -1,0 +1,6 @@
+# Optimizer T01 — PIÈGE NON PLIÉ (OPT-F-02) : INT64_MAX + 1 sur
+# littéraux ne doit pas être plié ; TOM-RUN-001 à l'exécution,
+# identique dans toutes les configurations.
+def main() -> Int:
+    let _x = 9223372036854775807 + 1
+    return 0

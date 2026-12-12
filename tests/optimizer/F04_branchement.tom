@@ -1,0 +1,17 @@
+# Optimizer F04 — pliage de branchement (OPT-F-01) et blocs morts
+# (OPT-D-01) : la condition 3 < 5 se plie en constante vraie, le
+# cbr devient un br, le bloc du « else » (marqueur 777) devient
+# inaccessible et disparaît de l'IR optimisée.
+def p(n: Int):
+    let _r = stdout_write(concat(to_string(n), "\n"))
+
+def main() -> Int:
+    if 3 < 5:
+        p(111)
+    else:
+        p(777)
+    if 10 == 20:
+        p(888)
+    else:
+        p(222)
+    return 0

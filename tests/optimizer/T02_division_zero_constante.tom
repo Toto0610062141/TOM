@@ -1,0 +1,5 @@
+# Optimizer T02 — PIÈGE NON PLIÉ (OPT-F-02) : division par zéro
+# constante ; TOM-RUN-002 à l'exécution partout.
+def main() -> Int:
+    let _x = 10 / 0
+    return 0

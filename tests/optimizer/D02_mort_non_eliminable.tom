@@ -1,0 +1,10 @@
+# Optimizer D02 — PIÈGE (OPT-D-03) : le débordement d'une
+# expression inutilisée doit TOUJOURS lever TOM-RUN-001 :
+# l'arithmétique vérifiée est exclue de la liste blanche DCE.
+def f(x: Int) -> Int:
+    x + 1
+    return 7
+
+def main() -> Int:
+    let _x = f(9223372036854775807)
+    return 0
