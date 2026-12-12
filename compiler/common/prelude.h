@@ -186,6 +186,12 @@ typedef enum {
     TOM_B_MAP_ARRAY,        /* map_array[T, U](Array[T], fn(T) -> U) -> Array[U] */
     TOM_B_FLAT_MAP_ARRAY,   /* flat_map_array[T, U](Array[T], fn(T) -> Array[U]) -> Array[U] */
     TOM_B_FILTER_ARRAY,     /* filter_array[T](Array[T], fn(T) -> Bool) -> Array[T] */
+    TOM_B_PATH_EXISTS,  /* 1.4 : path_exists(String) -> Bool, impure */
+    TOM_B_PATH_IS_DIR,  /* 1.4 : path_is_dir(String) -> Bool, impure */
+    TOM_B_LIST_DIR,     /* 1.4 : list_dir(String) -> Result[Array[String], IoError], impure */
+    TOM_B_CREATE_DIR,   /* 1.4 : create_dir(String) -> Result[Unit, IoError], impure */
+    TOM_B_REMOVE_FILE,  /* 1.4 : remove_file(String) -> Result[Unit, IoError], impure */
+    TOM_B_REMOVE_DIR,   /* 1.4 : remove_dir(String) -> Result[Unit, IoError], impure */
     TOM_B__COUNT
 } TomBuiltinId;
 

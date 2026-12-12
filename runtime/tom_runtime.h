@@ -14,6 +14,7 @@
 #endif
 #endif
 
+#include <dirent.h>
 #include <errno.h>
 #include <stddef.h>
 #include <inttypes.h>
@@ -23,7 +24,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <sys/types.h>
 #include <time.h>
+#include <unistd.h>
 #ifdef TOM_RT_STACK_GUARD
 #include <signal.h>
 #include <sys/resource.h>
@@ -218,6 +222,7 @@ typedef struct { bool ok; double value; tom_parseerror error; } tom_res__float__
 /* Résultats des primitives 0.5 : mêmes disposition et mangling
  * (res__arr__uint__ioerror, res__str__parseerror) que les types générés. */
 typedef struct { bool ok; tom_arr value; tom_ioerror error; } tom_res__arr__uint__ioerror;
+typedef struct { bool ok; tom_arr value; tom_ioerror error; } tom_res__arr__str__ioerror;
 typedef struct { bool ok; tom_str value; tom_parseerror error; } tom_res__str__parseerror;
 typedef struct { bool some; tom_str value; } tom_opt__str;
 
@@ -538,6 +543,19 @@ static FILE *tom_rt_open_file(tom_str path, const char *mode, int *err) {
     return f;
 }
 
+/* Recopie un chemin TOM dans un tampon C terminé par un octet nul
+ * (même convention que tom_rt_open_file : un octet nul dans la chaîne
+ * termine le chemin vu par le système). NULL si le chemin est absent
+ * (EINVAL) ou si l'allocation échoue (ENOMEM) ; l'appelant libère. */
+static char *tom_rt_path_cstr(tom_str path, int *err) {
+    if (!path) { *err = EINVAL; return NULL; }
+    char *p = malloc((size_t)path->len + 1);
+    if (!p) { *err = ENOMEM; return NULL; }
+    if (path->len > 0) memcpy(p, path->data, (size_t)path->len);
+    p[path->len] = '\0';
+    return p;
+}
+
 /* Lit tout le flux jusqu'à la fin ; en cas d'erreur, libère le tampon
  * et rend false avec *err renseigné. */
 static bool tom_rt_read_all(FILE *f, unsigned char **out, size_t *out_len, int *err) {
@@ -645,6 +663,151 @@ static tom_res__str__ioerror tom_b_read_file_text(tom_str path) {
 static tom_res__unit__ioerror tom_b_write_file_text(tom_str path, tom_str s) {
     if (!s) return tom_rt_write_all(path, NULL, 0);
     return tom_rt_write_all(path, (const unsigned char *)s->data, (size_t)s->len);
+}
+
+/* ---- Primitives système de fichiers (1.4, [prelude_1_4], OD-098
+ * point 7) : existence, nature, listage et création/suppression de
+ * répertoires. Couche POSIX élémentaire (stat, opendir/readdir, mkdir,
+ * unlink, rmdir) ; les échecs sont des Err(IoError) de code errno, et
+ * les interrogations rendent false sur toute erreur. */
+
+static bool tom_b_path_exists(tom_str path) {
+    int err = 0;
+    char *p = tom_rt_path_cstr(path, &err);
+    if (!p) return false;
+    struct stat st;
+    bool found = stat(p, &st) == 0;
+    free(p);
+    return found;
+}
+
+static bool tom_b_path_is_dir(tom_str path) {
+    int err = 0;
+    char *p = tom_rt_path_cstr(path, &err);
+    if (!p) return false;
+    struct stat st;
+    bool is_dir = stat(p, &st) == 0 && S_ISDIR(st.st_mode);
+    free(p);
+    return is_dir;
+}
+
+/* Retenue/libération d'un élément String du tableau rendu par
+ * tom_b_list_dir (mêmes corps que les aides tom_arr_retain_str /
+ * tom_arr_release_str du code produit, définis ici pour que le tableau
+ * soit correct même si le programme n'utilise aucun autre
+ * Array[String]). */
+static void tom_rt_retain_str_elem(void *p) { tom_str_retain(*(tom_str *)p); }
+static void tom_rt_release_str_elem(void *p) { tom_str_release(*(tom_str *)p); }
+
+/* Tri par ordre d'octets croissant : strcmp compare les octets comme
+ * des « unsigned char » (C11 §7.24.4), ce qui est l'ordre voulu. */
+static int tom_rt_cmp_names(const void *a, const void *b) {
+    return strcmp(*(const char *const *)a, *(const char *const *)b);
+}
+
+static tom_res__arr__str__ioerror tom_b_list_dir(tom_str path) {
+    tom_res__arr__str__ioerror r = { .ok = false };
+    int err = 0;
+    char *p = tom_rt_path_cstr(path, &err);
+    if (!p) { r.error.code = err; return r; }
+    DIR *d = opendir(p);
+    if (!d) {
+        r.error.code = errno ? errno : EIO;
+        free(p);
+        return r;
+    }
+    free(p);
+    char **names = NULL;
+    size_t n = 0, cap = 0;
+    int rerr = 0;
+    for (;;) {
+        errno = 0;
+        struct dirent *de = readdir(d);
+        if (!de) { rerr = errno; break; } /* errno == 0 : fin du répertoire */
+        if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) continue;
+        if (n == cap) {
+            size_t ncap = cap ? cap * 2 : 16;
+            char **nn = realloc(names, ncap * sizeof *nn);
+            if (!nn) { rerr = ENOMEM; break; }
+            names = nn;
+            cap = ncap;
+        }
+        size_t ln = strlen(de->d_name);
+        char *copy = malloc(ln + 1);
+        if (!copy) { rerr = ENOMEM; break; }
+        memcpy(copy, de->d_name, ln + 1);
+        names[n++] = copy;
+    }
+    closedir(d);
+    if (rerr != 0) {
+        for (size_t i = 0; i < n; i++) free(names[i]);
+        free(names);
+        r.error.code = rerr;
+        return r;
+    }
+    if (n > 1) qsort(names, n, sizeof *names, tom_rt_cmp_names);
+    tom_arr a = tom_arr_new((int64_t)n, sizeof(tom_str), tom_rt_retain_str_elem,
+                            tom_rt_release_str_elem);
+    tom_str *elems = (tom_str *)a->data;
+    for (size_t i = 0; i < n; i++) {
+        size_t ln = strlen(names[i]);
+        tom_str s = tom_str_alloc((int64_t)ln);
+        if (ln > 0) memcpy(s->data, names[i], ln);
+        elems[i] = s; /* la référence neuve est transférée au tableau */
+        free(names[i]);
+    }
+    free(names);
+    r.ok = true;
+    r.value = a;
+    return r;
+}
+
+static tom_res__unit__ioerror tom_b_create_dir(tom_str path) {
+    tom_res__unit__ioerror r = { .ok = false };
+    int err = 0;
+    char *p = tom_rt_path_cstr(path, &err);
+    if (!p) { r.error.code = err; return r; }
+    if (mkdir(p, 0777) != 0) {
+        r.error.code = errno ? errno : EIO;
+        free(p);
+        return r;
+    }
+    free(p);
+    r.ok = true;
+    r.value = TOM_UNIT;
+    return r;
+}
+
+static tom_res__unit__ioerror tom_b_remove_file(tom_str path) {
+    tom_res__unit__ioerror r = { .ok = false };
+    int err = 0;
+    char *p = tom_rt_path_cstr(path, &err);
+    if (!p) { r.error.code = err; return r; }
+    if (unlink(p) != 0) {
+        r.error.code = errno ? errno : EIO;
+        free(p);
+        return r;
+    }
+    free(p);
+    r.ok = true;
+    r.value = TOM_UNIT;
+    return r;
+}
+
+static tom_res__unit__ioerror tom_b_remove_dir(tom_str path) {
+    tom_res__unit__ioerror r = { .ok = false };
+    int err = 0;
+    char *p = tom_rt_path_cstr(path, &err);
+    if (!p) { r.error.code = err; return r; }
+    if (rmdir(p) != 0) {
+        r.error.code = errno ? errno : EIO;
+        free(p);
+        return r;
+    }
+    free(p);
+    r.ok = true;
+    r.value = TOM_UNIT;
+    return r;
 }
 
 static tom_arr tom_b_string_bytes(tom_str s) {

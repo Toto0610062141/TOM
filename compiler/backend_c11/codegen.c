@@ -609,7 +609,7 @@ static bool predefined(TomType t) {
     return !strcmp(m, "res__unit__ioerror") || !strcmp(m, "res__str__ioerror") ||
            !strcmp(m, "res__int__parseerror") || !strcmp(m, "res__float__parseerror") ||
            !strcmp(m, "res__arr__uint__ioerror") || !strcmp(m, "res__str__parseerror") ||
-           !strcmp(m, "opt__str");
+           !strcmp(m, "res__arr__str__ioerror") || !strcmp(m, "opt__str");
 }
 
 static void ensure_type_emitted(Gen *g, size_t n) {
@@ -2860,6 +2860,12 @@ static unsigned call(Gen *g, const TomNode *e) {
             fprintf(g->out, "tom_b_byte_at(t%u, t%u, %d, %d);\n", args[0], args[1], POS(e));
             break;
         case TOM_B_MONOTONIC_NS: fputs("tom_b_monotonic_ns();\n", g->out); break;
+        case TOM_B_PATH_EXISTS: fprintf(g->out, "tom_b_path_exists(t%u);\n", args[0]); break;
+        case TOM_B_PATH_IS_DIR: fprintf(g->out, "tom_b_path_is_dir(t%u);\n", args[0]); break;
+        case TOM_B_LIST_DIR: fprintf(g->out, "tom_b_list_dir(t%u);\n", args[0]); break;
+        case TOM_B_CREATE_DIR: fprintf(g->out, "tom_b_create_dir(t%u);\n", args[0]); break;
+        case TOM_B_REMOVE_FILE: fprintf(g->out, "tom_b_remove_file(t%u);\n", args[0]); break;
+        case TOM_B_REMOVE_DIR: fprintf(g->out, "tom_b_remove_dir(t%u);\n", args[0]); break;
         case TOM_B_MAP_OPTION:
         case TOM_B_FLAT_MAP_OPTION:
         case TOM_B_FILTER_OPTION:
@@ -4692,6 +4698,12 @@ static bool builtin_expr(TomBuiltinId b, Str *out) {
     case TOM_B_STRING_FROM_BYTES: str_add(out, "tom_b_string_from_bytes(a0)"); return true;
     case TOM_B_BYTE_AT: str_add(out, "tom_b_byte_at(a0, a1, 0, 0)"); return true;
     case TOM_B_MONOTONIC_NS: str_add(out, "tom_b_monotonic_ns()"); return true;
+    case TOM_B_PATH_EXISTS: str_add(out, "tom_b_path_exists(a0)"); return true;
+    case TOM_B_PATH_IS_DIR: str_add(out, "tom_b_path_is_dir(a0)"); return true;
+    case TOM_B_LIST_DIR: str_add(out, "tom_b_list_dir(a0)"); return true;
+    case TOM_B_CREATE_DIR: str_add(out, "tom_b_create_dir(a0)"); return true;
+    case TOM_B_REMOVE_FILE: str_add(out, "tom_b_remove_file(a0)"); return true;
+    case TOM_B_REMOVE_DIR: str_add(out, "tom_b_remove_dir(a0)"); return true;
     default: return false;
     }
 }

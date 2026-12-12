@@ -2192,6 +2192,30 @@ static void translate_builtin(Fn *f, const char *name, char **args, TType **argt
               args[1], line, col);
     else if (!strcmp(name, "monotonic_ns"))
         emitf(f, "%s = call i64 @tom_b_monotonic_ns()", resreg);
+    /* 1.4 ([prelude_1_4]) : primitives système de fichiers. Les Bool
+     * du runtime sont des « bool » C, abaissés par clang en i1, d'où
+     * l'extension vers le i8 des Bool TOM. */
+    else if (!strcmp(name, "path_exists")) {
+        emitf(f, "%s = call i1 @tom_b_path_exists(ptr %s)", fn_tmp(f, tb, sizeof tb), args[0]);
+        emitf(f, "%s = zext i1 %s to i8", resreg, tb);
+    } else if (!strcmp(name, "path_is_dir")) {
+        emitf(f, "%s = call i1 @tom_b_path_is_dir(ptr %s)", fn_tmp(f, tb, sizeof tb), args[0]);
+        emitf(f, "%s = zext i1 %s to i8", resreg, tb);
+    } else if (!strcmp(name, "list_dir"))
+        emit_sret_call(f, "@tom_b_list_dir", resreg, restype, args, 1);
+    else if (!strcmp(name, "create_dir")) {
+        char call[1024];
+        snprintf(call, sizeof call, "call i64 @tom_b_create_dir(ptr %s)", args[0]);
+        emit_i64_call(f, call, resreg, restype);
+    } else if (!strcmp(name, "remove_file")) {
+        char call[1024];
+        snprintf(call, sizeof call, "call i64 @tom_b_remove_file(ptr %s)", args[0]);
+        emit_i64_call(f, call, resreg, restype);
+    } else if (!strcmp(name, "remove_dir")) {
+        char call[1024];
+        snprintf(call, sizeof call, "call i64 @tom_b_remove_dir(ptr %s)", args[0]);
+        emit_i64_call(f, call, resreg, restype);
+    }
     else {
         /* Tout autre builtin est hors périmètre : échec explicite
          * (TOM-BUILD-004 côté pilote), jamais de contournement. */
@@ -4569,6 +4593,12 @@ static const char RT_DECLS[] =
     "declare void @tom_b_string_from_bytes(ptr, ptr)\n"
     "declare i64 @tom_b_byte_at(ptr, i64, i32, i32)\n"
     "declare i64 @tom_b_monotonic_ns()\n"
+    "declare i1 @tom_b_path_exists(ptr)\n"
+    "declare i1 @tom_b_path_is_dir(ptr)\n"
+    "declare void @tom_b_list_dir(ptr, ptr)\n"
+    "declare i64 @tom_b_create_dir(ptr)\n"
+    "declare i64 @tom_b_remove_file(ptr)\n"
+    "declare i64 @tom_b_remove_dir(ptr)\n"
     "attributes #0 = { noreturn }\n";
 
 /* 0.6 (OD-079) : fonctions externes déclarées dans l'en-tête IR

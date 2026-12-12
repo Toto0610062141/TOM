@@ -734,6 +734,19 @@ void tom_prelude_init(void) {
         tom_type_result(TOM_TY_STRING, TOM_TY_PARSEERROR), 1, arr_uint, E, true);
     def(TOM_B_BYTE_AT, "byte_at", TOM_TY_INT, 2, TOM_TY_STRING, TOM_TY_INT, true);
     def(TOM_B_MONOTONIC_NS, "monotonic_ns", TOM_TY_INT, 0, E, E, false);
+    /* Prélude 1.4 ([prelude_1_4], OD-098 point 7) : existence, nature et
+     * contenu des répertoires. Toutes impures. */
+    TomType arr_str = tom_type_array(TOM_TY_STRING);
+    def(TOM_B_PATH_EXISTS, "path_exists", TOM_TY_BOOL, 1, TOM_TY_STRING, E, false);
+    def(TOM_B_PATH_IS_DIR, "path_is_dir", TOM_TY_BOOL, 1, TOM_TY_STRING, E, false);
+    def(TOM_B_LIST_DIR, "list_dir", tom_type_result(arr_str, TOM_TY_IOERROR), 1,
+        TOM_TY_STRING, E, false);
+    def(TOM_B_CREATE_DIR, "create_dir", tom_type_result(TOM_TY_UNIT, TOM_TY_IOERROR), 1,
+        TOM_TY_STRING, E, false);
+    def(TOM_B_REMOVE_FILE, "remove_file", tom_type_result(TOM_TY_UNIT, TOM_TY_IOERROR), 1,
+        TOM_TY_STRING, E, false);
+    def(TOM_B_REMOVE_DIR, "remove_dir", tom_type_result(TOM_TY_UNIT, TOM_TY_IOERROR), 1,
+        TOM_TY_STRING, E, false);
     /* Prélude 0.6 (DR-13, OD-076 ; spec/stdlib-api.toml
      * [functional_ops_0_6]) : opérations fonctionnelles. Les paramètres
      * de type sont numérotés dans l'ordre de la signature ; les types
