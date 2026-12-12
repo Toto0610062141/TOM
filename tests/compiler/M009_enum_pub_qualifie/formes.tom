@@ -1,0 +1,8 @@
+pub enum Forme:
+    Cercle(Int)
+    Rectangle(Int, Int)
+    Point
+
+pub enum Boite[T]:
+    Pleine(T)
+    Vide

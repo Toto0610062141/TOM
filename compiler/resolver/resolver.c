@@ -329,6 +329,20 @@ static const TomSymbol *foreign_symbol(const TomModule *m, const char *name, uin
     return NULL;
 }
 
+/* Visibilité d'un symbole d'une autre unité. Pour un constructeur
+ * utilisateur, « pub » se lit sur la déclaration du TYPE (champ
+ * type_decl), jamais sur le nœud porté par decl : pour un variant
+ * d'enum, decl est le nœud du variant, qui ne porte pas « pub » (seule
+ * la déclaration de l'enum le porte) — lire decl y refusait donc tout
+ * variant, même d'un enum « pub », contrairement à spec/types.toml
+ * [modules] visibility (« un type « pub » expose … ses variants »).
+ * Pour un struct, decl et type_decl désignent la même déclaration :
+ * le comportement est inchangé. */
+static bool foreign_is_pub(const TomSymbol *s) {
+    if (s->kind == TOM_SYM_USER_CTOR && s->type_decl) return s->type_decl->is_pub;
+    return s->decl && s->decl->is_pub;
+}
+
 /* Déclaration de trait par nom dans une unité (ou NULL). */
 static const TomNode *trait_decl_of(const TomModule *m, const char *name, uint32_t len) {
     if (!m) return NULL;
@@ -546,7 +560,7 @@ static void expr(Resolver *r, const TomNode *n) {
                 tom_diag_add(r->diags, "TOM-NAME-001", TOM_SEV_ERROR, n->span, NULL,
                              "nom inconnu « %.*s.%.*s »", (int)base->name_len, base->name,
                              (int)n->name_len, n->name);
-            } else if (!s->decl->is_pub) {
+            } else if (!foreign_is_pub(s)) {
                 tom_diag_add(r->diags, "TOM-NAME-006", TOM_SEV_ERROR, n->span,
                              "déclarer le nom avec « pub » dans son module",
                              "« %.*s.%.*s » n'est pas public", (int)base->name_len, base->name,

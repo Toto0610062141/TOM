@@ -1,0 +1,29 @@
+import formes
+
+def out(s: String):
+    let _r = stdout_write(concat(s, "\n"))
+
+def decris(f: formes.Forme) -> String:
+    match f:
+        Cercle(r):
+            return concat("cercle ", to_string(r))
+        Rectangle(l, h):
+            return concat("rectangle ", concat(to_string(l), concat("x", to_string(h))))
+        Point:
+            return "point"
+
+def valeur(b: formes.Boite[Int]) -> Int:
+    match b:
+        Pleine(x):
+            return x
+        Vide:
+            return 0
+
+def main() -> Int:
+    out(decris(formes.Cercle(3)))
+    out(decris(formes.Rectangle(2, 5)))
+    out(decris(formes.Point))
+    out(to_string(valeur(formes.Pleine[Int](7))))
+    let v: formes.Boite[Int] = formes.Vide
+    out(to_string(valeur(v)))
+    return 0

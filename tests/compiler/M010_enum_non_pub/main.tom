@@ -1,0 +1,5 @@
+import formes
+
+def main() -> Int:
+    let x = formes.Secret(3)
+    return 0

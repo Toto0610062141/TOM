@@ -1,0 +1,8 @@
+--- stdout
+cercle 3
+rectangle 2x5
+point
+7
+0
+--- stderr
+--- exit 0

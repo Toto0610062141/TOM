@@ -1,0 +1,6 @@
+enum Cache:
+    Secret(Int)
+    Rien
+
+pub enum Ouvert:
+    Vu(Int)

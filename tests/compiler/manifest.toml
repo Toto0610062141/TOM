@@ -2275,3 +2275,24 @@ file = "K155_export_retour_string.tom"
 mode = "REJECT"
 object = "1.3 niveau C : export def à retour String : TOM-TYPE-034"
 rule = "FFI-G-05 / TOM-TYPE-034 (OD-097)"
+
+[[case]]
+id = "M009"
+file = "M009_enum_pub_qualifie/main.tom"
+mode = "RUN"
+object = "Construction qualifiée des variants d'un enum « pub » depuis un autre module : avec charges (une et deux), sans charge nu, variant d'enum générique « pub » (formes.Pleine[Int](7)) et variant nu générique déduit du type attendu ; exécuté par scripts/run_module_tests.sh"
+rule = "spec/types.toml [modules] visibility (« un type « pub » expose son constructeur, ses champs et ses variants ») / TOM-NAME-006 ; correctif 1.4 resolver (la visibilité d'un variant se lit sur la déclaration du type, pas sur le nœud du variant)"
+
+[[case]]
+id = "M010"
+file = "M010_enum_non_pub/main.tom"
+mode = "REJECT"
+object = "Construction qualifiée d'un variant avec charge d'un enum non « pub » depuis un autre module : refusée TOM-NAME-006 ; exécuté par scripts/run_module_tests.sh"
+rule = "spec/types.toml [modules] visibility et rule (« seuls les noms « pub » sont accessibles (TOM-NAME-006) ») ; correctif 1.4 resolver"
+
+[[case]]
+id = "M011"
+file = "M011_enum_non_pub_nu/main.tom"
+mode = "REJECT"
+object = "Variant sans charge d'un enum non « pub » utilisé nu sous forme qualifiée depuis un autre module : refusé TOM-NAME-006 ; exécuté par scripts/run_module_tests.sh"
+rule = "spec/types.toml [modules] visibility et rule (« seuls les noms « pub » sont accessibles (TOM-NAME-006) ») ; correctif 1.4 resolver"
