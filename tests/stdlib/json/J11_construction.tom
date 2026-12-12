@@ -1,0 +1,20 @@
+import std.json
+
+def ligne(s: String):
+    let _r = stdout_write(concat(s, "\n"))
+
+def main() -> Int:
+    # Valeurs construites à la main, sans passer par parse : les
+    # variants de l'enum « pub » JsonValue et le struct « pub »
+    # JsonEntry se construisent sous forme qualifiée (json.<Variant>).
+    let doc = json.Object([json.JsonEntry("nom", json.Text("tom")), json.JsonEntry("tags", json.List([json.Text("a"), json.Integer(2), json.Floating(2.5), json.Boolean(true), json.Null])), json.JsonEntry("vide", json.Object([])), json.JsonEntry("rien", json.List([]))])
+    ligne(json.stringify(doc))
+    ligne(json.pretty(doc))
+    # NaN et infinis, obtenus par les primitives Float IEEE-754 du
+    # prélude (sqrt d'un négatif, log de zéro, dépassement de pow) :
+    # stringify les émet comme null.
+    ligne(json.stringify(json.Floating(sqrt(0.0 - 1.0))))
+    ligne(json.stringify(json.Floating(log(0.0))))
+    ligne(json.stringify(json.Floating(pow(10.0, 400.0))))
+    ligne(json.stringify(json.List([json.Floating(sqrt(0.0 - 1.0)), json.Floating(log(0.0)), json.Floating(pow(10.0, 400.0))])))
+    return 0

@@ -72,3 +72,10 @@ file = "J10_accesseurs.tom"
 mode = "RUN"
 object = "Accesseurs : get (première occurrence, None hors objet et si absent), has, as_int (Integer, Floating exactement entier, borne -2^63 admise, 2^63 refusé, autres variants), as_float, as_string, as_bool sur tous les variants"
 rule = "OD-098 point 5 / stdlib-api.toml [stdlib_1_4] std.json accesseurs"
+
+[[case]]
+id = "J11"
+file = "J11_construction.tom"
+mode = "RUN"
+object = "Construction à la main de valeurs JsonValue (variants qualifiés json.<Variant> de l'enum « pub », struct qualifié json.JsonEntry) sans passer par parse : document imbriqué passé à stringify et pretty (sorties exactes) ; Floating(NaN) par sqrt(0.0 - 1.0), Floating(-inf) par log(0.0) et Floating(+inf) par pow(10.0, 400.0) émis comme null par stringify, seuls et en liste"
+rule = "OD-098 points 1 et 5 / stdlib-api.toml [stdlib_1_4] std.json stringify et pretty ; spec/types.toml [modules] visibility (un type « pub » expose ses variants) ; correctif 1.4 resolver"

@@ -1,0 +1,17 @@
+{"nom":"tom","tags":["a",2,2.5,true,null],"vide":{},"rien":[]}
+{
+  "nom" : "tom",
+  "tags" : [
+    "a",
+    2,
+    2.5,
+    true,
+    null
+  ],
+  "vide" : {},
+  "rien" : []
+}
+null
+null
+null
+[null,null,null]
