@@ -79,8 +79,11 @@ expression-instruction, clauses `requires`/`ensures` en tête de corps
 Toutes les fonctions des sections `[prelude_0_1]`, `[prelude_0_3]` et
 `[prelude_0_5]` de `spec/stdlib-api.toml`, aux mêmes signatures et à
 la même sémantique (y compris les codes d'erreur d'exécution et le
-code de sortie 101). Les opérations `[functional_ops_0_6]` sont hors
-sous-ensemble (§2.2).
+code de sortie 101), ainsi que les six primitives de la section
+`[prelude_1_4]` (`path_exists`, `path_is_dir`, `list_dir`,
+`create_dir`, `remove_file`, `remove_dir` ; OD-098 point 8 — les
+modules `std.*` de 1.4 restent, eux, hors sous-ensemble). Les
+opérations `[functional_ops_0_6]` sont hors sous-ensemble (§2.2).
 
 ## 3. Architecture de tomc-sh (six passes, pas de septième)
 

@@ -235,7 +235,10 @@ pub def ty_is_ref(t: Ty) -> Bool:
 #  32 array_new       33 array_len      34 array_push
 #  35 read_file       36 write_file     37 read_file_text 38 write_file_text
 #  39 string_bytes    40 string_from_bytes 41 byte_at     42 monotonic_ns
-# Impurs : 2, 9, 13, 35, 36, 37, 38, 42. Tous les autres sont purs.
+#  43 path_exists     44 path_is_dir    45 list_dir      46 create_dir
+#  47 remove_file     48 remove_dir
+# Impurs : 2, 9, 13, 35, 36, 37, 38, 42, 43, 44, 45, 46, 47, 48.
+# Tous les autres sont purs.
 # Génériques (appel à crochets obligatoire) : 32, 33, 34 (un paramètre
 # de type) ; les opérations fonctionnelles 0.6 sont hors sous-ensemble.
 # ---------------------------------------------------------------------------

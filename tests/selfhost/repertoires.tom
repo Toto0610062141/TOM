@@ -1,0 +1,102 @@
+# Corpus auto-hébergement — primitives FS 1.4 ([prelude_1_4]) :
+# path_exists, path_is_dir, list_dir, create_dir, remove_file,
+# remove_dir. Tout se passe dans un répertoire créé puis supprimé par
+# le test lui-même (le harnais exécute le cas dans un répertoire
+# vierge, une fois par compilateur : le nettoyage final rend la
+# seconde exécution équivalente).
+def out(s: String):
+    let _r = stdout_write(s)
+
+def outb(label: String, b: Bool):
+    out(concat(label, concat(bool_to_string(b), "\n")))
+
+def main() -> Int:
+    outb("absent: ", path_exists("rep_corpus"))
+    match create_dir("rep_corpus"):
+        Ok(_):
+            out("mkdir: ok\n")
+        Err(_):
+            out("mkdir: err\n")
+            return 1
+    match create_dir("rep_corpus"):
+        Ok(_):
+            out("mkdir-encore: ok?\n")
+        Err(_):
+            out("mkdir-encore: err\n")
+    outb("exists: ", path_exists("rep_corpus"))
+    outb("is_dir: ", path_is_dir("rep_corpus"))
+    let mut ecrits = true
+    match write_file_text("rep_corpus/c.txt", "c"):
+        Ok(_):
+            ecrits = ecrits and true
+        Err(_):
+            ecrits = false
+    match write_file_text("rep_corpus/a.txt", "a"):
+        Ok(_):
+            ecrits = ecrits and true
+        Err(_):
+            ecrits = false
+    match write_file_text("rep_corpus/b.txt", "b"):
+        Ok(_):
+            ecrits = ecrits and true
+        Err(_):
+            ecrits = false
+    if ecrits:
+        out("fichiers: ok\n")
+    else:
+        out("fichiers: err\n")
+        return 1
+    outb("is_dir-fichier: ", path_is_dir("rep_corpus/a.txt"))
+    match list_dir("rep_corpus"):
+        Ok(noms):
+            out(concat("noms: ", concat(to_string(array_len[String](noms)), "\n")))
+            let mut i = 0
+            while i < array_len[String](noms):
+                out(concat(noms[i], "\n"))
+                i += 1
+        Err(_):
+            out("list_dir: err\n")
+            return 1
+    match list_dir("rep_corpus_absent"):
+        Ok(_):
+            out("list_dir-absent: ok?\n")
+        Err(_):
+            out("list_dir-absent: err\n")
+    match remove_dir("rep_corpus"):
+        Ok(_):
+            out("rmdir-plein: ok?\n")
+        Err(_):
+            out("rmdir-plein: err\n")
+    match remove_file("rep_corpus"):
+        Ok(_):
+            out("remove_file-rep: ok?\n")
+        Err(_):
+            out("remove_file-rep: err\n")
+    let mut propre = true
+    match remove_file("rep_corpus/a.txt"):
+        Ok(_):
+            propre = propre and true
+        Err(_):
+            propre = false
+    match remove_file("rep_corpus/b.txt"):
+        Ok(_):
+            propre = propre and true
+        Err(_):
+            propre = false
+    match remove_file("rep_corpus/c.txt"):
+        Ok(_):
+            propre = propre and true
+        Err(_):
+            propre = false
+    match remove_dir("rep_corpus"):
+        Ok(_):
+            propre = propre and true
+        Err(_):
+            propre = false
+    if propre:
+        out("nettoyage: ok\n")
+    else:
+        out("nettoyage: err\n")
+        return 1
+    outb("exists-fin: ", path_exists("rep_corpus"))
+    return 0

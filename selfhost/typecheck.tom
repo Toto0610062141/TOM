@@ -814,7 +814,7 @@ def binop_ord(ctx0: Ctx, node: ast.Node, l: ast.Node, r: ast.Node, op: String, b
 # ---------------------------------------------------------------------------
 
 def builtin_impure(b: Int) -> Bool:
-    return b == 2 or b == 9 or b == 13 or b == 35 or b == 36 or b == 37 or b == 38 or b == 42
+    return b == 2 or b == 9 or b == 13 or b == 35 or b == 36 or b == 37 or b == 38 or b == 42 or b == 43 or b == 44 or b == 45 or b == 46 or b == 47 or b == 48
 
 # Type un argument contre un type attendu (indice interné) : secours
 # d'un trou (échec : TOM-TYPE-009), incompatibilité : TOM-TYPE-001.

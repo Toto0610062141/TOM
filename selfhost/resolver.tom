@@ -363,6 +363,12 @@ def builtin_funcs() -> Array[ast.FuncSig]:
     f = array_push[ast.FuncSig](f, bf1("string_from_bytes", true, 40, "bytes", arr_ty(tu), res_ty(ts, ast.t_parseerror())))
     f = array_push[ast.FuncSig](f, bf2("byte_at", true, 41, "s", ts, "i", ti, ti))
     f = array_push[ast.FuncSig](f, bf0("monotonic_ns", false, 42, ti))
+    f = array_push[ast.FuncSig](f, bf1("path_exists", false, 43, "path", ts, tb))
+    f = array_push[ast.FuncSig](f, bf1("path_is_dir", false, 44, "path", ts, tb))
+    f = array_push[ast.FuncSig](f, bf1("list_dir", false, 45, "path", ts, res_ty(arr_ty(ts), ast.t_ioerror())))
+    f = array_push[ast.FuncSig](f, bf1("create_dir", false, 46, "path", ts, res_ty(tun, ast.t_ioerror())))
+    f = array_push[ast.FuncSig](f, bf1("remove_file", false, 47, "path", ts, res_ty(tun, ast.t_ioerror())))
+    f = array_push[ast.FuncSig](f, bf1("remove_dir", false, 48, "path", ts, res_ty(tun, ast.t_ioerror())))
     return f
 
 # ---------------------------------------------------------------------------

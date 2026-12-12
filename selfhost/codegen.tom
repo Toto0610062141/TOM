@@ -599,6 +599,8 @@ def is_predefined(m: String) -> Bool:
         return true
     if m == "res__arr__uint__ioerror":
         return true
+    if m == "res__arr__str__ioerror":
+        return true
     if m == "res__str__parseerror":
         return true
     return false
@@ -1283,6 +1285,18 @@ def builtin_expr(g: Gen, id: Int, ats: Array[String], n: ast.Node, rt: ast.Ty) -
         return concat("tom_b_byte_at(", concat(a0, concat(", ", concat(a1, concat(", ", concat(l, concat(", ", concat(c, ")"))))))))
     if id == 42:
         return "tom_b_monotonic_ns()"
+    if id == 43:
+        return concat("tom_b_path_exists(", concat(a0, ")"))
+    if id == 44:
+        return concat("tom_b_path_is_dir(", concat(a0, ")"))
+    if id == 45:
+        return concat("tom_b_list_dir(", concat(a0, ")"))
+    if id == 46:
+        return concat("tom_b_create_dir(", concat(a0, ")"))
+    if id == 47:
+        return concat("tom_b_remove_file(", concat(a0, ")"))
+    if id == 48:
+        return concat("tom_b_remove_dir(", concat(a0, ")"))
     return "0"
 
 def func_c_name(g: Gen, sig: ast.FuncSig) -> String:

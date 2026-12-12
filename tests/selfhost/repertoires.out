@@ -1,0 +1,16 @@
+absent: false
+mkdir: ok
+mkdir-encore: err
+exists: true
+is_dir: true
+fichiers: ok
+is_dir-fichier: false
+noms: 3
+a.txt
+b.txt
+c.txt
+list_dir-absent: err
+rmdir-plein: err
+remove_file-rep: err
+nettoyage: ok
+exists-fin: false
