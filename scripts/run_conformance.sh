@@ -77,6 +77,22 @@
 #      déjà le corpus complet (modules 1.4 compris, section 7) ;
 #      le relancer ici rattache explicitement la conformité des
 #      modules 1.5 au catalogue.
+#   10. Conformance contrats et zêta (1.5) : les deux harnais des
+#      piliers du langage (contrats — spec/contracts.toml — et
+#      zêtas — spec/zeta.md) sont relancés en contrôle croisé, et
+#      la matrice docs/conformance/matrice-contrats-zeta.md est
+#      vérifiée mécaniquement contre le disque par
+#      scripts/check_matrice_conformance.py : chaque règle
+#      inventoriée (CT-*/ZT-*) déclarée COUVERT ou PARTIEL doit
+#      référencer des cas existants, chaque cas des corpus visés
+#      doit être référencé, et aucun instantané du corpus contrats
+#      ne doit contenir le statut UNKNOWN ni TOM-VERIFY-001
+#      (non produits, spec/contracts.toml §5). Les règles restées
+#      PARTIEL ou TROU y sont nommées avec leur raison, dont deux
+#      écarts spec/compilateur en attente d'arbitrage (EC-1 :
+#      intervalles R4 de la division et du modulo ; EC-2 :
+#      marquage « débordement possible » de R2 au voisinage de
+#      INT64_MAX) — voir docs/milestones/1.5-conformance-travail.md.
 #
 # Ce qui n'est PAS encore couvert (à compléter, cf. feuille de
 # route 1.5 « TOM Conformance complet ») : validation automatique
@@ -85,7 +101,10 @@
 # std.time sont désormais couverts par le corpus stdlib, sections
 # 7 et 9), corpus de propriété mémoire au-delà des cas de
 # régression, contrôle d'alignement entre la génération PDF du
-# livre et son manifeste.
+# livre et son manifeste, et — pour les contrats et les zêtas —
+# les règles PARTIEL et TROU nommées dans la matrice
+# docs/conformance/matrice-contrats-zeta.md (dont l'interaction
+# FFI × ZÊTA, bloc « unsafe: » dans un corps de zêta).
 #
 # Usage : sh scripts/run_conformance.sh [chemin-de-tomc]
 set -u
@@ -256,6 +275,19 @@ if sh scripts/run_stdlib_tests.sh "$TOMC" > "$TMP/stdlib15.log" 2>&1; then
     ok "Stdlib 1.5 (spec/stdlib-api.toml [stdlib_1_5]/[prelude_1_5]) : $(tail -1 "$TMP/stdlib15.log")"
 else
     ko "Stdlib 1.5 : corpus tests/stdlib en échec"; grep '^FAIL' "$TMP/stdlib15.log" | head -5
+fi
+
+# --- 10. Conformance contrats et zêta : harnais croisés + matrice --
+if sh scripts/run_contract_tests.sh "$TOMC" > "$TMP/contracts.log" 2>&1 \
+   && sh scripts/run_zeta_tests.sh "$TOMC" > "$TMP/zeta.log" 2>&1; then
+    ok "Contrats et zêtas, harnais croisés : $(tail -1 "$TMP/contracts.log") ; $(tail -1 "$TMP/zeta.log")"
+else
+    ko "Contrats et zêtas : harnais en échec"; grep '^FAIL' "$TMP/contracts.log" "$TMP/zeta.log" | head -5
+fi
+if python3 scripts/check_matrice_conformance.py "$ROOT" > "$TMP/matrice.log" 2>&1; then
+    ok "Matrice contrats/zêta cohérente avec le disque : $(tail -1 "$TMP/matrice.log")"
+else
+    ko "Matrice contrats/zêta : cohérence en échec"; cat "$TMP/matrice.log" | head -10
 fi
 
 echo "conformance : $pass PASS, $fail FAIL"
