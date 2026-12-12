@@ -56,8 +56,6 @@ bb1:
     ret %t9
 bb2:
     br -> bb4
-bb3:
-    br -> bb4
 bb4:
     %t10 = load %s1 : Int
     %t11 = make.variant <Option[Int]>, Some(%t10) : Option[Int]

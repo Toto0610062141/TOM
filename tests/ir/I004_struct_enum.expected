@@ -14,15 +14,11 @@ entry:
     %t2 = const 2 : Int
     %t3 = make.struct @user__i004_struct_enum__point(%t1, %t2) : I004_struct_enum.Point
     store %s1, %t3
-    %t4 = load %s1 : I004_struct_enum.Point
-    %t5 = get.field %t4, 0 : Int
     %t6 = load %s1 : I004_struct_enum.Point
     %t7 = get.field %t6, 0 : Int
     %t8 = const 10 : Int
     %t9 = iadd %t7, %t8 : Int @22:11
     set.field %s1, 0, %t9
-    %t10 = load %s1 : I004_struct_enum.Point
-    %t11 = get.field %t10, 1 : Int
     %t12 = const 5 : Int
     set.field %s1, 1, %t12
     %t13 = const 3 : Int
@@ -65,13 +61,6 @@ bb2:
     %t9 = load %s2 : Int
     %t10 = imul %t8, %t9 : Int @13:20
     ret %t10
-bb3:
-    br -> bb4
-bb4:
-    %t23 = const 0 : Int
-    %t24 = const 1 : Int
-    %t25 = isubn %t23, %t24 : Int @18:12
-    ret %t25
 bb5:
     %t19 = get.tag %t1 : Int
     %t20 = const 2 : Int
@@ -86,12 +75,8 @@ bb6:
     %t17 = load %s4 : Int
     %t18 = imul %t16, %t17 : Int @15:20
     ret %t18
-bb7:
-    br -> bb4
 bb8:
     unreachable @11:5
 bb9:
     %t22 = const 0 : Int
     ret %t22
-bb10:
-    br -> bb4

@@ -40,13 +40,10 @@ bb1:
     ret %t10
 bb2:
     br -> bb4
-bb3:
-    br -> bb4
 bb4:
     %t13 = const "x" : String
     store %s4, %t13
-    %t14 = const true : Bool
-    cbr %t14 -> bb5, bb6
+    br -> bb5
 bb5:
     %t15 = load %s4 : String
     retain %t15 : String
@@ -62,8 +59,6 @@ bb5:
     store %s6, %t19
     %t20 = load %s5 : String
     release %t20 : String
-    br -> bb7
-bb6:
     br -> bb7
 bb7:
     %t21 = load %s3 : Int

@@ -35,7 +35,6 @@ bb1:
     %t13 = eq %t11, %t12 : Int -> Bool
     cbr %t13 -> bb5, bb4
 bb2:
-    %t9 = load %s2 : Int
     %t10 = const 0 : Int
     store %s2, %t10
     br -> bb3
@@ -54,7 +53,6 @@ bb5:
     %t15 = get.field %t5, 1 : Int
     store %s3, %t14
     store %s4, %t15
-    %t16 = load %s2 : Int
     %t17 = load %s3 : Int
     %t18 = load %s4 : Int
     %t19 = iadd %t17, %t18 : Int @26:21
@@ -83,8 +81,6 @@ bb8:
     %t34 = const 1 : Int
     %t35 = eq %t33, %t34 : Int -> Bool
     cbr %t35 -> bb11, bb10
-bb9:
-    unreachable @28:5
 bb10:
     %t42 = get.tag %t32 : Int
     %t43 = const 0 : Int
@@ -124,12 +120,9 @@ bb12:
 bb13:
     unreachable @34:5
 bb14:
-    %t45 = load %s2 : Int
     %t46 = const 0 : Int
     store %s2, %t46
     br -> bb12
-bb15:
-    unreachable @40:5
 bb16:
     %t58 = load %s2 : Int
     %t59 = load %s6 : Option[String]
@@ -153,20 +146,9 @@ bb1:
 bb2:
     %t4 = const "z\303\251ro" : String
     ret %t4
-bb3:
-    br -> bb4
-bb4:
-    %t9 = const "?" : String
-    ret %t9
 bb5:
     %t8 = const "autre" : String
     ret %t8
 bb6:
     %t7 = const "un" : String
     ret %t7
-bb7:
-    br -> bb4
-bb8:
-    unreachable @10:5
-bb9:
-    br -> bb4

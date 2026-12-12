@@ -23,9 +23,7 @@ entry:
     %t5 = const 3 : Int
     %t6 = imuln %t4, %t5 : Int @4:17
     %t7 = iaddn %t3, %t6 : Int @4:13
-    %t8 = const 10 : Int
-    %t9 = const 2 : Int
-    %t10 = idivn %t8, %t9 : Int @4:25
+    %t10 = const 5 : Int
     %t11 = isubn %t7, %t10 : Int @4:13
     store %s3, %t11
     %t12 = load %s3 : Int
@@ -52,9 +50,7 @@ bb2:
     cbr %t23 -> bb4, bb3
 bb3:
     %t24 = load %s5 : Int
-    %t25 = const 0 : Int
-    %t26 = const 5 : Int
-    %t27 = isubn %t25, %t26 : Int @7:39
+    %t27 = const -5 : Int
     %t28 = eq %t24, %t27 : Int -> Bool
     store %s7, %t28
     br -> bb4
@@ -70,8 +66,6 @@ bb5:
     %t33 = const 1 : Int
     ret %t33
 bb6:
-    br -> bb8
-bb7:
     br -> bb8
 bb8:
     %t34 = load %s5 : Int

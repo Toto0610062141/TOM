@@ -30,7 +30,6 @@ bb1:
 bb2:
     %t8 = get.field %t4, 0 : Int
     store %s3, %t8
-    %t9 = load %s2 : Int
     %t10 = load %s3 : Int
     store %s2, %t10
     br -> bb3
@@ -69,10 +68,7 @@ bb4:
 bb5:
     %t14 = get.field %t4, 0 : ParseError
     store %s4, %t14
-    %t15 = load %s2 : Int
-    %t16 = const 0 : Int
-    %t17 = const 1 : Int
-    %t18 = isubn %t16, %t17 : Int @14:21
+    %t18 = const -1 : Int
     store %s2, %t18
     br -> bb3
 

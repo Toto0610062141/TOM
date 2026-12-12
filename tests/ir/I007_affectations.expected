@@ -92,7 +92,6 @@ entry:
     %t57 = const 0 : Int
     %t58 = load %s6 : Array[I007_affectations.Boite]
     %t59 = get.index %t58, %t57 : I007_affectations.Boite @19:5
-    %t60 = get.field %t59, 0 : Int
     %t61 = const 7 : Int
     detach %s6 : Array[I007_affectations.Boite]
     %t62 = load %s6 : Array[I007_affectations.Boite]

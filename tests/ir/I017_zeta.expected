@@ -47,17 +47,11 @@ bb5:
     store %s4, %t18
     %t19 = load %s4 : Int
     ret %t19
-bb6:
-    br -> bb7
-bb7:
-    unreachable @9:1
 bb8:
     unreachable @12:5
 bb9:
     %t23 = const -1 : Int
     ret %t23
-bb10:
-    br -> bb7
 
 def @tom_u0_tom_f_double(%a0: Int) -> Int:
 entry:
@@ -81,8 +75,6 @@ bb1:
     %t5 = make.variant <Option[Int]>, Some(%t4) : Option[Int]
     ret %t5
 bb2:
-    br -> bb4
-bb3:
     br -> bb4
 bb4:
     %t6 = make.variant <Option[Int]>, None() : Option[Int]

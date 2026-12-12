@@ -11,8 +11,7 @@ entry:
     %s4 = alloc : String
     %t1 = const 0x1.8p+0 : Float
     store %s1, %t1
-    %t2 = const 0x1p-2 : Float
-    %t3 = fneg %t2 : Float
+    %t3 = const -0x1p-2 : Float
     store %s2, %t3
     %t4 = load %s1 : Float
     %t5 = load %s2 : Float
@@ -43,8 +42,6 @@ bb1:
     release %t23 : String
     ret %t22
 bb2:
-    br -> bb4
-bb3:
     br -> bb4
 bb4:
     %t24 = const 0 : Int

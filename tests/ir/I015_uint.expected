@@ -46,8 +46,6 @@ bb1:
     ret %t24
 bb2:
     br -> bb4
-bb3:
-    br -> bb4
 bb4:
     %t25 = const 0 : Int
     ret %t25

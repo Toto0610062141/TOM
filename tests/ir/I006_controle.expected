@@ -18,8 +18,7 @@ entry:
     store %s2, %t2
     br -> bb1
 bb1:
-    %t3 = const true : Bool
-    cbr %t3 -> bb2, bb3
+    br -> bb2
 bb2:
     %t4 = load %s1 : Int
     %t5 = const 1 : Int
@@ -47,8 +46,6 @@ bb4:
     br -> bb1
 bb5:
     br -> bb7
-bb6:
-    br -> bb7
 bb7:
     %t10 = load %s1 : Int
     %t11 = const 5 : Int
@@ -57,8 +54,6 @@ bb7:
 bb8:
     br -> bb3
 bb9:
-    br -> bb11
-bb10:
     br -> bb11
 bb11:
     %t13 = load %s2 : Int
@@ -95,10 +90,7 @@ bb15:
     %t38 = cmp lt %t36, %t37 : Int -> Bool
     cbr %t38 -> bb16, bb17
 bb16:
-    %t39 = load %s2 : Int
-    %t40 = const 0 : Int
-    %t41 = const 1 : Int
-    %t42 = isubn %t40, %t41 : Int @15:17
+    %t42 = const -1 : Int
     store %s2, %t42
     br -> bb18
 bb17:
@@ -112,7 +104,6 @@ bb18:
     release %t52 : Array[Int]
     ret %t51
 bb19:
-    %t46 = load %s2 : Int
     %t47 = const 1 : Int
     store %s2, %t47
     br -> bb18

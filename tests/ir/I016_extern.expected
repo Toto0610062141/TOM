@@ -12,7 +12,6 @@ entry:
     %t1 = const 0 : Int
     store %s1, %t1
     %t2 = call @c_bump() : Unit @9:9
-    %t3 = load %s1 : Int
     %t4 = const 21 : Int
     %t5 = call @c_double(%t4) : Int @10:13
     store %s1, %t5

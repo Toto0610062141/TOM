@@ -77,8 +77,6 @@ entry:
     %t17 = load %s4 : Array[Array[Int]]
     set.field %s2, 0, %t17
     release %t13 : Array[Int]
-    %t18 = load %s2 : I018_chemin_ecriture.C
-    %t19 = get.field %t18, 1 : Int
     %t20 = load %s2 : I018_chemin_ecriture.C
     retain %t20 : I018_chemin_ecriture.C
     %t21 = get.field %t20, 1 : Int

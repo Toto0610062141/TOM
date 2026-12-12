@@ -22,18 +22,11 @@ bb2:
     store %s1, %t6
     %t7 = load %s1 : Int
     ret %t7
-bb3:
-    br -> bb4
-bb4:
-    %t12 = const 0 : Int
-    ret %t12
 bb5:
     unreachable @20:5
 bb6:
     %t11 = const 0 : Int
     ret %t11
-bb7:
-    br -> bb4
 
 def @tom_u0_tom_f_cherche(%a0: Int) -> Option[Int]:
 entry:
@@ -47,8 +40,6 @@ bb1:
     %t4 = make.variant <Option[Int]>, None() : Option[Int]
     ret %t4
 bb2:
-    br -> bb4
-bb3:
     br -> bb4
 bb4:
     %t5 = load %s1 : Int
@@ -73,8 +64,6 @@ bb1:
     retain %t7 : Result[Int, String]
     ret %t7
 bb2:
-    br -> bb4
-bb3:
     br -> bb4
 bb4:
     %t8 = load %s1 : Int

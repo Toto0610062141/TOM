@@ -63,10 +63,6 @@ bb3:
     ret %t21
 bb4:
     br -> bb6
-bb5:
-    %t25 = load %s4 : String
-    release %t25 : String
-    br -> bb6
 bb6:
     %t26 = load %s2 : Int
     %t27 = const 1 : Int

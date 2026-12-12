@@ -83,17 +83,6 @@ bb2:
     %t41 = load %s7 : Array[Int]
     release %t41 : Array[Int]
     ret %t38
-bb3:
-    br -> bb4
-bb4:
-    %t49 = const 0 : Int
-    %t50 = load %s9 : Array[Int]
-    release %t50 : Array[Int]
-    %t51 = load %s8 : Array[Int]
-    release %t51 : Array[Int]
-    %t52 = load %s7 : Array[Int]
-    release %t52 : Array[Int]
-    ret %t49
 bb5:
     unreachable @17:5
 bb6:
@@ -105,8 +94,6 @@ bb6:
     %t48 = load %s7 : Array[Int]
     release %t48 : Array[Int]
     ret %t45
-bb7:
-    br -> bb4
 
 def @tom_u0_tom_f_applique(%a0: fn(Int) -> Int, %a1: Int) -> Int:
 entry:
