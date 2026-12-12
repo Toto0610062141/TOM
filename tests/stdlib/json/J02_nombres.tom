@@ -1,0 +1,54 @@
+import std.json
+
+def ligne(s: String):
+    let _r = stdout_write(concat(s, "\n"))
+
+def nature(v: json.JsonValue) -> String:
+    match v:
+        Null:
+            return "null"
+        Boolean(b):
+            return concat("bool ", bool_to_string(b))
+        Integer(x):
+            return concat("int ", to_string(x))
+        Floating(f):
+            return concat("float ", float_to_string(f))
+        Text(t):
+            return concat("texte ", t)
+        List(_):
+            return "liste"
+        Object(_):
+            return "objet"
+
+def essaie(s: String):
+    match json.parse(s):
+        Ok(v):
+            ligne(concat(concat(nature(v), " => "), json.stringify(v)))
+        Err(e):
+            ligne(concat(concat(concat("ERR ", to_string(e.offset)), " : "), e.message))
+
+def erreur(s: String):
+    match json.parse(s):
+        Ok(v):
+            ligne(concat("OK inattendu : ", json.stringify(v)))
+        Err(e):
+            ligne(concat(concat(concat("ERR ", to_string(e.offset)), " : "), e.message))
+
+def main() -> Int:
+    essaie("0")
+    essaie("-0")
+    essaie("0.0")
+    essaie("-0.0")
+    essaie("9223372036854775807")
+    essaie("-9223372036854775808")
+    essaie("9223372036854775808")
+    essaie("-9223372036854775809")
+    essaie("123456789012345678901234567890")
+    essaie("1e3")
+    essaie("1E5")
+    essaie("2.5e-3")
+    essaie("1e-999")
+    essaie("-1e-999")
+    essaie("1e308")
+    essaie("3.141592653589793")
+    return 0

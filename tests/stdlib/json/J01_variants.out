@@ -1,0 +1,13 @@
+null => null
+bool true => true
+bool false => false
+int 42 => 42
+int -17 => -17
+float 2.5 => 2.5
+texte texte => "texte"
+liste => []
+liste => [1,"a",null,true,2.5]
+objet => {}
+objet => {"k":1}
+objet => {"a":[1,{"b":[true,null]},[]]}
+liste => [1,2]

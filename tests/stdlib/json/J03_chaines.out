@@ -1,0 +1,7 @@
+texte "\/
+	 => "\"\\/\b\f\n\r\t"
+texte Aé€ => "Aé€"
+texte 😀 => "😀"
+texte café 😀 => "café 😀"
+texte  => ""
+texte a/b => "a/b"

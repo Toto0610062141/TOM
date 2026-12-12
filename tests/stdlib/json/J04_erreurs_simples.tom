@@ -1,0 +1,67 @@
+import std.json
+
+def ligne(s: String):
+    let _r = stdout_write(concat(s, "\n"))
+
+def nature(v: json.JsonValue) -> String:
+    match v:
+        Null:
+            return "null"
+        Boolean(b):
+            return concat("bool ", bool_to_string(b))
+        Integer(x):
+            return concat("int ", to_string(x))
+        Floating(f):
+            return concat("float ", float_to_string(f))
+        Text(t):
+            return concat("texte ", t)
+        List(_):
+            return "liste"
+        Object(_):
+            return "objet"
+
+def essaie(s: String):
+    match json.parse(s):
+        Ok(v):
+            ligne(concat(concat(nature(v), " => "), json.stringify(v)))
+        Err(e):
+            ligne(concat(concat(concat("ERR ", to_string(e.offset)), " : "), e.message))
+
+def erreur(s: String):
+    match json.parse(s):
+        Ok(v):
+            ligne(concat("OK inattendu : ", json.stringify(v)))
+        Err(e):
+            ligne(concat(concat(concat("ERR ", to_string(e.offset)), " : "), e.message))
+
+def main() -> Int:
+    erreur("")
+    erreur("   ")
+    erreur("+1")
+    erreur("x")
+    erreur("tru")
+    erreur("nulL")
+    erreur("fals")
+    erreur("1 2")
+    erreur("true false")
+    erreur("[1,]")
+    erreur("[1 2]")
+    erreur("[")
+    erreur("{\"a\":1,}")
+    erreur("{\"a\" 1}")
+    erreur("{a:1}")
+    erreur("{\"a\":1 \"b\":2}")
+    erreur("{")
+    erreur("\"abc")
+    erreur("\"a\\")
+    match string_from_bytes([int_to_uint(11), int_to_uint(49)]):
+        Ok(t):
+            erreur(t)
+        Err(_):
+            ligne("octets invalides")
+    match string_from_bytes([int_to_uint(12), int_to_uint(49)]):
+        Ok(t):
+            erreur(t)
+        Err(_):
+            ligne("octets invalides")
+    return 0

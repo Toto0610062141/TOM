@@ -1,0 +1,110 @@
+import std.json
+
+def ligne(s: String):
+    let _r = stdout_write(concat(s, "\n"))
+
+def nature(v: json.JsonValue) -> String:
+    match v:
+        Null:
+            return "null"
+        Boolean(b):
+            return concat("bool ", bool_to_string(b))
+        Integer(x):
+            return concat("int ", to_string(x))
+        Floating(f):
+            return concat("float ", float_to_string(f))
+        Text(t):
+            return concat("texte ", t)
+        List(_):
+            return "liste"
+        Object(_):
+            return "objet"
+
+def essaie(s: String):
+    match json.parse(s):
+        Ok(v):
+            ligne(concat(concat(nature(v), " => "), json.stringify(v)))
+        Err(e):
+            ligne(concat(concat(concat("ERR ", to_string(e.offset)), " : "), e.message))
+
+def erreur(s: String):
+    match json.parse(s):
+        Ok(v):
+            ligne(concat("OK inattendu : ", json.stringify(v)))
+        Err(e):
+            ligne(concat(concat(concat("ERR ", to_string(e.offset)), " : "), e.message))
+
+def opt_int(o: Option[Int]):
+    match o:
+        Some(x):
+            ligne(concat("Some ", to_string(x)))
+        None:
+            ligne("None")
+
+def opt_float(o: Option[Float]):
+    match o:
+        Some(x):
+            ligne(concat("Some ", float_to_string(x)))
+        None:
+            ligne("None")
+
+def opt_str(o: Option[String]):
+    match o:
+        Some(x):
+            ligne(concat("Some ", x))
+        None:
+            ligne("None")
+
+def opt_bool(o: Option[Bool]):
+    match o:
+        Some(x):
+            ligne(concat("Some ", bool_to_string(x)))
+        None:
+            ligne("None")
+
+def valeur_de(s: String) -> json.JsonValue:
+    match json.parse(s):
+        Ok(v):
+            return v
+        Err(_):
+            return valeur_de("null")
+
+def main() -> Int:
+    let doc = valeur_de("{\"k\": 1, \"k\": 2, \"s\": \"txt\", \"b\": true, \"f\": 3.0, \"g\": 3.5, \"n\": null, \"l\": [1]}")
+    match json.get(doc, "k"):
+        Some(v):
+            ligne(concat("get k = ", json.stringify(v)))
+        None:
+            ligne("get k = None")
+    ligne(concat("has k = ", bool_to_string(json.has(doc, "k"))))
+    ligne(concat("has z = ", bool_to_string(json.has(doc, "z"))))
+    match json.get(doc, "z"):
+        Some(v):
+            ligne("get z = Some")
+        None:
+            ligne("get z = None")
+    match json.get(valeur_de("[1, 2]"), "k"):
+        Some(v):
+            ligne("get liste = Some")
+        None:
+            ligne("get liste = None")
+    ligne(concat("has liste = ", bool_to_string(json.has(valeur_de("[1]"), "k"))))
+    opt_int(json.as_int(valeur_de("7")))
+    opt_int(json.as_int(valeur_de("3.0")))
+    opt_int(json.as_int(valeur_de("3.5")))
+    opt_int(json.as_int(valeur_de("-9223372036854775808.0")))
+    opt_int(json.as_int(valeur_de("9223372036854775808.0")))
+    opt_int(json.as_int(valeur_de("\"x\"")))
+    opt_int(json.as_int(valeur_de("null")))
+    opt_int(json.as_int(valeur_de("true")))
+    opt_int(json.as_int(valeur_de("[1]")))
+    opt_float(json.as_float(valeur_de("7")))
+    opt_float(json.as_float(valeur_de("2.5")))
+    opt_float(json.as_float(valeur_de("\"x\"")))
+    opt_float(json.as_float(valeur_de("{}")))
+    opt_str(json.as_string(valeur_de("\"txt\"")))
+    opt_str(json.as_string(valeur_de("5")))
+    opt_bool(json.as_bool(valeur_de("true")))
+    opt_bool(json.as_bool(valeur_de("false")))
+    opt_bool(json.as_bool(valeur_de("0")))
+    return 0

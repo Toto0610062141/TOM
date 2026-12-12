@@ -1,0 +1,59 @@
+import std.json
+
+def ligne(s: String):
+    let _r = stdout_write(concat(s, "\n"))
+
+def nature(v: json.JsonValue) -> String:
+    match v:
+        Null:
+            return "null"
+        Boolean(b):
+            return concat("bool ", bool_to_string(b))
+        Integer(x):
+            return concat("int ", to_string(x))
+        Floating(f):
+            return concat("float ", float_to_string(f))
+        Text(t):
+            return concat("texte ", t)
+        List(_):
+            return "liste"
+        Object(_):
+            return "objet"
+
+def essaie(s: String):
+    match json.parse(s):
+        Ok(v):
+            ligne(concat(concat(nature(v), " => "), json.stringify(v)))
+        Err(e):
+            ligne(concat(concat(concat("ERR ", to_string(e.offset)), " : "), e.message))
+
+def erreur(s: String):
+    match json.parse(s):
+        Ok(v):
+            ligne(concat("OK inattendu : ", json.stringify(v)))
+        Err(e):
+            ligne(concat(concat(concat("ERR ", to_string(e.offset)), " : "), e.message))
+
+def main() -> Int:
+    erreur("\"a\\x\"")
+    erreur("\"\\u12\"")
+    erreur("\"\\u1g34\"")
+    erreur("\"\\ud800\"")
+    erreur("\"\\ud800\\u0041\"")
+    erreur("\"\\ud800x\"")
+    erreur("\"\\udc00\"")
+    erreur("\"\\udfff\"")
+    erreur("\"a\tb\"")
+    erreur("01")
+    erreur("-01")
+    erreur("1.")
+    erreur("1e")
+    erreur("1e+")
+    erreur("1e-")
+    erreur("-")
+    erreur("-x")
+    erreur(".5")
+    erreur("1e999")
+    erreur("-1e999")
+    erreur("0x10")
+    return 0

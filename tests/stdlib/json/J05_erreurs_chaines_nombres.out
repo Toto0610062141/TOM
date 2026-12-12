@@ -1,0 +1,21 @@
+ERR 3 : échappement invalide
+ERR 5 : échappement invalide
+ERR 4 : échappement invalide
+ERR 1 : surrégat isolé
+ERR 1 : surrégat isolé
+ERR 1 : surrégat isolé
+ERR 1 : surrégat isolé
+ERR 1 : surrégat isolé
+ERR 2 : caractère de contrôle dans une chaîne
+ERR 1 : nombre malformé
+ERR 2 : nombre malformé
+ERR 2 : nombre malformé
+ERR 2 : nombre malformé
+ERR 3 : nombre malformé
+ERR 3 : nombre malformé
+ERR 1 : nombre malformé
+ERR 1 : nombre malformé
+ERR 0 : valeur attendue
+ERR 0 : nombre hors plage
+ERR 0 : nombre hors plage
+ERR 1 : contenu après la valeur

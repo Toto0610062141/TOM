@@ -1,0 +1,74 @@
+# Corpus std.json (bibliothèque standard 1.4) : chaque cas est compilé
+# et exécuté sous les deux backends (c11 et llvm) par
+# scripts/run_stdlib_tests.sh ; stdout comparé octet pour octet.
+version = "1.4.0"
+
+[[case]]
+id = "J01"
+file = "J01_variants.tom"
+mode = "RUN"
+object = "parse : tous les variants (Null, Boolean, Integer, Floating, Text, List, Object), imbrication, espaces autour de la valeur"
+rule = "OD-098 points 1 et 4 / stdlib-api.toml [stdlib_1_4] std.json parse"
+
+[[case]]
+id = "J02"
+file = "J02_nombres.tom"
+mode = "RUN"
+object = "Nombres : Int min/max exacts en Integer, entier hors plage en Floating, -0 entier, -0.0, exposants (e et E), sous-flux en 0.0 signé, 1e308"
+rule = "OD-098 point 2 / stdlib-api.toml [stdlib_1_4] std.json nombres"
+
+[[case]]
+id = "J03"
+file = "J03_chaines.tom"
+mode = "RUN"
+object = "Chaînes : tous les échappements simples, \\uXXXX, paire de surrégats combinée, UTF-8 brut (é, emoji), chaîne vide"
+rule = "OD-098 point 4 / stdlib-api.toml [stdlib_1_4] std.json chaînes"
+
+[[case]]
+id = "J04"
+file = "J04_erreurs_simples.tom"
+mode = "RUN"
+object = "Erreurs positionnées : entrée vide et espaces seuls, valeur attendue, littéral invalide, contenu après la valeur, virgule ou fermant attendu, clé attendue, deux-points attendus, chaîne non terminée, VT/FF non espaces"
+rule = "OD-098 points 3 et 4 / stdlib-api.toml [stdlib_1_4] std.json erreurs"
+
+[[case]]
+id = "J05"
+file = "J05_erreurs_chaines_nombres.tom"
+mode = "RUN"
+object = "Erreurs positionnées : échappement invalide, \\u tronqué ou non hexadécimal, surrégat isolé (haut seul, haut suivi de non-bas, bas seul), contrôle brut dans une chaîne, nombres malformés (zéro initial, fraction/exposant sans chiffre, signe seul), débordement Float, 0x en contenu trailing"
+rule = "OD-098 points 2, 3 et 4 / stdlib-api.toml [stdlib_1_4] std.json erreurs"
+
+[[case]]
+id = "J06"
+file = "J06_profondeur.tom"
+mode = "RUN"
+object = "Profondeur : 128 niveaux (tableaux et objets) acceptés, 129 refusés en Err positionnée, scalaire à 127 niveaux"
+rule = "OD-098 point 4 / stdlib-api.toml [stdlib_1_4] std.json profondeur 128"
+
+[[case]]
+id = "J07"
+file = "J07_stringify.tom"
+mode = "RUN"
+object = "stringify compact : Floating entiers émis avec .0 (aller-retour), clés dupliquées conservées dans l'ordre, échappements produits (nommés, \\u00XX hexadécimal minuscule, guillemet et antislash), imbrication"
+rule = "OD-098 points 1, 2 et 5 / stdlib-api.toml [stdlib_1_4] std.json stringify"
+
+[[case]]
+id = "J08"
+file = "J08_pretty.tom"
+mode = "RUN"
+object = "pretty exact : indentation de deux espaces, « \"cle\" : valeur », conteneurs vides {} et [] sans retour à la ligne, scalaires comme stringify, pas de retour à la ligne final"
+rule = "OD-098 point 5 / stdlib-api.toml [stdlib_1_4] std.json pretty"
+
+[[case]]
+id = "J09"
+file = "J09_aller_retour.tom"
+mode = "RUN"
+object = "Aller-retour : stringify(parse(x)) est un point fixe de parse puis stringify sur huit documents (objets, tableaux, unicode, échappements, nombres limites, clés dupliquées)"
+rule = "OD-098 point 2 / stdlib-api.toml [stdlib_1_4] std.json aller-retour"
+
+[[case]]
+id = "J10"
+file = "J10_accesseurs.tom"
+mode = "RUN"
+object = "Accesseurs : get (première occurrence, None hors objet et si absent), has, as_int (Integer, Floating exactement entier, borne -2^63 admise, 2^63 refusé, autres variants), as_float, as_string, as_bool sur tous les variants"
+rule = "OD-098 point 5 / stdlib-api.toml [stdlib_1_4] std.json accesseurs"

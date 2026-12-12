@@ -1,0 +1,59 @@
+import std.json
+
+def ligne(s: String):
+    let _r = stdout_write(concat(s, "\n"))
+
+def nature(v: json.JsonValue) -> String:
+    match v:
+        Null:
+            return "null"
+        Boolean(b):
+            return concat("bool ", bool_to_string(b))
+        Integer(x):
+            return concat("int ", to_string(x))
+        Floating(f):
+            return concat("float ", float_to_string(f))
+        Text(t):
+            return concat("texte ", t)
+        List(_):
+            return "liste"
+        Object(_):
+            return "objet"
+
+def essaie(s: String):
+    match json.parse(s):
+        Ok(v):
+            ligne(concat(concat(nature(v), " => "), json.stringify(v)))
+        Err(e):
+            ligne(concat(concat(concat("ERR ", to_string(e.offset)), " : "), e.message))
+
+def erreur(s: String):
+    match json.parse(s):
+        Ok(v):
+            ligne(concat("OK inattendu : ", json.stringify(v)))
+        Err(e):
+            ligne(concat(concat(concat("ERR ", to_string(e.offset)), " : "), e.message))
+
+def rt(x: String):
+    match json.parse(x):
+        Ok(v):
+            let s1 = json.stringify(v)
+            match json.parse(s1):
+                Ok(v2):
+                    let s2 = json.stringify(v2)
+                    ligne(concat(concat(s1, " | "), bool_to_string(s1 == s2)))
+                Err(e):
+                    ligne(concat("reparse ERR ", e.message))
+        Err(e):
+            ligne(concat("parse ERR ", e.message))
+
+def main() -> Int:
+    rt("{\"a\":[1,2.5,\"x\\u00e9y\",true,null],\"b\":{}}")
+    rt("[[[[]]],{},[{}]]")
+    rt("\"caf\\u00e9 \\ud83d\\ude00\"")
+    rt("-0.0")
+    rt("[0.0, 2.0, -0, 9223372036854775807, 9223372036854775808]")
+    rt("0.1")
+    rt("{\"k\": 1, \"k\": 2}")
+    rt("\"\\u0001\\n\\\"\"")
+    return 0

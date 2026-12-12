@@ -1,0 +1,43 @@
+import std.json
+
+def ligne(s: String):
+    let _r = stdout_write(concat(s, "\n"))
+
+def nature(v: json.JsonValue) -> String:
+    match v:
+        Null:
+            return "null"
+        Boolean(b):
+            return concat("bool ", bool_to_string(b))
+        Integer(x):
+            return concat("int ", to_string(x))
+        Floating(f):
+            return concat("float ", float_to_string(f))
+        Text(t):
+            return concat("texte ", t)
+        List(_):
+            return "liste"
+        Object(_):
+            return "objet"
+
+def essaie(s: String):
+    match json.parse(s):
+        Ok(v):
+            ligne(concat(concat(nature(v), " => "), json.stringify(v)))
+        Err(e):
+            ligne(concat(concat(concat("ERR ", to_string(e.offset)), " : "), e.message))
+
+def erreur(s: String):
+    match json.parse(s):
+        Ok(v):
+            ligne(concat("OK inattendu : ", json.stringify(v)))
+        Err(e):
+            ligne(concat(concat(concat("ERR ", to_string(e.offset)), " : "), e.message))
+
+def main() -> Int:
+    essaie("[2.0, 0.0, -0.0, 100.0, 2.5]")
+    essaie("{\"b\": 1, \"a\": 2, \"b\": 3}")
+    essaie("\"\\u0001\\u001f\\b\\f\\n\\r\\t\\\"\\\\/\"")
+    essaie("{\"cl\\u00e9\": \"v\\u00e9\" }")
+    essaie("[[1,[2,[3]]],{\"x\":[]}]")
+    return 0

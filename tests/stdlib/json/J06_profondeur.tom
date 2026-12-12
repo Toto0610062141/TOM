@@ -1,0 +1,63 @@
+import std.json
+
+def ligne(s: String):
+    let _r = stdout_write(concat(s, "\n"))
+
+def nature(v: json.JsonValue) -> String:
+    match v:
+        Null:
+            return "null"
+        Boolean(b):
+            return concat("bool ", bool_to_string(b))
+        Integer(x):
+            return concat("int ", to_string(x))
+        Floating(f):
+            return concat("float ", float_to_string(f))
+        Text(t):
+            return concat("texte ", t)
+        List(_):
+            return "liste"
+        Object(_):
+            return "objet"
+
+def essaie(s: String):
+    match json.parse(s):
+        Ok(v):
+            ligne(concat(concat(nature(v), " => "), json.stringify(v)))
+        Err(e):
+            ligne(concat(concat(concat("ERR ", to_string(e.offset)), " : "), e.message))
+
+def erreur(s: String):
+    match json.parse(s):
+        Ok(v):
+            ligne(concat("OK inattendu : ", json.stringify(v)))
+        Err(e):
+            ligne(concat(concat(concat("ERR ", to_string(e.offset)), " : "), e.message))
+
+def repete(s: String, n: Int) -> String:
+    let mut r = ""
+    let mut i = 0
+    while i < n:
+        r = concat(r, s)
+        i += 1
+    return r
+
+def main() -> Int:
+    erreur(concat(repete("[", 129), repete("]", 129)))
+    match json.parse(concat(repete("[", 128), repete("]", 128))):
+        Ok(v):
+            ligne("128 tableaux : OK")
+        Err(e):
+            ligne(concat("128 tableaux : ERR ", e.message))
+    erreur(concat(concat(repete("{\"a\":", 129), "1"), repete("}", 129)))
+    match json.parse(concat(concat(repete("{\"a\":", 128), "1"), repete("}", 128))):
+        Ok(v):
+            ligne("128 objets : OK")
+        Err(e):
+            ligne(concat("128 objets : ERR ", e.message))
+    match json.parse(concat(concat(repete("[", 127), "1"), repete("]", 127))):
+        Ok(v):
+            ligne(concat("127 tableaux + scalaire : ", json.stringify(v)))
+        Err(e):
+            ligne(concat("127 tableaux + scalaire : ERR ", e.message))
+    return 0

@@ -1,0 +1,24 @@
+get k = 1
+has k = true
+has z = false
+get z = None
+get liste = None
+has liste = false
+Some 7
+Some 3
+None
+Some -9223372036854775808
+None
+None
+None
+None
+None
+Some 7
+Some 2.5
+None
+None
+Some txt
+None
+Some true
+Some false
+None
