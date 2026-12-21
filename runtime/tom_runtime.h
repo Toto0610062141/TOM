@@ -34,6 +34,14 @@
 #include <unistd.h>
 #endif
 
+/* mkdir portable : Windows ne connaît que _mkdir(chemin), sans mode. */
+#ifdef _WIN32
+#include <direct.h>
+#define tom_rt_mkdir(p) _mkdir(p)
+#else
+#define tom_rt_mkdir(p) mkdir((p), 0777)
+#endif
+
 #define TOM_RT_EXIT_RUNTIME_ERROR 101
 
 typedef uint8_t tom_unit;
@@ -767,7 +775,7 @@ static tom_res__unit__ioerror tom_b_create_dir(tom_str path) {
     int err = 0;
     char *p = tom_rt_path_cstr(path, &err);
     if (!p) { r.error.code = err; return r; }
-    if (mkdir(p, 0777) != 0) {
+    if (tom_rt_mkdir(p) != 0) {
         r.error.code = errno ? errno : EIO;
         free(p);
         return r;
