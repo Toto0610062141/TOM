@@ -1,6 +1,16 @@
 # État de la spécification TOM
 
-Révision 2026-12-12 (version 1.6.0 « TOM Flow » livrée : module
+Révision 2026-12-21 (version 2.0.0 « Backend natif » livrée :
+troisième backend `--backend native` — assembleur x86-64 émis
+depuis la TOM-IR, après la couche d'optimisation existante,
+assemblé et lié par les outils système (Linux x86-64) ;
+`--emit-asm`, diagnostic TOM-BUILD-006, fuzzing différentiel
+étendu au natif ; point fixe natif démontré (stageN2 ≡ stageN3 ≡
+stage2) et correctif de la fuite de références des constructeurs
+porté au backend natif puis au backend LLVM ; aucun changement
+d'aucune règle du langage (le langage reste TOM 1.6), seul le
+compilateur gagne un backend ; rapport `docs/milestones/2.0.0.md` ;
+révision antérieure 2026-12-12, version 1.6.0 « TOM Flow » livrée : module
 `std.flow` de la bibliothèque standard intégré au kit — TOM Flow
 étapes 0.3 (core et passerelles) et 0.4 (regroupement), catalogue
 `spec/stdlib-api.toml` [stdlib_flow], corpus `tests/stdlib/flow`

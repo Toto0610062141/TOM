@@ -998,6 +998,59 @@ dans tomc comme les modules 0.5/1.4/1.5, importable par
   `grab` (nom réservé). Comme les autres modules `std.*`,
   `std.flow` reste hors TOM-SH.
 
+## Backend natif 2.0 — implémenté (chantier TOM 2.0)
+
+- **Troisième backend** (`compiler/backend_native/nativegen.c`) :
+  `--backend native` émet de l'assembleur x86-64 (syntaxe GAS)
+  depuis le **même module TOM-IR** que le backend LLVM
+  (`tom_ir_build`, après PGO et TOM Optimizer — pas de septième
+  passe), puis assemble et lie par les outils système (`cc`
+  pilote as/ld) avec le runtime C compilé en objet (même parade
+  que LLVM : `-Dstatic= -Dinline=`). Linux x86-64 seulement ;
+  Windows reste servi par le chemin C11 + mingw. Le langage ne
+  change pas (TOM 1.6) : seule la chaîne de production gagne une
+  voie indépendante de tout compilateur C tiers pour l'émission.
+- **Surface CLI** : `--backend native` (build et run),
+  `--emit-asm <fichier.s>` (build seulement), manifeste de build
+  supporté (`c_sha256` = empreinte de l'assembleur produit,
+  commande normalisée) ; `--zeta-trace` et `--shared` refusés
+  explicitement avec ce backend ; tout refus de forme ou échec
+  d'outillage est **TOM-BUILD-006** (spec/diagnostics.toml), code
+  de sortie 3 — jamais de silence.
+- **Couverture** : langage complet — scalaires, tableaux et
+  chaînes, structs, enums, Option/Result en valeur, génériques
+  (dont imbriqués : le natif couvre X146, que LLVM refuse encore,
+  frontière OD-078), fermetures et callbacks, bibliothèque
+  standard, FFI System V complète (classification par
+  huit-octets, sret, marshalling, exports). Reconnaissance du
+  patron d'accumulation `array_push` (émission
+  `tom_arr_push_owned`, avec l'extension « champ de struct » que
+  C11 pratique aussi) et comptabilité des références des
+  constructeurs `make.struct`/`make.variant`/`make.array`
+  (pré-passe : copies, retain du résultat, release des opérandes
+  consommées — l'ordre du backend C11).
+- **Correctif LLVM associé** : la même comptabilité des
+  constructeurs est portée au backend LLVM, qui omettait aussi
+  la libération des opérandes (fuite mesurée à ~1 538 Mio sur la
+  sonde d'auto-compilation ; ~11 Mio après correction, comme le
+  natif corrigé). Le backend C11, qui appliquait déjà la
+  discipline, n'est pas modifié.
+- **Portes (intégration au kit, 2026-12-21)** : `make test`
+  complet vert ; corpus figé de 186 programmes — natif 186/186
+  identiques, C11 186/186, LLVM 185/186 (refus connu X146) ;
+  fuzzing différentiel étendu au natif (`TOM_FUZZ_BACKEND`) :
+  300 programmes, 0 échec ; **point fixe natif** : tomc compilé
+  par le backend natif se recompile lui-même, stageN2.c ≡
+  stageN3.c ≡ stage2.c (même sha256 que la voie C11) ; point
+  fixe C11 maintenu ; déterminisme de l'assembleur et des
+  binaires vérifié. Rapport de jalon : `docs/milestones/2.0.0.md`.
+- **Allocation assumée naïve** : une case de pile de 8 octets
+  par valeur IR, aucun registre conservé entre instructions —
+  l'objectif de 2.0 est l'indépendance de la chaîne, pas la
+  vitesse du code produit (aucun gain annoncé sans banc dédié).
+  Émission ELF directe : hors périmètre (étape 4 du plan, non
+  lancée).
+
 ## Limites annoncées (0.3 et 0.4)
 
 - **1.0 / tomc-sh** : périmètre TOM-SH seulement (voir ci-dessus) —

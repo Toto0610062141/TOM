@@ -508,6 +508,13 @@ help = "Compiler ce programme avec le bootstrap C11 (tomc), qui couvre tout le l
 status = "registered"
 
 [[diagnostic]]
+code = "TOM-BUILD-006"
+severity = "error"
+summary = "Échec du backend natif x86-64 (TOM 2.0) : forme TOM-IR hors du périmètre du backend natif (refusée explicitement), ou échec de l'assemblage / de l'édition de liens par les outils système"
+help = "Compiler ce programme avec le backend C11 ou LLVM, qui couvrent tout le langage ; le détail de l'étape en échec accompagne le diagnostic"
+status = "registered"
+
+[[diagnostic]]
 code = "TOM-PARSE-012"
 severity = "error"
 summary = "Clause « context » ou « effects » mal placée (jalon ZÊTA, OD-086/OD-087) : ces clauses ne sont admises qu'en tête du corps d'une déclaration « zeta », avant toute autre instruction ; jamais dans un corps de fonction, jamais après une instruction, jamais hors d'un corps"

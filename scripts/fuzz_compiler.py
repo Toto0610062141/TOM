@@ -1268,6 +1268,14 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         exe = os.path.join(tmp, "prog")
         src = os.path.join(tmp, "prog.tom")
+        # TOM_FUZZ_BACKEND (optionnel, TOM 2.0 étape 2) : backend à
+        # soumettre au même oracle Python — p. ex. « native » pour le
+        # fuzzing différentiel du backend natif. Absent : le backend
+        # par défaut (C11), comportement historique inchangé.
+        build_cmd = [tomc, "build", src, "-o", exe]
+        backend = os.environ.get("TOM_FUZZ_BACKEND")
+        if backend:
+            build_cmd += ["--backend", backend]
         for i in range(n):
             prog = Gen(rng).program()
             want = reference(prog)
@@ -1276,7 +1284,7 @@ def main():
             text = to_tom(prog)
             with open(src, "w", encoding="utf-8") as f:
                 f.write(text)
-            b = subprocess.run([tomc, "build", src, "-o", exe], capture_output=True, timeout=60)
+            b = subprocess.run(build_cmd, capture_output=True, timeout=60)
             if b.returncode != 0:
                 got = ("<compilation>", b.returncode, b.stderr.decode("utf-8", "replace")[:500])
             else:

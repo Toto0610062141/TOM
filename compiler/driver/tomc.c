@@ -19,6 +19,7 @@
 
 #include "../backend_c11/codegen.h"
 #include "../backend_llvm/llvmgen.h"
+#include "../backend_native/nativegen.h"
 #include "../diag/diag.h"
 #include "../fmt/fmt.h"
 #include "../ir/ir.h"
@@ -32,7 +33,7 @@
 #include "manifest.h"
 #include "program.h"
 
-#define TOMC_VERSION "1.6.0"
+#define TOMC_VERSION "2.0.0"
 
 enum { EXIT_OK = 0, EXIT_COMPILE = 1, EXIT_USAGE = 2, EXIT_CC = 3 };
 
@@ -42,12 +43,12 @@ static void usage(void) {
           "  tomc check <source.tom> [--format human|json] [--contracts]\n"
           "             [--zeta-graph dot|json]\n"
           "  tomc build <source.tom> [-o <exécutable>] [--emit-c <fichier.c>]\n"
-          "             [--emit-llvm <fichier.ll>] [--backend c11|llvm]\n"
-          "             [--target native] [--format human|json]\n"
-          "             [--manifest <fichier.json>] [--link <fichier>]...\n"
-          "             [--header <fichier.h>] [--shared]\n"
+          "             [--emit-llvm <fichier.ll>] [--emit-asm <fichier.s>]\n"
+          "             [--backend c11|llvm|native] [--target native]\n"
+          "             [--format human|json] [--manifest <fichier.json>]\n"
+          "             [--link <fichier>]... [--header <fichier.h>] [--shared]\n"
           "             [--zeta-trace] [--zeta-graph dot|json] [--no-pgo] [--no-opt]\n"
-          "  tomc run <source.tom> [--backend c11|llvm] [--link <fichier>]...\n"
+          "  tomc run <source.tom> [--backend c11|llvm|native] [--link <fichier>]...\n"
           "             [--zeta-trace] [--no-pgo] [--no-opt] [-- arguments du programme...]\n"
           "  tomc lint <source.tom> [--format human|json]\n"
           "  tomc ir <source.tom> [--no-pgo] [--no-opt]\n"
@@ -57,7 +58,9 @@ static void usage(void) {
           "  tomc --version\n"
           "  tomc --help\n\n"
           "--link est répétable (build et run) ; --emit-c exige le backend\n"
-          "c11 et --emit-llvm le backend llvm.\n"
+          "c11, --emit-llvm le backend llvm et --emit-asm le backend\n"
+          "natif (2.0 : assembleur x86-64 émis depuis la TOM-IR, assemblé\n"
+          "et lié par les outils système ; Linux x86-64 seulement).\n"
           "--no-pgo (build, run, ir) désactive le Proof-Guided Optimization\n"
           "(1.2, OD-096) : émission intégralement vérifiée, comme en 1.1.2.\n"
           "--no-opt (build, run, ir) désactive la couche TOM Optimizer\n"
@@ -401,6 +404,166 @@ static void build_llvm_command(char *cmd, size_t cap, const char *exe, const cha
         cmd_append(cmd, cap, &k, " ");
         cmd_append(cmd, cap, &k, links[i]);
     }
+}
+
+/* ---- Backend natif x86-64 (TOM 2.0, étape 1) ----
+ * Chaîne : IR TOM -> .s (backend_native/nativegen.c, après la couche
+ * d'optimisation existante) ; runtime C compilé en objet par le
+ * compilateur C système avec la même parade que le backend LLVM
+ * (-Dstatic= -Dinline= : symboles externes liables) ; assemblage et
+ * édition de liens par les outils système (cc pilote as/ld).
+ * Tout échec ou refus de forme est TOM-BUILD-006, code de sortie 3. */
+static int native_step(TomProgramLoad *pl, char *const *argv, bool json) {
+    int st = spawn_wait(argv);
+    if (st == -1 || !WIFEXITED(st) || WEXITSTATUS(st) != 0) {
+        char cmd[4096];
+        size_t k = 0;
+        cmd[0] = '\0';
+        for (int i = 0; argv[i] && k + 2 < sizeof cmd; i++) {
+            int w = snprintf(cmd + k, sizeof cmd - k, i ? " %s" : "%s", argv[i]);
+            if (w < 0) break;
+            k += (size_t)w;
+        }
+        build_diag(&pl->prog.entry->diags, "TOM-BUILD-006", "l'outillage natif a échoué", cmd);
+        print_diags(pl, json);
+        return EXIT_CC;
+    }
+    return EXIT_OK;
+}
+
+/* Préfixe de commande C depuis TOM_CC (même découpage que le backend
+ * C11 : blancs, sans shell). Rend le nombre d'arguments écrits. */
+static int cc_prefix(char **argv, int cap, char *buf, size_t bufsz) {
+    const char *cc_env = getenv("TOM_CC");
+    if (!cc_env || !*cc_env) cc_env = "cc";
+    snprintf(buf, bufsz, "%s", cc_env);
+    int na = 0;
+    for (char *t = strtok(buf, " \t"); t && na < cap; t = strtok(NULL, " \t")) argv[na++] = t;
+    if (na == 0) argv[na++] = "cc";
+    return na;
+}
+
+static int emit_and_native(TomProgramLoad *pl, const char *tmpdir, const char *exe_path,
+                           const char **links, int nlinks, bool json, bool pgo, bool opt) {
+    TomDiagList *diags = &pl->prog.entry->diags;
+    char spath[8192], rtc[8192], rth[8192], rto[8192];
+    snprintf(spath, sizeof spath, "%s/programme.s", tmpdir);
+    snprintf(rtc, sizeof rtc, "%s/runtime.c", tmpdir);
+    snprintf(rth, sizeof rth, "%s/tom_runtime.h", tmpdir);
+    snprintf(rto, sizeof rto, "%s/runtime.o", tmpdir);
+    /* 1. Assembleur depuis la TOM-IR (même module que le backend
+     * LLVM : tom_ir_build après PGO et Optimizer). */
+    TomIrModule *irm = tom_ir_build(&pl->prog, base_name(pl->prog.entry->path), pgo, opt);
+    FILE *f = fopen(spath, "wb");
+    if (!f || !irm) {
+        if (f) fclose(f);
+        if (irm) tom_ir_free(irm);
+        build_diag(diags, "TOM-BUILD-006", "écriture du fichier assembleur impossible", spath);
+        print_diags(pl, json);
+        return EXIT_CC;
+    }
+    const TomNode *main_fn = pl->prog.entry->res.main_fn;
+    int mline = main_fn ? (int)main_fn->span.line : 1;
+    int mcol = main_fn ? (int)main_fn->span.column : 1;
+    bool gen_ok = tom_nativegen(f, irm, pl->prog.entry->path, mline, mcol);
+    tom_ir_free(irm);
+    if (fclose(f) != 0) gen_ok = false;
+    if (!gen_ok) {
+        build_diag(diags, "TOM-BUILD-006",
+                   "génération de l'assembleur impossible (forme hors du périmètre "
+                   "du backend natif)",
+                   spath);
+        print_diags(pl, json);
+        return EXIT_CC;
+    }
+    /* 2. Runtime : en-tête embarqué + fichier d'inclusion. */
+    FILE *h = fopen(rth, "wb");
+    if (!h) {
+        build_diag(diags, "TOM-BUILD-006", "écriture du runtime impossible", rth);
+        print_diags(pl, json);
+        return EXIT_CC;
+    }
+    bool hok = fwrite(tom_embedded_runtime, 1, strlen(tom_embedded_runtime), h) ==
+               strlen(tom_embedded_runtime);
+    if (fclose(h) != 0) hok = false;
+    FILE *c = fopen(rtc, "wb");
+    if (!c || !hok) {
+        if (c) fclose(c);
+        build_diag(diags, "TOM-BUILD-006", "écriture du runtime impossible", rtc);
+        print_diags(pl, json);
+        return EXIT_CC;
+    }
+    fputs("#include \"tom_runtime.h\"\n", c);
+    if (fclose(c) != 0) {
+        build_diag(diags, "TOM-BUILD-006", "écriture du runtime impossible", rtc);
+        print_diags(pl, json);
+        return EXIT_CC;
+    }
+    /* 3. Chaîne d'outils système : runtime en objet, puis assemblage
+     * et liens du .s produit. */
+    {
+        char ccbuf[1024];
+        char *a1[24];
+        int n1 = cc_prefix(a1, 12, ccbuf, sizeof ccbuf);
+        a1[n1++] = "-O2";
+        a1[n1++] = "-c";
+        a1[n1++] = "-Dstatic=";
+        a1[n1++] = "-Dinline=";
+        a1[n1++] = "-w";
+        a1[n1++] = rtc;
+        a1[n1++] = "-o";
+        a1[n1++] = rto;
+        a1[n1] = NULL;
+        if (native_step(pl, a1, json) != EXIT_OK) return EXIT_CC;
+        char ccbuf2[1024];
+        char *a2[56];
+        int n2 = cc_prefix(a2, 12, ccbuf2, sizeof ccbuf2);
+        a2[n2++] = "-O2";
+        a2[n2++] = "-o";
+        a2[n2++] = (char *)exe_path;
+        a2[n2++] = spath;
+        a2[n2++] = rto;
+        for (int i = 0; i < nlinks && n2 < 52; i++) a2[n2++] = (char *)links[i];
+        a2[n2++] = "-lm";
+        a2[n2] = NULL;
+        if (native_step(pl, a2, json) != EXIT_OK) return EXIT_CC;
+    }
+    return EXIT_OK;
+}
+
+/* Commande native normalisée pour le manifeste (aucun chemin
+ * temporaire ; fichiers fixes « programme.s », « runtime.c »…). */
+static void build_native_command(char *cmd, size_t cap, const char *exe, const char **links,
+                                 int nlinks) {
+    const char *cc_env = getenv("TOM_CC");
+    if (!cc_env || !*cc_env) cc_env = "cc";
+    char ccbuf[1024];
+    snprintf(ccbuf, sizeof ccbuf, "%s", cc_env);
+    size_t k = 0;
+    cmd[0] = '\0';
+    for (char *t = strtok(ccbuf, " \t"); t; t = strtok(NULL, " \t")) {
+        if (k > 0 && !cmd_append(cmd, cap, &k, " ")) break;
+        if (!cmd_append(cmd, cap, &k, t)) break;
+    }
+    cmd_append(cmd, cap, &k, " -O2 -c -Dstatic= -Dinline= -w runtime.c -o runtime.o ; ");
+    {
+        char ccbuf2[1024];
+        snprintf(ccbuf2, sizeof ccbuf2, "%s", cc_env);
+        bool first = true;
+        for (char *t = strtok(ccbuf2, " \t"); t; t = strtok(NULL, " \t")) {
+            if (!first && !cmd_append(cmd, cap, &k, " ")) break;
+            first = false;
+            if (!cmd_append(cmd, cap, &k, t)) break;
+        }
+    }
+    cmd_append(cmd, cap, &k, " -O2 -o ");
+    cmd_append(cmd, cap, &k, exe);
+    cmd_append(cmd, cap, &k, " programme.s runtime.o");
+    for (int i = 0; i < nlinks; i++) {
+        cmd_append(cmd, cap, &k, " ");
+        cmd_append(cmd, cap, &k, links[i]);
+    }
+    cmd_append(cmd, cap, &k, " -lm");
 }
 
 static const char *proof_status_name(TomProofStatus s) {
@@ -998,12 +1161,12 @@ static bool tom_write_header(const TomProgramLoad *pl, const char *path) {
     return ok;
 }
 
-enum { BACKEND_C11 = 0, BACKEND_LLVM = 1 };
+enum { BACKEND_C11 = 0, BACKEND_LLVM = 1, BACKEND_NATIVE = 2 };
 
 static int cmd_build(const char *path, const char *out, const char *emit_c, const char *emit_llvm,
-                     const char *manifest, bool json, int backend, const char **links,
-                     int nlinks, bool zeta_trace, const char *zeta_graph, bool pgo, bool opt,
-                     const char *header, bool shared) {
+                     const char *emit_asm, const char *manifest, bool json, int backend,
+                     const char **links, int nlinks, bool zeta_trace, const char *zeta_graph,
+                     bool pgo, bool opt, const char *header, bool shared) {
     TomProgramLoad pl;
     bool ok = false;
     int rc = load_prog(&pl, path, &ok, shared);
@@ -1105,6 +1268,55 @@ static int cmd_build(const char *path, const char *out, const char *emit_c, cons
         tom_program_free(&pl);
         return rc;
     }
+    if (backend == BACKEND_NATIVE) {
+        char spath[8192];
+        snprintf(spath, sizeof spath, "%s/programme.s", tmpdir);
+        rc = emit_and_native(&pl, tmpdir, exe, links, nlinks, json, pgo, opt);
+        if (emit_asm && (rc == EXIT_OK || rc == EXIT_CC) && !copy_file(spath, emit_asm)) {
+            build_diag(ediags, "TOM-BUILD-006", "écriture du fichier assembleur impossible",
+                       emit_asm);
+            print_diags(&pl, json);
+            rc = EXIT_CC;
+        }
+        /* Manifeste : c_sha256 devient l'empreinte du .s produit. */
+        if (manifest && rc == EXIT_OK) {
+            size_t clen = 0, elen = 0;
+            unsigned char *s_src = read_file(spath, &clen);
+            unsigned char *exe_bin = read_file(exe, &elen);
+            if (!s_src || !exe_bin) {
+                build_diag(ediags, "TOM-BUILD-006",
+                           "lecture de l'assembleur produit ou du binaire impossible", manifest);
+                print_diags(&pl, json);
+                rc = EXIT_CC;
+            } else {
+                char cmd[8192];
+                build_native_command(cmd, sizeof cmd, exe, links, nlinks);
+                const TomModule *entry = pl.prog.entry;
+                if (tom_write_manifest(manifest, TOMC_VERSION, "native", cmd, base_name(path),
+                                       entry->src, entry->len, s_src, clen, exe_bin, elen) != 0) {
+                    build_diag(ediags, "TOM-BUILD-006", "écriture du manifeste impossible",
+                               manifest);
+                    print_diags(&pl, json);
+                    rc = EXIT_CC;
+                }
+            }
+            free(s_src);
+            free(exe_bin);
+        }
+        {
+            char p2[8192];
+            const char *names[] = {"programme.s", "runtime.c", "tom_runtime.h", "runtime.o",
+                                   NULL};
+            for (int i = 0; names[i]; i++) {
+                snprintf(p2, sizeof p2, "%s/%s", tmpdir, names[i]);
+                remove(p2);
+            }
+        }
+        rmdir(tmpdir);
+        if (rc == EXIT_OK) print_diags(&pl, json);
+        tom_program_free(&pl);
+        return rc;
+    }
     rc = emit_and_cc(&pl, cpath, exe, json, links, nlinks, zeta_trace, pgo, shared);
     if (emit_c && (rc == EXIT_OK || rc == EXIT_CC) && !copy_file(cpath, emit_c)) {
         build_diag(ediags, "TOM-BUILD-001", "écriture du fichier C impossible", emit_c);
@@ -1153,7 +1365,7 @@ static int cmd_run(const char *path, int nargs, char **args, int backend,
         return EXIT_USAGE;
     }
     close(fd);
-    int rc = cmd_build(path, exe, NULL, NULL, NULL, false, backend, links, nlinks,
+    int rc = cmd_build(path, exe, NULL, NULL, NULL, NULL, false, backend, links, nlinks,
                        zeta_trace, NULL, pgo, opt, NULL, false);
     if (rc != EXIT_OK) {
         remove(exe);
@@ -1509,7 +1721,7 @@ int main(int argc, char **argv) {
     }
     const char *cmd = argv[1];
     if (!strcmp(cmd, "--version")) {
-        puts("tomc " TOMC_VERSION " (TOM 1.6, backends C11 et LLVM)");
+        puts("tomc " TOMC_VERSION " (TOM 1.6, backends C11, LLVM et natif)");
         return EXIT_OK;
     }
     if (!strcmp(cmd, "--help") || !strcmp(cmd, "help")) {
@@ -1546,6 +1758,7 @@ int main(int argc, char **argv) {
     }
     const char *path = NULL, *out = NULL, *emit_c = NULL, *manifest = NULL;
     const char *emit_llvm = NULL;
+    const char *emit_asm = NULL;
     const char *header = NULL;
     bool shared = false;
     const char *zeta_graph = NULL;
@@ -1569,6 +1782,7 @@ int main(int argc, char **argv) {
         if (!strcmp(a, "-o") && v) { out = v; i++; }
         else if (!strcmp(a, "--emit-c") && v) { emit_c = v; i++; }
         else if (!strcmp(a, "--emit-llvm") && v && !strcmp(cmd, "build")) { emit_llvm = v; i++; }
+        else if (!strcmp(a, "--emit-asm") && v && !strcmp(cmd, "build")) { emit_asm = v; i++; }
         else if (!strcmp(a, "--link") && v) {
             if (nlinks < 32) links[nlinks++] = v;
             i++;
@@ -1639,6 +1853,7 @@ int main(int argc, char **argv) {
             i++;
         } else if (!strcmp(a, "--backend") && v) {
             if (!strcmp(v, "llvm")) backend = BACKEND_LLVM;
+            else if (!strcmp(v, "native")) backend = BACKEND_NATIVE;
             else if (strcmp(v, "c11")) { usage(); return EXIT_USAGE; }
             i++;
         } else if (!strcmp(a, "--target") && v) {
@@ -1657,12 +1872,19 @@ int main(int argc, char **argv) {
     if (!path) { usage(); return EXIT_USAGE; }
     if (!strcmp(cmd, "check")) return cmd_check(path, json, contracts, zeta_graph);
     if (!strcmp(cmd, "lint")) return cmd_lint(path, json);
-    if (emit_c && backend == BACKEND_LLVM) { usage(); return EXIT_USAGE; }
+    if (emit_c && backend != BACKEND_C11) { usage(); return EXIT_USAGE; }
     if (emit_llvm && backend != BACKEND_LLVM) { usage(); return EXIT_USAGE; }
-    if (zeta_trace && backend == BACKEND_LLVM) {
+    if (emit_asm && backend != BACKEND_NATIVE) { usage(); return EXIT_USAGE; }
+    if (zeta_trace && backend != BACKEND_C11) {
         /* ZÊTA : la trace n'est instrumentée que par le backend C11 ;
          * refus explicite plutôt qu'une option silencieusement ignorée. */
         fprintf(stderr, "tomc: --zeta-trace exige le backend C11\n");
+        return EXIT_USAGE;
+    }
+    if (shared && backend == BACKEND_NATIVE) {
+        /* TOM 2.0 : le backend natif ne produit que des
+         * exécutables ; refus explicite plutôt qu'option ignorée. */
+        fprintf(stderr, "tomc: --shared n'est pas pris en charge par le backend natif\n");
         return EXIT_USAGE;
     }
     if (shared && manifest) {
@@ -1672,7 +1894,7 @@ int main(int argc, char **argv) {
         return EXIT_USAGE;
     }
     if (!strcmp(cmd, "build"))
-        return cmd_build(path, out, emit_c, emit_llvm, manifest, json, backend, links,
+        return cmd_build(path, out, emit_c, emit_llvm, emit_asm, manifest, json, backend, links,
                          nlinks, zeta_trace, zeta_graph, pgo, opt, header, shared);
     return cmd_run(path, prog_argc, prog_argv, backend, links, nlinks, zeta_trace, pgo, opt);
 }

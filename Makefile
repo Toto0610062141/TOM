@@ -19,13 +19,13 @@ SAN     := -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-re
 LIB     := compiler/common/utf8.c compiler/common/prelude.c compiler/diag/diag.c \
            compiler/lexer/lexer.c compiler/parser/parser.c compiler/resolver/resolver.c \
            compiler/typecheck/typecheck.c compiler/verifier/verifier.c compiler/backend_c11/codegen.c \
-           compiler/backend_llvm/llvmgen.c \
+           compiler/backend_llvm/llvmgen.c compiler/backend_native/nativegen.c \
            compiler/lint/lint.c compiler/fmt/fmt.c compiler/common/sha256.c \
            compiler/driver/manifest.c
 HDR     := compiler/common/utf8.h compiler/common/prelude.h compiler/diag/diag.h \
            compiler/lexer/lexer.h compiler/parser/parser.h compiler/resolver/resolver.h \
            compiler/typecheck/typecheck.h compiler/verifier/verifier.h compiler/backend_c11/codegen.h \
-           compiler/backend_llvm/llvmgen.h \
+           compiler/backend_llvm/llvmgen.h compiler/backend_native/nativegen.h \
            compiler/lint/lint.h compiler/fmt/fmt.h compiler/common/sha256.h \
            compiler/driver/manifest.h
 
