@@ -2740,6 +2740,176 @@ static void scan_push_patterns(const TomIrFunc *src, const size_t *boff, bool *o
     }
 }
 
+/* ------------------------------------------------------------------ */
+/* Patron « constructeurs » : comptabilité des références des        */
+/* make.struct / make.variant / make.array (2.0, correctif porté     */
+/* du backend natif — même défaut, même correction).                 */
+/*                                                                     */
+/* Le frontal émet, pour un littéral de struct/variante :              */
+/*     %t = make.struct @T(%a, %b) : T                                 */
+/*     retain %t : T                                                   */
+/* et pour un littéral de tableau :                                    */
+/*     %t = make.array [%a, %b] : Array[E]                             */
+/*     retain %a : E                                                   */
+/*     retain %b : E                                                   */
+/* Les références des opérandes sont CONSOMMÉES par la construction    */
+/* (elles deviennent celles des champs / éléments) ; le retain qui     */
+/* suit crée la référence du résultat (struct/variante) ou celle de    */
+/* chaque élément (tableau). Le backend C11, qui produit le même      */
+/* effet depuis l'AST, émet dans l'ordre : copies, retain du           */
+/* résultat, release de chaque opérande. Sans ces releases, chaque     */
+/* construction laisse une référence orpheline sur chaque opérande     */
+/* à compteur — fuite proportionnelle au nombre de constructions,      */
+/* invisible sur les programmes courts mais explosive sur un           */
+/* programme long qui construit des structs en boucle (le              */
+/* compilateur lui-même ; mesuré à l'étape 3 du chantier TOM 2.0 :    */
+/* sonde à 1 538 Mio côté natif avant correction, même défaut ici).    */
+/*                                                                     */
+/* Cette pré-passe reconnaît le groupe et le marque : ctor[i] pour     */
+/* l'instruction de construction (sa traduction émettra copies,        */
+/* retain du résultat, releases des opérandes — ou, pour un            */
+/* tableau, retain+release de chaque élément) et skip[] pour les      */
+/* retains absorbés. Si le groupe n'a pas exactement la forme          */
+/* attendue (retain du résultat absent, éléments non couverts), ou     */
+/* s'il chevauche un marquage du patron accumulateur (owned/skip       */
+/* déjà posés sur une de ses instructions), rien n'est marqué : la     */
+/* traduction littérale historique s'applique. Les structs             */
+/* « extern » (boîtes FFI) et opaques sont exclus : leur convention    */
+/* de propriété est celle du FFI. */
+
+/* Extrait chaque jeton « %nom » du segment (miroir de
+ * parse_names_dyn du backend natif). */
+static int parse_names_dyn(char *seg, char ***out) {
+    int n = 0, cap = 0;
+    char **arr = NULL;
+    for (char *p = seg; *p; p++) {
+        if (*p != '%') continue;
+        char *start = p;
+        p++;
+        while (isalnum((unsigned char)*p) || *p == '_') p++;
+        if (n == cap) {
+            cap = cap ? cap * 2 : 8;
+            arr = realloc(arr, (size_t)cap * sizeof *arr);
+            if (!arr) exit(70);
+        }
+        arr[n++] = xstrndup(start, (size_t)(p - start));
+        if (!*p) break; /* nom en fin de segment : ne jamais lire
+                         * au-delà du '\0'. */
+        p--;
+    }
+    *out = arr;
+    return n;
+}
+
+static bool line_is_retain_of(const char *line, const char *lhs) {
+    if (strncmp(line, "retain ", 7)) return false;
+    size_t n = strlen(lhs);
+    return !strncmp(line + 7, lhs, n) && !strncmp(line + 7 + n, " : ", 3);
+}
+
+static void scan_ctor_patterns(Gen *g, const TomIrFunc *src, const size_t *boff,
+                               const bool *owned, bool *skip, bool *ctor) {
+    for (size_t b = 0; b < src->nblocks; b++) {
+        const TomIrBlock *blk = &src->blocks[b];
+        size_t n = blk->count;
+        if (n == 0) continue;
+        char **lines = calloc(n, sizeof *lines);
+        if (!lines) exit(70);
+        for (size_t j = 0; j < n; j++) {
+            lines[j] = xstrdup(blk->instrs[j].text);
+            long pl, pc;
+            strip_pos(lines[j], &pl, &pc);
+        }
+        for (size_t j = 0; j < n; j++) {
+            char *eq = strstr(lines[j], " = ");
+            if (!eq || lines[j][0] != '%') continue;
+            char *lhs = xstrndup(lines[j], (size_t)(eq - lines[j]));
+            if (strstr(lines[j], " = make.array [")) {
+                /* Éléments entre le premier '[' et le ']' de même
+                 * niveau ; le groupe est reconnu si les nels
+                 * instructions suivantes sont exactement les
+                 * retains des éléments (chacun une fois). */
+                const char *lb = strchr(lines[j], '[');
+                const char *rb = NULL;
+                if (lb) {
+                    int depth = 1;
+                    for (const char *p = lb + 1; *p; p++) {
+                        if (*p == '[') depth++;
+                        else if (*p == ']' && --depth == 0) { rb = p; break; }
+                    }
+                }
+                char *lst = rb ? xstrndup(lb + 1, (size_t)(rb - (lb + 1))) : NULL;
+                char **els = NULL;
+                int nels = (lst && lst[0]) ? parse_names_dyn(lst, &els) : 0;
+                bool ok = nels >= 1 && j + (size_t)nels < n;
+                for (int e = 0; ok && e < nels; e++) {
+                    bool vu = false;
+                    for (int e2 = 0; e2 < nels; e2++)
+                        if (line_is_retain_of(lines[j + 1 + (size_t)e2], els[e])) {
+                            vu = true;
+                            break;
+                        }
+                    if (!vu) ok = false;
+                }
+                /* Chevauchement avec le patron accumulateur :
+                 * repli littéral. */
+                if (ok && (owned[boff[b] + j] || skip[boff[b] + j])) ok = false;
+                for (int e = 0; ok && e < nels; e++)
+                    if (owned[boff[b] + j + 1 + (size_t)e] ||
+                        skip[boff[b] + j + 1 + (size_t)e])
+                        ok = false;
+                if (ok) {
+                    ctor[boff[b] + j] = true;
+                    for (int e = 0; e < nels; e++) skip[boff[b] + j + 1 + (size_t)e] = true;
+                }
+                free(lst);
+                for (int e = 0; e < nels; e++) free(els[e]);
+                free(els);
+            } else if (strstr(lines[j], " = make.struct @") ||
+                       strstr(lines[j], " = make.variant ")) {
+                /* Type du résultat après le dernier « : ». */
+                const char *sep = NULL;
+                for (const char *q = lines[j]; (q = strstr(q, " : ")) != NULL; q++)
+                    sep = q;
+                bool tok = true;
+                TType *ty = sep ? parse_type_str(sep + 3, &tok) : NULL;
+                bool exclu = !ty || !tok;
+                if (ty && ty->kind == TK_USER) {
+                    int di = resolve_decl(g, ty);
+                    if (di < 0 || g->decls[di].is_extern_struct ||
+                        g->decls[di].is_opaque)
+                        exclu = true;
+                }
+                /* Nombre d'opérandes : liste entre parenthèses. */
+                const char *lp = NULL;
+                if (strstr(lines[j], " = make.variant ")) {
+                    const char *gt = strstr(lines[j], ">, ");
+                    lp = gt ? strchr(gt, '(') : NULL;
+                } else {
+                    lp = strchr(lines[j], '(');
+                }
+                const char *rp = lp ? match_paren(lp) : NULL;
+                char *argstr = rp ? xstrndup(lp + 1, (size_t)(rp - (lp + 1))) : NULL;
+                char **args = NULL;
+                int nargs = (argstr && argstr[0]) ? parse_names_dyn(argstr, &args) : 0;
+                if (!exclu && nargs >= 1 && j + 1 < n &&
+                    line_is_retain_of(lines[j + 1], lhs) &&
+                    !owned[boff[b] + j] && !skip[boff[b] + j] &&
+                    !owned[boff[b] + j + 1] && !skip[boff[b] + j + 1]) {
+                    ctor[boff[b] + j] = true;
+                    skip[boff[b] + j + 1] = true;
+                }
+                free(argstr);
+                for (int e = 0; e < nargs; e++) free(args[e]);
+                free(args);
+            }
+            free(lhs);
+        }
+        for (size_t j = 0; j < n; j++) free(lines[j]);
+        free(lines);
+    }
+}
+
 static void translate_func(Gen *g, const TomIrFunc *src, FuncInfo *fi) {
     Str *out = &g->funcs;
     Fn f;
@@ -2908,7 +3078,7 @@ static void translate_func(Gen *g, const TomIrFunc *src, FuncInfo *fi) {
     /* Patron accumulateur array_push (1.1.2) : pré-passe de
      * reconnaissance, indices d'instructions globaux à la fonction. */
     size_t *boff = calloc(nb ? nb : 1, sizeof *boff);
-    bool *owned = NULL, *skip = NULL;
+    bool *owned = NULL, *skip = NULL, *ctor = NULL;
     {
         size_t tot = 0;
         for (size_t b = 0; b < nb; b++) {
@@ -2917,8 +3087,13 @@ static void translate_func(Gen *g, const TomIrFunc *src, FuncInfo *fi) {
         }
         owned = calloc(tot ? tot : 1, sizeof *owned);
         skip = calloc(tot ? tot : 1, sizeof *skip);
-        if (!boff || !owned || !skip) exit(70);
+        ctor = calloc(tot ? tot : 1, sizeof *ctor);
+        if (!boff || !owned || !skip || !ctor) exit(70);
         scan_push_patterns(src, boff, owned, skip);
+        /* Patron « constructeurs » (2.0) : après le patron
+         * accumulateur, dont les marquages priment (chevauchement =
+         * repli littéral, voir scan_ctor_patterns). */
+        scan_ctor_patterns(g, src, boff, owned, skip, ctor);
     }
 
     /* Émission des blocs. */
@@ -3536,6 +3711,16 @@ static void translate_func(Gen *g, const TomIrFunc *src, FuncInfo *fi) {
                             emitf(&f, "store %s %s, ptr %s", flt, regs[q], pb);
                         }
                         emitf(&f, "%s = load %s, ptr %s", lhs, lt, tb);
+                        /* Groupe constructeur reconnu (voir
+                         * scan_ctor_patterns) : retain du résultat
+                         * puis release de chaque opérande, dont la
+                         * référence est consommée par le champ. Le
+                         * retain IR qui suit est absorbé (skip). */
+                        if (ctor[boff[b] + j]) {
+                            emit_ref_value(&f, lhs, rt, false);
+                            for (size_t q = 0; q < nr && q < d->nfields; q++)
+                                emit_ref_value(&f, regs[q], d->fields[q], true);
+                        }
                     }
                     for (size_t q = 0; q < nr; q++) free(regs[q]);
                     free(argstr);
@@ -3557,6 +3742,11 @@ static void translate_func(Gen *g, const TomIrFunc *src, FuncInfo *fi) {
                     char *regs[64];
                     size_t nr = parse_reg_list(argstr, regs, 64);
                     fn_reg(&f, lhs, rt);
+                    /* Groupe constructeur : déclaration et indice
+                     * de variant retenus pour les releases
+                     * d'opérandes après la construction. */
+                    UDecl *ctor_d = NULL;
+                    int ctor_vidx = -1;
                     char lt[1024];
                     llvm_ty_str(g, rt, lt, sizeof lt);
                     emitf(&f, "%s = alloca %s", fn_tmp(&f, tb, sizeof tb), lt);
@@ -3592,6 +3782,8 @@ static void translate_func(Gen *g, const TomIrFunc *src, FuncInfo *fi) {
                         if (d)
                             for (size_t q = 0; q < d->nvars; q++)
                                 if (!strcmp(d->vnames[q], vname)) vidx = (int)q;
+                        ctor_d = d;
+                        ctor_vidx = vidx;
                         if (!d || vidx < 0) g->failed = true;
                         else {
                             emitf(&f, "store i8 %d, ptr %s", vidx, tb);
@@ -3606,6 +3798,27 @@ static void translate_func(Gen *g, const TomIrFunc *src, FuncInfo *fi) {
                         }
                     } else g->failed = true;
                     emitf(&f, "%s = load %s, ptr %s", lhs, lt, tb);
+                    /* Groupe constructeur reconnu : comme
+                     * make.struct — retain du résultat puis
+                     * release de chaque charge, dont la référence
+                     * est consommée par la variante. */
+                    if (ctor[boff[b] + j] && rt) {
+                        emit_ref_value(&f, lhs, rt, false);
+                        if (rt->kind == TK_OPTION) {
+                            if (!strcmp(vname, "Some") && nr == 1)
+                                emit_ref_value(&f, regs[0], rt->a, true);
+                        } else if (rt->kind == TK_RESULT) {
+                            if (nr == 1 &&
+                                (!strcmp(vname, "Ok") || !strcmp(vname, "Err")))
+                                emit_ref_value(&f, regs[0],
+                                               !strcmp(vname, "Ok") ? rt->a : rt->b,
+                                               true);
+                        } else if (rt->kind == TK_USER && ctor_d && ctor_vidx >= 0) {
+                            for (size_t q = 0; q < nr; q++)
+                                emit_ref_value(&f, regs[q],
+                                               ctor_d->charges[ctor_vidx][q], true);
+                        }
+                    }
                     for (size_t q = 0; q < nr; q++) free(regs[q]);
                     free(argstr);
                     free(vname);
@@ -3640,6 +3853,18 @@ static void translate_func(Gen *g, const TomIrFunc *src, FuncInfo *fi) {
                             emitf(&f, "%s = call ptr @tom_arr_at(ptr %s, i64 %zu, i32 0, i32 0)",
                                   fn_tmp(&f, pb, sizeof pb), lhs, q);
                             emitf(&f, "store %s %s, ptr %s", elt, regs[q], pb);
+                        }
+                        /* Groupe constructeur reconnu : pour
+                         * chaque élément, retain (la référence du
+                         * tableau, qui remplace les retains IR
+                         * absorbés) puis release de l'opérande,
+                         * dont la référence est consommée par
+                         * l'élément. */
+                        if (ctor[boff[b] + j]) {
+                            for (size_t q = 0; q < nr; q++) {
+                                emit_ref_value(&f, regs[q], elem, false);
+                                emit_ref_value(&f, regs[q], elem, true);
+                            }
                         }
                     } else g->failed = true;
                     for (size_t q = 0; q < nr; q++) free(regs[q]);
@@ -4016,6 +4241,7 @@ static void translate_func(Gen *g, const TomIrFunc *src, FuncInfo *fi) {
     free(boff);
     free(owned);
     free(skip);
+    free(ctor);
     fn_free(&f);
 }
 
