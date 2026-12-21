@@ -15,6 +15,30 @@
 #include "../verifier/verifier.h"
 #include "embedded.h"
 
+/* ---- Portage Windows (construction mingw-w64) ----
+ * realpath n'existe pas sous Windows : _fullpath donne le chemin absolu
+ * mais ne signale pas un fichier absent, alors que les appelants s'en
+ * servent comme test d'existence (repli sur la racine du projet). On
+ * vérifie donc l'existence d'abord. Les séparateurs '\\' sont acceptés
+ * en plus de '/' dans la recherche du répertoire d'un chemin. */
+#ifdef _WIN32
+#include <io.h>
+static char *tom_win_realpath(const char *path, char *buf) {
+    if (_access(path, 0) != 0) return NULL;
+    return _fullpath(buf, path, PATH_MAX);
+}
+#define realpath tom_win_realpath
+#endif
+
+static const char *tom_last_sep(const char *p) {
+    const char *s = strrchr(p, '/');
+#ifdef _WIN32
+    const char *b = strrchr(p, '\\');
+    if (b && (!s || b > s)) s = b;
+#endif
+    return s;
+}
+
 static void *xmalloc(size_t n) {
     void *p = malloc(n ? n : 1);
     if (!p) exit(70);
@@ -126,7 +150,7 @@ static void dotted_to_rel(const char *dotted, char *buf, size_t cap) {
 }
 
 static void dir_of(const char *path, char *buf, size_t cap) {
-    const char *s = strrchr(path, '/');
+    const char *s = tom_last_sep(path);
     if (!s) {
         snprintf(buf, cap, ".");
         return;
@@ -347,7 +371,7 @@ bool tom_program_load(TomProgramLoad *pl, const char *entry_path, const char *pr
     }
     ld.root = rootbuf;
     /* Nom de l'entrée : nom de fichier sans répertoire ni « .tom ». */
-    const char *base = strrchr(entry_path, '/');
+    const char *base = tom_last_sep(entry_path);
     base = base ? base + 1 : entry_path;
     char ename[1024];
     snprintf(ename, sizeof ename, "%s", base);

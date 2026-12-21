@@ -14,7 +14,9 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#ifndef _WIN32
 #include <sys/wait.h>
+#endif
 #include <unistd.h>
 
 #include "../backend_c11/codegen.h"
@@ -36,6 +38,83 @@
 #define TOMC_VERSION "2.0.0"
 
 enum { EXIT_OK = 0, EXIT_COMPILE = 1, EXIT_USAGE = 2, EXIT_CC = 3 };
+
+/* ---- Portage Windows du pilote (construction mingw-w64) ----
+ * Le pilote est POSIX par conception (en-tête du fichier). Ce bloc ne
+ * change aucune sémantique du compilateur ; il remplace, sous _WIN32
+ * seulement : le lancement de processus (fork/execvp/waitpid ->
+ * _spawnvp, statut recodé au format waitpid), les noms temporaires
+ * uniques (mkdtemp/mkstemp), le répertoire temporaire par défaut
+ * (TEMP au lieu de /tmp) et la recherche du séparateur de chemin
+ * ('\\' accepté en plus de '/'). */
+static const char *tom_last_sep(const char *p) {
+    const char *s = strrchr(p, '/');
+#ifdef _WIN32
+    const char *b = strrchr(p, '\\');
+    if (b && (!s || b > s)) s = b;
+#endif
+    return s;
+}
+
+static const char *tom_tmp_base(void) {
+    const char *t = getenv("TMPDIR");
+    if (t && *t) return t;
+#ifdef _WIN32
+    t = getenv("TEMP");
+    if (t && *t) return t;
+    t = getenv("TMP");
+    if (t && *t) return t;
+    return ".";
+#else
+    return "/tmp";
+#endif
+}
+
+#ifdef _WIN32
+#include <direct.h>
+#include <fcntl.h>
+#include <io.h>
+#include <process.h>
+#include <time.h>
+#define WIFEXITED(st) (((st) & 0x7f) == 0)
+#define WEXITSTATUS(st) (((st) >> 8) & 0xff)
+#define WIFSIGNALED(st) (0)
+#define WTERMSIG(st) (0)
+static unsigned tom_tmp_seed = 0;
+static void tom_tmp_fill(char *p) { /* p : les 6 derniers caractères */
+    static const char cs[] = "abcdefghijklmnopqrstuvwxyz0123456789";
+    unsigned x = (unsigned)time(NULL) * 2654435761u + (++tom_tmp_seed) * 97u +
+                 (unsigned)(uintptr_t)p;
+    for (int i = 0; i < 6; i++) { p[i] = cs[x % 36]; x = x / 36 + 11; }
+}
+static char *tom_mkdtemp(char *tmpl) {
+    size_t n = strlen(tmpl);
+    if (n < 6) return NULL;
+    for (int i = 0; i < 100; i++) {
+        tom_tmp_fill(tmpl + n - 6);
+        if (_mkdir(tmpl) == 0) return tmpl;
+        if (errno != EEXIST) return NULL;
+    }
+    return NULL;
+}
+#define mkdtemp tom_mkdtemp
+static int tom_mkstemp(char *tmpl) {
+    size_t n = strlen(tmpl);
+    if (n < 6 || n + 5 >= 4200) return -1;
+    for (int i = 0; i < 100; i++) {
+        char path[4200];
+        tom_tmp_fill(tmpl + n - 6);
+        /* Un exécutable Windows doit porter « .exe » pour être lancé. */
+        snprintf(path, sizeof path, "%s.exe", tmpl);
+        int fd = _open(path, _O_CREAT | _O_EXCL | _O_RDWR | _O_BINARY,
+                       _S_IREAD | _S_IWRITE);
+        if (fd >= 0) { strcpy(tmpl, path); return fd; }
+        if (errno != EEXIST) return -1;
+    }
+    return -1;
+}
+#define mkstemp tom_mkstemp
+#endif
 
 static void usage(void) {
     fputs("tomc " TOMC_VERSION " — compilateur TOM\n\n"
@@ -115,7 +194,7 @@ static int load_prog(TomProgramLoad *pl, const char *path, bool *compiled, bool 
         snprintf(root, sizeof root, "%s", path);
         snprintf(entry_path, sizeof entry_path, "%s/%s", path, entry);
     } else {
-        const char *slash = strrchr(path, '/');
+        const char *slash = tom_last_sep(path);
         if (slash) {
             size_t n = (size_t)(slash - path);
             if (n == 0) n = 1;
@@ -149,6 +228,13 @@ static void print_diags(const TomProgramLoad *pl, bool json) {
 /* Lance argv[0] (recherché dans PATH) sans passer par un shell et attend
  * sa fin (AUD-BACK-003). Renvoie le statut de waitpid, ou -1. */
 static int spawn_wait(char *const *argv) {
+#ifdef _WIN32
+    fflush(stdout);
+    fflush(stderr);
+    intptr_t rc = _spawnvp(_P_WAIT, argv[0], (const char *const *)argv);
+    if (rc < 0) return -1;
+    return (int)(rc << 8); /* recodé au format des statuts waitpid */
+#else
     fflush(stdout);
     fflush(stderr);
     pid_t pid = fork();
@@ -162,6 +248,7 @@ static int spawn_wait(char *const *argv) {
         if (errno != EINTR) return -1;
     }
     return st;
+#endif
 }
 
 /* Copie un fichier octet par octet ; renvoie false en cas d'échec. */
@@ -182,7 +269,7 @@ static bool copy_file(const char *from, const char *to) {
 }
 
 static const char *base_name(const char *p) {
-    const char *s = strrchr(p, '/');
+    const char *s = tom_last_sep(p);
     return s ? s + 1 : p;
 }
 
@@ -1201,8 +1288,7 @@ static int cmd_build(const char *path, const char *out, const char *emit_c, cons
      * temporaire : le binaire ne dépend pas du nom passé à --emit-c
      * (reproductibilité, AUD-BACK-004). */
     char tmpdir[4096];
-    const char *tmp = getenv("TMPDIR");
-    snprintf(tmpdir, sizeof tmpdir, "%s/tomc-XXXXXX", tmp && *tmp ? tmp : "/tmp");
+    snprintf(tmpdir, sizeof tmpdir, "%s/tomc-XXXXXX", tom_tmp_base());
     TomDiagList *ediags = &pl.prog.entry->diags;
     if (!mkdtemp(tmpdir)) {
         build_diag(ediags, "TOM-BUILD-001", "création d'un répertoire temporaire impossible", tmpdir);
@@ -1356,9 +1442,8 @@ static int cmd_build(const char *path, const char *out, const char *emit_c, cons
 
 static int cmd_run(const char *path, int nargs, char **args, int backend,
                    const char **links, int nlinks, bool zeta_trace, bool pgo, bool opt) {
-    const char *tmp = getenv("TMPDIR");
     char exe[4096];
-    snprintf(exe, sizeof exe, "%s/tomc-run-XXXXXX", tmp && *tmp ? tmp : "/tmp");
+    snprintf(exe, sizeof exe, "%s/tomc-run-XXXXXX", tom_tmp_base());
     int fd = mkstemp(exe);
     if (fd < 0) {
         fprintf(stderr, "tomc: création d'un fichier temporaire impossible\n");
@@ -1410,7 +1495,7 @@ static int cmd_test(const char *root_arg) {
              * répertoire « tests » qui le contient (ou son répertoire). */
             snprintf(single, sizeof single, "%s", root_arg);
             char dirbuf[PATH_MAX];
-            const char *slash = strrchr(root_arg, '/');
+            const char *slash = tom_last_sep(root_arg);
             if (slash) {
                 size_t n = (size_t)(slash - root_arg);
                 if (n == 0) n = 1;
@@ -1418,7 +1503,7 @@ static int cmd_test(const char *root_arg) {
                 memcpy(dirbuf, root_arg, n);
                 dirbuf[n] = '\0';
             } else snprintf(dirbuf, sizeof dirbuf, ".");
-            const char *dslash = strrchr(dirbuf, '/');
+            const char *dslash = tom_last_sep(dirbuf);
             const char *dbase = dslash ? dslash + 1 : dirbuf;
             if (!strcmp(dbase, "tests") && dslash) {
                 size_t n = (size_t)(dslash - dirbuf);
@@ -1446,7 +1531,7 @@ static int cmd_test(const char *root_arg) {
     tom_diag_free(&diags);
     char tdir[PATH_MAX];
     if (single[0]) {
-        const char *slash = strrchr(single, '/');
+        const char *slash = tom_last_sep(single);
         if (slash) {
             size_t n = (size_t)(slash - single);
             if (n == 0) n = 1;
@@ -1468,7 +1553,7 @@ static int cmd_test(const char *root_arg) {
     while ((de = readdir(d)) != NULL) {
         size_t n = strlen(de->d_name);
         if (single[0]) {
-            const char *sb = strrchr(single, '/');
+            const char *sb = tom_last_sep(single);
             sb = sb ? sb + 1 : single;
             if (strcmp(de->d_name, sb)) continue;
         }
@@ -1486,7 +1571,6 @@ static int cmd_test(const char *root_arg) {
     closedir(d);
     qsort(files, nfiles, sizeof *files, cmp_str);
     int npass = 0, nfail = 0;
-    const char *tmp = getenv("TMPDIR");
     for (size_t fi = 0; fi < nfiles; fi++) {
         char base[512];
         snprintf(base, sizeof base, "%s", files[fi]);
@@ -1559,7 +1643,7 @@ static int cmd_test(const char *root_arg) {
                         if (tom_program_compile(&hp)) {
                             char exe[PATH_MAX];
                             snprintf(exe, sizeof exe, "%s/tomc-test-XXXXXX",
-                                     tmp && *tmp ? tmp : "/tmp");
+                                     tom_tmp_base());
                             int fd = mkstemp(exe);
                             if (fd >= 0) {
                                 close(fd);
