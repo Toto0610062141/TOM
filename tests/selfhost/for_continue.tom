@@ -1,0 +1,28 @@
+# Régression : « continue » dans un « for » doit passer à l'élément
+# suivant (la boucle tournait à l'infini dans le C produit par tomc-sh).
+def main() -> Int:
+    let valeurs = [1, 2, 3, 4]
+    let mut directe = 0
+    for v in valeurs:
+        if v == 2:
+            continue
+        directe += v
+    let _a = stdout_write(concat(to_string(directe), "\n"))
+    let mut par_match = 0
+    for v in valeurs:
+        match v:
+            2:
+                continue
+            _:
+                par_match += v
+    let _b = stdout_write(concat(to_string(par_match), "\n"))
+    let mut imbriquee = 0
+    for v in valeurs:
+        for w in valeurs:
+            if w == v:
+                continue
+            if w == 4:
+                break
+            imbriquee += w
+    let _c = stdout_write(concat(to_string(imbriquee), "\n"))
+    return 0

@@ -588,6 +588,7 @@ pub def lex_source(path: String, source: String) -> LexRes:
     let mut st = Lx(source, path, byte_len(source), 0, 1, 1, 0, true, false, ast.empty_tokens(), ast.empty_strs(), indents)
     if st.n >= 3 and byte_at(source, 0) == 239 and byte_at(source, 1) == 187 and byte_at(source, 2) == 191:
         st.pos = 3
+    let mut out = ast.empty_tokens()
     while st.pos < st.n or st.at_start:
         if st.at_start:
             st.at_start = false
@@ -595,10 +596,15 @@ pub def lex_source(path: String, source: String) -> LexRes:
                 st = process_indentation(st)
         else:
             st = step(st)
+        for t in st.toks:
+            out = array_push[ast.Token](out, t)
+        st.toks = ast.empty_tokens()
     if st.has_token:
         st = lx_emit(st, "newline", "", st.line, st.col)
     while array_len[Int](st.indents) > 1:
         st.indents = pop_int(st.indents)
         st = lx_emit(st, "dedent", "", st.line, st.col)
     st = lx_emit(st, "eof", "", st.line, st.col)
-    return LexRes(st.toks, st.errs)
+    for t in st.toks:
+        out = array_push[ast.Token](out, t)
+    return LexRes(out, st.errs)
