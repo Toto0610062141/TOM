@@ -37,6 +37,8 @@
 /* mkdir portable : Windows ne connaît que _mkdir(chemin), sans mode. */
 #ifdef _WIN32
 #include <direct.h>
+#include <fcntl.h>
+#include <io.h>
 #define tom_rt_mkdir(p) _mkdir(p)
 #else
 #define tom_rt_mkdir(p) mkdir((p), 0777)
@@ -66,7 +68,15 @@ typedef struct tom_str_hdr {
     char data[];
 } *tom_str;
 
+/* Littéral : objet statique en lecture seule, une seule fois par
+ * occurrence, sans allocation. Le compteur immortel garantit que
+ * retain/release n'écrivent jamais dedans. */
+#ifdef __GNUC__
+#define TOM_STR(lit, n) (__extension__({ static const struct { size_t ref; int64_t len; char data[sizeof(lit)]; } \
+    tom_s = { TOM_REF_IMMORTAL, (int64_t)(n), lit }; (tom_str)(void *)&tom_s; }))
+#else
 #define TOM_STR(lit, n) tom_str_lit((lit), (n))
+#endif
 
 static void tom_rt_oom(void) {
     fputs("tom: mémoire insuffisante\n", stderr);
@@ -1140,6 +1150,10 @@ static void tom_rt_init(int argc, char **argv, const char *file) {
     tom_rt_file = file;
     tom_rt_argc = argc;
     tom_rt_argv = argv;
+#ifdef _WIN32
+    _setmode(_fileno(stdin), _O_BINARY);
+    _setmode(_fileno(stdout), _O_BINARY);
+#endif
 #ifdef TOM_RT_STACK_GUARD
     tom_rt_install_stack_guard(argv);
 #endif
@@ -1148,7 +1162,11 @@ static void tom_rt_init(int argc, char **argv, const char *file) {
         tom_rt_rng = (uint64_t)strtoull(seed, NULL, 10);
     } else {
         struct timespec ts;
+#ifdef _WIN32
+        clock_gettime(CLOCK_REALTIME, &ts);
+#else
         if (timespec_get(&ts, TIME_UTC) == 0) ts.tv_nsec = 0, ts.tv_sec = time(NULL);
+#endif
         tom_rt_rng = (uint64_t)ts.tv_sec * UINT64_C(1000000000) + (uint64_t)ts.tv_nsec;
         tom_rt_rng ^= (uint64_t)(uintptr_t)&ts; /* variation entre processus simultanés */
     }
