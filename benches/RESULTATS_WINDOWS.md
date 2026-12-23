@@ -165,3 +165,47 @@ detach 1,26× (baseline du portage : 1,00 / 1,00 / 1,03 / 3,91 /
 c2_concat_long (concaténations de chaînes — appels runtime non
 inlinés type `tom_b_concat`), puis les constantes matérialisées en
 slot dans les boucles (`movabsq` + store à chaque itération).
+
+### 4. Littéraux String en objets statiques immortels (commit « Backend natif : littéraux String en objets statiques immortels (rodata) »)
+
+L'ancien code évaluait chaque littéral par `tom_str_lit` (malloc +
+memcpy à chaque évaluation, y compris en boucle) avec un compteur
+immortel jamais libéré : **fuite non bornée** (330 Ko/exécution sur
+c2). `rodata_str_obj` émet l'objet complet en .rodata (en-tête
+ref = -1/len, octets, nul terminal — le contrat de la macro TOM_STR
+du C11) et le cas `const` String se réduit à `leaq` + store.
+
+- c1_concat_court : **+77 %** (0,041 → 0,023 s, A/B apparié stable) ;
+- c2_concat_long : **parité avec C11** (0,125 vs 0,126 s en entrelacé,
+  ratio 0,993) — l'ancien code mesurait parfois 4× plus vite que C11
+  après échauffement : investigation par comptage de défauts de page
+  (GetProcessMemoryInfo) a montré que cet écart venait de la fuite
+  (réchauffement de la réutilisation de pages Windows aux runs
+  suivants) ; à froid ancien et nouveau code sont à parité ;
+- correction de la fuite : mémoire constante quel que soit le nombre
+  d'évaluations du littéral, comme C11.
+
+⚠️ **Leçon de mesure (Windows)** : les défauts de page de ces binaires
+sont bimodaux (~1,2K vs ~54K selon l'état de la liste standby), avec
+des temps 0,03 s vs 0,13 s qui dérivent entre sessions. Tout ratio
+« stable » dans une session peut être un artefact d'état système :
+toujours comparer en A/B entrelacé run par run, jamais entre sessions.
+
+### État cumulé final (natif/C11, médiane de 5, machine au repos, 2 passes)
+
+| Bench | baseline portage | après 4 optimisations |
+|---|---|---|
+| a_push | 1,00× | 1,10–1,24× |
+| b_cow | 1,00× | 0,97–1,05× |
+| c1_concat_court | 1,03× | 0,97–1,02× |
+| c2_concat_long | **3,91×** | **1,00–1,04× (parité)** |
+| d_struct | 2,00× | 1,40–1,65× |
+| e_appels | **6,03×** | 1,38–2,72× |
+| f_zeta | 1,79× | 1,42–1,52× |
+| g_dense | **3,98×** | 1,84–2,14× |
+| detach_repro | 1,00× | 0,98–1,03× |
+
+Les fourchettes reflètent le caractère bimodal des défauts de page
+Windows (voir leçon ci-dessus) ; les sorties restent identiques au C11
+sur les 9 benches, corpus natif 151 PASS / 3 échecs préexistants,
+suite compiler 20 PASS / 317 FAIL (baseline inchangé).
