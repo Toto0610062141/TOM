@@ -66,6 +66,8 @@ denylist = [
   "bash -c",
   "curl",
   "wget",
+  "wsl",
+  "wsl.exe",
 ]
 # Benchmarks de perf : laisser tourner longtemps.
 default_timeout = 300
