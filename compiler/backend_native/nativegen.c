@@ -973,6 +973,27 @@ static void rodata_bytes(Gen *g, const unsigned char *bytes, size_t n, bool nul_
     str_add(&g->rodata, "\n");
 }
 
+/* Objet « chaîne littérale immortelle » complet en .rodata : l'en-tête
+ * struct tom_str_hdr { size_t ref; int64_t len; char data[]; } avec
+ * ref = TOM_REF_IMMORTAL ((size_t)-1), puis les octets et le nul
+ * terminal — la même disposition que l'objet statique de la macro
+ * TOM_STR du backend C11. retain/release n'y écrivent jamais (compteur
+ * immortel) et les lectures voient les mêmes octets que le résultat de
+ * tom_str_lit, sans l'allocation ni l'appel à chaque évaluation du
+ * littéral (tom_str_lit fait un malloc + memcpy à chaque appel). */
+static void rodata_str_obj(Gen *g, const unsigned char *bytes, size_t n,
+                           char *label, size_t cap) {
+    int id = g->nro++;
+    snprintf(label, cap, ".Lro%d", id);
+    str_addf(&g->rodata, "\t.balign 8\n%s:\n\t.quad -1\n\t.quad %zu\n\t.byte ", label, n);
+    size_t total = n + 1;   /* octets du littéral + nul terminal */
+    for (size_t i = 0; i < total; i++) {
+        unsigned char c = i < n ? bytes[i] : (unsigned char)0;
+        str_addf(&g->rodata, "%s%u", i ? "," : "", (unsigned)c);
+    }
+    str_add(&g->rodata, "\n");
+}
+
 /* Décode un littéral de chaîne de l'IR (échappements C) en octets ;
  * s pointe après le guillemet ouvrant ; rend la position après le
  * guillemet fermant. */
@@ -5113,10 +5134,8 @@ static void translate_instr(Ctx *c, const char *text) {
             size_t n = 0;
             if (litbuf[0] == '"') decode_ir_string(litbuf + 1, bytes, &n);
             char label[64];
-            rodata_bytes(g, bytes, n, false, label, sizeof label);
-            outf(c, "leaq %s(%%rip), %s", label, H_ARG0);
-            outf(c, "movq $%zu, %s", n, H_ARG1);
-            outf(c, "call tom_str_lit");
+            rodata_str_obj(g, bytes, n, label, sizeof label);
+            outf(c, "leaq %s(%%rip), %%rax", label);
             outf(c, "movq %%rax, %ld(%%rbp)", d->disp);
             break;
         }
