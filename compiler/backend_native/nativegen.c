@@ -3555,6 +3555,78 @@ static void emit_eq(Ctx *c, char **ops, TType *ot, const char *lhs, const char *
     }
 }
 
+/* retain inline (String/Array) : même sémantique que tom_str_retain /
+ * tom_arr_retain — pointeur nul ou compteur immortel (TOM_REF_IMMORTAL,
+ * (size_t)-1) → rien, sinon ref++ — mais sans l'appel. Le champ ref est
+ * à l'offset 0 des deux en-têtes (struct tom_str_hdr / tom_arr_hdr).
+ * H_ARG0 sert de registre de travail (valeur rechargée depuis son slot,
+ * comme avant l'appel). */
+static void emit_inline_retain(Ctx *c, long disp) {
+    char lok[32];
+    ctx_label(c, lok, sizeof lok);
+    outf(c, "movq %ld(%%rbp), %s", disp, H_ARG0);
+    outf(c, "testq %s, %s", H_ARG0, H_ARG0);
+    outf(c, "jz %s", lok);
+    outf(c, "cmpq $-1, 0(%s)", H_ARG0);
+    outf(c, "je %s", lok);
+    outf(c, "addq $1, 0(%s)", H_ARG0);
+    outl(c, "%s:", lok);
+}
+
+/* release inline (String/Array) : pointeur nul ou immortel → rien ;
+ * ref > 1 → ref-- en ligne ; ref == 1 → appel au vrai helper, qui
+ * décrémente à 0 et libère (free pour String, boucle release_elem +
+ * free pour Array). Cas par cas identique au helper, dans le même
+ * ordre — seul le coût d'appel disparaît sur le chemin chaud. */
+static void emit_inline_release(Ctx *c, long disp, bool is_str) {
+    char ldone[32], lslow[32];
+    ctx_label(c, ldone, sizeof ldone);
+    ctx_label(c, lslow, sizeof lslow);
+    outf(c, "movq %ld(%%rbp), %s", disp, H_ARG0);
+    outf(c, "testq %s, %s", H_ARG0, H_ARG0);
+    outf(c, "jz %s", ldone);
+    outf(c, "cmpq $-1, 0(%s)", H_ARG0);
+    outf(c, "je %s", ldone);
+    outf(c, "cmpq $1, 0(%s)", H_ARG0);
+    outf(c, "je %s", lslow);
+    outf(c, "subq $1, 0(%s)", H_ARG0);
+    outf(c, "jmp %s", ldone);
+    outl(c, "%s:", lslow);
+    outf(c, "call %s", is_str ? "tom_str_release" : "tom_arr_release");
+    outl(c, "%s:", ldone);
+}
+
+/* tom_arr_at inline : gardes identiques au helper (a nul → longueur 0,
+ * i < 0 ou i >= len → TOM-RUN-008) ; la branche froide appelle le vrai
+ * helper, qui porte le diagnostic exact et ne retourne jamais sur ce
+ * chemin. Chemin chaud : adresse = data + i * elem_size, laissée dans
+ * %rax (contrat de retour du helper, exploité par copy_mem ensuite).
+ * Disposition de struct tom_arr_hdr : ref@0, len@8, cap@16,
+ * elem_size@24, retain_elem@32, release_elem@40, data@48. */
+static void emit_inline_arr_at(Ctx *c, long adisp, long idisp, long l, long col) {
+    char lslow[32], ldone[32];
+    ctx_label(c, lslow, sizeof lslow);
+    ctx_label(c, ldone, sizeof ldone);
+    outf(c, "movq %ld(%%rbp), %s", adisp, H_ARG0);
+    outf(c, "movq %ld(%%rbp), %s", idisp, H_ARG1);
+    outf(c, "testq %s, %s", H_ARG0, H_ARG0);
+    outf(c, "jz %s", lslow);
+    outf(c, "movq 8(%s), %%rax", H_ARG0);
+    outf(c, "testq %s, %s", H_ARG1, H_ARG1);
+    outf(c, "js %s", lslow);
+    outf(c, "cmpq %%rax, %s", H_ARG1);
+    outf(c, "jge %s", lslow);
+    outf(c, "movq 24(%s), %%rax", H_ARG0);
+    outf(c, "imulq %s, %%rax", H_ARG1);
+    outf(c, "leaq 48(%s,%rax,1), %%rax", H_ARG0);
+    outf(c, "jmp %s", ldone);
+    outl(c, "%s:", lslow);
+    outf(c, "movl $%ld, %s", l, H_ARG2_32);
+    outf(c, "movl $%ld, %s", col, H_ARG3_32);
+    outf(c, "call tom_arr_at");
+    outl(c, "%s:", ldone);
+}
+
 /* retain / release d'une valeur (instruction de l'IR). */
 static void emit_ref_instr(Ctx *c, const char *name, TType *t, bool release, const char *text) {
     Gen *g = c->g;
@@ -3563,12 +3635,12 @@ static void emit_ref_instr(Ctx *c, const char *name, TType *t, bool release, con
     if (!v) return;
     switch (t->kind) {
     case TK_STRING:
-        outf(c, "movq %ld(%%rbp), %s", v->disp, H_ARG0);
-        outf(c, "call %s", release ? "tom_str_release" : "tom_str_retain");
+        if (release) emit_inline_release(c, v->disp, true);
+        else emit_inline_retain(c, v->disp);
         return;
     case TK_ARRAY:
-        outf(c, "movq %ld(%%rbp), %s", v->disp, H_ARG0);
-        outf(c, "call %s", release ? "tom_arr_release" : "tom_arr_retain");
+        if (release) emit_inline_release(c, v->disp, false);
+        else emit_inline_retain(c, v->disp);
         return;
     case TK_USER: {
         UDecl *du = decl_of_type(g, t);
@@ -5283,11 +5355,7 @@ static void translate_instr(Ctx *c, const char *text) {
         if (!d || !av || !iv) {
             ctx_fail(c, text);
         } else {
-            outf(c, "movq %ld(%%rbp), %s", av->disp, H_ARG0);
-            outf(c, "movq %ld(%%rbp), %s", iv->disp, H_ARG1);
-            outf(c, "movl $%ld, %s", l, H_ARG2_32);
-            outf(c, "movl $%ld, %s", col, H_ARG3_32);
-            outf(c, "call tom_arr_at");
+            emit_inline_arr_at(c, av->disp, iv->disp, l, col);
             copy_mem(c, "%rbp", d->disp, "%rax", 0, type_size(g, d->ty));
         }
         free(seg);
@@ -5343,11 +5411,7 @@ static void translate_instr(Ctx *c, const char *text) {
         } else {
             outf(c, "leaq %ld(%%rbp), %s", sv->disp, H_ARG0);
             outf(c, "call tom_arr_detach");
-            outf(c, "movq %ld(%%rbp), %s", sv->disp, H_ARG0);
-            outf(c, "movq %ld(%%rbp), %s", iv->disp, H_ARG1);
-            outf(c, "movl $%ld, %s", l, H_ARG2_32);
-            outf(c, "movl $%ld, %s", col, H_ARG3_32);
-            outf(c, "call tom_arr_at");
+            emit_inline_arr_at(c, sv->disp, iv->disp, l, col);
             copy_mem(c, "%rax", 0, "%rbp", vv->disp, type_size(g, vv->ty));
         }
         free(names);

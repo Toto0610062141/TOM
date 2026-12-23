@@ -91,3 +91,33 @@ Correction : corpus natif A/B identique avant/après (151 PASS,
 dernier code `/tmp/tom_m005.txt` en dur, échec identique en C11) ;
 suite `run_compiler_tests.sh` : 20 PASS / 317 FAIL, baseline
 préexistant inchangé ; 9/9 benches, sorties identiques au C11.
+
+### 2. retain/release/at des tableaux et chaînes inlinés (commit « Backend natif : inline des helpers de comptage de références et d'accès tableau »)
+
+Chaque lecture `a[i]` coûtait trois appels runtime (`tom_arr_retain`,
+`tom_arr_at`, `tom_arr_release`) et chaque retain/release de String ou
+Array un appel — alors que le backend C11 inline ces helpers
+(`static inline` + -O2). Désormais :
+
+- `emit_inline_retain` : null ou compteur immortel → rien, sinon
+  `ref++` en ligne (champ `ref` à l'offset 0 des deux en-têtes) ;
+- `emit_inline_release` : null/immortel → rien, `ref > 1` → `ref--`
+  en ligne, `ref == 1` → appel au vrai helper (qui libère) ;
+- `emit_inline_arr_at` (`get.index`/`set.index`) : gardes identiques
+  (a nul, i < 0, i >= len → branche froide vers le vrai helper qui
+  porte TOM-RUN-008), chemin chaud = `data + i*elem_size` dans %rax.
+
+Sémantique identique par construction (mêmes opérations, même ordre,
+mêmes conditions) ; seuls les coûts d'appel disparaissent du chemin
+chaud. Mesure A/B ciblée (binaires alternés, 15 paires, médiane,
+2 répétitions) :
+
+| Bench | avant | après | gain |
+|---|---|---|---|
+| g_dense | 0,093–0,103 s | 0,069–0,073 s | **1,34–1,42×** |
+| f_zeta | 0,307–0,310 s | 0,253–0,257 s | **1,20–1,22×** |
+| a_push, b_cow, c2, d_struct, e_appels | — | — | neutres (± 1,5 %) |
+
+Correction : corpus natif 151 PASS / 3 échecs préexistants
+identiques ; suite compiler 20/317 inchangée ; sorties des benches
+identiques.
