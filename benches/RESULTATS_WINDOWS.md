@@ -362,3 +362,40 @@ fonctions qui appellent.
 Correction : corpus natif 151 PASS / 3 échecs préexistants (X025,
 X110, M005) ; suite compilateur 20 PASS / 317 FAIL = baseline
 Windows ; sorties des 9 benches identiques avant/après.
+
+### 10. Ret fusionné — résultat laissé dans %rax (commit « Backend natif : ret fusionné — résultat laissé dans %rax »)
+
+Nouvelle pré-passe `scan_ret_fusion` : quand un définisseur qui laisse
+son résultat dans %rax est immédiatement suivi de `ret %t` (même bloc,
+%t sans aucune autre occurrence), le couple store du résultat +
+rechargement au ret est mort — le résultat vit dans %rax du
+définisseur jusqu'au ret, chemin chaud comme chemin froid.
+
+- `ret_skip[gi+1]` : `emit_return` saute le rechargement
+  (`movq D(%rbp), %rax`, scalaire Int/UInt 8 octets non sret) ;
+- `ret_fuse_def[gi]` : la boucle d'émission pose `Ctx.suppress_store`
+  pendant le définisseur, et `emit_checked` (5 sites),
+  `emit_native_arith` (3 sites) et `fetch_result` (Win64 + System V)
+  sautent le store mort — y compris sur le chemin froid (appel
+  helper). Garde fail-safe : un site oublié laisse un store mort
+  inoffensif.
+- Définisseurs certifiés (miroir exact de l'aiguillage de
+  `translate_instr`) : arithmétique vérifiée add/sub/mul/div et ineg
+  (pas mod : résultat dans %rdx), formes « n » natives hors mod,
+  appels directs vers une fonction TOM rendant un Int/UInt 8 octets.
+  Exclus : loads (règle A déjà optimale), constantes, flottants,
+  sret, builtins, externs, fermetures, cmp, get.*.
+
+Gain chiffré (diff d'asm, e_appels) : **6 instructions supprimées** —
+feuille et fib perdent chacune le store chaud, le store froid et le
+rechargement de leur ret (3 par appel, fonctions appelées des
+millions de fois ; vérifié : `addq $1,%rax; jo; jmp` puis `leave; ret`,
+résultat pur %rax). Temps : dans le bruit de mesure (A/B appariée
+31 paires, 3 passes : 0,98–1,07×, médiane ~1,03 ; contrôle d_struct
+à asm identique 0,996) — l'ordonnancement hors ordre masque ces
+instructions isolées ; le gain est structurel et se cumulera sur des
+charges réelles (moteur d'échecs).
+
+Correction : corpus natif 151 PASS / 3 échecs préexistants (X025,
+X110, M005) ; suite compilateur 20 PASS / 317 FAIL = baseline
+Windows ; sorties des 9 benches identiques avant/après.
