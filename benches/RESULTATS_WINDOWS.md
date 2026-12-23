@@ -289,3 +289,40 @@ pas de paramètres : variation = bruit).
 
 Correction : corpus natif 151 PASS / 3 échecs préexistants ; sorties
 identiques.
+
+### 8. Élision de copie pour source immuable (règle D des copies, commit « Backend natif : élision des copies d'agrégats immuables (règle D) »)
+
+Pour un couple fusionné par la règle B (`%t = load %src` ;
+`store %dst, %t`) où ni %src ni %dst n'est écrit après le couple, la
+copie est redondante : la règle D redirige **tout le groupe d'alias**
+de %src (tous les `Val` partageant son déplacement) vers le slot de
+%dst et supprime load et store. Les écritures d'initialisation de
+%src écrivent alors directement dans le slot de %dst.
+
+Deux pièges de correction rencontrés et corrigés pendant le
+développement (corpus natif comme filet) :
+
+- **Redirection du groupe entier** : les règles A/B/C capturent le
+  déplacement par valeur dans d'autres `Val` (ex. temporaire fusionné
+  par la règle B dont la cible de store était %src). Rediriger seul
+  le `Val` de %src orphelinait ces alias — leurs écritures allaient
+  dans l'ancien slot, jamais relu (crash X135 : segfault sur
+  `match` de `Result`). La redirection balaie donc tous les `Val`
+  dont le déplacement est égal à l'ancien celui de %src.
+- **Garde d'écriture élargie** : le recensement des sites d'écriture
+  pour la règle D couvre `store`, `set.field` et `set.index` (qui
+  mutent le slot cible directement) — une mutation après le point de
+  copie rendrait visible à travers l'autre nom ce que la copie
+  figeait comme instantané. Les règles A/B/C gardent leur vue
+  « store » stricte (comportement inchangé).
+
+Mesure A/B appariée (15–31 paires, 3 passes) : d_struct **1,09–1,18×**
+(corps de boucle 46 → 30 instructions, −35 % : la copie de structure
+de 16 instructions par itération disparaît, vérifié par diff d'asm) ;
+les 8 autres benches ont un asm **strictement identique** (règle D ne
+s'y déclenche pas — leurs variations A/B sont du bruit, contrôle
+e_appels à 1,01× sur asm identique).
+
+Correction : corpus natif 151 PASS / 3 échecs préexistants (X025,
+X110, M005) ; sorties des 9 benches identiques avant/après et
+identiques au backend C11 (d_struct : 9000000).

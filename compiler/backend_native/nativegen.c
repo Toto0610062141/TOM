@@ -4958,6 +4958,17 @@ static bool window_clean(const bool *skip, const bool *owned, const bool *ctor,
     return true;
 }
 
+/* Texte de l'instruction d'indice global « gi » (les blocs sont
+ * concaténés dans l'ordre). */
+static const char *instr_text_at(const TomIrFunc *tf, size_t gi) {
+    for (size_t b = 0; b < tf->nblocks; b++) {
+        if (gi < tf->blocks[b].count)
+            return tf->blocks[b].instrs[gi].text;
+        gi -= tf->blocks[b].count;
+    }
+    return "";
+}
+
 static void scan_copy_patterns(Ctx *c, const TomIrFunc *tf, bool *skip,
                                bool *copy_marks,
                                const bool *owned, const bool *ctor) {
@@ -4970,6 +4981,11 @@ static void scan_copy_patterns(Ctx *c, const TomIrFunc *tf, bool *skip,
     size_t nnames = 0, capnames = 0;
     StoreSite *stores = NULL;
     size_t nstores = 0, capstores = 0;
+    /* Sites d'écriture élargis (store, set.field, set.index) : seule la
+     * règle D les consulte — les règles A/B/C gardent leur vue « store »
+     * stricte pour ne pas changer leur comportement. */
+    StoreSite *writes = NULL;
+    size_t nwrites = 0, capwrites = 0;
     size_t gi = 0;
     for (size_t b = 0; b < tf->nblocks; b++) {
         const TomIrBlock *blk = &tf->blocks[b];
@@ -5001,6 +5017,19 @@ static void scan_copy_patterns(Ctx *c, const TomIrFunc *tf, bool *skip,
                 stores[nstores].gidx = gi;
                 stores[nstores].target = xstrdup(toks[0]);
                 nstores++;
+            }
+            /* set.field / set.index mutent aussi le slot cible (premier
+             * jeton) : les recorder pour la garde de la règle D. */
+            if (nt >= 1 && (is_store || !strncmp(line, "set.field ", 10) ||
+                            !strncmp(line, "set.index ", 10))) {
+                if (nwrites == capwrites) {
+                    capwrites = capwrites ? capwrites * 2 : 16;
+                    writes = realloc(writes, capwrites * sizeof *writes);
+                    if (!writes) exit(70);
+                }
+                writes[nwrites].gidx = gi;
+                writes[nwrites].target = xstrdup(toks[0]);
+                nwrites++;
             }
             for (size_t q = 0; q < nt; q++) free(toks[q]);
             free(toks);
@@ -5186,6 +5215,144 @@ static void scan_copy_patterns(Ctx *c, const TomIrFunc *tf, bool *skip,
         }
     }
 
+    /* 5. Règle D : élision de copie pour source immuable. Pour un
+     * couple fusionné par la règle B (« %t = load %src » ;
+     * « store %dst, %t »), si ni %src ni %dst ne sont écrits après le
+     * couple, la copie est redondante : on redirige tout le groupe
+     * d'alias de %src vers le slot de %dst (les écritures antérieures
+     * de %src — son initialisation — écrivent alors dans le slot de
+     * %dst) et on supprime load et store. Rediriger le groupe entier
+     * (tous les Val partageant l'ancien déplacement) préserve les alias
+     * capturés par valeur par les règles A/B/C, ex. un temporaire
+     * fusionné par la règle B dont la cible de store était %src. Les
+     * alias vers le slot de %dst restent valides. Gardes : aucune
+     * écriture (store, set.field, set.index) vers %src ou %dst après le
+     * couple, aucun autre « load %src », %t sans autre usage (nocc==2,
+     * comme la règle B), %dst pas déjà redirigé, store bien fusionné
+     * par la règle B (copy_marks), occurrences de %dst à partir du
+     * store, agrégat uniquement (type_size > 8 — les scalaires sont
+     * déjà couverts par les règles A/B/C), marques de patrons
+     * absentes. */
+    gi = 0;
+    for (size_t b = 0; b < tf->nblocks; b++) {
+        const TomIrBlock *blk = &tf->blocks[b];
+        for (size_t j = 0; j < blk->count; j++, gi++) {
+            char *line = xstrdup(blk->instrs[j].text);
+            long pl, pc;
+            strip_position(line, &pl, &pc);
+            char lhs[128];
+            const char *rhs = NULL;
+            bool cand = line_def(line, lhs, sizeof lhs, &rhs) &&
+                        !strncmp(rhs, "load ", 5) && j + 1 < blk->count &&
+                        copy_marks[gi + 1];
+            CopyName *ct = cand ? copy_name_lookup(names, nnames, lhs) : NULL;
+            if (cand && (!ct || ct->def_gidx != (long)gi || ct->multi_def ||
+                         ct->nocc != 2))
+                cand = false;
+            char *src = NULL;
+            char *dst = NULL;
+            if (cand) {
+                const char *p = rhs + 5;
+                while (*p == ' ') p++;
+                if (*p != '%') cand = false;
+                else {
+                    const char *q = p + 1;
+                    while (isalnum((unsigned char)*q) || *q == '_') q++;
+                    src = xstrndup(p, (size_t)(q - p));
+                }
+            }
+            char *nl = NULL;
+            char **ntoks = NULL;
+            size_t nnt = 0;
+            if (cand) {
+                nl = xstrdup(blk->instrs[j + 1].text);
+                strip_position(nl, &pl, &pc);
+                nnt = ir_name_tokens(nl, &ntoks);
+                if (strncmp(nl, "store ", 6) || nnt != 2 || strcmp(ntoks[1], lhs))
+                    cand = false;
+                else
+                    dst = xstrdup(ntoks[0]);
+            }
+            CopyName *cs = (cand && src) ? copy_name_lookup(names, nnames, src) : NULL;
+            CopyName *cd = (cand && dst) ? copy_name_lookup(names, nnames, dst) : NULL;
+            if (cand && (!cs || !cd || cd->redirected)) cand = false;
+            if (cand) {
+                /* aucune écriture (store, set.field, set.index) vers %src
+                 * ou %dst après le couple : la copie d'origine fige un
+                 * instantané, un slot partagé verrait les mutations
+                 * ultérieures à travers l'autre nom. */
+                for (size_t k = 0; k < nwrites; k++)
+                    if (writes[k].gidx > gi + 1 &&
+                        (!strcmp(writes[k].target, src) ||
+                         !strcmp(writes[k].target, dst))) { cand = false; break; }
+            }
+            if (cand) {
+                /* aucun autre load de %src (alias règle A orphelins) */
+                for (size_t u = 0; u < ninstr; u++) {
+                    if (u == gi) continue;
+                    char ulhs[128];
+                    const char *urhs = NULL;
+                    char *uline = xstrdup(instr_text_at(tf, u));
+                    long pl2, pc2;
+                    strip_position(uline, &pl2, &pc2);
+                    bool isload = line_def(uline, ulhs, sizeof ulhs, &urhs) &&
+                                  !strncmp(urhs, "load ", 5);
+                    if (isload) {
+                        const char *q = urhs + 5;
+                        while (*q == ' ') q++;
+                        size_t sl = strlen(src);
+                        if (!strncmp(q, src, sl) && !isalnum((unsigned char)q[sl]) &&
+                            q[sl] != '_') { cand = false; free(uline); break; }
+                    }
+                    free(uline);
+                }
+            }
+            if (cand) {
+                /* occurrences de %dst : le def alloc avant, le reste après */
+                for (size_t k = 0; k < cd->nocc; k++)
+                    if (cd->occ_gidx[k] < gi + 1 &&
+                        cd->occ_gidx[k] != (size_t)cd->def_gidx) {
+                        cand = false;
+                        break;
+                    }
+            }
+            Val *vd = cand ? ctx_find(c, dst) : NULL;
+            Val *vs = cand ? ctx_find(c, src) : NULL;
+            if (cand && (!vd || !vs || type_size(c->g, vd->ty) <= 8)) cand = false;
+            /* gardes de marques : les marques de copies (règle B sur le
+             * store, entre autres) sont tolérées, pas celles des patrons */
+            if (cand && (owned[gi] || ctor[gi] || (skip[gi] && !copy_marks[gi]) ||
+                         owned[gi + 1] || ctor[gi + 1] ||
+                         (skip[gi + 1] && !copy_marks[gi + 1])))
+                cand = false;
+            if (cand) {
+                /* Redirection de TOUT le groupe d'alias de %src : les
+                 * règles A/B/C ont pu capturer l'ancien déplacement par
+                 * valeur dans d'autres Val (ex. temporaire fusionné par
+                 * la règle B dont la cible de store était %src) ; ces
+                 * alias doivent suivre le déplacement, sinon leurs
+                 * écritures iraient dans l'ancien slot, jamais relu. */
+                long old = vs->disp;
+                if (old != vd->disp)
+                    for (int i = 0; i < c->nvals; i++)
+                        if (c->vals[i].disp == old) c->vals[i].disp = vd->disp;
+                cs->redirected = true;
+                skip[gi] = true;
+                skip[gi + 1] = true;
+                copy_marks[gi] = true;
+                copy_marks[gi + 1] = true;
+            }
+            if (nl) {
+                for (size_t t = 0; t < nnt; t++) free(ntoks[t]);
+                free(ntoks);
+                free(nl);
+            }
+            free(src);
+            free(dst);
+            free(line);
+        }
+    }
+
     for (size_t i = 0; i < nnames; i++) {
         free(names[i].name);
         free(names[i].occ_gidx);
@@ -5194,6 +5361,8 @@ static void scan_copy_patterns(Ctx *c, const TomIrFunc *tf, bool *skip,
     free(names);
     for (size_t i = 0; i < nstores; i++) free(stores[i].target);
     free(stores);
+    for (size_t i = 0; i < nwrites; i++) free(writes[i].target);
+    free(writes);
 }
 
 /* Pré-passe « lectures pures » : élimine les couples retain/release qui
