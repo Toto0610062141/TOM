@@ -1203,6 +1203,10 @@ struct Ctx {
     long framesize;  /* taille totale du cadre (multiple de 16) */
     long outbytes;   /* zone des arguments sortants passés par la pile */
     long scratch_size; /* zone tampon effective (0 = SCRATCH_MIN) */
+    bool no_scratch;   /* translate_func uniquement : aucun usage de la zone
+                        * tampon détecté en pré-passe → zone de 0 octet
+                        * (les contextes synthétisés gardent la réserve
+                        * forfaitaire SCRATCH_MIN) */
     int lbl;         /* compteur d'étiquettes internes */
     const char *lpref; /* préfixe d'étiquettes (« f3 », « h17 »…) */
     TType *ret_ty;
@@ -1863,7 +1867,8 @@ static void ctx_prologue(Ctx *c) {
  * [valeurs][zone tampon][arguments sortants], total multiple de 16. */
 static void ctx_seal_frame(Ctx *c, long outbytes) {
     c->outbytes = outbytes;
-    long scratch = c->scratch_size > 0 ? c->scratch_size : SCRATCH_MIN;
+    long scratch = c->no_scratch ? 0
+                 : (c->scratch_size > 0 ? c->scratch_size : SCRATCH_MIN);
     /* ABI_SHADOW (32 octets sous Win64, 0 sinon) : l'ombre d'appel est
      * toujours les 32 octets les plus bas du cadre, sous la zone
      * sortante — garantie structurelle, indépendante des bornes de
@@ -1874,6 +1879,7 @@ static void ctx_seal_frame(Ctx *c, long outbytes) {
 
 /* Borne effective de la zone tampon du contexte. */
 static long scratch_limit(Ctx *c) {
+    if (c->no_scratch) return 0;
     return c->scratch_size > 0 ? c->scratch_size : SCRATCH_MIN;
 }
 
@@ -6341,6 +6347,14 @@ static long prepass(Ctx *c, const TomIrFunc *tf, FuncInfo *fi) {
                     return maxout;
                 }
                 ctx_reg(c, lhs, t);
+                /* « get.field » sur un champ « extern struct » imbriqué :
+                 * seule écriture dans la zone tampon non bornée par
+                 * scratch_limit (8 octets au décalage 0, chemin
+                 * translate_instr). Toute instruction dont le type
+                 * résultat est une struct extern réserve ces 8 octets
+                 * (sur-approximation sans danger). */
+                if (type_is_extern_struct(g, t) && c->scratch_size < 8)
+                    c->scratch_size = 8;
             }
             /* Borne de la zone sortante pour les appels. */
 #ifdef TOM_NATWIN
@@ -6371,18 +6385,26 @@ static long prepass(Ctx *c, const TomIrFunc *tf, FuncInfo *fi) {
                         free(target);
                     }
                     if (bound > maxout) maxout = bound;
-                    /* Borne de la zone tampon : les conversions FFI
-                     * (extern et rappels) écrivent au plus 16 octets
-                     * par argument à partir du décalage 256, et les
-                     * cellules « out » 8 octets par argument avant —
-                     * 256 + 16*nargs couvre les deux, sans la réserve
-                     * forfaitaire de 1024 octets par cadre qui
-                     * épuisait la pile en récursion profonde
-                     * (X026 : cadre de 1488 octets, TOM-RUN-007 à
-                     * 10 000 appels là où C11 passe). */
-                    long need = 256 + 16L * nargs;
-                    if (need > SCRATCH_MIN) need = SCRATCH_MIN;
-                    if (need > c->scratch_size) c->scratch_size = need;
+                    /* Borne de la zone tampon : seuls les appels
+                     * « extern » écrivent dans la zone tampon
+                     * (conversions FFI à partir du décalage 256, cellules
+                     * « out » 8 octets par argument avant — 256 +
+                     * 16*nargs couvre les deux). Les appels TOM directs
+                     * et indirects passent par do_call, qui n'y touche
+                     * pas : ne pas leur réserver de zone. */
+                    bool is_extern = false;
+                    if (!strncmp(rhs, "call.closure ", 13)) {
+                        is_extern = true; /* cible inconnue : conservateur */
+                    } else if (rhs[5] == '@') {
+                        char *target = xstrndup(rhs + 6, (size_t)(lp - (rhs + 6)));
+                        is_extern = !find_func(g, target) && find_extern(g, target);
+                        free(target);
+                    }
+                    if (is_extern) {
+                        long need = 256 + 16L * nargs;
+                        if (need > SCRATCH_MIN) need = SCRATCH_MIN;
+                        if (need > c->scratch_size) c->scratch_size = need;
+                    }
                     free(argstr);
                     free(args);
                 }
@@ -6409,6 +6431,13 @@ static void translate_func(Gen *g, const TomIrFunc *tf, int fnidx) {
     c.ret_ty = fi->ret;
     c.ret_sret = ret_is_sret(g, fi->ret);
     long maxout = prepass(&c, tf, fi);
+    /* Sans aucun usage de la zone tampon (pas d'appel extern, pas de
+     * struct extern en type résultat), ne pas réserver les 1024 octets
+     * forfaitaires : le cadre rétrécit d'autant — récursion profonde
+     * (X026) et localité cache. Les contextes synthétisés (adaptateurs,
+     * gen_cbin…) gardent la réserve forfaitaire : no_scratch y reste
+     * faux. */
+    c.no_scratch = c.scratch_size == 0;
     ctx_seal_frame(&c, maxout);
     houtl(&g->text, "");
     houtl(&g->text, "\t.globl %s", tf->name);
