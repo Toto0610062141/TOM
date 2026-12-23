@@ -1228,6 +1228,19 @@ struct Ctx {
      * groupe de retains qui suit est absorbé (voir
      * scan_ctor_patterns). */
     const bool *pat_ctor;
+    /* Pré-passe « ret fusionné » (scan_ret_fusion) : ret_skip[i] marque
+     * un « ret %t » dont le définisseur immédiat laisse déjà le
+     * résultat dans %rax — emit_return saute alors le rechargement
+     * depuis le slot. NULL hors de translate_func (contextes
+     * synthétisés : émission copiante par défaut). */
+    const bool *ret_skip;
+    /* « ret fusionné », côté définisseur : pendant l'émission de
+     * l'instruction marquée ret_fuse_def[pat_idx], suppress_store
+     * vaut vrai et les émetteurs sautent le store du résultat dans le
+     * slot (mort : %t n'a aucune autre occurrence que le ret, dont le
+     * rechargement est lui aussi sauté — le résultat vit dans %rax).
+     * Posé par la boucle d'émission de translate_func uniquement. */
+    bool suppress_store;
     size_t pat_idx;
 };
 
@@ -1801,7 +1814,8 @@ static void fetch_result(Ctx *c, CPlan *p, TType *ret, const char *dst, const ch
             break;
         }
     }
-    outf(c, "movq %%rax, %ld(%%rbp)", d->disp);
+    /* Ret fusionné : le résultat reste dans %rax, le store est mort. */
+    if (!c->suppress_store) outf(c, "movq %%rax, %ld(%%rbp)", d->disp);
     return;
 #endif
     if (ret->kind == TK_UNIT) {
@@ -1830,7 +1844,7 @@ static void fetch_result(Ctx *c, CPlan *p, TType *ret, const char *dst, const ch
                 default: break;
                 }
             }
-            outf(c, "movq %s, %ld(%%rbp)", reg, dd);
+            if (!c->suppress_store) outf(c, "movq %s, %ld(%%rbp)", reg, dd);
         }
     }
 }
@@ -2001,7 +2015,10 @@ static void emit_return(Ctx *c, const char *name, const char *text) {
             outf(c, "movq %ld(%%rbp), %%rax", v->disp);
             break;
         }
-    } else {
+    } else if (!(c->ret_skip && c->ret_skip[c->pat_idx])) {
+        /* Ret fusionné : le définisseur immédiat a déjà laissé le
+         * résultat dans %rax (chemin chaud comme chemin froid) — ne
+         * pas recharger depuis le slot. */
         outf(c, "movq %ld(%%rbp), %%rax", v->disp);
     }
     outl(c, "\tleave");
@@ -2045,7 +2062,12 @@ static void emit_return(Ctx *c, const char *name, const char *text) {
                 default: break;
                 }
             }
-            outf(c, "movq %ld(%%rbp), %s", d, reg);
+            /* Ret fusionné (chemin System V) : même saut de
+             * rechargement que sous Win64, pour le seul cas certifié
+             * (un huit-octet entier rendu dans %rax). */
+            if (!(rn8 == 1 && icount == 1 && type_size(c->g, ret) >= 8 &&
+                  c->ret_skip && c->ret_skip[c->pat_idx]))
+                outf(c, "movq %ld(%%rbp), %s", d, reg);
         }
     }
     outl(c, "\tleave");
@@ -3355,7 +3377,7 @@ static void emit_checked(Ctx *c, const char *sym, char **ops, int nops, long lin
         load_val_rax(c, a, "arith");
         outf(c, "negq %%rax");
         outf(c, "jo %s", lslow);
-        outf(c, "movq %%rax, %ld(%%rbp)", d->disp);
+        if (!c->suppress_store) outf(c, "movq %%rax, %ld(%%rbp)", d->disp);
     } else if (!strcmp(sym, "tom_add_i64") || !strcmp(sym, "tom_add_u64") ||
                !strcmp(sym, "tom_sub_i64") || !strcmp(sym, "tom_sub_u64") ||
                !strcmp(sym, "tom_mul_i64") || !strcmp(sym, "tom_mul_u64")) {
@@ -3371,7 +3393,7 @@ static void emit_checked(Ctx *c, const char *sym, char **ops, int nops, long lin
         load_val_rax(c, a, "arith");
         outf(c, "%s %s, %%rax", insn, sb);
         outf(c, "%s %s", is_u ? "jc" : "jo", lslow);
-        outf(c, "movq %%rax, %ld(%%rbp)", d->disp);
+        if (!c->suppress_store) outf(c, "movq %%rax, %ld(%%rbp)", d->disp);
     } else if (!strcmp(sym, "tom_div_i64")) {
         load_val_rax(c, a, "arith");
         load_val_reg(c, b, "%rcx");
@@ -3386,7 +3408,7 @@ static void emit_checked(Ctx *c, const char *sym, char **ops, int nops, long lin
         outl(c, "%s:", lok);
         outf(c, "cqo");
         outf(c, "idivq %%rcx");
-        outf(c, "movq %%rax, %ld(%%rbp)", d->disp);
+        if (!c->suppress_store) outf(c, "movq %%rax, %ld(%%rbp)", d->disp);
     } else if (!strcmp(sym, "tom_mod_i64")) {
         load_val_rax(c, a, "arith");
         load_val_reg(c, b, "%rcx");
@@ -3403,7 +3425,7 @@ static void emit_checked(Ctx *c, const char *sym, char **ops, int nops, long lin
         outl(c, "%s:", lzero);
         outf(c, "xorl %%eax, %%eax");
         outl(c, "%s:", lstore);
-        outf(c, "movq %%rax, %ld(%%rbp)", d->disp);
+        if (!c->suppress_store) outf(c, "movq %%rax, %ld(%%rbp)", d->disp);
     } else if (!strcmp(sym, "tom_div_u64") || !strcmp(sym, "tom_mod_u64")) {
         bool is_mod = !strcmp(sym, "tom_mod_u64");
         load_val_rax(c, a, "arith");
@@ -3412,7 +3434,8 @@ static void emit_checked(Ctx *c, const char *sym, char **ops, int nops, long lin
         outf(c, "jz %s", lslow);      /* b == 0 → TOM-RUN-002 */
         outf(c, "xorl %%edx, %%edx");
         outf(c, "divq %%rcx");
-        outf(c, "movq %s, %ld(%%rbp)", is_mod ? "%rdx" : "%rax", d->disp);
+        if (!c->suppress_store)
+            outf(c, "movq %s, %ld(%%rbp)", is_mod ? "%rdx" : "%rax", d->disp);
     } else {
         inlined = false;
     }
@@ -3455,7 +3478,7 @@ static void emit_native_arith(Ctx *c, const char *op, char **ops, const char *lh
     if (!strcmp(op, "inegn")) {
         load_val_rax(c, a, text);
         outf(c, "negq %%rax");
-        outf(c, "movq %%rax, %ld(%%rbp)", d->disp);
+        if (!c->suppress_store) outf(c, "movq %%rax, %ld(%%rbp)", d->disp);
         return;
     }
     bool is_mod = strstr(op, "mod") != NULL;
@@ -3468,7 +3491,8 @@ static void emit_native_arith(Ctx *c, const char *op, char **ops, const char *lh
         else outf(c, "xorl %%edx, %%edx");
         load_val_reg(c, b, "%rcx");
         outf(c, "%s %%rcx", op[0] == 'i' ? "idivq" : "divq");
-        outf(c, "movq %s, %ld(%%rbp)", is_mod ? "%rdx" : "%rax", d->disp);
+        if (!c->suppress_store)
+            outf(c, "movq %s, %ld(%%rbp)", is_mod ? "%rdx" : "%rax", d->disp);
         return;
     }
     char sb[64];
@@ -3484,7 +3508,7 @@ static void emit_native_arith(Ctx *c, const char *op, char **ops, const char *lh
         ctx_fail(c, text);
         return;
     }
-    outf(c, "movq %%rax, %ld(%%rbp)", d->disp);
+    if (!c->suppress_store) outf(c, "movq %%rax, %ld(%%rbp)", d->disp);
 }
 
 /* Comparaison ordonnée (« cmp <cop> ») : Bool dans lhs. */
@@ -6415,6 +6439,175 @@ static long prepass(Ctx *c, const TomIrFunc *tf, FuncInfo *fi) {
     return maxout;
 }
 
+/* Pré-passe « ret fusionné » : quand un définisseur qui laisse son
+ * résultat dans %rax est immédiatement suivi de « ret %t » (même
+ * bloc, %t sans aucune autre occurrence), emit_return saute le
+ * rechargement depuis le slot — une instruction de moins par retour.
+ * Défınisseurs certifiés (tous laissent le résultat dans %rax, chemin
+ * chaud comme chemin froid) : arithmétique vérifiée add/sub/mul/div
+ * (pas mod : résultat dans %rdx) et ineg, formes « n » natives hors
+ * mod, appels directs vers une fonction TOM rendant un Int/UInt de
+ * 8 octets (do_call/fetch_result). Exclus : loads (règle A déjà
+ * optimale), constantes (const_props), flottants (xmm0), sret,
+ * builtins et externs (queues d'émission variées), cmp et get.*.
+ * Gardes : type de retour Int/UInt 8 octets non sret ; %t défini une
+ * seule fois, deux occurrences (déf + ret), jamais cible de store ;
+ * aucune marque de patron sur les deux instructions. */
+static void scan_ret_fusion(Ctx *c, const TomIrFunc *tf, bool *ret_skip,
+                            bool *ret_fuse_def,
+                            const bool *pat_skip, const bool *copy_marks,
+                            const bool *owned, const bool *ctor) {
+    Gen *g = c->g;
+    size_t ninstr = 0;
+    for (size_t b = 0; b < tf->nblocks; b++) ninstr += tf->blocks[b].count;
+    if (!ninstr) return;
+    /* Type de retour : scalaire Int/UInt de 8 octets rendu dans %rax. */
+    TType *rty = c->ret_ty;
+    if (c->ret_sret || !rty) return;
+    if (rty->kind != TK_INT && rty->kind != TK_UINT) return;
+    if (type_size(g, rty) != 8) return;
+    static const char *CHK_RAX[] = {
+        "iadd", "isub", "imul", "idiv", "uadd", "usub", "umul", "udiv", NULL
+    };
+    size_t gi = 0;
+    for (size_t b = 0; b < tf->nblocks; b++) {
+        const TomIrBlock *blk = &tf->blocks[b];
+        for (size_t j = 0; j < blk->count; j++, gi++) {
+            char *line = xstrdup(blk->instrs[j].text);
+            long pl, pc;
+            strip_position(line, &pl, &pc);
+            char lhs[128];
+            const char *rhs = NULL;
+            bool cand = line_def(line, lhs, sizeof lhs, &rhs) && j + 1 < blk->count;
+            /* L'instruction suivante doit être exactement « ret %lhs ». */
+            if (cand) {
+                char *nl = xstrdup(blk->instrs[j + 1].text);
+                strip_position(nl, &pl, &pc);
+                char rname[128];
+                size_t rn = 0;
+                const char *p = nl + 4;
+                if (strncmp(nl, "ret ", 4)) { free(nl); free(line); continue; }
+                while (*p == ' ') p++;
+                if (*p == '%') rname[rn++] = *p++;
+                while ((isalnum((unsigned char)*p) || *p == '_') && rn + 1 < sizeof rname)
+                    rname[rn++] = *p++;
+                rname[rn] = '\0';
+                while (*p == ' ') p++;
+                bool isret = rn > 1 && *p == '\0' && !strcmp(rname, lhs);
+                free(nl);
+                if (!isret) cand = false;
+            }
+            /* Kind du définisseur : laisse-t-il le résultat dans %rax ? */
+            bool rax_ok = false;
+            if (cand && !strncmp(rhs, "call @", 6)) {
+                const char *lp = strchr(rhs, '(');
+                const char *rp = lp ? match_paren(lp) : NULL;
+                if (lp && rp) {
+                    char *target = xstrndup(rhs + 6, (size_t)(lp - (rhs + 6)));
+                    char *argstr = xstrndup(lp + 1, (size_t)(rp - lp - 1));
+                    char **args = NULL;
+                    int nargs = argstr[0] ? parse_names_dyn(argstr, &args) : 0;
+                    FuncInfo *fi = find_func(g, target);
+                    if (fi && strncmp(target, "builtin.", 8) &&
+                        (int)fi->nparams == nargs &&
+                        (fi->ret->kind == TK_INT || fi->ret->kind == TK_UINT) &&
+                        type_size(g, fi->ret) == 8)
+                        rax_ok = true;
+                    for (int q = 0; q < nargs; q++) free(args[q]);
+                    free(args);
+                    free(argstr);
+                    free(target);
+                }
+            } else if (cand) {
+                /* Arithmétique : miroir exact du aiguillage de
+                 * translate_instr. */
+                char op[16];
+                size_t on = strcspn(rhs, " ");
+                if (on < sizeof op) {
+                    memcpy(op, rhs, on);
+                    op[on] = '\0';
+                    const char *rest = rhs + on + 1;
+                    const char *colon = strstr(rest, " : ");
+                    char *oplist = colon ? xstrndup(rest, (size_t)(colon - rest))
+                                         : xstrdup(rest);
+                    char **ops = NULL;
+                    int nops = parse_names_dyn(oplist, &ops);
+                    TType *ot = operand_type_of(g, rhs);
+                    TType *rt = result_type_of(g, rhs);
+                    if (rt && (rt->kind == TK_INT || rt->kind == TK_UINT) &&
+                        type_size(g, rt) == 8) {
+                        bool is_chk = false;
+                        for (int q = 0; CHK_RAX[q]; q++)
+                            if (!strcmp(op, CHK_RAX[q])) is_chk = true;
+                        if (is_chk && nops == 2) rax_ok = true;
+                        else if (!strcmp(op, "ineg") && nops == 1) rax_ok = true;
+                        else if (on > 0 && op[on - 1] == 'n' && op[0] != 'f' &&
+                                 nops >= 1 && (ot ? ot : rt)->kind != TK_FLOAT) {
+                            /* emit_native_arith : div dans %rax, mod dans
+                             * %rdx (exclu), formes additives/mul dans %rax. */
+                            if (strstr(op, "mod")) rax_ok = false;
+                            else if (strstr(op, "div")) rax_ok = true;
+                            else if (!strcmp(op, "iaddn") || !strcmp(op, "isubn") ||
+                                     !strcmp(op, "imuln") || !strcmp(op, "uaddn") ||
+                                     !strcmp(op, "usubn") || !strcmp(op, "umuln") ||
+                                     !strcmp(op, "inegn"))
+                                rax_ok = true;
+                        }
+                    }
+                    for (int q = 0; q < nops; q++) free(ops[q]);
+                    free(ops);
+                    free(oplist);
+                }
+            }
+            if (cand && !rax_ok) cand = false;
+            /* Recensement de %t sur toute la fonction. */
+            if (cand) {
+                size_t nocc = 0;
+                long def_gidx = -1;
+                bool multi_def = false, store_target = false;
+                size_t g2 = 0;
+                for (size_t b2 = 0; b2 < tf->nblocks; b2++) {
+                    const TomIrBlock *bk = &tf->blocks[b2];
+                    for (size_t j2 = 0; j2 < bk->count; j2++, g2++) {
+                        char *l2 = xstrdup(bk->instrs[j2].text);
+                        long q1, q2;
+                        strip_position(l2, &q1, &q2);
+                        char l2lhs[128];
+                        const char *l2rhs = NULL;
+                        bool is_def2 = line_def(l2, l2lhs, sizeof l2lhs, &l2rhs);
+                        bool is_store2 = !strncmp(l2, "store ", 6);
+                        char **tk = NULL;
+                        size_t nt2 = ir_name_tokens(l2, &tk);
+                        for (size_t q = 0; q < nt2; q++) {
+                            if (!strcmp(tk[q], lhs)) {
+                                nocc++;
+                                if (is_store2 && q == 0) store_target = true;
+                                if (is_def2 && q == 0 && !strcmp(tk[q], l2lhs)) {
+                                    if (def_gidx >= 0) multi_def = true;
+                                    else def_gidx = (long)g2;
+                                }
+                            }
+                            free(tk[q]);
+                        }
+                        free(tk);
+                        free(l2);
+                    }
+                }
+                if (nocc != 2 || def_gidx != (long)gi || multi_def || store_target)
+                    cand = false;
+            }
+            if (cand && (!window_clean(pat_skip, owned, ctor, ninstr, gi, gi + 1) ||
+                         copy_marks[gi] || copy_marks[gi + 1]))
+                cand = false;
+            if (cand) {
+                ret_skip[gi + 1] = true;
+                ret_fuse_def[gi] = true;
+            }
+            free(line);
+        }
+    }
+}
+
 /* Traduction d'une fonction du module : prologue, réception des
  * paramètres (miroir de la classification d'appel), blocs étiquetés. */
 static void translate_func(Gen *g, const TomIrFunc *tf, int fnidx) {
@@ -6459,7 +6652,10 @@ static void translate_func(Gen *g, const TomIrFunc *tf, int fnidx) {
     bool *copy_marks = calloc(ninstr ? ninstr : 1, sizeof *copy_marks);
     bool *read_skip = calloc(ninstr ? ninstr : 1, sizeof *read_skip);
     bool *const_skip = calloc(ninstr ? ninstr : 1, sizeof *const_skip);
-    if (!pat_owned || !pat_skip || !pat_ctor || !copy_marks || !read_skip || !const_skip) exit(70);
+    bool *ret_skip = calloc(ninstr ? ninstr : 1, sizeof *ret_skip);
+    bool *ret_fuse_def = calloc(ninstr ? ninstr : 1, sizeof *ret_fuse_def);
+    if (!pat_owned || !pat_skip || !pat_ctor || !copy_marks || !read_skip || !const_skip ||
+        !ret_skip || !ret_fuse_def) exit(70);
     scan_ctor_patterns(g, tf, pat_ctor, pat_skip);
     scan_push_patterns(tf, pat_owned, pat_skip);
     scan_copy_patterns(&c, tf, pat_skip, copy_marks, pat_owned, pat_ctor);
@@ -6467,6 +6663,10 @@ static void translate_func(Gen *g, const TomIrFunc *tf, int fnidx) {
     scan_const_props(&c, tf, const_skip, pat_skip, copy_marks, pat_owned, pat_ctor);
     for (size_t i = 0; i < ninstr; i++)
         if (read_skip[i] || const_skip[i]) pat_skip[i] = true;
+    /* Ret fusionné : après toutes les autres pré-passes, pour voir
+     * leurs marques (pat_skip inclut read_skip et const_skip). */
+    scan_ret_fusion(&c, tf, ret_skip, ret_fuse_def, pat_skip, copy_marks,
+                    pat_owned, pat_ctor);
     /* Spill des paramètres APRÈS les pré-passes : la règle C peut
      * rediriger le slot d'un paramètre vers celui de sa variable
      * locale, et le spill doit alors écrire dans le slot redirigé.
@@ -6475,12 +6675,17 @@ static void translate_func(Gen *g, const TomIrFunc *tf, int fnidx) {
     c.pat_owned = pat_owned;
     c.pat_skip = pat_skip;
     c.pat_ctor = pat_ctor;
+    c.ret_skip = ret_skip;
     size_t gidx = 0;
     for (size_t b = 0; b < tf->nblocks && !g->failed; b++) {
         houtl(&g->text, ".L%s_%s:", lpref, tf->blocks[b].label);
         for (size_t j = 0; j < tf->blocks[b].count && !g->failed; j++) {
             c.pat_idx = gidx++;
+            /* Ret fusionné : pendant le définisseur certifié, les
+             * émetteurs sautent le store mort du résultat. */
+            c.suppress_store = ret_fuse_def[c.pat_idx];
             translate_instr(&c, tf->blocks[b].instrs[j].text);
+            c.suppress_store = false;
         }
     }
     free(pat_owned);
@@ -6489,6 +6694,8 @@ static void translate_func(Gen *g, const TomIrFunc *tf, int fnidx) {
     free(copy_marks);
     free(read_skip);
     free(const_skip);
+    free(ret_skip);
+    free(ret_fuse_def);
     for (int i = 0; i < c.nvals; i++) free(c.vals[i].name);
     free(c.vals);
     free(c.clo_names);
