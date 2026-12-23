@@ -399,3 +399,37 @@ charges réelles (moteur d'échecs).
 Correction : corpus natif 151 PASS / 3 échecs préexistants (X025,
 X110, M005) ; suite compilateur 20 PASS / 317 FAIL = baseline
 Windows ; sorties des 9 benches identiques avant/après.
+
+### 11. cbr fusionné — saut direct sur les drapeaux du cmp (commit « Backend natif : cbr fusionné — saut direct sur les drapeaux du cmp »)
+
+Nouvelle pré-passe `scan_cbr_fusion` : quand une comparaison (`cmp lt`,
+`eq`…) dont le résultat Bool n'a pour seule occurrence le `cbr` qui
+suit immédiatement, la matérialisation du booléen (setcc, movzbq,
+store) puis son test (`cmpb $0`) sont mortes — les drapeaux du `cmpq`
+suffisent, le `cbr` émet un saut conditionnel direct.
+
+- `cbr_cond[gi+1]` code le saut (jl/jle/jg/jge signés, jb/jbe/ja/jae
+  non signés, je pour eq) ; `cbr_fuse_def[gi]` pose `Ctx.defer_cmp`
+  pendant le définisseur : `emit_cmp` (branche Int/UInt) et `emit_eq`
+  (branche scalaire) sautent setcc/movzbq/store. Les deux instructions
+  sont adjacentes dans le même bloc : rien ne touche les drapeaux
+  entre le `cmpq` et le saut.
+- Définisseurs certifiés (miroir de l'aiguillage) : `cmp` cop
+  lt/le/gt/ge avec type opérande Int/UInt ; `eq` Int/UInt. Type
+  résultat lu dans l'annotation `-> Bool` (`result_type_of` a un cas
+  spécial « cmp » qui rend Int — ne pas l'utiliser). Exclus :
+  flottants, Byte/Bool/IOERR, String, types utilisateur (helpers).
+- Recensement factorisé dans `census_name`, partagé avec
+  `scan_ret_fusion`.
+
+Gain mesuré (A/B appariée entrelacée, 21–31 paires, 6 passes) :
+**e_appels 1,04–1,13× (6/6 passes positives, médiane ~1,07)** — la
+tête de boucle passe de 7 à 4 instructions ; **g_dense ~1,08–1,12×
+(5/6 passes, médiane ~1,10)** ; f_zeta et a_push positifs mais dans le
+bruit. La fusion déclenche sur les 9 benches (jusqu'à 6 sites sur
+f_zeta). Premier gain nettement mesurable depuis les optimisations
+structurelles du début de branche.
+
+Correction : corpus natif 151 PASS / 3 échecs préexistants (X025,
+X110, M005) ; suite compilateur 20 PASS / 317 FAIL = baseline
+Windows ; sorties des 9 benches identiques avant/après.
