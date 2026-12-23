@@ -4776,6 +4776,290 @@ static void scan_push_patterns(const TomIrFunc *src, bool *owned, bool *skip) {
 }
 
 /* ------------------------------------------------------------------ */
+/* Pré-passe « copies » : suppression des copies load/store redondantes */
+/* par redirection de slot (même indexation globale que les patrons    */
+/* accumulateur/constructeur : tableaux indexés par l'indice global    */
+/* d'instruction dans la fonction).                                    */
+/*                                                                     */
+/* Règle A (aliasing de load) : « %t = load %s » est supprimé et %t   */
+/* partage le slot de %s quand tous les usages de %t sont dans le     */
+/* même bloc, après le load, qu'aucun « store %s » n'intervient entre */
+/* le load et le dernier usage, et que %t n'est jamais cible d'un     */
+/* store. Entre le point de load et un usage, l'exécution est         */
+/* linéaire dans le bloc (les terminateurs sont en fin de bloc) : le  */
+/* slot de %s n'y est pas modifié, et lire le slot revient à lire la  */
+/* valeur que la copie aurait figée.                                  */
+/*                                                                     */
+/* Règle B (fusion def + store) : « %t = <définisseur> » immédiatement */
+/* suivi de « store %s1, %t », %t n'ayant aucun autre usage : %t      */
+/* partage le slot de %s1 et le store est supprimé — le définisseur   */
+/* écrit son résultat directement dans le slot cible. Tout définisseur */
+/* est accepté sauf « alloc » (rien à émettre) et « make.* » (copies  */
+/* champ à champ entrelacées lecture/écriture sur la pile) ; pour un  */
+/* définisseur « load », la copie va directement de la source vers    */
+/* la cible.                                                          */
+/*                                                                     */
+/* Toute instruction déjà marquée par les patrons accumulateur ou     */
+/* constructeur dans la fenêtre de sûreté fait échouer la candidate : */
+/* les mécanismes ne se chevauchent pas.                              */
+
+typedef struct {
+    char *name;          /* jeton « %nom » */
+    long def_gidx;       /* indice global de la définition, -1 sinon */
+    size_t def_block;
+    bool multi_def;      /* défini plus d'une fois : exclu des règles */
+    size_t *occ_gidx;    /* occurrences (définition comprise) */
+    size_t *occ_block;
+    size_t nocc, capocc;
+    bool store_target;
+    bool redirected;
+} CopyName;
+
+typedef struct {
+    size_t gidx;
+    char *target;        /* jeton « %nom » cible du store */
+} StoreSite;
+
+static CopyName *copy_name_find(CopyName **tab, size_t *n, size_t *cap, const char *name) {
+    for (size_t i = 0; i < *n; i++)
+        if (!strcmp((*tab)[i].name, name)) return &(*tab)[i];
+    if (*n == *cap) {
+        *cap = *cap ? *cap * 2 : 64;
+        *tab = realloc(*tab, *cap * sizeof **tab);
+        if (!*tab) exit(70);
+    }
+    CopyName *cn = &(*tab)[(*n)++];
+    memset(cn, 0, sizeof *cn);
+    cn->name = xstrdup(name);
+    cn->def_gidx = -1;
+    return cn;
+}
+
+/* Recherche seule (pas d'ajout) : les passes 2 et 3 ne doivent pas
+ * réallouer le tableau sous les pointeurs déjà tenus. */
+static CopyName *copy_name_lookup(CopyName *tab, size_t n, const char *name) {
+    for (size_t i = 0; i < n; i++)
+        if (!strcmp(tab[i].name, name)) return &tab[i];
+    return NULL;
+}
+
+static void copy_name_occ(CopyName *cn, size_t gidx, size_t block) {
+    if (cn->nocc == cn->capocc) {
+        cn->capocc = cn->capocc ? cn->capocc * 2 : 8;
+        cn->occ_gidx = realloc(cn->occ_gidx, cn->capocc * sizeof *cn->occ_gidx);
+        cn->occ_block = realloc(cn->occ_block, cn->capocc * sizeof *cn->occ_block);
+        if (!cn->occ_gidx || !cn->occ_block) exit(70);
+    }
+    cn->occ_gidx[cn->nocc] = gidx;
+    cn->occ_block[cn->nocc] = block;
+    cn->nocc++;
+}
+
+/* Jetons « %nom » d'un texte IR, en ignorant les littéraux entre
+ * guillemets (échappement « \x » pris en compte). */
+static size_t ir_name_tokens(const char *s, char ***out) {
+    size_t n = 0, cap = 0;
+    char **toks = NULL;
+    bool inq = false;
+    for (const char *p = s; *p; p++) {
+        if (inq) {
+            if (*p == '\\' && p[1]) p++;
+            else if (*p == '"') inq = false;
+            continue;
+        }
+        if (*p == '"') { inq = true; continue; }
+        if (*p != '%') continue;
+        const char *q = p + 1;
+        while (isalnum((unsigned char)*q) || *q == '_') q++;
+        if (q == p + 1) continue;
+        if (n == cap) {
+            cap = cap ? cap * 2 : 8;
+            toks = realloc(toks, cap * sizeof *toks);
+            if (!toks) exit(70);
+        }
+        toks[n++] = xstrndup(p, (size_t)(q - p));
+        p = q - 1;
+    }
+    *out = toks;
+    return n;
+}
+
+/* La fenêtre [g0, g1] ne touche aucune instruction déjà marquée par
+ * les patrons accumulateur/constructeur. */
+static bool window_clean(const bool *skip, const bool *owned, const bool *ctor,
+                         size_t ninstr, size_t g0, size_t g1) {
+    for (size_t i = g0; i <= g1 && i < ninstr; i++)
+        if (skip[i] || owned[i] || ctor[i]) return false;
+    return true;
+}
+
+static void scan_copy_patterns(Ctx *c, const TomIrFunc *tf, bool *skip,
+                               const bool *owned, const bool *ctor) {
+    size_t ninstr = 0;
+    for (size_t b = 0; b < tf->nblocks; b++) ninstr += tf->blocks[b].count;
+    if (!ninstr) return;
+
+    /* 1. Recensement : occurrences, définitions, cibles de store. */
+    CopyName *names = NULL;
+    size_t nnames = 0, capnames = 0;
+    StoreSite *stores = NULL;
+    size_t nstores = 0, capstores = 0;
+    size_t gi = 0;
+    for (size_t b = 0; b < tf->nblocks; b++) {
+        const TomIrBlock *blk = &tf->blocks[b];
+        for (size_t j = 0; j < blk->count; j++, gi++) {
+            char *line = xstrdup(blk->instrs[j].text);
+            long pl, pc;
+            strip_position(line, &pl, &pc);
+            char lhs[128];
+            const char *rhs = NULL;
+            bool is_def = line_def(line, lhs, sizeof lhs, &rhs);
+            char **toks = NULL;
+            size_t nt = ir_name_tokens(line, &toks);
+            bool is_store = !strncmp(line, "store ", 6);
+            for (size_t q = 0; q < nt; q++) {
+                CopyName *cn = copy_name_find(&names, &nnames, &capnames, toks[q]);
+                copy_name_occ(cn, gi, b);
+                if (is_store && q == 0) cn->store_target = true;
+                if (is_def && q == 0 && !strcmp(toks[q], lhs)) {
+                    if (cn->def_gidx >= 0) cn->multi_def = true;
+                    else { cn->def_gidx = (long)gi; cn->def_block = b; }
+                }
+            }
+            if (is_store && nt >= 1) {
+                if (nstores == capstores) {
+                    capstores = capstores ? capstores * 2 : 16;
+                    stores = realloc(stores, capstores * sizeof *stores);
+                    if (!stores) exit(70);
+                }
+                stores[nstores].gidx = gi;
+                stores[nstores].target = xstrdup(toks[0]);
+                nstores++;
+            }
+            for (size_t q = 0; q < nt; q++) free(toks[q]);
+            free(toks);
+            free(line);
+        }
+    }
+
+    /* 2. Règle B : fusion déf + store immédiat. */
+    gi = 0;
+    for (size_t b = 0; b < tf->nblocks; b++) {
+        const TomIrBlock *blk = &tf->blocks[b];
+        for (size_t j = 0; j < blk->count; j++, gi++) {
+            char *line = xstrdup(blk->instrs[j].text);
+            long pl, pc;
+            strip_position(line, &pl, &pc);
+            char lhs[128];
+            const char *rhs = NULL;
+            bool cand = line_def(line, lhs, sizeof lhs, &rhs) && j + 1 < blk->count;
+            CopyName *cn = cand ? copy_name_lookup(names, nnames, lhs) : NULL;
+            if (cand && (!cn || cn->def_gidx != (long)gi || cn->multi_def ||
+                         cn->store_target || cn->redirected || cn->nocc != 2))
+                cand = false;
+            char *nl = NULL;
+            char **ntoks = NULL;
+            size_t nnt = 0;
+            if (cand) {
+                nl = xstrdup(blk->instrs[j + 1].text);
+                strip_position(nl, &pl, &pc);
+                nnt = ir_name_tokens(nl, &ntoks);
+                if (strncmp(nl, "store ", 6) || nnt != 2 || strcmp(ntoks[1], lhs) ||
+                    !window_clean(skip, owned, ctor, ninstr, gi, gi + 1) ||
+                    !strncmp(rhs, "alloc", 5) || !strncmp(rhs, "make.", 5))
+                    cand = false;
+            }
+            if (cand) {
+                Val *vt = ctx_find(c, lhs);
+                Val *vs = ctx_find(c, ntoks[0]);
+                if (!vt || !vs) cand = false;
+                else {
+                    vt->disp = vs->disp;
+                    cn->redirected = true;
+                    skip[gi + 1] = true;
+                }
+            }
+            if (nl) {
+                for (size_t q = 0; q < nnt; q++) free(ntoks[q]);
+                free(ntoks);
+                free(nl);
+            }
+            free(line);
+        }
+    }
+
+    /* 3. Règle A : aliasing des load. */
+    gi = 0;
+    for (size_t b = 0; b < tf->nblocks; b++) {
+        const TomIrBlock *blk = &tf->blocks[b];
+        for (size_t j = 0; j < blk->count; j++, gi++) {
+            char *line = xstrdup(blk->instrs[j].text);
+            long pl, pc;
+            strip_position(line, &pl, &pc);
+            char lhs[128];
+            const char *rhs = NULL;
+            bool cand = line_def(line, lhs, sizeof lhs, &rhs) &&
+                        !strncmp(rhs, "load ", 5);
+            CopyName *cn = cand ? copy_name_lookup(names, nnames, lhs) : NULL;
+            if (cand && (!cn || cn->def_gidx != (long)gi || cn->multi_def ||
+                         cn->store_target || cn->redirected))
+                cand = false;
+            char *src = NULL;
+            if (cand) {
+                /* Source du load : jeton « %nom » après « load ». */
+                const char *p = rhs + 5;
+                while (*p == ' ') p++;
+                if (*p != '%') { cand = false; }
+                else {
+                    const char *q = p + 1;
+                    while (isalnum((unsigned char)*q) || *q == '_') q++;
+                    src = xstrndup(p, (size_t)(q - p));
+                }
+            }
+            CopyName *cs = cand ? copy_name_lookup(names, nnames, src) : NULL;
+            Val *vt = cand ? ctx_find(c, lhs) : NULL;
+            Val *vs = cand ? ctx_find(c, src) : NULL;
+            if (cand && (!cs || cs->redirected || cs->multi_def || !vt || !vs))
+                cand = false;
+            size_t last_use = gi;
+            if (cand) {
+                for (size_t k = 0; k < cn->nocc; k++) {
+                    if (cn->occ_gidx[k] == gi) continue;   /* la définition */
+                    if (cn->occ_block[k] != b || cn->occ_gidx[k] <= gi) {
+                        cand = false;
+                        break;
+                    }
+                    if (cn->occ_gidx[k] > last_use) last_use = cn->occ_gidx[k];
+                }
+            }
+            if (cand) {
+                for (size_t k = 0; k < nstores; k++)
+                    if (!strcmp(stores[k].target, src) && stores[k].gidx > gi &&
+                        stores[k].gidx <= last_use) { cand = false; break; }
+            }
+            if (cand && !window_clean(skip, owned, ctor, ninstr, gi, last_use))
+                cand = false;
+            if (cand) {
+                vt->disp = vs->disp;
+                cn->redirected = true;
+                skip[gi] = true;
+            }
+            free(src);
+            free(line);
+        }
+    }
+
+    for (size_t i = 0; i < nnames; i++) {
+        free(names[i].name);
+        free(names[i].occ_gidx);
+        free(names[i].occ_block);
+    }
+    free(names);
+    for (size_t i = 0; i < nstores; i++) free(stores[i].target);
+    free(stores);
+}
+
+/* ------------------------------------------------------------------ */
 /* Traduction d'une instruction (texte canonique de spec/ir.md)        */
 
 static void translate_instr(Ctx *c, const char *text) {
@@ -5639,6 +5923,7 @@ static void translate_func(Gen *g, const TomIrFunc *tf, int fnidx) {
     if (!pat_owned || !pat_skip || !pat_ctor) exit(70);
     scan_ctor_patterns(g, tf, pat_ctor, pat_skip);
     scan_push_patterns(tf, pat_owned, pat_skip);
+    scan_copy_patterns(&c, tf, pat_skip, pat_owned, pat_ctor);
     c.pat_owned = pat_owned;
     c.pat_skip = pat_skip;
     c.pat_ctor = pat_ctor;

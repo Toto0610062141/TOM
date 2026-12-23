@@ -121,3 +121,47 @@ chaud. Mesure A/B ciblée (binaires alternés, 15 paires, médiane,
 Correction : corpus natif 151 PASS / 3 échecs préexistants
 identiques ; suite compiler 20/317 inchangée ; sorties des benches
 identiques.
+
+### 3. Élimination des copies load/store par redirection de slot (commit « Backend natif : suppression des copies load/store redondantes »)
+
+L'IR est une machine load/store : chaque accès à une variable `%sN`
+passe par une copie slot→slot (`%t = load %s` puis `store %s, %t`).
+La pré-passe `scan_copy_patterns` (nativegen.c, même indexation
+globale que les patrons accumulateur/constructeur) supprime ces
+copies par **redirection de slot** (le `Val` du temporaire partage le
+`disp` de la variable), avec deux règles de sûreté :
+
+- **Règle A (aliasing de load)** : `%t = load %s` est supprimé quand
+  tous les usages de %t sont dans le même bloc, après le load, sans
+  `store %s` entre les deux, et %t n'est jamais cible de store.
+  Entre le point de load et un usage l'exécution est linéaire dans
+  le bloc (terminateurs en fin de bloc) : le slot n'y est pas modifié.
+- **Règle B (fusion def + store)** : `%t = <définisseur>` immédiatement
+  suivi de `store %s1, %t`, %t sans autre usage : le définisseur écrit
+  son résultat directement dans le slot cible, le store est supprimé
+  (tout définisseur sauf `alloc` et `make.*`).
+
+Toute instruction déjà marquée par les patrons accumulateur ou
+constructeur dans la fenêtre de sûreté fait échouer la candidate.
+Mesure A/B ciblée (binaires alternés, 15 paires, médiane, 2 passes) :
+
+| Bench | avant | après | gain |
+|---|---|---|---|
+| d_struct | 0,040 s | 0,022 s | **1,75–1,82×** |
+| e_appels | 0,117–0,256 s | 0,085–0,171 s | **1,38–1,50×** |
+| g_dense | 0,086–0,109 s | 0,072–0,088 s | **1,20–1,25×** |
+| b_cow | 0,023 s | 0,020 s | 1,17× |
+| autres | — | — | neutres (± 2 %) |
+
+Correction : corpus natif 151 PASS / 3 échecs préexistants
+identiques ; suite compiler 20/317 inchangée ; sorties identiques.
+
+### État cumulé (natif/C11, médiane de 5, après les 3 optimisations)
+
+a_push 1,23× · b_cow 1,18× · c1 1,59× · c2_concat_long **4,13×** ·
+d_struct 1,45× · e_appels 2,67× · f_zeta 1,44× · g_dense 2,31× ·
+detach 1,26× (baseline du portage : 1,00 / 1,00 / 1,03 / 3,91 /
+2,00 / 6,03 / 1,79 / 3,98 / 1,00). Reste à attaquer :
+c2_concat_long (concaténations de chaînes — appels runtime non
+inlinés type `tom_b_concat`), puis les constantes matérialisées en
+slot dans les boucles (`movabsq` + store à chaque itération).
