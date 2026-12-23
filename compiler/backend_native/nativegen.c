@@ -5117,6 +5117,75 @@ static void scan_copy_patterns(Ctx *c, const TomIrFunc *tf, bool *skip,
         }
     }
 
+    /* 4. Règle C : fusion alloc + store de paramètre. Le frontal copie
+     * chaque paramètre dans une variable locale (« %d = alloc » puis
+     * « store %d, %s ») ; la copie coûte 2 instructions par appel.
+     * On aliasé le slot de la SOURCE %s vers celui de %d et on supprime
+     * le store : le spill du paramètre (émission, après les pré-passes)
+     * écrit directement dans le slot de %d. Choisir ce sens de
+     * redirection préserve les alias de la règle A (qui pointent vers
+     * le slot de %d). Gardes : %s n'apparaît nulle part ailleurs dans
+     * la fonction (sinon une mutation de %d serait visible au travers
+     * de %s, ou deux variables partageraient le slot) ; %d n'est pas
+     * déjà redirigé ; type scalaire (les paramètres agrégats passent
+     * par référence) ; aucune marque de patron sur les deux
+     * instructions. */
+    gi = 0;
+    for (size_t b = 0; b < tf->nblocks; b++) {
+        const TomIrBlock *blk = &tf->blocks[b];
+        for (size_t j = 0; j < blk->count; j++, gi++) {
+            char *line = xstrdup(blk->instrs[j].text);
+            long pl, pc;
+            strip_position(line, &pl, &pc);
+            char lhs[128];
+            const char *rhs = NULL;
+            bool cand = line_def(line, lhs, sizeof lhs, &rhs) &&
+                        !strncmp(rhs, "alloc", 5) && j + 1 < blk->count;
+            CopyName *cd = cand ? copy_name_lookup(names, nnames, lhs) : NULL;
+            if (cand && (!cd || cd->def_gidx != (long)gi || cd->multi_def ||
+                         cd->redirected))
+                cand = false;
+            char *nl = NULL;
+            char **ntoks = NULL;
+            size_t nnt = 0;
+            CopyName *cs = NULL;
+            if (cand) {
+                nl = xstrdup(blk->instrs[j + 1].text);
+                strip_position(nl, &pl, &pc);
+                nnt = ir_name_tokens(nl, &ntoks);
+                if (strncmp(nl, "store ", 6) || nnt != 2 || strcmp(ntoks[0], lhs))
+                    cand = false;
+            }
+            if (cand) {
+                cs = copy_name_lookup(names, nnames, ntoks[1]);
+                /* %s ne doit apparaître nulle part ailleurs */
+                if (!cs || cs->nocc != 1 || cs->redirected) cand = false;
+            }
+            if (cand) {
+                /* occurrences de %d toutes à partir de l'alloc */
+                for (size_t k = 0; k < cd->nocc; k++)
+                    if (cd->occ_gidx[k] < gi) { cand = false; break; }
+            }
+            Val *vd = cand ? ctx_find(c, lhs) : NULL;
+            Val *vs = (cand && cs) ? ctx_find(c, ntoks[1]) : NULL;
+            if (cand && (!vd || !vs || type_size(c->g, vd->ty) > 8)) cand = false;
+            if (cand && (!window_clean(skip, owned, ctor, ninstr, gi, gi + 1)))
+                cand = false;
+            if (cand) {
+                vs->disp = vd->disp;
+                cs->redirected = true;
+                skip[gi + 1] = true;
+                copy_marks[gi + 1] = true;
+            }
+            if (nl) {
+                for (size_t t = 0; t < nnt; t++) free(ntoks[t]);
+                free(ntoks);
+                free(nl);
+            }
+            free(line);
+        }
+    }
+
     for (size_t i = 0; i < nnames; i++) {
         free(names[i].name);
         free(names[i].occ_gidx);
@@ -6181,7 +6250,6 @@ static void translate_func(Gen *g, const TomIrFunc *tf, int fnidx) {
 #endif
     houtl(&g->text, "%s:", tf->name);
     ctx_prologue(&c);
-    spill_params(&c, fi->ret, fi->ptypes, fi->pnames, (int)fi->nparams);
     /* Pré-passe patron accumulateur : reconnaît « place =
      * array_push(place, e) » dans chaque bloc et marque les appels
      * owned et les instructions absorbées (indices globaux). */
@@ -6201,6 +6269,11 @@ static void translate_func(Gen *g, const TomIrFunc *tf, int fnidx) {
     scan_const_props(&c, tf, const_skip, pat_skip, copy_marks, pat_owned, pat_ctor);
     for (size_t i = 0; i < ninstr; i++)
         if (read_skip[i] || const_skip[i]) pat_skip[i] = true;
+    /* Spill des paramètres APRÈS les pré-passes : la règle C peut
+     * rediriger le slot d'un paramètre vers celui de sa variable
+     * locale, et le spill doit alors écrire dans le slot redirigé.
+     * Les pré-passes n'émettent rien : l'ordre de sortie est inchangé. */
+    spill_params(&c, fi->ret, fi->ptypes, fi->pnames, (int)fi->nparams);
     c.pat_owned = pat_owned;
     c.pat_skip = pat_skip;
     c.pat_ctor = pat_ctor;

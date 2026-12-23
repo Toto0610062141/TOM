@@ -267,3 +267,25 @@ Mesure A/B appariée (15–21 paires, passes congruentes) :
 
 Correction : corpus natif 151 PASS / 3 échecs préexistants (dont
 X006/X011/X012, diagnostics d'overflow exacts) ; sorties identiques.
+
+### 7. Fusion alloc + store de paramètre (règle C des copies, commit « Backend natif : fusion des copies de paramètres (alloc + store) »)
+
+Le frontal copie chaque paramètre dans une variable locale
+(`%d = alloc` puis `store %d, %param`) — 2 instructions par appel.
+La règle C de `scan_copy_patterns` aliasé le slot de la source %s vers
+celui de %d et supprime le store : le spill du paramètre (désormais
+émis **après** les pré-passes, qui n'émettent rien) écrit directement
+dans le slot de %d. Ce sens de redirection préserve les alias de la
+règle A (qui pointent vers le slot de %d). Gardes : %s n'apparaît
+nulle part ailleurs dans la fonction (sinon une mutation de %d serait
+visible au travers de %s, ou deux variables partageraient le slot) ;
+%d pas déjà redirigé ; type scalaire (paramètres agrégats passés par
+référence) ; aucune marque de patron sur les deux instructions.
+
+Mesure A/B appariée (15–21 paires, 4 passes) : e_appels **1,05–1,20×**
+(médiane ~1,1× ; la copie disparaît dans feuille et fib, vérifié par
+diff d'asm — seul changement) ; autres benches neutres (g_dense n'a
+pas de paramètres : variation = bruit).
+
+Correction : corpus natif 151 PASS / 3 échecs préexistants ; sorties
+identiques.
