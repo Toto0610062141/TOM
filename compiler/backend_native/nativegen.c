@@ -4915,6 +4915,7 @@ static bool window_clean(const bool *skip, const bool *owned, const bool *ctor,
 }
 
 static void scan_copy_patterns(Ctx *c, const TomIrFunc *tf, bool *skip,
+                               bool *copy_marks,
                                const bool *owned, const bool *ctor) {
     size_t ninstr = 0;
     for (size_t b = 0; b < tf->nblocks; b++) ninstr += tf->blocks[b].count;
@@ -4998,6 +4999,7 @@ static void scan_copy_patterns(Ctx *c, const TomIrFunc *tf, bool *skip,
                     vt->disp = vs->disp;
                     cn->redirected = true;
                     skip[gi + 1] = true;
+                    copy_marks[gi + 1] = true;
                 }
             }
             if (nl) {
@@ -5064,6 +5066,7 @@ static void scan_copy_patterns(Ctx *c, const TomIrFunc *tf, bool *skip,
                 vt->disp = vs->disp;
                 cn->redirected = true;
                 skip[gi] = true;
+                copy_marks[gi] = true;
             }
             free(src);
             free(line);
@@ -5078,6 +5081,91 @@ static void scan_copy_patterns(Ctx *c, const TomIrFunc *tf, bool *skip,
     free(names);
     for (size_t i = 0; i < nstores; i++) free(stores[i].target);
     free(stores);
+}
+
+/* Pré-passe « lectures pures » : élimine les couples retain/release qui
+ * encadrent une lecture get.index. Entre les deux, le compteur de
+ * références de l'objet ne peut pas bouger — le motif n'autorise que
+ * des « load » et des « get.index » dont %t est l'opérande tableau :
+ * pas d'appel, pas de store, pas d'autre opération de comptage sur
+ * %t — donc retain puis release est un no-op net (même quand %t
+ * partage le slot d'une variable depuis la règle A : aucun store
+ * n'intervient entre les deux). Le motif est strict : retain %t, puis
+ * uniquement loads et get.index sur %t, puis release %t. Toute marque
+ * des patrons accumulateur/constructeur dans la fenêtre fait échouer
+ * la candidate ; les marques des copies pures (copy_marks), sans effet
+ * sémantique, sont tolérées. */
+static void scan_read_patterns(const TomIrFunc *tf, bool *read_skip,
+                                const bool *pat_skip, const bool *copy_marks,
+                                const bool *owned, const bool *ctor) {
+    size_t gi = 0;
+    for (size_t b = 0; b < tf->nblocks; b++) {
+        const TomIrBlock *blk = &tf->blocks[b];
+        size_t n = blk->count;
+        char **lines = calloc(n ? n : 1, sizeof *lines);
+        if (!lines) exit(70);
+        for (size_t j = 0; j < n; j++) {
+            lines[j] = xstrdup(blk->instrs[j].text);
+            long pl, pc;
+            strip_position(lines[j], &pl, &pc);
+        }
+        for (size_t j = 0; j < n; j++, gi++) {
+            if (strncmp(lines[j], "retain ", 7)) continue;
+            const char *p = lines[j] + 7;
+            while (*p == ' ') p++;
+            if (*p != '%') continue;
+            const char *q = p + 1;
+            while (isalnum((unsigned char)*q) || *q == '_') q++;
+            char *tmp = xstrndup(p, (size_t)(q - p));
+            size_t tl = strlen(tmp);
+            for (size_t k = j + 1; k < n; k++) {
+                size_t gk = gi + (k - j);
+                if (owned[gk] || ctor[gk] || (pat_skip[gk] && !copy_marks[gk]))
+                    break;
+                const char *ln = lines[k];
+                if (!strncmp(ln, "release ", 8)) {
+                    const char *r = ln + 8;
+                    while (*r == ' ') r++;
+                    if (!strncmp(r, tmp, tl) && !isalnum((unsigned char)r[tl]) &&
+                        r[tl] != '_') {
+                        read_skip[gi] = true;
+                        read_skip[gk] = true;
+                    }
+                    break;   /* un release termine toujours la fenêtre */
+                }
+                /* « load » (forme « %x = load %s : T ») ou get.index */
+                char lhs2[128];
+                const char *rhs2 = NULL;
+                if (line_def(ln, lhs2, sizeof lhs2, &rhs2) &&
+                    !strncmp(rhs2, "load ", 5))
+                    continue;
+                /* get.index dont %t est l'unique opérande mentionné */
+                if (line_def(ln, lhs2, sizeof lhs2, &rhs2) &&
+                    !strncmp(rhs2, "get.index ", 10)) {
+                    char **toks = NULL;
+                    size_t nt = ir_name_tokens(ln, &toks);
+                    size_t occ = 0;
+                    int array_pos = -1;
+                    for (size_t t = 0; t < nt; t++) {
+                        if (!strcmp(toks[t], tmp)) {
+                            occ++;
+                            array_pos = (int)t;
+                        }
+                    }
+                    /* %t doit être l'opérande tableau (1er jeton après
+                     * le lhs) et n'apparaître nulle part ailleurs */
+                    bool ok = occ == 1 && array_pos == 1;
+                    for (size_t t = 0; t < nt; t++) free(toks[t]);
+                    free(toks);
+                    if (ok) continue;
+                }
+                break;
+            }
+            free(tmp);
+        }
+        for (size_t j = 0; j < n; j++) free(lines[j]);
+        free(lines);
+    }
 }
 
 /* ------------------------------------------------------------------ */
@@ -5939,10 +6027,15 @@ static void translate_func(Gen *g, const TomIrFunc *tf, int fnidx) {
     bool *pat_owned = calloc(ninstr ? ninstr : 1, sizeof *pat_owned);
     bool *pat_skip = calloc(ninstr ? ninstr : 1, sizeof *pat_skip);
     bool *pat_ctor = calloc(ninstr ? ninstr : 1, sizeof *pat_ctor);
-    if (!pat_owned || !pat_skip || !pat_ctor) exit(70);
+    bool *copy_marks = calloc(ninstr ? ninstr : 1, sizeof *copy_marks);
+    bool *read_skip = calloc(ninstr ? ninstr : 1, sizeof *read_skip);
+    if (!pat_owned || !pat_skip || !pat_ctor || !copy_marks || !read_skip) exit(70);
     scan_ctor_patterns(g, tf, pat_ctor, pat_skip);
     scan_push_patterns(tf, pat_owned, pat_skip);
-    scan_copy_patterns(&c, tf, pat_skip, pat_owned, pat_ctor);
+    scan_copy_patterns(&c, tf, pat_skip, copy_marks, pat_owned, pat_ctor);
+    scan_read_patterns(tf, read_skip, pat_skip, copy_marks, pat_owned, pat_ctor);
+    for (size_t i = 0; i < ninstr; i++)
+        if (read_skip[i]) pat_skip[i] = true;
     c.pat_owned = pat_owned;
     c.pat_skip = pat_skip;
     c.pat_ctor = pat_ctor;
@@ -5957,6 +6050,8 @@ static void translate_func(Gen *g, const TomIrFunc *tf, int fnidx) {
     free(pat_owned);
     free(pat_skip);
     free(pat_ctor);
+    free(copy_marks);
+    free(read_skip);
     for (int i = 0; i < c.nvals; i++) free(c.vals[i].name);
     free(c.vals);
     free(c.clo_names);

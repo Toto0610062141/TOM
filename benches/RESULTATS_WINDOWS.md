@@ -209,3 +209,29 @@ Les fourchettes reflètent le caractère bimodal des défauts de page
 Windows (voir leçon ci-dessus) ; les sorties restent identiques au C11
 sur les 9 benches, corpus natif 151 PASS / 3 échecs préexistants,
 suite compiler 20 PASS / 317 FAIL (baseline inchangé).
+
+### 5. Élimination des couples retain/release autour des lectures pures (commit « Backend natif : élimination des retain/release autour des lectures get.index »)
+
+Le IR encadre chaque lecture `a[i]` d'un couple `retain %t` /
+`release %t` qui maintient le tableau vivant pendant l'accès. Quand
+rien entre les deux ne peut libérer l'objet, ce couple est un **no-op
+net** (le compteur est incrémenté puis décrémenté, jamais libéré).
+La pré-passe `scan_read_patterns` élimine ces couples sous un motif
+strict : `retain %t`, puis uniquement des `load` et des `get.index`
+dont %t est l'opérande tableau (pas d'appel, pas de store, pas
+d'autre opération de comptage), puis `release %t`. Les marques des
+patrons accumulateur/constructeur dans la fenêtre font échouer la
+candidate ; celles des copies pures (sans effet sémantique) sont
+tolérées (tableau `copy_marks` distinct).
+
+Mesure A/B appariée (15–21 paires alternées, 4–5 passes congruentes) :
+
+| Bench | avant | après | gain |
+|---|---|---|---|
+| g_dense | 0,051–0,053 s | 0,022–0,025 s | **2,1–2,3×** |
+| f_zeta | 0,211–0,219 s | 0,188–0,189 s | 1,13–1,16× |
+| autres | — | — | neutres (asm d'e_appels byte-identique, vérifié par diff) |
+
+Le corps de la boucle chaude de g_dense (bb8) passe de 110 à 72
+lignes d'assembleur (−35 %). Correction : corpus natif 151 PASS /
+3 échecs préexistants ; sorties identiques.
