@@ -1189,6 +1189,8 @@ typedef struct {
     char *name;
     TType *ty;
     long disp; /* déplacement de l'octet 0 de la valeur depuis %rbp */
+    bool is_const;  /* constante propagée : le slot n'est jamais écrit */
+    int64_t cval;    /* valeur, tenant dans un imm32 signé (garde de la pré-passe) */
 } Val;
 
 typedef struct Ctx Ctx;
@@ -1280,6 +1282,8 @@ static Val *ctx_reg(Ctx *c, const char *name, TType *ty) {
     v = &c->vals[c->nvals++];
     v->name = xstrdup(name);
     v->ty = ty;
+    v->is_const = false;
+    v->cval = 0;
     long n = nslots_of(c->g, ty);
     v->disp = -(8L * (c->slot_total + n));
     c->slot_total += n;
@@ -1355,6 +1359,32 @@ static void load_scalar_rax(Ctx *c, const char *name, const char *text) {
         outf(c, "movq %ld(%%rbp), %%rax", v->disp);
         break;
     }
+}
+
+/* Charge une valeur scalaire dans %rax : immediate si la pré-passe
+ * « constantes propagées » a enregistré la valeur (le slot n'est alors
+ * jamais écrit), sinon rechargement du slot selon le type. */
+static void load_val_rax(Ctx *c, Val *v, const char *text) {
+    if (v->is_const) {
+        outf(c, "movq $%lld, %%rax", (long long)v->cval);
+        return;
+    }
+    load_scalar_rax(c, v->name, text);
+}
+
+/* Charge une valeur scalaire dans un registre quelconque (%rcx…) :
+ * immediate si constante propagée, sinon rechargement brut du slot
+ * (les usages concernés — diviseurs — sont toujours Int/UInt). */
+static void load_val_reg(Ctx *c, Val *v, const char *reg) {
+    if (v->is_const) outf(c, "movq $%lld, %s", (long long)v->cval, reg);
+    else outf(c, "movq %ld(%%rbp), %s", v->disp, reg);
+}
+
+/* Operande source d'une instruction arithmétique : « $N » pour une
+ * constante propagée, « disp(%rbp) » sinon. */
+static void out_src_operand(Val *v, char *buf, size_t cap) {
+    if (v->is_const) snprintf(buf, cap, "$%lld", (long long)v->cval);
+    else snprintf(buf, cap, "%ld(%%rbp)", v->disp);
 }
 
 /* ------------------------------------------------------------------ */
@@ -3316,7 +3346,7 @@ static void emit_checked(Ctx *c, const char *sym, char **ops, int nops, long lin
 
     if (!strcmp(sym, "tom_neg_i64")) {
         /* negq positionne OF si l'opérande vaut INT64_MIN. */
-        outf(c, "movq %ld(%%rbp), %%rax", a->disp);
+        load_val_rax(c, a, "arith");
         outf(c, "negq %%rax");
         outf(c, "jo %s", lslow);
         outf(c, "movq %%rax, %ld(%%rbp)", d->disp);
@@ -3330,13 +3360,15 @@ static void emit_checked(Ctx *c, const char *sym, char **ops, int nops, long lin
         bool is_u = strstr(sym, "_u64") != NULL;
         const char *insn = strstr(sym, "_add_") ? "addq"
                          : strstr(sym, "_sub_") ? "subq" : "imulq";
-        outf(c, "movq %ld(%%rbp), %%rax", a->disp);
-        outf(c, "%s %ld(%%rbp), %%rax", insn, b->disp);
+        char sb[64];
+        out_src_operand(b, sb, sizeof sb);
+        load_val_rax(c, a, "arith");
+        outf(c, "%s %s, %%rax", insn, sb);
         outf(c, "%s %s", is_u ? "jc" : "jo", lslow);
         outf(c, "movq %%rax, %ld(%%rbp)", d->disp);
     } else if (!strcmp(sym, "tom_div_i64")) {
-        outf(c, "movq %ld(%%rbp), %%rax", a->disp);
-        outf(c, "movq %ld(%%rbp), %%rcx", b->disp);
+        load_val_rax(c, a, "arith");
+        load_val_reg(c, b, "%rcx");
         outf(c, "testq %%rcx, %%rcx");
         outf(c, "jz %s", lslow);      /* b == 0 → TOM-RUN-002 */
         ctx_label(c, lok, sizeof lok);
@@ -3350,8 +3382,8 @@ static void emit_checked(Ctx *c, const char *sym, char **ops, int nops, long lin
         outf(c, "idivq %%rcx");
         outf(c, "movq %%rax, %ld(%%rbp)", d->disp);
     } else if (!strcmp(sym, "tom_mod_i64")) {
-        outf(c, "movq %ld(%%rbp), %%rax", a->disp);
-        outf(c, "movq %ld(%%rbp), %%rcx", b->disp);
+        load_val_rax(c, a, "arith");
+        load_val_reg(c, b, "%rcx");
         outf(c, "testq %%rcx, %%rcx");
         outf(c, "jz %s", lslow);      /* b == 0 → TOM-RUN-002 */
         ctx_label(c, lzero, sizeof lzero);
@@ -3368,8 +3400,8 @@ static void emit_checked(Ctx *c, const char *sym, char **ops, int nops, long lin
         outf(c, "movq %%rax, %ld(%%rbp)", d->disp);
     } else if (!strcmp(sym, "tom_div_u64") || !strcmp(sym, "tom_mod_u64")) {
         bool is_mod = !strcmp(sym, "tom_mod_u64");
-        outf(c, "movq %ld(%%rbp), %%rax", a->disp);
-        outf(c, "movq %ld(%%rbp), %%rcx", b->disp);
+        load_val_rax(c, a, "arith");
+        load_val_reg(c, b, "%rcx");
         outf(c, "testq %%rcx, %%rcx");
         outf(c, "jz %s", lslow);      /* b == 0 → TOM-RUN-002 */
         outf(c, "xorl %%edx, %%edx");
@@ -3384,14 +3416,16 @@ static void emit_checked(Ctx *c, const char *sym, char **ops, int nops, long lin
         outl(c, "%s:", lslow);
     }
     /* Branche froide (ou repli) : appel au helper runtime, qui porte le
-     * diagnostic exact. */
+     * diagnostic exact. Un opérande propagé n'a jamais de slot écrit :
+     * on lui passe sa valeur en immediate, pas un rechargement. */
     Src srcs[4];
     TType *tys[4];
     int n = 0;
     for (int i = 0; i < nops; i++) {
         Val *v = ctx_val(c, ops[i], "arith");
         if (!v) return;
-        srcs[n] = src_val(ops[i], v->ty);
+        if (v->is_const) srcs[n] = src_imm((long)v->cval);
+        else srcs[n] = src_val(ops[i], v->ty);
         tys[n] = v->ty;
         n++;
     }
@@ -3410,8 +3444,10 @@ static void emit_native_arith(Ctx *c, const char *op, char **ops, const char *lh
                               const char *text) {
     Val *d = ctx_val(c, lhs, text);
     if (!d) return;
+    Val *a = ctx_val(c, ops[0], text);
+    if (!a) return;
     if (!strcmp(op, "inegn")) {
-        load_scalar_rax(c, ops[0], text);
+        load_val_rax(c, a, text);
         outf(c, "negq %%rax");
         outf(c, "movq %%rax, %ld(%%rbp)", d->disp);
         return;
@@ -3421,21 +3457,23 @@ static void emit_native_arith(Ctx *c, const char *op, char **ops, const char *lh
     Val *b = ctx_val(c, ops[1], text);
     if (!b) return;
     if (is_div || is_mod) {
-        load_scalar_rax(c, ops[0], text);
+        load_val_rax(c, a, text);
         if (op[0] == 'i') outf(c, "cqo");
         else outf(c, "xorl %%edx, %%edx");
-        outf(c, "movq %ld(%%rbp), %%rcx", b->disp);
+        load_val_reg(c, b, "%rcx");
         outf(c, "%s %%rcx", op[0] == 'i' ? "idivq" : "divq");
         outf(c, "movq %s, %ld(%%rbp)", is_mod ? "%rdx" : "%rax", d->disp);
         return;
     }
-    load_scalar_rax(c, ops[0], text);
+    char sb[64];
+    out_src_operand(b, sb, sizeof sb);
+    load_val_rax(c, a, text);
     if (!strcmp(op, "iaddn") || !strcmp(op, "uaddn"))
-        outf(c, "addq %ld(%%rbp), %%rax", b->disp);
+        outf(c, "addq %s, %%rax", sb);
     else if (!strcmp(op, "isubn") || !strcmp(op, "usubn"))
-        outf(c, "subq %ld(%%rbp), %%rax", b->disp);
+        outf(c, "subq %s, %%rax", sb);
     else if (!strcmp(op, "imuln") || !strcmp(op, "umuln"))
-        outf(c, "imulq %ld(%%rbp), %%rax", b->disp);
+        outf(c, "imulq %s, %%rax", sb);
     else {
         ctx_fail(c, text);
         return;
@@ -3483,8 +3521,14 @@ static void emit_cmp(Ctx *c, const char *cop, char **ops, TType *ot, const char 
         outf(c, "cmpl %ld(%%rbp), %%eax", b->disp);
         outf(c, "%s %%al", scc);
     } else {
-        outf(c, "movq %ld(%%rbp), %%rax", a->disp);
-        outf(c, "cmpq %ld(%%rbp), %%rax", b->disp);
+        /* Int/UInt : immediate possible si la pré-passe a propagé une
+         * constante (les autres branches ci-dessus ne concernent que
+         * des types jamais propagés — garde « : Int/: UInt » de la
+         * pré-passe). */
+        char sb[64];
+        out_src_operand(b, sb, sizeof sb);
+        load_val_rax(c, a, text);
+        outf(c, "cmpq %s, %%rax", sb);
         outf(c, "%s %%al", ot->kind == TK_UINT ? ucc : scc);
     }
     outf(c, "movzbq %%al, %%rax");
@@ -5168,6 +5212,125 @@ static void scan_read_patterns(const TomIrFunc *tf, bool *read_skip,
     }
 }
 
+/* Pré-passe « constantes propagées » : quand tous les usages d'une
+ * constante scalaire (Int/UInt) sont des opérations arithmétiques ou
+ * des comparaisons — les seuls émetteurs capables de prendre un
+ * immediate —, la matérialisation du slot est supprimée et la valeur
+ * est enregistrée dans le Val (is_const/cval) ; les émetteurs
+ * concernés émettent alors « $N » au lieu de recharger le slot, ce
+ * qui supprime aussi la matérialisation répétée dans les boucles.
+ * Gardes :
+ * - la valeur doit tenir dans un imm32 signé (limite des instructions
+ *   x86) ;
+ * - la constante ne doit pas être fusionnée par la règle B des copies
+ *   (store immédiat après la définition : la matérialisation écrit
+ *   alors le slot de la variable et doit rester) ;
+ * - tout usage hors de l'ensemble capable (store, appel, retain/
+ *   release, ret, cbr…) fait échouer la candidate, sinon le slot
+ *   serait lu sans jamais être écrit ;
+ * - toute marque des patrons accumulateur/constructeur sur la
+ *   définition ou un usage fait échouer la candidate. */
+static bool const_op_capable(const char *rhs) {
+    /* ops arithmétiques vérifiées, formes « n », ineg et cmp */
+    static const char *ops[] = {
+        "iadd", "isub", "imul", "idiv", "imod",
+        "uadd", "usub", "umul", "udiv", "umod",
+        "ineg", "cmp", NULL
+    };
+    char op[16];
+    size_t on = strcspn(rhs, " ");
+    if (on >= sizeof op) return false;
+    memcpy(op, rhs, on);
+    op[on] = '\0';
+    for (int i = 0; ops[i]; i++)
+        if (!strcmp(op, ops[i])) return true;
+    /* formes « n » : même condition de dispatch que translate_instr */
+    size_t ol = strlen(op);
+    return ol > 1 && op[ol - 1] == 'n' && op[0] != 'f';
+}
+
+static void scan_const_props(Ctx *c, const TomIrFunc *tf, bool *const_skip,
+                             const bool *pat_skip, const bool *copy_marks,
+                             const bool *owned, const bool *ctor) {
+    size_t ninstr = 0;
+    for (size_t b = 0; b < tf->nblocks; b++) ninstr += tf->blocks[b].count;
+    if (!ninstr) return;
+    /* textes nettoyés, indices globaux */
+    char **lines = calloc(ninstr, sizeof *lines);
+    size_t *blk_of = calloc(ninstr, sizeof *blk_of);
+    if (!lines || !blk_of) exit(70);
+    size_t gi = 0;
+    for (size_t b = 0; b < tf->nblocks; b++) {
+        const TomIrBlock *blk = &tf->blocks[b];
+        for (size_t j = 0; j < blk->count; j++, gi++) {
+            lines[gi] = xstrdup(blk->instrs[j].text);
+            long pl, pc;
+            strip_position(lines[gi], &pl, &pc);
+            blk_of[gi] = b;
+        }
+    }
+    for (gi = 0; gi < ninstr; gi++) {
+        char lhs[128];
+        const char *rhs = NULL;
+        if (!line_def(lines[gi], lhs, sizeof lhs, &rhs) ||
+            strncmp(rhs, "const ", 6))
+            continue;
+        Val *v = ctx_find(c, lhs);
+        if (!v || (v->ty->kind != TK_INT && v->ty->kind != TK_UINT)) continue;
+        if (owned[gi] || ctor[gi] || (pat_skip[gi] && !copy_marks[gi])) continue;
+        /* littéral : entre « const » et l'annotation « : T » */
+        const char *p = rhs + 6;
+        while (*p == ' ') p++;
+        const char *sep = strstr(p, " : ");
+        if (!sep) continue;
+        char *lit = xstrndup(p, (size_t)(sep - p));
+        char *end = NULL;
+        long long val = strtoll(lit, &end, 10);
+        bool ok = end && *end == '\0' && val >= INT32_MIN && val <= INT32_MAX;
+        free(lit);
+        if (!ok) continue;
+        /* garde règle B : store immédiat qui consommerait le temporaire */
+        if (gi + 1 < ninstr && blk_of[gi + 1] == blk_of[gi] &&
+            !strncmp(lines[gi + 1], "store ", 6)) {
+            char **toks = NULL;
+            size_t nt = ir_name_tokens(lines[gi + 1], &toks);
+            bool is_store_of = nt >= 2 && !strcmp(toks[1], lhs);
+            for (size_t t = 0; t < nt; t++) free(toks[t]);
+            free(toks);
+            if (is_store_of) continue;
+        }
+        /* classification de tous les usages */
+        for (size_t u = 0; u < ninstr && ok; u++) {
+            if (u == gi) continue;
+            char **toks = NULL;
+            size_t nt = ir_name_tokens(lines[u], &toks);
+            bool mentions = false;
+            for (size_t t = 0; t < nt; t++)
+                if (!strcmp(toks[t], lhs)) { mentions = true; break; }
+            for (size_t t = 0; t < nt; t++) free(toks[t]);
+            free(toks);
+            if (!mentions) continue;
+            if (owned[u] || ctor[u] || (pat_skip[u] && !copy_marks[u])) { ok = false; break; }
+            char ulhs[128];
+            const char *urhs = NULL;
+            if (!line_def(lines[u], ulhs, sizeof ulhs, &urhs) ||
+                !const_op_capable(urhs) ||
+                (!strstr(lines[u], ": Int") && !strstr(lines[u], ": UInt"))) {
+                ok = false;
+                break;
+            }
+        }
+        if (ok) {
+            v->is_const = true;
+            v->cval = (int64_t)val;
+            const_skip[gi] = true;
+        }
+    }
+    for (size_t i = 0; i < ninstr; i++) free(lines[i]);
+    free(lines);
+    free(blk_of);
+}
+
 /* ------------------------------------------------------------------ */
 /* Traduction d'une instruction (texte canonique de spec/ir.md)        */
 
@@ -6029,13 +6192,15 @@ static void translate_func(Gen *g, const TomIrFunc *tf, int fnidx) {
     bool *pat_ctor = calloc(ninstr ? ninstr : 1, sizeof *pat_ctor);
     bool *copy_marks = calloc(ninstr ? ninstr : 1, sizeof *copy_marks);
     bool *read_skip = calloc(ninstr ? ninstr : 1, sizeof *read_skip);
-    if (!pat_owned || !pat_skip || !pat_ctor || !copy_marks || !read_skip) exit(70);
+    bool *const_skip = calloc(ninstr ? ninstr : 1, sizeof *const_skip);
+    if (!pat_owned || !pat_skip || !pat_ctor || !copy_marks || !read_skip || !const_skip) exit(70);
     scan_ctor_patterns(g, tf, pat_ctor, pat_skip);
     scan_push_patterns(tf, pat_owned, pat_skip);
     scan_copy_patterns(&c, tf, pat_skip, copy_marks, pat_owned, pat_ctor);
     scan_read_patterns(tf, read_skip, pat_skip, copy_marks, pat_owned, pat_ctor);
+    scan_const_props(&c, tf, const_skip, pat_skip, copy_marks, pat_owned, pat_ctor);
     for (size_t i = 0; i < ninstr; i++)
-        if (read_skip[i]) pat_skip[i] = true;
+        if (read_skip[i] || const_skip[i]) pat_skip[i] = true;
     c.pat_owned = pat_owned;
     c.pat_skip = pat_skip;
     c.pat_ctor = pat_ctor;
@@ -6052,6 +6217,7 @@ static void translate_func(Gen *g, const TomIrFunc *tf, int fnidx) {
     free(pat_ctor);
     free(copy_marks);
     free(read_skip);
+    free(const_skip);
     for (int i = 0; i < c.nvals; i++) free(c.vals[i].name);
     free(c.vals);
     free(c.clo_names);

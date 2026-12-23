@@ -235,3 +235,35 @@ Mesure A/B appariée (15–21 paires alternées, 4–5 passes congruentes) :
 Le corps de la boucle chaude de g_dense (bb8) passe de 110 à 72
 lignes d'assembleur (−35 %). Correction : corpus natif 151 PASS /
 3 échecs préexistants ; sorties identiques.
+
+### 6. Propagation des constantes scalaires en immediates (commit « Backend natif : propagation des constantes en immediates »)
+
+Les constantes scalaires (Int/UInt) étaient matérialisées dans un slot
+(`movabsq` + store) **à chaque évaluation, y compris dans les boucles**,
+puis rechargées par chaque opération. La pré-passe `scan_const_props`
+supprime la matérialisation quand **tous** les usages de la constante
+sont des opérations arithmétiques ou des comparaisons (les seuls
+émetteurs capables de prendre un immediate) : la valeur est enregistrée
+dans le `Val` (`is_const`/`cval`) et les émetteurs `emit_checked`,
+`emit_native_arith` et `emit_cmp` émettent « $N » au lieu de recharger
+le slot (`load_val_rax`, `load_val_reg`, `out_src_operand`).
+
+Gardes : valeur tenant dans un imm32 signé (limite x86) ; pas de
+fusion règle B (store immédiat après la définition) ; tout usage hors
+de l'ensemble capable (store, appel, retain/release, ret, cbr…) fait
+échouer la candidate — sinon le slot serait lu sans jamais être écrit ;
+marques des patrons accumulateur/constructeur rédhibitoires. **Le
+chemin froid de `emit_checked` passe les opérandes propagés en
+immediate (`src_imm`)** — sans cela le diagnostic runtime rechargerait
+un slot jamais écrit (bug attrapé par le corpus : X006/X011/X012).
+
+Mesure A/B appariée (15–21 paires, passes congruentes) :
+
+| Bench | gain |
+|---|---|
+| e_appels | **1,15–1,26×** (la boucle ne matérialise plus `10000000`, `100`, `1` à chaque tour : `cmpq $10000000`, `movq $100,%rcx`, `addq $1`) |
+| g_dense | 1,07–1,19× |
+| autres | neutres (c2 et detach dans le bruit bimodal) |
+
+Correction : corpus natif 151 PASS / 3 échecs préexistants (dont
+X006/X011/X012, diagnostics d'overflow exacts) ; sorties identiques.
