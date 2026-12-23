@@ -1,38 +1,52 @@
-Tu travailles en local sur le compilateur TOM 1.6 (tomc 2.0.0), dans ce dépôt.
-Objectif : améliorer les performances du backend natif x86-64
-(tomc build --backend native) pour atteindre le niveau d'un bon compilateur,
-afin que les programmes compilés soient rapides.
+# Projet « perf du backend natif tomc » — prompt complet et autonome
+
+Tu es lancé depuis n'importe quel dossier sur le PC. Mission en deux temps :
+(1) trouver toi-même le dépôt local du compilateur TOM et préparer un worktree dédié,
+(2) mener le projet d'amélioration des performances du backend natif.
+
+## Étape 1 — Localiser le dépôt et préparer le worktree
+1. Localise le clone local de https://github.com/Toto0610062141/TOM : cherche dans
+   %USERPROFILE% (et C:\) un dossier contenant à la fois manifest.json, compiler/
+   et .git. Exemple PowerShell :
+   Get-ChildItem -Path $env:USERPROFILE -Recurse -Filter manifest.json -ErrorAction SilentlyContinue | Where-Object { Test-Path (Join-Path $_.DirectoryName 'compiler') }
+   Si plusieurs candidats, choisis celui dont `git remote get-url origin` contient
+   Toto0610062141/TOM. Si aucun, demande le chemin exact à l'utilisateur.
+2. Dans ce dépôt : `git fetch origin`, puis `git worktree add ..\tomc-perf perf/backend-natif`.
+   Si le worktree existe déjà : `git -C ..\tomc-perf fetch origin` puis `git -C ..\tomc-perf status`.
+3. Vérifie que ..\tomc-perf contient prompt.md, AGENTS.md et .vibe\config.toml.
+   La session reste attachée à son dossier de départ : travaille dans le worktree
+   via des commandes explicites (`cd ..\tomc-perf && ...` ou `git -C ..\tomc-perf ...`).
+
+## Étape 2 — Le projet : rendre le backend natif de tomc rapide
+Contexte : TOM 1.6, compilateur tomc 2.0.0. Backends : c11, llvm, native (x86-64).
+Objectif : atteindre le niveau d'un bon compilateur pour que les programmes compilés
+soient rapides (le moteur d'échecs Candide en bénéficiera directement : bitboards,
+génération de coups, recherche alpha-bêta).
 
 Règles :
-- Suis les conventions du AGENTS.md à la racine du dépôt (code lisible, documenté
-  en français, efficace, idiomatique TOM : tirer parti des avantages propres au
-  langage, pas copier d'autres langages). Respecte-les strictement.
-- Ne casse jamais la correction : tomc test doit rester vert, les contrats
-  (requires/ensures) et le comportement des diagnostics restent inchangés.
+- Suis AGENTS.md du worktree : code lisible, documenté en français, efficace,
+  idiomatique TOM (tirer parti des avantages propres au langage, pas copier ailleurs).
+- Correction intouchable : tomc test vert à chaque étape, contrats (requires/ensures)
+  et diagnostics inchangés, aucun changement sémantique du langage.
 
 Méthode :
-1. Crée une branche dédiée et un worktree ; ne travaille jamais sur la branche
-   principale. Ne fais aucun push.
-2. Mesure d'abord : construis un banc de benchmarks représentatifs (boucles,
-   bitboards UInt, tableaux, chaînes, récursion, I/O) et enregistre les perfs
-   de référence du backend native actuel (temps d'exécution avec hyperfine,
-   perf stat, taille du binaire). Compare avec --backend llvm et --backend c11
-   comme points de référence. Le PGO existe (flag --no-pgo pour le couper).
-3. Profile : temps de compilation par phase du compilateur, et qualité du code
-   généré via tomc ir sur les benchmarks.
-4. Itère par petits changements mesurables : inlining, allocation de registres,
-   vectorisation, optimisations de boucles, qualité de l'IR native. Un commit par
-   amélioration, message de commit en français, avec le gain mesuré dans le
-   message (avant/après, exécution et compilation).
-5. À chaque étape : tomc check, tomc test, rebuild des benchmarks, comparaison
-   avant/après. Si un changement régresse quoi que ce soit, reviens en arrière.
+1. Mesure : banc de benchmarks (dossier benches/ du dépôt + programmes représentatifs :
+   boucles, bitboards UInt, tableaux, chaînes, récursion, I/O). Perfs de référence du
+   backend native actuel : tomc build --backend native, exécution avec hyperfine,
+   perf stat, taille du binaire. Références : --backend llvm et --backend c11.
+   PGO disponible (flag --no-pgo pour le couper).
+2. Profile : temps de compilation par phase, qualité du code généré via tomc ir.
+3. Itère par petits changements mesurables (inlining, allocation de registres,
+   vectorisation, optimisations de boucles, qualité de l'IR native) : un commit par
+   optimisation, message de commit en français, gain chiffré avant/après dans le message.
+4. À chaque étape : tomc check, tomc test, rebuild des benchmarks, comparaison avant/après.
+   Rollback immédiat en cas de régression.
 
-Livrables attendus à mon retour :
-- Les commits sur la branche dédiée, chacun avec son gain chiffré.
-- Un rapport court en français : optimisations réalisées, chiffres avant/après,
-  pistes restantes.
-- Aucun changement sémantique du langage.
+Livrables à la fin :
+- Commits sur perf/backend-natif, chacun avec son gain chiffré.
+- Rapport court en français : optimisations réalisées, chiffres avant/après, pistes restantes.
 
-Sécurité : n'exécute que les commandes de l'allowlist (.vibe/config.toml :
-tomc, git status/diff/add/commit/branch/checkout -b/stash/worktree,
-cc/gcc/clang, make, perf stat, hyperfine, ./bench). Reste dans le worktree.
+Sécurité :
+- Shell : uniquement l'allowlist de .vibe/config.toml (tomc, git status/diff/log/fetch/pull/
+  add/commit/branch/checkout -b/stash/worktree, cc/gcc/clang, make, perf stat, hyperfine, ./bench).
+- Jamais de push. Travail uniquement dans le worktree ..\tomc-perf.
