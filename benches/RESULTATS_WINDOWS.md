@@ -326,3 +326,39 @@ e_appels à 1,01× sur asm identique).
 Correction : corpus natif 151 PASS / 3 échecs préexistants (X025,
 X110, M005) ; sorties des 9 benches identiques avant/après et
 identiques au backend C11 (d_struct : 9000000).
+
+### 9. Zone tampon du cadre réduite au besoin réel (commit « Backend natif : zone tampon du cadre réduite au besoin réel »)
+
+Chaque fonction réservait forfaitairement 1024 octets de zone tampon
+(SCRATCH_MIN) dès qu'aucun appel n'en fixait la borne, et
+256 + 16*nargs pour **tout** appel — y compris les appels TOM
+directs, qui n'y écrivent jamais (`do_call` n'utilise pas la zone
+tampon ; seuls les appels `extern` l'utilisent, avec contrôle de
+débordement par `scratch_limit`).
+
+- nouveau drapeau `Ctx.no_scratch`, posé par `translate_func` seul
+  quand la pré-passe n'a détecté aucun usage : zone tampon de 0 octet
+  au lieu de 1024 (les contextes synthétisés gardent la réserve
+  forfaitaire) ;
+- la borne 256 + 16*nargs n'est réservée que pour les appels extern
+  (cible inconnue des fermetures : conservateur) ;
+- les instructions dont le type résultat est une struct extern
+  réservent 8 octets : `get.field` sur champ extern imbriqué est la
+  seule écriture tampon non bornée du chemin `translate_func`.
+
+Gains chiffrés (tailles de cadre, diff d'asm) : feuille **1136 → 112
+octets (×10)**, fib 784 → 512, main de e_appels 928 → 640, dive 768 →
+496. Profondeur de récursion maximale avant débordement de pile
+(sonde `dive`, codes de sortie réels via subprocess Python) :
+**~21 000 → ~32 500 appels (+55 %)**. Temps des 9 benches : dans le
+bruit de mesure (0,97–1,03×, A/B appariée 15–31 paires, 2 passes) —
+la zone réservée n'était jamais écrite, donc jamais touchée ; ce
+chantier est un gain de robustesse (récursion profonde : X026,
+moteur d'échecs) et d'empreinte pile, pas de vitesse sur les benches
+courants. Piste suivante de même famille : la zone sortante
+(256 octets forfaitaires par appel) domine désormais les cadres des
+fonctions qui appellent.
+
+Correction : corpus natif 151 PASS / 3 échecs préexistants (X025,
+X110, M005) ; suite compilateur 20 PASS / 317 FAIL = baseline
+Windows ; sorties des 9 benches identiques avant/après.
