@@ -39,6 +39,7 @@ allowlist_extra = [
   "git worktree",
   "git fetch",
   "git pull",
+  "git clone",
   "cc",
   "gcc",
   "clang",
