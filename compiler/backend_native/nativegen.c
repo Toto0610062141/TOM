@@ -40,6 +40,48 @@
 #include <string.h>
 
 /* ------------------------------------------------------------------ */
+/* ABI cible : System V (ELF, Linux) ou Windows x64 (COFF)             */
+/*                                                                      */
+/* Sous Windows, l'assembleur produit doit suivre la convention         */
+/* d'appel Windows x64 (registres d'arguments par position rcx/rdx/     */
+/* r8/r9 ou xmm0-3, ombre de 32 octets à chaque appel, agrégats de       */
+/* taille hors {1,2,4,8} octets passés par référence ou rendus par      */
+/* pointeur caché) et les directives COFF (.def/.scl/.type 32/.endef,   */
+/* .section .rdata,"dr"). Le chemin System V est conservé tel quel      */
+/* hors Windows. Les règles Win64 appliquées ici ont été vérifiées      */
+/* empiriquement contre clang (zig cc -S) : voir le journal de commit.  */
+#if defined(_WIN32) && defined(__x86_64__)
+#define TOM_NATWIN 1
+#endif
+
+#ifdef TOM_NATWIN
+#define ABI_SHADOW 32 /* ombre réservée par l'appelant à chaque call */
+#define ABI_SRET_REG "%rcx" /* pointeur caché de retour (position 0) */
+#define ABI_NARG_REG 4
+/* Registres d'arguments des aides générées (positions 0..3). */
+#define H_ARG0 "%rcx"
+#define H_ARG1 "%rdx"
+#define H_ARG2 "%r8"
+#define H_ARG3 "%r9"
+#define H_ARG0_32 "%ecx"
+#define H_ARG1_32 "%edx"
+#define H_ARG2_32 "%r8d"
+#define H_ARG3_32 "%r9d"
+#else
+#define ABI_SHADOW 0
+#define ABI_SRET_REG "%rdi"
+#define ABI_NARG_REG 6
+#define H_ARG0 "%rdi"
+#define H_ARG1 "%rsi"
+#define H_ARG2 "%rdx"
+#define H_ARG3 "%rcx"
+#define H_ARG0_32 "%edi"
+#define H_ARG1_32 "%esi"
+#define H_ARG2_32 "%edx"
+#define H_ARG3_32 "%ecx"
+#endif
+
+/* ------------------------------------------------------------------ */
 /* Chaînes dynamiques (même discipline que les autres backends)        */
 
 typedef struct {
@@ -1229,8 +1271,10 @@ static Val *ctx_val(Ctx *c, const char *name, const char *text) {
     return v;
 }
 
-static long scratch_disp(Ctx *c, long j) { return -c->framesize + c->outbytes + j; }
-static long out_disp(Ctx *c, long j) { return -c->framesize + j; }
+static long scratch_disp(Ctx *c, long j) {
+    return -c->framesize + ABI_SHADOW + c->outbytes + j;
+}
+static long out_disp(Ctx *c, long j) { return -c->framesize + ABI_SHADOW + j; }
 
 /* Copie mémoire générique : de (sb, sd) vers (db, dd), « size »
  * octets. N'utilise que %r10/%r11 : les bases (%rbp, %rax, %rcx…)
@@ -1361,6 +1405,11 @@ typedef struct {
     int greg[2];    /* indice dans GPR par huit-octet, -1 si aucun */
     int xreg[2];    /* indice XMM par huit-octet, -1 si aucun */
     long stack_off; /* décalage dans la zone sortante si mémoire */
+#ifdef TOM_NATWIN
+    int wkind;      /* WK_* : mode de passage Win64 */
+    int wpos;       /* position de l'argument (0-based, sret compris) */
+    long woff;      /* WK_BYREF : décalage du temporaire dans la zone sortante */
+#endif
 } APlan;
 
 typedef struct {
@@ -1371,16 +1420,113 @@ typedef struct {
     int nargs;
     long stack_bytes;
     int nxmm;
+#ifdef TOM_NATWIN
+    int wret;       /* WR_* : mode de retour Win64 */
+#endif
 } CPlan;
 
+#ifdef TOM_NATWIN
+/* Win64 : les arguments entiers/ pointeurs occupent le registre de leur
+ * POSITION (rcx, rdx, r8, r9) ; les flottants le xmm de même position. */
+static const char *const GPR[4] = {"%rcx", "%rdx", "%r8", "%r9"};
+static const char *const GPR32[4] = {"%ecx", "%edx", "%r8d", "%r9d"};
+#else
 static const char *const GPR[6] = {"%rdi", "%rsi", "%rdx", "%rcx", "%r8", "%r9"};
 static const char *const GPR32[6] = {"%edi", "%esi", "%edx", "%ecx", "%r8d", "%r9d"};
+#endif
+
+#ifdef TOM_NATWIN
+/* Classification Win64 d'un type de retour (miroir de clang, règles
+ * vérifiées empiriquement par compilation de sondes C) :
+ * WR_IGNORE (Unit), WR_RAX (scalaire, ou agrégat de taille 1, 2, 4 ou
+ * 8 octets — rendu EN ENTIER dans rax, même à contenu flottant),
+ * WR_XMM0 (Float), WR_SRET (agrégat de toute autre taille : pointeur
+ * caché reçu en rcx — position 0 — et rendu dans rax). */
+#define WR_IGNORE 0
+#define WR_RAX 1
+#define WR_XMM0 2
+#define WR_SRET 3
+
+static int win_ret_class(Gen *g, TType *t) {
+    if (t->kind == TK_UNIT) return WR_IGNORE;
+    if (t->kind == TK_FLOAT) return WR_XMM0;
+    long sz = type_size(g, t);
+    if (sz == 1 || sz == 2 || sz == 4 || sz == 8) return WR_RAX;
+    return WR_SRET;
+}
+
+/* Modes de passage d'un argument Win64 à la position pos. */
+#define WK_GPR 1   /* registre entier de position (rcx/rdx/r8/r9) */
+#define WK_XMM 2   /* xmm de position (Float) */
+#define WK_STACK 3 /* slot pile de position (décalage 8*pos zone sortante) */
+#define WK_BYREF 4 /* agrégat hors {1,2,4,8} o : pointeur vers une copie */
+
+static int win_arg_class(Gen *g, TType *t, int pos) {
+    if (t->kind == TK_FLOAT) return pos < ABI_NARG_REG ? WK_XMM : WK_STACK;
+    long sz = type_size(g, t);
+    if (sz == 1 || sz == 2 || sz == 4 || sz == 8)
+        return pos < ABI_NARG_REG ? WK_GPR : WK_STACK;
+    return WK_BYREF;
+}
+
+/* Le type de retour passe-t-il par un pointeur caché ? (partagé par
+ * reg_sret_if_needed et les contextes qui fixent ret_sret). */
+static bool ret_is_sret(Gen *g, TType *t) {
+    return win_ret_class(g, t) == WR_SRET;
+}
+#else
+static bool ret_is_sret(Gen *g, TType *t) {
+    int cls[2];
+    return classify(g, t, cls) == 0;
+}
+#endif
 
 static void plan_call(Gen *g, TType *ret, TType **argtys, int nargs, CPlan *p) {
     memset(p, 0, sizeof *p);
     p->args = calloc((size_t)(nargs > 0 ? nargs : 1), sizeof *p->args);
     if (!p->args) exit(70);
     p->nargs = nargs;
+#ifdef TOM_NATWIN
+    /* Win64 : les arguments occupent le registre (ou le slot pile) de
+     * leur POSITION ; le pointeur sret éventuel prend la position 0.
+     * Les agrégats hors {1,2,4,8} octets sont passés par référence :
+     * l'appelant en copie les octets dans un temporaire de la zone
+     * sortante (après les slots de position) et passe son adresse. */
+    int wret = win_ret_class(g, ret);
+    p->wret = wret;
+    p->sret = wret == WR_SRET;
+    int base_pos = p->sret ? 1 : 0;
+    int npos = nargs + base_pos;
+    /* Slots pile : position p ≥ 4 → décalage 8*(p-4) dans la zone
+     * sortante (au-dessus de l'ombre de 32 octets). Les temporaires
+     * byref commencent après le dernier slot pile. */
+    long temp = 8L * (npos > ABI_NARG_REG ? npos - ABI_NARG_REG : 0);
+    for (int i = 0; i < nargs; i++) {
+        APlan *a = &p->args[i];
+        int pos = base_pos + i;
+        a->wpos = pos;
+        a->wkind = win_arg_class(g, argtys[i], pos);
+        a->greg[0] = a->greg[1] = -1;
+        a->xreg[0] = a->xreg[1] = -1;
+        a->n8 = 0;
+        a->woff = 0;
+        a->stack_off = 0;
+        switch (a->wkind) {
+        case WK_STACK:
+            a->stack_off = 8L * (pos - ABI_NARG_REG);
+            break;
+        case WK_BYREF:
+            a->woff = temp;
+            temp += align_up(type_size(g, argtys[i]), 8);
+            if (pos >= ABI_NARG_REG) a->stack_off = 8L * (pos - ABI_NARG_REG);
+            break;
+        default:
+            break;
+        }
+    }
+    p->stack_bytes = temp;
+    return;
+#endif
     int rcls[2];
     int rn8 = classify(g, ret, rcls);
     p->sret = rn8 == 0;
@@ -1482,6 +1628,57 @@ static void stage_gpr(Ctx *c, Src *s, int k, int greg) {
  * target != NULL : appel direct ; target == NULL : appel indirect
  * par %rax (déjà chargé par l'appelant — fermetures). */
 static void stage_call(Ctx *c, CPlan *p, Src *srcs, const char *target) {
+#ifdef TOM_NATWIN
+    /* Win64 : temporaires byref d'abord (copies d'octets), puis slots
+     * pile de position, puis xmm de position, puis registres entiers
+     * de position. Toutes les sources sont en mémoire (slots %rbp) :
+     * les destinations sont des registres distincts, sans aléa. */
+    for (int i = 0; i < p->nargs; i++) {
+        APlan *a = &p->args[i];
+        Src *s = &srcs[i];
+        if (a->wkind != WK_BYREF) continue;
+        if (s->kind != SRC_VAL) { ctx_fail(c, "argument par référence non valeur"); return; }
+        Val *v = ctx_val(c, s->name, "stage");
+        if (!v) return;
+        copy_mem(c, "%rbp", out_disp(c, a->woff), "%rbp", v->disp + s->off,
+                 type_size(c->g, s->ty));
+    }
+    for (int i = 0; i < p->nargs; i++) {
+        APlan *a = &p->args[i];
+        Src *s = &srcs[i];
+        switch (a->wkind) {
+        case WK_STACK: {
+            if (s->kind != SRC_VAL) { ctx_fail(c, "argument pile non valeur"); return; }
+            Val *v = ctx_val(c, s->name, "stage");
+            if (!v) return;
+            copy_mem(c, "%rbp", out_disp(c, a->stack_off), "%rbp", v->disp + s->off,
+                     type_size(c->g, s->ty));
+            break;
+        }
+        case WK_BYREF:
+            if (a->wpos < ABI_NARG_REG) {
+                outf(c, "leaq %ld(%%rbp), %s", out_disp(c, a->woff), GPR[a->wpos]);
+            } else {
+                outf(c, "leaq %ld(%%rbp), %%r10", out_disp(c, a->woff));
+                outf(c, "movq %%r10, %ld(%%rbp)", out_disp(c, a->stack_off));
+            }
+            break;
+        case WK_XMM: {
+            if (s->kind != SRC_VAL) { ctx_fail(c, "argument SSE non valeur"); return; }
+            Val *v = ctx_val(c, s->name, "stage");
+            if (!v) return;
+            outf(c, "movsd %ld(%%rbp), %%xmm%d", v->disp + s->off, a->wpos);
+            break;
+        }
+        case WK_GPR:
+            stage_gpr(c, s, 0, a->wpos);
+            break;
+        }
+    }
+    if (target) outf(c, "call %s", target);
+    else outf(c, "call *%%rax");
+    return;
+#endif
     /* 1. Arguments par la pile (copies mémoire, registres libres). */
     for (int i = 0; i < p->nargs; i++) {
         APlan *a = &p->args[i];
@@ -1526,6 +1723,32 @@ static void stage_call(Ctx *c, CPlan *p, Src *srcs, const char *target) {
 static void fetch_result(Ctx *c, CPlan *p, TType *ret, const char *dst, const char *text) {
     Val *d = ctx_val(c, dst, text);
     if (!d) return;
+#ifdef TOM_NATWIN
+    if (ret->kind == TK_UNIT) {
+        outf(c, "movq $0, %ld(%%rbp)", d->disp);
+        return;
+    }
+    if (p->sret) return; /* la destination était la cible du pointeur caché */
+    if (p->wret == WR_XMM0) {
+        outf(c, "movsd %%xmm0, %ld(%%rbp)", d->disp);
+        return;
+    }
+    /* WR_RAX : scalaire ou petit agrégat rendu en entier dans rax. */
+    if (type_size(c->g, ret) < 8) {
+        switch (ret->kind) {
+        case TK_BOOL: case TK_BYTE: case TK_UNIT:
+            outf(c, "movzbq %%al, %%rax");
+            break;
+        case TK_IOERR: case TK_PARSEERR:
+            outf(c, "movslq %%eax, %%rax");
+            break;
+        default:
+            break;
+        }
+    }
+    outf(c, "movq %%rax, %ld(%%rbp)", d->disp);
+    return;
+#endif
     if (ret->kind == TK_UNIT) {
         outf(c, "movq $0, %ld(%%rbp)", d->disp);
         return;
@@ -1568,7 +1791,7 @@ static void do_call(Ctx *c, TType *ret, TType **argtys, Src *srcs, int nargs,
     if (p.sret) {
         Val *d = ctx_val(c, dst, text);
         if (!d) { free(p.args); return; }
-        outf(c, "leaq %ld(%%rbp), %%rdi", d->disp);
+        outf(c, "leaq %ld(%%rbp), %s", d->disp, ABI_SRET_REG);
     }
     stage_call(c, &p, srcs, target);
     fetch_result(c, &p, ret, dst, text);
@@ -1590,7 +1813,11 @@ static void ctx_prologue(Ctx *c) {
 static void ctx_seal_frame(Ctx *c, long outbytes) {
     c->outbytes = outbytes;
     long scratch = c->scratch_size > 0 ? c->scratch_size : SCRATCH_MIN;
-    long total = 8L * c->slot_total + scratch + outbytes;
+    /* ABI_SHADOW (32 octets sous Win64, 0 sinon) : l'ombre d'appel est
+     * toujours les 32 octets les plus bas du cadre, sous la zone
+     * sortante — garantie structurelle, indépendante des bornes de
+     * la pré-passe. */
+    long total = 8L * c->slot_total + scratch + outbytes + ABI_SHADOW;
     c->framesize = align_up(total, 16);
 }
 
@@ -1604,6 +1831,48 @@ static long scratch_limit(Ctx *c) {
 static void spill_params(Ctx *c, TType *ret, TType **ptys, char **pnames, int nparams) {
     CPlan p;
     plan_call(c->g, ret, ptys, nparams, &p);
+#ifdef TOM_NATWIN
+    if (p.sret) {
+        /* « $sret » est enregistré dès la pré-passe (avant le calcul
+         * du cadre) par le pilote de la fonction. */
+        Val *sv = ctx_val(c, "$sret", "param");
+        if (!sv) { free(p.args); return; }
+        c->sret_idx = (int)(sv - c->vals);
+        outf(c, "movq %%rcx, %ld(%%rbp)", sv->disp);
+    }
+    int base_pos = p.sret ? 1 : 0;
+    for (int i = 0; i < nparams; i++) {
+        APlan *a = &p.args[i];
+        Val *v = ctx_val(c, pnames[i], "param");
+        if (!v) { free(p.args); return; }
+        int pos = base_pos + i;
+        long sz = type_size(c->g, ptys[i]);
+        /* slot pile de position p : rbp+48+8*(p-4) = rbp+16+8*p
+         * (adresse de retour en rbp+8, ombre en rbp+16..47) */
+        long coff = 48 + a->stack_off;
+        switch (a->wkind) {
+        case WK_STACK:
+            copy_mem(c, "%rbp", v->disp, "%rbp", coff, sz);
+            break;
+        case WK_XMM:
+            outf(c, "movsd %%xmm%d, %ld(%%rbp)", pos, v->disp);
+            break;
+        case WK_GPR:
+            /* le slot fait toujours au moins 8 octets (nslots_of) */
+            outf(c, "movq %s, %ld(%%rbp)", GPR[pos], v->disp);
+            break;
+        case WK_BYREF:
+            /* pointeur vers la copie de l'appelant ; %rax sert de base
+             * (copy_mem n'utilise que %r10/%r11 comme temporaires) */
+            if (pos < ABI_NARG_REG) outf(c, "movq %s, %%rax", GPR[pos]);
+            else outf(c, "movq %ld(%%rbp), %%rax", coff);
+            copy_mem(c, "%rbp", v->disp, "%rax", 0, sz);
+            break;
+        }
+    }
+    free(p.args);
+    return;
+#endif
     if (p.sret) {
         /* « $sret » est enregistré dès la pré-passe (avant le calcul
          * du cadre) par le pilote de la fonction. */
@@ -1635,6 +1904,53 @@ static void emit_return(Ctx *c, const char *name, const char *text) {
     Val *v = ctx_val(c, name, text);
     if (!v) return;
     TType *ret = c->ret_ty;
+#ifdef TOM_NATWIN
+    if (c->ret_sret) {
+        /* identique au chemin System V : %rcx est caller-saved dans
+         * les deux ABI et le pointeur caché a déjà été rangé dans
+         * « $sret » par spill_params */
+        Val *sv = &c->vals[c->sret_idx];
+        outf(c, "movq %ld(%%rbp), %%rcx", sv->disp);
+        copy_mem(c, "%rcx", 0, "%rbp", v->disp, type_size(c->g, ret));
+        outf(c, "movq %ld(%%rbp), %%rax", sv->disp);
+        outl(c, "\tleave");
+        outl(c, "\tret");
+        return;
+    }
+    if (ret->kind == TK_UNIT) {
+        outl(c, "\txorl %%eax, %%eax");
+        outl(c, "\tleave");
+        outl(c, "\tret");
+        return;
+    }
+    if (ret->kind == TK_FLOAT) {
+        outf(c, "movsd %ld(%%rbp), %%xmm0", v->disp);
+        outl(c, "\tleave");
+        outl(c, "\tret");
+        return;
+    }
+    /* scalaire ou petit agrégat (1, 2, 4 ou 8 octets) : rendu en
+     * entier dans rax */
+    if (type_size(c->g, ret) < 8) {
+        switch (ret->kind) {
+        case TK_BOOL: case TK_BYTE: case TK_UNIT:
+            outf(c, "movzbq %ld(%%rbp), %%rax", v->disp);
+            break;
+        case TK_IOERR: case TK_PARSEERR:
+            outf(c, "movl %ld(%%rbp), %%eax", v->disp);
+            outf(c, "movslq %%eax, %%rax");
+            break;
+        default:
+            outf(c, "movq %ld(%%rbp), %%rax", v->disp);
+            break;
+        }
+    } else {
+        outf(c, "movq %ld(%%rbp), %%rax", v->disp);
+    }
+    outl(c, "\tleave");
+    outl(c, "\tret");
+    return;
+#endif
     if (c->ret_sret) {
         Val *sv = &c->vals[c->sret_idx];
         outf(c, "movq %ld(%%rbp), %%rcx", sv->disp);
@@ -1835,8 +2151,8 @@ static void emit_eq_at(Str *out, Gen *g, Addr A, Addr B, TType *t, const char *f
         houtf(out, "jne %s", false_lbl);
         return;
     case TK_STRING:
-        h_load_q(out, A, 0, "%rdi");
-        h_load_q(out, B, 0, "%rsi");
+        h_load_q(out, A, 0, H_ARG0);
+        h_load_q(out, B, 0, H_ARG1);
         houtf(out, "call tom_str_eq");
         houtf(out, "testb %%al, %%al");
         houtf(out, "je %s", false_lbl);
@@ -1855,8 +2171,8 @@ static void emit_eq_at(Str *out, Gen *g, Addr A, Addr B, TType *t, const char *f
         if (d && d->is_extern_struct && !in_mirror) {
             /* La valeur est un pointeur de boîte : l'aide reçoit le
              * pointeur de disposition (la boîte elle-même). */
-            h_load_q(out, A, 0, "%rdi");
-            h_load_q(out, B, 0, "%rsi");
+            h_load_q(out, A, 0, H_ARG0);
+            h_load_q(out, B, 0, H_ARG1);
             char hn[4400];
             eq_helper_name(t, hn, sizeof hn);
             gen_eq_helper(g, t);
@@ -1867,8 +2183,8 @@ static void emit_eq_at(Str *out, Gen *g, Addr A, Addr B, TType *t, const char *f
         }
         /* Autres composites et extern en ligne : l'aide reçoit
          * l'adresse de la disposition. */
-        h_lea(out, A, 0, "%rdi");
-        h_lea(out, B, 0, "%rsi");
+        h_lea(out, A, 0, H_ARG0);
+        h_lea(out, B, 0, H_ARG1);
         char hn[1200];
         eq_helper_name(t, hn, sizeof hn);
         gen_eq_helper(g, t);
@@ -1878,8 +2194,8 @@ static void emit_eq_at(Str *out, Gen *g, Addr A, Addr B, TType *t, const char *f
         return;
     }
     default: {
-        h_lea(out, A, 0, "%rdi");
-        h_lea(out, B, 0, "%rsi");
+        h_lea(out, A, 0, H_ARG0);
+        h_lea(out, B, 0, H_ARG1);
         char hn[1200];
         eq_helper_name(t, hn, sizeof hn);
         gen_eq_helper(g, t);
@@ -1896,22 +2212,22 @@ static void emit_ref_at(Str *out, Gen *g, Addr A, TType *t, bool release) {
     if (!refcounted(g, t)) return;
     switch (t->kind) {
     case TK_STRING:
-        h_load_q(out, A, 0, "%rdi");
+        h_load_q(out, A, 0, H_ARG0);
         houtf(out, "call %s", release ? "tom_str_release" : "tom_str_retain");
         return;
     case TK_ARRAY:
-        h_load_q(out, A, 0, "%rdi");
+        h_load_q(out, A, 0, H_ARG0);
         houtf(out, "call %s", release ? "tom_arr_release" : "tom_arr_retain");
         return;
     case TK_USER: {
         UDecl *d = decl_of_type(g, t);
         if (d && d->is_extern_struct) {
-            h_load_q(out, A, 0, "%rdi");
+            h_load_q(out, A, 0, H_ARG0);
             houtf(out, "call %s", release ? "tom_ffi_free" : "tom_ffi_retain");
             return;
         }
         if (d && d->is_opaque) return;
-        h_lea(out, A, 0, "%rdi");
+        h_lea(out, A, 0, H_ARG0);
         char hn[1200];
         ref_helper_name(t, release, hn, sizeof hn);
         gen_ref_helper(g, t, release);
@@ -1919,7 +2235,7 @@ static void emit_ref_at(Str *out, Gen *g, Addr A, TType *t, bool release) {
         return;
     }
     default:
-        h_lea(out, A, 0, "%rdi");
+        h_lea(out, A, 0, H_ARG0);
         char hn[1200];
         ref_helper_name(t, release, hn, sizeof hn);
         gen_ref_helper(g, t, release);
@@ -1962,17 +2278,20 @@ static void gen_eq_helper(Gen *g, TType *t) {
     houtf(out, "pushq %%rbx");
     houtf(out, "pushq %%r12");
     houtf(out, "pushq %%r13");
-    if (is_array) houtf(out, "subq $40, %%rsp");
-    else houtf(out, "subq $8, %%rsp");
+    /* Sous Win64, 32 octets d'ombre s'ajoutent sous les locaux pour
+     * les appels imbriqués (alignement 16 préservé : 72 et 40 sont
+     * ≡ 8 mod 16, et rsp ≡ 8 après les quatre push). */
+    if (is_array) houtf(out, "subq $%d, %%rsp", 40 + ABI_SHADOW);
+    else houtf(out, "subq $%d, %%rsp", 8 + ABI_SHADOW);
     UDecl *d = t->kind == TK_USER ? decl_of_type(g, t) : NULL;
     bool ext = d && d->is_extern_struct;
     if (ext) {
         /* Arguments = pointeurs de disposition directement. */
-        houtf(out, "movq %%rdi, %%rbx");
-        houtf(out, "movq %%rsi, %%r12");
+        houtf(out, "movq %s, %%rbx", H_ARG0);
+        houtf(out, "movq %s, %%r12", H_ARG1);
     } else {
-        houtf(out, "movq %%rdi, %%rbx");
-        houtf(out, "movq %%rsi, %%r12");
+        houtf(out, "movq %s, %%rbx", H_ARG0);
+        houtf(out, "movq %s, %%r12", H_ARG1);
     }
     Addr A = addr_at("%rbx", 0);
     Addr B = addr_at("%r12", 0);
@@ -1984,10 +2303,10 @@ static void gen_eq_helper(Gen *g, TType *t) {
         char lloop[64], lbody[64];
         snprintf(lloop, sizeof lloop, ".Lh%d_loop", lbl);
         snprintf(lbody, sizeof lbody, ".Lh%d_body", lbl);
-        houtf(out, "movq (%%rbx), %%rdi");
+        houtf(out, "movq (%%rbx), %s", H_ARG0);
         houtf(out, "call tom_arr_len");
         houtf(out, "movq %%rax, %%r13");
-        houtf(out, "movq (%%r12), %%rdi");
+        houtf(out, "movq (%%r12), %s", H_ARG0);
         houtf(out, "call tom_arr_len");
         houtf(out, "cmpq %%rax, %%r13");
         houtf(out, "jne %s", lfalse);
@@ -1997,16 +2316,16 @@ static void gen_eq_helper(Gen *g, TType *t) {
         houtf(out, "cmpq %%r13, %%rax");
         houtf(out, "jge .Lh%d_true", lbl);
         houtl(out, "%s:", lbody);
-        houtf(out, "movq (%%rbx), %%rdi");
-        houtf(out, "movq -32(%%rbp), %%rsi");
-        houtf(out, "xorl %%edx, %%edx");
-        houtf(out, "xorl %%ecx, %%ecx");
+        houtf(out, "movq (%%rbx), %s", H_ARG0);
+        houtf(out, "movq -32(%%rbp), %s", H_ARG1);
+        houtf(out, "xorl %s, %s", H_ARG2_32, H_ARG2_32);
+        houtf(out, "xorl %s, %s", H_ARG3_32, H_ARG3_32);
         houtf(out, "call tom_arr_at");
         houtf(out, "movq %%rax, -40(%%rbp)");
-        houtf(out, "movq (%%r12), %%rdi");
-        houtf(out, "movq -32(%%rbp), %%rsi");
-        houtf(out, "xorl %%edx, %%edx");
-        houtf(out, "xorl %%ecx, %%ecx");
+        houtf(out, "movq (%%r12), %s", H_ARG0);
+        houtf(out, "movq -32(%%rbp), %s", H_ARG1);
+        houtf(out, "xorl %s, %s", H_ARG2_32, H_ARG2_32);
+        houtf(out, "xorl %s, %s", H_ARG3_32, H_ARG3_32);
         houtf(out, "call tom_arr_at");
         houtf(out, "movq %%rax, -48(%%rbp)");
         Addr EA = {"%rbp", -40, true};
@@ -2090,8 +2409,8 @@ static void gen_eq_helper(Gen *g, TType *t) {
     houtl(out, "%s:", lfalse);
     houtf(out, "xorl %%eax, %%eax");
     houtl(out, "%s:", lend);
-    if (is_array) houtf(out, "addq $40, %%rsp");
-    else houtf(out, "addq $8, %%rsp");
+    if (is_array) houtf(out, "addq $%d, %%rsp", 40 + ABI_SHADOW);
+    else houtf(out, "addq $%d, %%rsp", 8 + ABI_SHADOW);
     houtf(out, "popq %%r13");
     houtf(out, "popq %%r12");
     houtf(out, "popq %%rbx");
@@ -2120,8 +2439,8 @@ static void gen_ref_helper(Gen *g, TType *t, bool release) {
     houtf(out, "pushq %%rbp");
     houtf(out, "movq %%rsp, %%rbp");
     houtf(out, "pushq %%rbx");
-    houtf(out, "subq $8, %%rsp");
-    houtf(out, "movq %%rdi, %%rbx");
+    houtf(out, "subq $%d, %%rsp", 8 + ABI_SHADOW);
+    houtf(out, "movq %s, %%rbx", H_ARG0);
     Addr A = addr_at("%rbx", 0);
     UDecl *d = t->kind == TK_USER ? decl_of_type(g, t) : NULL;
     if (t->kind == TK_OPTION) {
@@ -2160,7 +2479,7 @@ static void gen_ref_helper(Gen *g, TType *t, bool release) {
         }
     }
     houtl(out, "%s:", ldone);
-    houtf(out, "addq $8, %%rsp");
+    houtf(out, "addq $%d, %%rsp", 8 + ABI_SHADOW);
     houtf(out, "popq %%rbx");
     houtf(out, "popq %%rbp");
     houtf(out, "ret");
@@ -2191,17 +2510,19 @@ static char *gen_arr_cb(Gen *g, TType *elem, bool release) {
     houtl(out, "%s:", hn);
     switch (elem->kind) {
     case TK_STRING:
-        houtf(out, "movq (%%rdi), %%rdi");
+        /* Tail-jmp : l'ombre fournie par l'appelant (le runtime) est
+         * réutilisée telle quelle, aucun cadre n'est construit. */
+        houtf(out, "movq (%s), %s", H_ARG0, H_ARG0);
         houtf(out, "jmp %s", release ? "tom_str_release" : "tom_str_retain");
         break;
     case TK_ARRAY:
-        houtf(out, "movq (%%rdi), %%rdi");
+        houtf(out, "movq (%s), %s", H_ARG0, H_ARG0);
         houtf(out, "jmp %s", release ? "tom_arr_release" : "tom_arr_retain");
         break;
     case TK_USER: {
         UDecl *d = decl_of_type(g, elem);
         if (d && d->is_extern_struct) {
-            houtf(out, "movq (%%rdi), %%rdi");
+            houtf(out, "movq (%s), %s", H_ARG0, H_ARG0);
             houtf(out, "jmp %s", release ? "tom_ffi_free" : "tom_ffi_retain");
         } else {
             char rn[1200];
@@ -2245,8 +2566,7 @@ static long stack_bound(Gen *g, TType **tys, int n) {
 /* Enregistre la valeur « $sret » si le type de retour passe par un
  * pointeur caché (à faire avant le calcul du cadre). */
 static void reg_sret_if_needed(Ctx *c, TType *ret) {
-    int cls[2];
-    if (classify(c->g, ret, cls) == 0) ctx_reg(c, "$sret", ty_ptr());
+    if (ret_is_sret(c->g, ret)) ctx_reg(c, "$sret", ty_ptr());
 }
 
 /* Appel d'une fermeture : clos est le nom de la valeur {adaptateur,
@@ -2323,10 +2643,7 @@ static void gen_adapter(Gen *g, const char *target) {
     ctx_reg(c, "%res", fi->ret);
     reg_sret_if_needed(c, fi->ret);
     c->ret_ty = fi->ret;
-    {
-        int cls[2];
-        c->ret_sret = classify(g, fi->ret, cls) == 0;
-    }
+    c->ret_sret = ret_is_sret(g, fi->ret);
     ctx_seal_frame(c, stack_bound(g, fi->ptypes, (int)fi->nparams));
     houtl(&s.out, "%s:", sym);
     ctx_prologue(c);
@@ -2397,10 +2714,7 @@ static void gen_trampoline(Gen *g, const char *target, TType *fnty) {
     ctx_reg(c, "%res", fnty->ret);
     reg_sret_if_needed(c, fnty->ret);
     c->ret_ty = fnty->ret;
-    {
-        int cls[2];
-        c->ret_sret = classify(g, fnty->ret, cls) == 0;
-    }
+    c->ret_sret = ret_is_sret(g, fnty->ret);
     {
         TType **tys = calloc((size_t)n + 1, sizeof *tys);
         if (!tys) exit(70);
@@ -3123,8 +3437,8 @@ static void emit_eq(Ctx *c, char **ops, TType *ot, const char *lhs, const char *
             char hn[1200];
             eq_helper_name(ot, hn, sizeof hn);
             gen_eq_helper(g, ot);
-            outf(c, "movq %ld(%%rbp), %%rdi", a->disp);
-            outf(c, "movq %ld(%%rbp), %%rsi", b->disp);
+            outf(c, "movq %ld(%%rbp), %s", a->disp, H_ARG0);
+            outf(c, "movq %ld(%%rbp), %s", b->disp, H_ARG1);
             outf(c, "call %s", hn);
             outf(c, "movzbq %%al, %%rax");
             outf(c, "movq %%rax, %ld(%%rbp)", d->disp);
@@ -3137,8 +3451,8 @@ static void emit_eq(Ctx *c, char **ops, TType *ot, const char *lhs, const char *
         char hn[1200];
         eq_helper_name(ot, hn, sizeof hn);
         gen_eq_helper(g, ot);
-        outf(c, "leaq %ld(%%rbp), %%rdi", a->disp);
-        outf(c, "leaq %ld(%%rbp), %%rsi", b->disp);
+        outf(c, "leaq %ld(%%rbp), %s", a->disp, H_ARG0);
+        outf(c, "leaq %ld(%%rbp), %s", b->disp, H_ARG1);
         outf(c, "call %s", hn);
         outf(c, "movzbq %%al, %%rax");
         outf(c, "movq %%rax, %ld(%%rbp)", d->disp);
@@ -3155,17 +3469,17 @@ static void emit_ref_instr(Ctx *c, const char *name, TType *t, bool release, con
     if (!v) return;
     switch (t->kind) {
     case TK_STRING:
-        outf(c, "movq %ld(%%rbp), %%rdi", v->disp);
+        outf(c, "movq %ld(%%rbp), %s", v->disp, H_ARG0);
         outf(c, "call %s", release ? "tom_str_release" : "tom_str_retain");
         return;
     case TK_ARRAY:
-        outf(c, "movq %ld(%%rbp), %%rdi", v->disp);
+        outf(c, "movq %ld(%%rbp), %s", v->disp, H_ARG0);
         outf(c, "call %s", release ? "tom_arr_release" : "tom_arr_retain");
         return;
     case TK_USER: {
         UDecl *du = decl_of_type(g, t);
         if (du && du->is_extern_struct) {
-            outf(c, "movq %ld(%%rbp), %%rdi", v->disp);
+            outf(c, "movq %ld(%%rbp), %s", v->disp, H_ARG0);
             outf(c, "call %s", release ? "tom_ffi_free" : "tom_ffi_retain");
             return;
         }
@@ -3173,7 +3487,7 @@ static void emit_ref_instr(Ctx *c, const char *name, TType *t, bool release, con
         char hn[1200];
         ref_helper_name(t, release, hn, sizeof hn);
         gen_ref_helper(g, t, release);
-        outf(c, "leaq %ld(%%rbp), %%rdi", v->disp);
+        outf(c, "leaq %ld(%%rbp), %s", v->disp, H_ARG0);
         outf(c, "call %s", hn);
         return;
     }
@@ -3181,7 +3495,7 @@ static void emit_ref_instr(Ctx *c, const char *name, TType *t, bool release, con
         char hn[1200];
         ref_helper_name(t, release, hn, sizeof hn);
         gen_ref_helper(g, t, release);
-        outf(c, "leaq %ld(%%rbp), %%rdi", v->disp);
+        outf(c, "leaq %ld(%%rbp), %s", v->disp, H_ARG0);
         outf(c, "call %s", hn);
         return;
     }
@@ -3244,6 +3558,18 @@ static void emit_check_contract(Ctx *c, char *rhs, long line, long col) {
     ctx_label(c, lok, sizeof lok);
     outf(c, "cmpb $0, %ld(%%rbp)", cv->disp);
     outf(c, "jne %s", lok);
+#ifdef TOM_NATWIN
+    /* tom_rt_fail(code, line, col, fmt, msg) : 5 arguments — les
+     * quatre premiers dans rcx/edx/r8d/r9, msg (position 4) dans le
+     * slot pile au-dessus de l'ombre, soit out_disp(0). */
+    outf(c, "leaq .Lcode011(%%rip), %s", H_ARG0);
+    outf(c, "movl $%ld, %s", line, H_ARG1_32);
+    outf(c, "movl $%ld, %s", col, H_ARG2_32);
+    outf(c, "leaq .Lpcts(%%rip), %s", H_ARG3);
+    outf(c, "leaq %s(%%rip), %%r10", mlabel);
+    outf(c, "movq %%r10, %ld(%%rbp)", out_disp(c, 0));
+    outf(c, "call tom_rt_fail");
+#else
     outf(c, "leaq %s(%%rip), %%r8", mlabel);
     outf(c, "leaq .Lpcts(%%rip), %%rcx");
     outf(c, "movl $%ld, %%edx", col);
@@ -3251,6 +3577,7 @@ static void emit_check_contract(Ctx *c, char *rhs, long line, long col) {
     outf(c, "leaq .Lcode011(%%rip), %%rdi");
     outf(c, "xorl %%eax, %%eax");
     outf(c, "call tom_rt_fail");
+#endif
     outf(c, "ud2");
     outl(c, "%s:", lok);
     free(kind);
@@ -3515,10 +3842,10 @@ static void emit_extern_call(Ctx *c, ExtInfo *e, char **args, int nargs, const c
         if (pt->kind == TK_ARRAY) {
             long off = cursor;
             cursor += 16;
-            outf(c, "movq %ld(%%rbp), %%rdi", av->disp);
+            outf(c, "movq %ld(%%rbp), %s", av->disp, H_ARG0);
             outf(c, "call tom_ffi_arr_data");
             outf(c, "movq %%rax, %ld(%%rbp)", scratch_disp(c, off));
-            outf(c, "movq %ld(%%rbp), %%rdi", av->disp);
+            outf(c, "movq %ld(%%rbp), %s", av->disp, H_ARG0);
             outf(c, "call tom_arr_len");
             outf(c, "movq %%rax, %ld(%%rbp)", scratch_disp(c, off + 8));
             ctys[nc] = ty_ptr();
@@ -3532,10 +3859,10 @@ static void emit_extern_call(Ctx *c, ExtInfo *e, char **args, int nargs, const c
         if (pt->kind == TK_STRING) {
             long off = cursor;
             cursor += 16;
-            outf(c, "movq %ld(%%rbp), %%rdi", av->disp);
+            outf(c, "movq %ld(%%rbp), %s", av->disp, H_ARG0);
             outf(c, "call tom_ffi_str_data");
             outf(c, "movq %%rax, %ld(%%rbp)", scratch_disp(c, off));
-            outf(c, "movq %ld(%%rbp), %%rdi", av->disp);
+            outf(c, "movq %ld(%%rbp), %s", av->disp, H_ARG0);
             outf(c, "call tom_b_byte_len");
             outf(c, "movq %%rax, %ld(%%rbp)", scratch_disp(c, off + 8));
             ctys[nc] = ty_ptr();
@@ -4337,8 +4664,8 @@ static void translate_instr(Ctx *c, const char *text) {
             if (litbuf[0] == '"') decode_ir_string(litbuf + 1, bytes, &n);
             char label[64];
             rodata_bytes(g, bytes, n, false, label, sizeof label);
-            outf(c, "leaq %s(%%rip), %%rdi", label);
-            outf(c, "movq $%zu, %%rsi", n);
+            outf(c, "leaq %s(%%rip), %s", label, H_ARG0);
+            outf(c, "movq $%zu, %s", n, H_ARG1);
             outf(c, "call tom_str_lit");
             outf(c, "movq %%rax, %ld(%%rbp)", d->disp);
             break;
@@ -4438,8 +4765,8 @@ static void translate_instr(Ctx *c, const char *text) {
             emit_return(c, v, text);
         }
     } else if (!strncmp(rhs, "unreachable", 11)) {
-        outf(c, "movl $%ld, %%edi", l);
-        outf(c, "movl $%ld, %%esi", col);
+        outf(c, "movl $%ld, %s", l, H_ARG0_32);
+        outf(c, "movl $%ld, %s", col, H_ARG1_32);
         outf(c, "call tom_rt_unreachable");
         outf(c, "ud2");
     } else if (!strncmp(rhs, "call ", 5)) {
@@ -4546,7 +4873,7 @@ static void translate_instr(Ctx *c, const char *text) {
                 if (al > maxal) maxal = al;
             }
             long envsz = align_up(off, maxal);
-            outf(c, "movq $%ld, %%rdi", envsz);
+            outf(c, "movq $%ld, %s", envsz, H_ARG0);
             outf(c, "call malloc");
             outf(c, "movq %%rax, %ld(%%rbp)", d->disp + 8);
             for (int i = 0; i < ncaps; i++) {
@@ -4580,7 +4907,7 @@ static void translate_instr(Ctx *c, const char *text) {
              * y sont copiés par valeur depuis leur boîte. */
             long msz = 0, mal = 1;
             layout_of(g, du->fields, du->nfields, &msz, &mal);
-            outf(c, "movq $%ld, %%rdi", msz);
+            outf(c, "movq $%ld, %s", msz, H_ARG0);
             outf(c, "call tom_ffi_alloc");
             outf(c, "movq %%rax, %ld(%%rbp)", d->disp);
             for (int i = 0; i < nargs; i++) {
@@ -4730,10 +5057,10 @@ static void translate_instr(Ctx *c, const char *text) {
         for (int i = 0; i < nels; i++) {
             Val *ev = ctx_val(c, els[i], text);
             if (!ev) break;
-            outf(c, "movq %ld(%%rbp), %%rdi", d->disp);
-            outf(c, "movq $%d, %%rsi", i);
-            outf(c, "xorl %%edx, %%edx");
-            outf(c, "xorl %%ecx, %%ecx");
+            outf(c, "movq %ld(%%rbp), %s", d->disp, H_ARG0);
+            outf(c, "movq $%d, %s", i, H_ARG1);
+            outf(c, "xorl %s, %s", H_ARG2_32, H_ARG2_32);
+            outf(c, "xorl %s, %s", H_ARG3_32, H_ARG3_32);
             outf(c, "call tom_arr_at");
             copy_mem(c, "%rax", 0, "%rbp", ev->disp, type_size(g, elem));
         }
@@ -4804,7 +5131,7 @@ static void translate_instr(Ctx *c, const char *text) {
                     layout_of(g, fd->fields, fd->nfields, &fsz, &fal);
                     outf(c, "movq %ld(%%rbp), %%rax", sv->disp);
                     outf(c, "movq %%rax, %ld(%%rbp)", scratch_disp(c, 0));
-                    outf(c, "movq $%ld, %%rdi", fsz);
+                    outf(c, "movq $%ld, %s", fsz, H_ARG0);
                     outf(c, "call tom_ffi_alloc");
                     outf(c, "movq %%rax, %ld(%%rbp)", d->disp);
                     outf(c, "movq %ld(%%rbp), %%rcx", scratch_disp(c, 0));
@@ -4862,10 +5189,10 @@ static void translate_instr(Ctx *c, const char *text) {
         if (!d || !av || !iv) {
             ctx_fail(c, text);
         } else {
-            outf(c, "movq %ld(%%rbp), %%rdi", av->disp);
-            outf(c, "movq %ld(%%rbp), %%rsi", iv->disp);
-            outf(c, "movl $%ld, %%edx", l);
-            outf(c, "movl $%ld, %%ecx", col);
+            outf(c, "movq %ld(%%rbp), %s", av->disp, H_ARG0);
+            outf(c, "movq %ld(%%rbp), %s", iv->disp, H_ARG1);
+            outf(c, "movl $%ld, %s", l, H_ARG2_32);
+            outf(c, "movl $%ld, %s", col, H_ARG3_32);
             outf(c, "call tom_arr_at");
             copy_mem(c, "%rbp", d->disp, "%rax", 0, type_size(g, d->ty));
         }
@@ -4920,12 +5247,12 @@ static void translate_instr(Ctx *c, const char *text) {
         if (!sv || !iv || !vv) {
             ctx_fail(c, text);
         } else {
-            outf(c, "leaq %ld(%%rbp), %%rdi", sv->disp);
+            outf(c, "leaq %ld(%%rbp), %s", sv->disp, H_ARG0);
             outf(c, "call tom_arr_detach");
-            outf(c, "movq %ld(%%rbp), %%rdi", sv->disp);
-            outf(c, "movq %ld(%%rbp), %%rsi", iv->disp);
-            outf(c, "movl $%ld, %%edx", l);
-            outf(c, "movl $%ld, %%ecx", col);
+            outf(c, "movq %ld(%%rbp), %s", sv->disp, H_ARG0);
+            outf(c, "movq %ld(%%rbp), %s", iv->disp, H_ARG1);
+            outf(c, "movl $%ld, %s", l, H_ARG2_32);
+            outf(c, "movl $%ld, %s", col, H_ARG3_32);
             outf(c, "call tom_arr_at");
             copy_mem(c, "%rax", 0, "%rbp", vv->disp, type_size(g, vv->ty));
         }
@@ -4936,7 +5263,7 @@ static void translate_instr(Ctx *c, const char *text) {
         Val *sv = n == 1 ? ctx_val(c, names[0], text) : NULL;
         if (!sv) ctx_fail(c, text);
         else {
-            outf(c, "leaq %ld(%%rbp), %%rdi", sv->disp);
+            outf(c, "leaq %ld(%%rbp), %s", sv->disp, H_ARG0);
             outf(c, "call tom_arr_detach");
         }
         free(names);
@@ -5076,6 +5403,12 @@ static long prepass(Ctx *c, const TomIrFunc *tf, FuncInfo *fi) {
                 ctx_reg(c, lhs, t);
             }
             /* Borne de la zone sortante pour les appels. */
+#ifdef TOM_NATWIN
+            /* « check.contract » émet un appel à tom_rt_fail à cinq
+             * arguments (le cinquième en slot pile) sans être de la
+             * forme « call » : lui réserver la zone sortante. */
+            if (!strncmp(rhs, "check.contract ", 15) && maxout < 64) maxout = 64;
+#endif
             if (!strncmp(rhs, "call ", 5) || !strncmp(rhs, "call.closure ", 13)) {
                 const char *lp = strchr(rhs, '(');
                 const char *rp = lp ? match_paren(lp) : NULL;
@@ -5134,15 +5467,16 @@ static void translate_func(Gen *g, const TomIrFunc *tf, int fnidx) {
     c.lpref = lpref;
     c.sret_idx = -1;
     c.ret_ty = fi->ret;
-    {
-        int cls[2];
-        c.ret_sret = classify(g, fi->ret, cls) == 0;
-    }
+    c.ret_sret = ret_is_sret(g, fi->ret);
     long maxout = prepass(&c, tf, fi);
     ctx_seal_frame(&c, maxout);
     houtl(&g->text, "");
     houtl(&g->text, "\t.globl %s", tf->name);
+#ifdef TOM_NATWIN
+    houtl(&g->text, "\t.def %s; .scl 2; .type 32; .endef", tf->name);
+#else
     houtl(&g->text, "\t.type %s, @function", tf->name);
+#endif
     houtl(&g->text, "%s:", tf->name);
     ctx_prologue(&c);
     spill_params(&c, fi->ret, fi->ptypes, fi->pnames, (int)fi->nparams);
@@ -5231,10 +5565,7 @@ static int gen_cbin(Gen *g, TType *fnty) {
     ctx_reg(c, "%cret", ty_ptr());
     reg_sret_if_needed(c, fnty->ret);
     c->ret_ty = fnty->ret;
-    {
-        int cls[2];
-        c->ret_sret = classify(g, fnty->ret, cls) == 0;
-    }
+    c->ret_sret = ret_is_sret(g, fnty->ret);
     ctx_seal_frame(c, 1024);
     houtl(&s.out, "%s:", sym);
     ctx_prologue(c);
@@ -5269,10 +5600,10 @@ static int gen_cbin(Gen *g, TType *fnty) {
             if (pt->kind == TK_ARRAY) {
                 long off = cursor;
                 cursor += 16;
-                outf(c, "movq %ld(%%rbp), %%rdi", av->disp);
+                outf(c, "movq %ld(%%rbp), %s", av->disp, H_ARG0);
                 outf(c, "call tom_ffi_arr_data");
                 outf(c, "movq %%rax, %ld(%%rbp)", scratch_disp(c, off));
-                outf(c, "movq %ld(%%rbp), %%rdi", av->disp);
+                outf(c, "movq %ld(%%rbp), %s", av->disp, H_ARG0);
                 outf(c, "call tom_arr_len");
                 outf(c, "movq %%rax, %ld(%%rbp)", scratch_disp(c, off + 8));
                 ctys[nc] = ty_ptr();
@@ -5284,10 +5615,10 @@ static int gen_cbin(Gen *g, TType *fnty) {
             } else if (pt->kind == TK_STRING) {
                 long off = cursor;
                 cursor += 16;
-                outf(c, "movq %ld(%%rbp), %%rdi", av->disp);
+                outf(c, "movq %ld(%%rbp), %s", av->disp, H_ARG0);
                 outf(c, "call tom_ffi_str_data");
                 outf(c, "movq %%rax, %ld(%%rbp)", scratch_disp(c, off));
-                outf(c, "movq %ld(%%rbp), %%rdi", av->disp);
+                outf(c, "movq %ld(%%rbp), %s", av->disp, H_ARG0);
                 outf(c, "call tom_b_byte_len");
                 outf(c, "movq %%rax, %ld(%%rbp)", scratch_disp(c, off + 8));
                 ctys[nc] = ty_ptr();
@@ -5410,14 +5741,15 @@ static void gen_export_wrapper(Gen *g, const char *line) {
     if (rt->kind == TK_OPTION) cret_ty = ty_ptr();
     reg_sret_if_needed(c, cret_ty);
     c->ret_ty = cret_ty;
-    {
-        int cls[2];
-        c->ret_sret = classify(g, cret_ty, cls) == 0;
-    }
+    c->ret_sret = ret_is_sret(g, cret_ty);
     ctx_seal_frame(c, 1024);
     houtl(&s.out, "");
     houtl(&s.out, "\t.globl %s", name);
+#ifdef TOM_NATWIN
+    houtl(&s.out, "\t.def %s; .scl 2; .type 32; .endef", name);
+#else
     houtl(&s.out, "\t.type %s, @function", name);
+#endif
     houtl(&s.out, "%s:", name);
     ctx_prologue(c);
     {
@@ -5484,11 +5816,11 @@ static void gen_export_wrapper(Gen *g, const char *line) {
             outf(c, "movq %%rax, %ld(%%rbp)", v->disp);
             outf(c, "cmpq $0, %%rax");
             outf(c, "jne %s", lcont);
-            outf(c, "movq $%ld, %%rdi", msz);
+            outf(c, "movq $%ld, %s", msz, H_ARG0);
             outf(c, "call tom_ffi_alloc");
             outf(c, "movq %%rax, %ld(%%rbp)", v->disp);
             outl(c, "%s:", lcont);
-            outf(c, "movq %ld(%%rbp), %%rdi", v->disp);
+            outf(c, "movq %ld(%%rbp), %s", v->disp, H_ARG0);
             outf(c, "call tom_ffi_retain");
         } else if (mode == FFI_OUT) {
             outf(c, "movq %ld(%%rbp), %%rax", p->disp);
@@ -5563,11 +5895,11 @@ static void gen_export_wrapper(Gen *g, const char *line) {
             Src ss[1] = {src_val(vnames[q], pt)};
             rt_call(c, "tom_ffi_arr_data", ss, 1, "%cret");
             Val *cr = ctx_val(c, "%cret", "export");
-            outf(c, "movq %ld(%%rbp), %%rdi", p->disp);
-            outf(c, "movq %ld(%%rbp), %%rsi", cr->disp);
+            outf(c, "movq %ld(%%rbp), %s", p->disp, H_ARG0);
+            outf(c, "movq %ld(%%rbp), %s", cr->disp, H_ARG1);
             outf(c, "movq %ld(%%rbp), %%rax", plen->disp);
             outf(c, "imulq $%ld, %%rax", type_size(g, pt->a));
-            outf(c, "movq %%rax, %%rdx");
+            outf(c, "movq %%rax, %s", H_ARG2);
             outf(c, "call memcpy");
             Src rs[1] = {src_val(vnames[q], pt)};
             rt_call(c, "tom_arr_release", rs, 1, "%unit");
@@ -5577,9 +5909,9 @@ static void gen_export_wrapper(Gen *g, const char *line) {
             Val *cr = ctx_val(c, "%cret", "export");
             Val *plen = ctx_val(c, pnames[pmap[q] + 1], "export");
             if (!cr || !plen) { g->failed = true; syn_end(&s, g); return; }
-            outf(c, "movq %ld(%%rbp), %%rdi", p->disp);
-            outf(c, "movq %ld(%%rbp), %%rsi", cr->disp);
-            outf(c, "movq %ld(%%rbp), %%rdx", plen->disp);
+            outf(c, "movq %ld(%%rbp), %s", p->disp, H_ARG0);
+            outf(c, "movq %ld(%%rbp), %s", cr->disp, H_ARG1);
+            outf(c, "movq %ld(%%rbp), %s", plen->disp, H_ARG2);
             outf(c, "call memcpy");
             Src rs[1] = {src_val(vnames[q], pt)};
             rt_call(c, "tom_str_release", rs, 1, "%unit");
@@ -5639,6 +5971,22 @@ bool tom_nativegen(FILE *out, const TomIrModule *m, const char *source_path, int
         char plabel[64];
         rodata_bytes(&g, (const unsigned char *)source_path, strlen(source_path), true,
                      plabel, sizeof plabel);
+#ifdef TOM_NATWIN
+        /* main C Win64 : le CRT remet argc dans %ecx, argv dans %rdx
+         * (et envp dans %r8). tom_rt_init(argc, argv, file) reçoit
+         * donc argc/argv déjà en place (rcx/rdx) ; file passe en r8.
+         * L'ombre de 32 octets est réservée par le subq du prologue
+         * (entrée rsp≡8 mod 16, push rbp → 0, subq 32 → 0 : aligné
+         * pour les appels). tom_rt_exit_code(v, l, c) : rcx, edx, r8d. */
+        str_add(&g.text, "\n\t.globl main\n\t.def main; .scl 2; .type 32; .endef\nmain:\n");
+        str_add(&g.text, "\tpushq %rbp\n\tmovq %rsp, %rbp\n\tsubq $32, %rsp\n");
+        str_addf(&g.text, "\tleaq %s(%%rip), %%r8\n", plabel);
+        str_add(&g.text, "\tcall tom_rt_init\n");
+        str_addf(&g.text, "\tcall %s\n", m->entry);
+        str_add(&g.text, "\tmovq %rax, %rcx\n");
+        str_addf(&g.text, "\tmovl $%d, %%edx\n\tmovl $%d, %%r8d\n", main_line, main_col);
+        str_add(&g.text, "\tcall tom_rt_exit_code\n\tleave\n\tret\n");
+#else
         str_add(&g.text, "\n\t.globl main\n\t.type main, @function\nmain:\n");
         str_add(&g.text, "\tpushq %rbp\n\tmovq %rsp, %rbp\n");
         str_addf(&g.text, "\tleaq %s(%%rip), %%rdx\n", plabel);
@@ -5647,6 +5995,7 @@ bool tom_nativegen(FILE *out, const TomIrModule *m, const char *source_path, int
         str_add(&g.text, "\tmovq %rax, %rdi\n");
         str_addf(&g.text, "\tmovl $%d, %%esi\n\tmovl $%d, %%edx\n", main_line, main_col);
         str_add(&g.text, "\tcall tom_rt_exit_code\n\tleave\n\tret\n");
+#endif
     }
     if (!g.failed) {
         const char *base = strrchr(source_path, '/');
@@ -5657,11 +6006,17 @@ bool tom_nativegen(FILE *out, const TomIrModule *m, const char *source_path, int
                 base);
         fwrite(g.text.buf, 1, g.text.len, out);
         fwrite(g.helpers.buf, 1, g.helpers.len, out);
+#ifdef TOM_NATWIN
+        fprintf(out, "\n\t.section .rdata,\"dr\"\n");
+#else
         fprintf(out, "\n\t.section .rodata\n");
+#endif
         fprintf(out, ".Lcode011:\n\t.byte 84, 79, 77, 45, 82, 85, 78, 45, 48, 49, 49, 0\n");
         fprintf(out, ".Lpcts:\n\t.byte 37, 115, 0\n");
         fwrite(g.rodata.buf, 1, g.rodata.len, out);
+#ifndef TOM_NATWIN
         fprintf(out, "\n\t.section .note.GNU-stack,\"\",@progbits\n");
+#endif
     }
     if (g.failed && getenv("TOM_NATIVEGEN_DEBUG") && g.dbg_line)
         fprintf(stderr, "[nativegen] \xc3\xa9" "chec sur : %s\n", g.dbg_line);

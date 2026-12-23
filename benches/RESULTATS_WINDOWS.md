@@ -1,0 +1,60 @@
+# Benchmarks TOM — backend natif sous Windows (baseline du portage Win64)
+
+Machine : PC Windows 11 x86-64 (session Vibe Desktop). Compilateur :
+tomc 2.0.0 reconstruit depuis `perf/backend-natif` après le portage
+Win64 du backend natif (`compiler/backend_native/nativegen.c`,
+branche `#ifdef TOM_NATWIN` — directives COFF + convention d'appel
+Windows x64, règles vérifiées empiriquement contre `zig cc -S`).
+Chaîne d'outils : `zig cc` (wrapper `build/bin/cc.exe`). Protocole :
+`tomc build <bench>.tom --backend <b> -o <exe>`, 5 exécutions,
+médiane du temps mur (processus complet, `time.monotonic`).
+
+## Micro-benchmarks (médiane de 5, secondes)
+
+| Bench | Charge | natif | C11 | natif/C11 | Sortie vérifiée |
+|---|---|---|---|---|---|
+| a_push | 1 000 000 × array_push owned (Array[Int]) | 0,047 | 0,047 | 1,00× | identique |
+| b_cow | 10 000 × (copie tableau 1 000 + mutation) | 0,016 | 0,016 | 1,00× | identique |
+| c1_concat_court | 100 000 × concat("abc","defgh") | 0,032 | 0,031 | 1,03× | identique |
+| c2_concat_long | 10 000 concaténations croissantes | 0,125 | 0,032 | **3,91×** | identique |
+| d_struct | 1 000 000 copies de struct 8 champs | 0,032 | 0,016 | 2,00× | identique |
+| e_appels | 10 000 000 appels feuille + fib(28) | 0,187 | 0,031 | **6,03×** | identique |
+| f_zeta | 200 000 × chaîne de 4 zêtas | 0,391 | 0,219 | 1,79× | identique |
+| g_dense | 20 000 passes × 256 produits-accumulations | 0,187 | 0,047 | **3,98×** | identique |
+| detach_repro | détachements de tableaux | 0,016 | 0,016 | 1,00× | identique |
+
+Lecture : le backend natif est fonctionnel sous Windows (sorties
+identiques au C11 sur tout le corpus) mais **1× à 6× plus lent**.
+Cause structurelle, visible dans l'assembleur produit
+(`tomc build --backend native --emit-asm`) : chaque valeur de l'IR
+vit dans un slot de pile et chaque opération recharge/stocke par
+`%rbp` — **aucune allocation de registres**, calqué sur le modèle
+`alloca` du backend LLVM. C'est le chantier d'optimisation prioritaire
+(e_appels et g_dense, boucles chaudes, sont les plus pénalisés).
+
+## Corpus de correction (backend natif, Windows)
+
+- `tests/compiler` : 146/146 cas RUN applicables PASS (sorties,
+  stderr et codes de sortie identiques aux `.expected`).
+- Exceptions préexistantes, **identiques avec le backend C11 sous
+  Windows** (donc hors portage) :
+  - X110 : chemin `/tmp/...` codé en dur dans le test (inexistant
+    sous Windows) ;
+  - X025 : le garde-pile du runtime est POSIX-only
+    (`__unix__ || __APPLE__` dans `runtime/tom_runtime.h`) — les
+    deux backends meurent en 0xC00000FD au lieu de TOM-RUN-007.
+- Suite `run_compiler_tests.sh` : 20 PASS / 317 FAIL **avant et après**
+  le portage (A/B par stash) — les échecs sont environnementaux
+  (fichiers `.expected` en CRLF à la checkout Windows vs sortie LF
+  de tomc ; `clang-18` absent pour les configurations LLVM ;
+  `select()` de `joueur_allumettes.py` incompatible Windows).
+
+## Pistes d'optimisation (par ordre de gain attendu)
+
+1. **Allocation de registres** dans le codegen natif (les valeurs
+   chaudes des boucles resteraient en registres au lieu de slots
+   pile) — le plus gros gisement (e_appels 6×, g_dense 4×).
+2. Formes natives PGO déjà pliées en instructions directes :
+   étendre aux comparaisons de boucle et incrémentations.
+3. Réduire les allers-retours pile des temporaires de calcul
+   (fusion des séquences `movq slot→reg, op, reg→slot`).
