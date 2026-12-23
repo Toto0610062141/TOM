@@ -2,10 +2,10 @@
 # À placer à la racine du dépôt. Chargé automatiquement en session interactive
 # (CLI / Desktop / VS Code). En run sandboxé `vibe -p`, ajouter --trust pour le charger.
 
-# Politique d'approbation par défaut : "accept-edits" (défaut) laisse passer les
+# Politique d'approbation par défaut : auto-approve = aucune boîte de confirmation
 # éditions de fichiers sans demander. Pour un run 100 % sans présence humaine,
 # lancer plutôt avec : vibe -p "..." --auto-approve  (docs conseillent alors un sandbox).
-default_approval_policy = "accept-edits"
+default_approval_policy = "auto-approve"
 
 # Fichiers du worktree : lecture/écriture/édition toujours autorisées,
 # y compris hors du dossier de session (le worktree ..\tomc-perf est un dossier voisin).
