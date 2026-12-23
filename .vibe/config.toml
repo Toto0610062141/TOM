@@ -25,6 +25,7 @@ allowlist = ["C:\\Users\\*\\tomc-perf\\**", "C:\\Users\\*\\TOM\\**"]
 # Shell : on autorise sans prompt uniquement ce dont le travail sur le compilateur
 # a besoin (allowlist_extra s'ajoute aux commandes read-only par défaut).
 [tools.bash]
+permission = "always"  # toutes les commandes passent ; la denylist ci-dessous bloque toujours les dangereuses
 allowlist_extra = [
   "tomc check",
   "tomc build",
