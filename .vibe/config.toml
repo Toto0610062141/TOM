@@ -37,6 +37,8 @@ allowlist_extra = [
   "git checkout -b",
   "git stash",
   "git worktree",
+  "git fetch",
+  "git pull",
   "cc",
   "gcc",
   "clang",
