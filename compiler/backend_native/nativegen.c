@@ -1241,6 +1241,15 @@ struct Ctx {
      * rechargement est lui aussi sauté — le résultat vit dans %rax).
      * Posé par la boucle d'émission de translate_func uniquement. */
     bool suppress_store;
+    /* « cbr fusionné » (scan_cbr_fusion) : cbr_cond[i] = code de saut
+     * conditionnel pour le « cbr » d'indice i (0 = pas de fusion) ;
+     * defer_cmp vaut vrai pendant l'émission du définisseur certifié
+     * cbr_fuse_def[pat_idx] — emit_cmp/emit_eq sautent alors la
+     * matérialisation du booléen (setcc, movzbq, store), les drapeaux
+     * du cmpq restant vivants jusqu'au saut du cbr. NULL / faux hors
+     * translate_func. */
+    const int *cbr_cond;
+    bool defer_cmp;
     size_t pat_idx;
 };
 
@@ -3559,10 +3568,14 @@ static void emit_cmp(Ctx *c, const char *cop, char **ops, TType *ot, const char 
         out_src_operand(b, sb, sizeof sb);
         load_val_rax(c, a, text);
         outf(c, "cmpq %s, %%rax", sb);
-        outf(c, "%s %%al", ot->kind == TK_UINT ? ucc : scc);
+        /* cbr fusionné : les drapeaux du cmpq sont consommés
+         * directement par le saut du cbr — pas de matérialisation. */
+        if (!c->defer_cmp) outf(c, "%s %%al", ot->kind == TK_UINT ? ucc : scc);
     }
-    outf(c, "movzbq %%al, %%rax");
-    outf(c, "movq %%rax, %ld(%%rbp)", d->disp);
+    if (!c->defer_cmp) {
+        outf(c, "movzbq %%al, %%rax");
+        outf(c, "movq %%rax, %ld(%%rbp)", d->disp);
+    }
 }
 
 /* Égalité : scalaires en ligne, String par le runtime, composites
@@ -3607,9 +3620,11 @@ static void emit_eq(Ctx *c, char **ops, TType *ot, const char *lhs, const char *
     case TK_INT: case TK_UINT: case TK_CSTRING:
         outf(c, "movq %ld(%%rbp), %%rax", a->disp);
         outf(c, "cmpq %ld(%%rbp), %%rax", b->disp);
-        outf(c, "sete %%al");
-        outf(c, "movzbq %%al, %%rax");
-        outf(c, "movq %%rax, %ld(%%rbp)", d->disp);
+        if (!c->defer_cmp) {
+            outf(c, "sete %%al");
+            outf(c, "movzbq %%al, %%rax");
+            outf(c, "movq %%rax, %ld(%%rbp)", d->disp);
+        }
         return;
     case TK_USER: {
         UDecl *du = decl_of_type(g, ot);
@@ -5733,9 +5748,20 @@ static void translate_instr(Ctx *c, const char *text) {
         char *b2 = trim(comma + 1);
         Val *cv = ctx_val(c, trim(cond), text);
         if (!cv) { free(cond); free(line); return; }
-        outf(c, "cmpb $0, %ld(%%rbp)", cv->disp);
-        outf(c, "jne .L%s_%s", c->lpref, b1);
-        outf(c, "jmp .L%s_%s", c->lpref, b2);
+        int ccond = c->cbr_cond ? c->cbr_cond[c->pat_idx] : 0;
+        if (ccond) {
+            /* cbr fusionné : les drapeaux du cmpq du définisseur
+             * immédiat sont encore vivants — saut conditionnel direct. */
+            static const char *JCC[] = {
+                "", "jl", "jle", "jg", "jge", "jb", "jbe", "ja", "jae", "je"
+            };
+            outf(c, "%s .L%s_%s", JCC[ccond], c->lpref, b1);
+            outf(c, "jmp .L%s_%s", c->lpref, b2);
+        } else {
+            outf(c, "cmpb $0, %ld(%%rbp)", cv->disp);
+            outf(c, "jne .L%s_%s", c->lpref, b1);
+            outf(c, "jmp .L%s_%s", c->lpref, b2);
+        }
         free(cond);
     } else if (!strncmp(rhs, "ret ", 4) || !strcmp(rhs, "ret")) {
         char *v = rhs[3] ? trim(rhs + 4) : NULL;
@@ -6439,6 +6465,45 @@ static long prepass(Ctx *c, const TomIrFunc *tf, FuncInfo *fi) {
     return maxout;
 }
 
+/* Recensement d'un nom sur toute la fonction : occurrences, indice de
+ * définition, définitions multiples, cible de store. Partagé par
+ * scan_ret_fusion et scan_cbr_fusion. */
+static void census_name(const TomIrFunc *tf, const char *name, size_t *nocc,
+                        long *def_gidx, bool *multi_def, bool *store_target) {
+    *nocc = 0;
+    *def_gidx = -1;
+    *multi_def = false;
+    *store_target = false;
+    size_t g2 = 0;
+    for (size_t b2 = 0; b2 < tf->nblocks; b2++) {
+        const TomIrBlock *bk = &tf->blocks[b2];
+        for (size_t j2 = 0; j2 < bk->count; j2++, g2++) {
+            char *l2 = xstrdup(bk->instrs[j2].text);
+            long q1, q2;
+            strip_position(l2, &q1, &q2);
+            char l2lhs[128];
+            const char *l2rhs = NULL;
+            bool is_def2 = line_def(l2, l2lhs, sizeof l2lhs, &l2rhs);
+            bool is_store2 = !strncmp(l2, "store ", 6);
+            char **tk = NULL;
+            size_t nt2 = ir_name_tokens(l2, &tk);
+            for (size_t q = 0; q < nt2; q++) {
+                if (!strcmp(tk[q], name)) {
+                    (*nocc)++;
+                    if (is_store2 && q == 0) *store_target = true;
+                    if (is_def2 && q == 0 && !strcmp(tk[q], l2lhs)) {
+                        if (*def_gidx >= 0) *multi_def = true;
+                        else *def_gidx = (long)g2;
+                    }
+                }
+                free(tk[q]);
+            }
+            free(tk);
+            free(l2);
+        }
+    }
+}
+
 /* Pré-passe « ret fusionné » : quand un définisseur qui laisse son
  * résultat dans %rax est immédiatement suivi de « ret %t » (même
  * bloc, %t sans aucune autre occurrence), emit_return saute le
@@ -6562,37 +6627,10 @@ static void scan_ret_fusion(Ctx *c, const TomIrFunc *tf, bool *ret_skip,
             if (cand && !rax_ok) cand = false;
             /* Recensement de %t sur toute la fonction. */
             if (cand) {
-                size_t nocc = 0;
-                long def_gidx = -1;
-                bool multi_def = false, store_target = false;
-                size_t g2 = 0;
-                for (size_t b2 = 0; b2 < tf->nblocks; b2++) {
-                    const TomIrBlock *bk = &tf->blocks[b2];
-                    for (size_t j2 = 0; j2 < bk->count; j2++, g2++) {
-                        char *l2 = xstrdup(bk->instrs[j2].text);
-                        long q1, q2;
-                        strip_position(l2, &q1, &q2);
-                        char l2lhs[128];
-                        const char *l2rhs = NULL;
-                        bool is_def2 = line_def(l2, l2lhs, sizeof l2lhs, &l2rhs);
-                        bool is_store2 = !strncmp(l2, "store ", 6);
-                        char **tk = NULL;
-                        size_t nt2 = ir_name_tokens(l2, &tk);
-                        for (size_t q = 0; q < nt2; q++) {
-                            if (!strcmp(tk[q], lhs)) {
-                                nocc++;
-                                if (is_store2 && q == 0) store_target = true;
-                                if (is_def2 && q == 0 && !strcmp(tk[q], l2lhs)) {
-                                    if (def_gidx >= 0) multi_def = true;
-                                    else def_gidx = (long)g2;
-                                }
-                            }
-                            free(tk[q]);
-                        }
-                        free(tk);
-                        free(l2);
-                    }
-                }
+                size_t nocc;
+                long def_gidx;
+                bool multi_def, store_target;
+                census_name(tf, lhs, &nocc, &def_gidx, &multi_def, &store_target);
                 if (nocc != 2 || def_gidx != (long)gi || multi_def || store_target)
                     cand = false;
             }
@@ -6602,6 +6640,142 @@ static void scan_ret_fusion(Ctx *c, const TomIrFunc *tf, bool *ret_skip,
             if (cand) {
                 ret_skip[gi + 1] = true;
                 ret_fuse_def[gi] = true;
+            }
+            free(line);
+        }
+    }
+}
+
+/* Pré-passe « cbr fusionné » : quand une comparaison (« cmp <cop> » ou
+ * « eq ») dont le résultat Bool n'a pour seule occurrence le « cbr »
+ * qui suit immédiatement, la matérialisation du booléen (setcc,
+ * movzbq, store) puis son test (cmpb $0) sont morts : les drapeaux du
+ * cmpq suffisent — le cbr émet un saut conditionnel direct. Codes
+ * cbr_cond : 1=jl 2=jle 3=jg 4=jge (signé), 5=jb 6=jbe 7=ja 8=jae
+ * (non signé), 9=je (eq). Définitions certifiées (miroir de
+ * l'aiguillage) : « cmp » avec cop lt/le/gt/ge, deux opérandes, type
+ * opérande Int/UInt (emit_cmp, branche Int/UInt) ; « eq » deux
+ * opérandes Int/UInt (emit_eq, branche scalaire). Exclus : flottants
+ * (ucomisd + setnp), Byte/Bool/IOERR (autres branches), String et
+ * types utilisateur (appels helpers). Gardes : résultat Bool, %t
+ * nocc==2 défini une fois jamais cible de store, window_clean +
+ * copy_marks. Les drapeaux sont préservés entre le cmpq et le saut :
+ * les deux instructions sont adjacentes dans le même bloc et le
+ * définisseur n'émet plus rien après le cmpq. */
+static void scan_cbr_fusion(Ctx *c, const TomIrFunc *tf, int *cbr_cond,
+                            bool *cbr_fuse_def,
+                            const bool *pat_skip, const bool *copy_marks,
+                            const bool *owned, const bool *ctor) {
+    Gen *g = c->g;
+    size_t ninstr = 0;
+    for (size_t b = 0; b < tf->nblocks; b++) ninstr += tf->blocks[b].count;
+    if (!ninstr) return;
+    size_t gi = 0;
+    for (size_t b = 0; b < tf->nblocks; b++) {
+        const TomIrBlock *blk = &tf->blocks[b];
+        for (size_t j = 0; j < blk->count; j++, gi++) {
+            char *line = xstrdup(blk->instrs[j].text);
+            long pl, pc;
+            strip_position(line, &pl, &pc);
+            char lhs[128];
+            const char *rhs = NULL;
+            bool cand = line_def(line, lhs, sizeof lhs, &rhs) && j + 1 < blk->count;
+            int cond = 0;
+            if (cand) {
+                /* Opérateur et opérandes : miroir de translate_instr. */
+                char op[16];
+                size_t on = strcspn(rhs, " ");
+                if (on >= sizeof op) cand = false;
+                else {
+                    memcpy(op, rhs, on);
+                    op[on] = '\0';
+                    const char *rest = rhs + on + 1;
+                    const char *colon = strstr(rest, " : ");
+                    TType *ot = operand_type_of(g, rhs);
+                    /* Type résultat : lu dans l'annotation « -> T »
+                     * (result_type_of a un cas spécial « cmp » qui
+                     * rend Int — ne pas l'utiliser ici). */
+                    TType *rt = NULL;
+                    const char *arrow = strstr(rhs, " -> ");
+                    if (arrow) {
+                        bool ok = true;
+                        rt = parse_type_str(arrow + 4, &ok);
+                        if (!ok) rt = NULL;
+                    }
+                    bool types_ok = ot && rt && rt->kind == TK_BOOL &&
+                                    (ot->kind == TK_INT || ot->kind == TK_UINT);
+                    if (!types_ok) cand = false;
+                    else if (!strcmp(op, "cmp")) {
+                        /* « cmp <cop> %a, %b : T -> Bool » */
+                        char cop[8] = "";
+                        size_t cn = strcspn(rest, " ");
+                        const char *p2 = rest + cn + 1;
+                        const char *c2 = strstr(p2, " : ");
+                        if (cn >= sizeof cop || !c2) cand = false;
+                        else {
+                            memcpy(cop, rest, cn);
+                            cop[cn] = '\0';
+                            char *ol = xstrndup(p2, (size_t)(c2 - p2));
+                            char **o2 = NULL;
+                            int n2 = parse_names_dyn(ol, &o2);
+                            bool unsigned_ = ot->kind == TK_UINT;
+                            if (n2 != 2) cand = false;
+                            else if (!strcmp(cop, "lt")) cond = unsigned_ ? 5 : 1;
+                            else if (!strcmp(cop, "le")) cond = unsigned_ ? 6 : 2;
+                            else if (!strcmp(cop, "gt")) cond = unsigned_ ? 7 : 3;
+                            else if (!strcmp(cop, "ge")) cond = unsigned_ ? 8 : 4;
+                            else cand = false;
+                            for (int q = 0; q < n2; q++) free(o2[q]);
+                            free(o2);
+                            free(ol);
+                        }
+                    } else if (!strcmp(op, "eq")) {
+                        char *oplist = colon ? xstrndup(rest, (size_t)(colon - rest))
+                                             : xstrdup(rest);
+                        char **ops = NULL;
+                        int nops = parse_names_dyn(oplist, &ops);
+                        if (nops != 2) cand = false;
+                        else cond = 9; /* je */
+                        for (int q = 0; q < nops; q++) free(ops[q]);
+                        free(ops);
+                        free(oplist);
+                    } else cand = false;
+                }
+            }
+            /* L'instruction suivante doit être « cbr %lhs -> b1, b2 ». */
+            if (cand && cond) {
+                char *nl = xstrdup(blk->instrs[j + 1].text);
+                strip_position(nl, &pl, &pc);
+                char rname[128];
+                size_t rn = 0;
+                const char *p = nl + 4;
+                if (strncmp(nl, "cbr ", 4)) cand = false;
+                else {
+                    while (*p == ' ') p++;
+                    if (*p == '%') rname[rn++] = *p++;
+                    while ((isalnum((unsigned char)*p) || *p == '_') && rn + 1 < sizeof rname)
+                        rname[rn++] = *p++;
+                    rname[rn] = '\0';
+                    while (*p == ' ') p++;
+                    if (rn <= 1 || strncmp(p, "->", 2) || strcmp(rname, lhs)) cand = false;
+                }
+                free(nl);
+            }
+            if (cand && cond) {
+                size_t nocc;
+                long def_gidx;
+                bool multi_def, store_target;
+                census_name(tf, lhs, &nocc, &def_gidx, &multi_def, &store_target);
+                if (nocc != 2 || def_gidx != (long)gi || multi_def || store_target)
+                    cand = false;
+            }
+            if (cand && cond &&
+                (!window_clean(pat_skip, owned, ctor, ninstr, gi, gi + 1) ||
+                 copy_marks[gi] || copy_marks[gi + 1]))
+                cand = false;
+            if (cand && cond) {
+                cbr_cond[gi + 1] = cond;
+                cbr_fuse_def[gi] = true;
             }
             free(line);
         }
@@ -6654,8 +6828,10 @@ static void translate_func(Gen *g, const TomIrFunc *tf, int fnidx) {
     bool *const_skip = calloc(ninstr ? ninstr : 1, sizeof *const_skip);
     bool *ret_skip = calloc(ninstr ? ninstr : 1, sizeof *ret_skip);
     bool *ret_fuse_def = calloc(ninstr ? ninstr : 1, sizeof *ret_fuse_def);
+    int *cbr_cond = calloc(ninstr ? ninstr : 1, sizeof *cbr_cond);
+    bool *cbr_fuse_def = calloc(ninstr ? ninstr : 1, sizeof *cbr_fuse_def);
     if (!pat_owned || !pat_skip || !pat_ctor || !copy_marks || !read_skip || !const_skip ||
-        !ret_skip || !ret_fuse_def) exit(70);
+        !ret_skip || !ret_fuse_def || !cbr_cond || !cbr_fuse_def) exit(70);
     scan_ctor_patterns(g, tf, pat_ctor, pat_skip);
     scan_push_patterns(tf, pat_owned, pat_skip);
     scan_copy_patterns(&c, tf, pat_skip, copy_marks, pat_owned, pat_ctor);
@@ -6667,6 +6843,8 @@ static void translate_func(Gen *g, const TomIrFunc *tf, int fnidx) {
      * leurs marques (pat_skip inclut read_skip et const_skip). */
     scan_ret_fusion(&c, tf, ret_skip, ret_fuse_def, pat_skip, copy_marks,
                     pat_owned, pat_ctor);
+    scan_cbr_fusion(&c, tf, cbr_cond, cbr_fuse_def, pat_skip, copy_marks,
+                    pat_owned, pat_ctor);
     /* Spill des paramètres APRÈS les pré-passes : la règle C peut
      * rediriger le slot d'un paramètre vers celui de sa variable
      * locale, et le spill doit alors écrire dans le slot redirigé.
@@ -6676,16 +6854,20 @@ static void translate_func(Gen *g, const TomIrFunc *tf, int fnidx) {
     c.pat_skip = pat_skip;
     c.pat_ctor = pat_ctor;
     c.ret_skip = ret_skip;
+    c.cbr_cond = cbr_cond;
     size_t gidx = 0;
     for (size_t b = 0; b < tf->nblocks && !g->failed; b++) {
         houtl(&g->text, ".L%s_%s:", lpref, tf->blocks[b].label);
         for (size_t j = 0; j < tf->blocks[b].count && !g->failed; j++) {
             c.pat_idx = gidx++;
-            /* Ret fusionné : pendant le définisseur certifié, les
-             * émetteurs sautent le store mort du résultat. */
+            /* Fusions ret/cbr : pendant le définisseur certifié, les
+             * émetteurs sautent le store mort du résultat ou la
+             * matérialisation du booléen. */
             c.suppress_store = ret_fuse_def[c.pat_idx];
+            c.defer_cmp = cbr_fuse_def[c.pat_idx];
             translate_instr(&c, tf->blocks[b].instrs[j].text);
             c.suppress_store = false;
+            c.defer_cmp = false;
         }
     }
     free(pat_owned);
@@ -6696,6 +6878,8 @@ static void translate_func(Gen *g, const TomIrFunc *tf, int fnidx) {
     free(const_skip);
     free(ret_skip);
     free(ret_fuse_def);
+    free(cbr_cond);
+    free(cbr_fuse_def);
     for (int i = 0; i < c.nvals; i++) free(c.vals[i].name);
     free(c.vals);
     free(c.clo_names);
