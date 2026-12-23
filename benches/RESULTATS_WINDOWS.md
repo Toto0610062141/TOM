@@ -58,3 +58,36 @@ vit dans un slot de pile et chaque opération recharge/stocke par
    étendre aux comparaisons de boucle et incrémentations.
 3. Réduire les allers-retours pile des temporaires de calcul
    (fusion des séquences `movq slot→reg, op, reg→slot`).
+
+## Optimisations réalisées
+
+### 1. Arithmétique vérifiée inlinée (commit « Backend natif : inline de l'arithmétique vérifiée »)
+
+`emit_checked` (nativegen.c) émettait un `call` vers les helpers
+runtime (`tom_add_i64`, `tom_sub_i64`, `tom_mul_i64`, `tom_div_i64`,
+`tom_mod_i64`, `tom_neg_i64` et variantes UInt) pour **chaque**
+opération arithmétique — alors que le backend C11 obtient le même
+inlining gratuitement via `static inline` + `-O2`. Désormais le
+chemin chaud est émis en ligne (drapeau matériel de débordement :
+`jo` signé / `jc` non signé, `idivq`/`divq` avec gardes explicites
+b==0 et INT64_MIN/-1) et la **branche froide** renvoie vers le
+helper runtime, atteint uniquement en cas de débordement réel :
+le diagnostic (TOM-RUN-001/002, message, position) est strictement
+identique.
+
+Mesure A/B entrelacée (ancien/nouveau compilateur alternés, médiane
+de 5 runs, 3 répétitions, même session machine) :
+
+| Bench | avant | après | gain |
+|---|---|---|---|
+| e_appels | 0,120–0,128 s | 0,087–0,099 s | **1,3–1,5×** |
+| d_struct | 0,026 s | 0,022 s | 1,2× |
+| g_dense | 0,097–0,101 s | 0,091–0,099 s | 1,03–1,10× |
+| b_cow | 0,012 s | 0,010 s | 1,16× |
+| autres (a_push, c1, c2, f_zeta, detach) | — | — | neutres (± bruit) |
+
+Correction : corpus natif A/B identique avant/après (151 PASS,
+3 échecs environnementaux préexistants : X025, X110, M005 — ce
+dernier code `/tmp/tom_m005.txt` en dur, échec identique en C11) ;
+suite `run_compiler_tests.sh` : 20 PASS / 317 FAIL, baseline
+préexistant inchangé ; 9/9 benches, sorties identiques au C11.

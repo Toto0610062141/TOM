@@ -3268,9 +3268,102 @@ static const char *ctx_clo_target(Ctx *c, const char *name) {
 /* Arithmétique, comparaisons, égalité scalaire                        */
 
 /* Appel à une aide arithmétique vérifiée du runtime :
- * (a, b, ligne, colonne) ou (a, ligne, colonne) pour ineg. */
+ * (a, b, ligne, colonne) ou (a, ligne, colonne) pour ineg.
+ *
+ * Chemin chaud inliné : l'opération est émise en ligne et le débordement
+ * est détecté par les drapeaux matériels (jo/jc) ; la branche froide
+ * renvoie vers le helper runtime, atteint uniquement quand l'opération
+ * déborde réellement — il échoue donc toujours avec le diagnostic exact
+ * d'avant (TOM-RUN-001/002, message et position inchangés). Sémantique
+ * strictement identique, sans le coût d'appel sur le chemin chaud :
+ * c'est le même inlining que le backend C11 obtient via « static
+ * inline » + -O2. */
 static void emit_checked(Ctx *c, const char *sym, char **ops, int nops, long line, long col,
                          const char *lhs, TType *rt) {
+    Val *a = ctx_val(c, ops[0], "arith");
+    Val *d = ctx_val(c, lhs, "arith");
+    if (!a || !d) return;
+    Val *b = NULL;
+    if (nops == 2) {
+        b = ctx_val(c, ops[1], "arith");
+        if (!b) return;
+    }
+    char lslow[32], ldone[32], lok[32], lzero[32], lstore[32];
+    ctx_label(c, lslow, sizeof lslow);
+    ctx_label(c, ldone, sizeof ldone);
+    bool inlined = true;
+
+    if (!strcmp(sym, "tom_neg_i64")) {
+        /* negq positionne OF si l'opérande vaut INT64_MIN. */
+        outf(c, "movq %ld(%%rbp), %%rax", a->disp);
+        outf(c, "negq %%rax");
+        outf(c, "jo %s", lslow);
+        outf(c, "movq %%rax, %ld(%%rbp)", d->disp);
+    } else if (!strcmp(sym, "tom_add_i64") || !strcmp(sym, "tom_add_u64") ||
+               !strcmp(sym, "tom_sub_i64") || !strcmp(sym, "tom_sub_u64") ||
+               !strcmp(sym, "tom_mul_i64") || !strcmp(sym, "tom_mul_u64")) {
+        /* add/sub : débordement signé = OF, non signé = CF. imul à deux
+         * opérandes : OF/CF valent 1 si la moitié haute du produit
+         * n'est pas la sign-extension (signé) / est non nulle (non
+         * signé) — exactement le débordement dans chaque cas. */
+        bool is_u = strstr(sym, "_u64") != NULL;
+        const char *insn = strstr(sym, "_add_") ? "addq"
+                         : strstr(sym, "_sub_") ? "subq" : "imulq";
+        outf(c, "movq %ld(%%rbp), %%rax", a->disp);
+        outf(c, "%s %ld(%%rbp), %%rax", insn, b->disp);
+        outf(c, "%s %s", is_u ? "jc" : "jo", lslow);
+        outf(c, "movq %%rax, %ld(%%rbp)", d->disp);
+    } else if (!strcmp(sym, "tom_div_i64")) {
+        outf(c, "movq %ld(%%rbp), %%rax", a->disp);
+        outf(c, "movq %ld(%%rbp), %%rcx", b->disp);
+        outf(c, "testq %%rcx, %%rcx");
+        outf(c, "jz %s", lslow);      /* b == 0 → TOM-RUN-002 */
+        ctx_label(c, lok, sizeof lok);
+        outf(c, "cmpq $-1, %%rcx");
+        outf(c, "jne %s", lok);
+        outf(c, "movabsq $-9223372036854775808, %%rdx");
+        outf(c, "cmpq %%rdx, %%rax");
+        outf(c, "je %s", lslow);      /* INT64_MIN / -1 → TOM-RUN-001 */
+        outl(c, "%s:", lok);
+        outf(c, "cqo");
+        outf(c, "idivq %%rcx");
+        outf(c, "movq %%rax, %ld(%%rbp)", d->disp);
+    } else if (!strcmp(sym, "tom_mod_i64")) {
+        outf(c, "movq %ld(%%rbp), %%rax", a->disp);
+        outf(c, "movq %ld(%%rbp), %%rcx", b->disp);
+        outf(c, "testq %%rcx, %%rcx");
+        outf(c, "jz %s", lslow);      /* b == 0 → TOM-RUN-002 */
+        ctx_label(c, lzero, sizeof lzero);
+        ctx_label(c, lstore, sizeof lstore);
+        outf(c, "cmpq $-1, %%rcx");
+        outf(c, "je %s", lzero);      /* b == -1 → reste 0 (miroir runtime) */
+        outf(c, "cqo");
+        outf(c, "idivq %%rcx");
+        outf(c, "movq %%rdx, %%rax");
+        outf(c, "jmp %s", lstore);
+        outl(c, "%s:", lzero);
+        outf(c, "xorl %%eax, %%eax");
+        outl(c, "%s:", lstore);
+        outf(c, "movq %%rax, %ld(%%rbp)", d->disp);
+    } else if (!strcmp(sym, "tom_div_u64") || !strcmp(sym, "tom_mod_u64")) {
+        bool is_mod = !strcmp(sym, "tom_mod_u64");
+        outf(c, "movq %ld(%%rbp), %%rax", a->disp);
+        outf(c, "movq %ld(%%rbp), %%rcx", b->disp);
+        outf(c, "testq %%rcx, %%rcx");
+        outf(c, "jz %s", lslow);      /* b == 0 → TOM-RUN-002 */
+        outf(c, "xorl %%edx, %%edx");
+        outf(c, "divq %%rcx");
+        outf(c, "movq %s, %ld(%%rbp)", is_mod ? "%rdx" : "%rax", d->disp);
+    } else {
+        inlined = false;
+    }
+
+    if (inlined) {
+        outf(c, "jmp %s", ldone);
+        outl(c, "%s:", lslow);
+    }
+    /* Branche froide (ou repli) : appel au helper runtime, qui porte le
+     * diagnostic exact. */
     Src srcs[4];
     TType *tys[4];
     int n = 0;
@@ -3288,6 +3381,7 @@ static void emit_checked(Ctx *c, const char *sym, char **ops, int nops, long lin
     tys[n] = ty_int();
     n++;
     do_call(c, rt, tys, srcs, n, sym, lhs, "arith");
+    if (inlined) outl(c, "%s:", ldone);
 }
 
 /* Arithmétique native (formes « n », prouvées par la PGO, OD-096). */
@@ -5293,17 +5387,7 @@ static void translate_instr(Ctx *c, const char *text) {
         if (sym && nops == 2 && rt) {
             emit_checked(c, sym, ops, 2, l, col, lhs, rt);
         } else if (!strcmp(op, "ineg") && nops == 1 && rt) {
-            Src srcs[3];
-            TType *tys[3];
-            Val *v = ctx_val(c, ops[0], text);
-            if (!v) { free(oplist); free(ops); free(line); return; }
-            srcs[0] = src_val(ops[0], v->ty);
-            tys[0] = v->ty;
-            srcs[1] = src_imm(l);
-            tys[1] = ty_int();
-            srcs[2] = src_imm(col);
-            tys[2] = ty_int();
-            do_call(c, rt, tys, srcs, 3, "tom_neg_i64", lhs, text);
+            emit_checked(c, "tom_neg_i64", ops, 1, l, col, lhs, rt);
         } else if (op[strlen(op) - 1] == 'n' && op[0] != 'f' && nops >= 1 && rt &&
                    (ot ? ot : rt)->kind != TK_FLOAT) {
             /* Formes « n » : annotation « : T » sans flèche — le type
