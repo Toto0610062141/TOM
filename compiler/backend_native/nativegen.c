@@ -1228,6 +1228,13 @@ struct Ctx {
      * groupe de retains qui suit est absorbé (voir
      * scan_ctor_patterns). */
     const bool *pat_ctor;
+    /* Pré-passe « emprunts » (règle E, scan_borrow_pairs) : même
+     * indexation ; borrow_skip[i] marque un retain/release redondant
+     * autour d'un accès emprunté (get.field / get.index), sauté à
+     * l'émission. Consulté UNIQUEMENT par translate_instr — jamais par
+     * les fenêtres des autres pré-passes. NULL hors de translate_func
+     * (contextes synthétisés : émission copiante par défaut). */
+    const bool *borrow_skip;
     /* Pré-passe « ret fusionné » (scan_ret_fusion) : ret_skip[i] marque
      * un « ret %t » dont le définisseur immédiat laisse déjà le
      * résultat dans %rax — emit_return saute alors le rechargement
@@ -5664,6 +5671,193 @@ static void scan_const_props(Ctx *c, const TomIrFunc *tf, bool *const_skip,
 }
 
 /* ------------------------------------------------------------------ */
+/* Pré-passe « emprunts » (règle E) : élision des paires retain/release */
+/* redondantes autour des accès empruntés (get.field / get.index).      */
+/*                                                                     */
+/* L'émetteur IR enveloppe chaque accès d'un retain puis d'un release  */
+/* de la valeur conteneur — pour un champ de struct, du STRUCT entier   */
+/* (tous ses champs à compteur). Ce pair est neutre (retain puis        */
+/* release de la même valeur) mais coûte ~100 instructions par accès    */
+/* champ de struct là où le backend C11 lit le champ directement :      */
+/* gap mesuré ×4 sur la passe avant NNUE (repro-nnue, evaluer).         */
+/*                                                                     */
+/* Le pair est élidable dès lors que :                                  */
+/*   - %tX est défini par un « load %sK : T » adjacent (j-1), de même   */
+/*     type T que le retain ;                                          */
+/*   - l'usage (get.field / get.index de source %tX) suit dans         */
+/*     [j+1, j+8] et le « release %tX : T » dans [usage+1, usage+3] ;   */
+/*   - %tX n'a que ces 4 occurrences dans toute la fonction ;           */
+/*   - la fenêtre ]j, release[ ne contient ni jeton %sK, ni release,    */
+/*     ni call : le slot source garde la propriété pendant la fenêtre.  */
+/* Entre le load et l'usage il n'y a que des calculs d'indice : le slot */
+/* %sK possède la valeur pendant toute la fenêtre, et le release        */
+/* supprimé ne défait que le retain supprimé — trajectoire de compteur  */
+/* identique après la fenêtre (rien n'observe les compteurs dedans :    */
+/* pas d'appel, pas de release). Les instructions marquées sont sautées */
+/* à l'émission (translate_instr) SANS modifier les indices globaux vus */
+/* par les autres pré-passes.                                          */
+static bool split_instr_copy(const char *text, char *lhs, size_t lhsz,
+                             char *rhs, size_t rhssz) {
+    const char *eq = strstr(text, " = ");
+    if (eq) {
+        size_t ll = (size_t)(eq - text);
+        if (ll == 0 || ll >= lhsz) return false;
+        memcpy(lhs, text, ll);
+        lhs[ll] = '\0';
+        size_t rl = strlen(eq + 3);
+        if (rl >= rhssz) return false;
+        memcpy(rhs, eq + 3, rl + 1);
+    } else {
+        size_t rl = strlen(text);
+        if (rl >= rhssz) return false;
+        lhs[0] = '\0';
+        memcpy(rhs, text, rl + 1);
+    }
+    return true;
+}
+
+/* « %jeton : Type » après un mot-clé (retain / release / load). */
+static bool parse_typed_operand(const char *rhs, const char *kw, char *tok,
+                                size_t tokcap, char *ty, size_t tycap) {
+    size_t kl = strlen(kw);
+    if (strncmp(rhs, kw, kl)) return false;
+    const char *p = rhs + kl;
+    if (*p != '%') return false;
+    const char *q = p + 1;
+    while (isalnum((unsigned char)*q) || *q == '_') q++;
+    if (q == p + 1) return false;
+    size_t tl = (size_t)(q - p);
+    if (tl >= tokcap) return false;
+    memcpy(tok, p, tl);
+    tok[tl] = '\0';
+    if (q[0] != ' ' || q[1] != ':' || q[2] != ' ') return false;
+    size_t yl = strlen(q + 3);
+    if (yl == 0 || yl >= tycap) return false;
+    memcpy(ty, q + 3, yl + 1);
+    return true;
+}
+
+/* Source « %jeton, » d'un get.field / get.index. */
+static bool parse_index_source(const char *rhs, const char *kw, char *tok,
+                               size_t tokcap) {
+    size_t kl = strlen(kw);
+    if (strncmp(rhs, kw, kl)) return false;
+    const char *p = rhs + kl;
+    if (*p != '%') return false;
+    const char *q = p + 1;
+    while (isalnum((unsigned char)*q) || *q == '_') q++;
+    if (q == p + 1 || *q != ',') return false;
+    size_t tl = (size_t)(q - p);
+    if (tl >= tokcap) return false;
+    memcpy(tok, p, tl);
+    tok[tl] = '\0';
+    return true;
+}
+
+/* Nombre d'occurrences du jeton dans le texte (0 si absent). */
+static size_t count_token_text(const char *text, const char *tok) {
+    char **tk = NULL;
+    size_t nt = ir_name_tokens(text, &tk);
+    size_t n = 0;
+    for (size_t q = 0; q < nt; q++) {
+        if (!strcmp(tk[q], tok)) n++;
+        free(tk[q]);
+    }
+    free(tk);
+    return n;
+}
+
+static size_t count_token_func(const TomIrFunc *src, const char *tok) {
+    size_t n = 0;
+    for (size_t b = 0; b < src->nblocks; b++) {
+        const TomIrBlock *blk = &src->blocks[b];
+        for (size_t j = 0; j < blk->count; j++)
+            n += count_token_text(blk->instrs[j].text, tok);
+    }
+    return n;
+}
+
+static void scan_borrow_pairs(const TomIrFunc *src, bool *skip) {
+    size_t boff = 0;
+    for (size_t b = 0; b < src->nblocks; b++) {
+        const TomIrBlock *blk = &src->blocks[b];
+        size_t n = blk->count;
+        if (n < 4) { boff += n; continue; }
+        char **lines = calloc(n, sizeof *lines);
+        if (!lines) exit(70);
+        for (size_t j = 0; j < n; j++) {
+            lines[j] = xstrdup(blk->instrs[j].text);
+            long pl, pc;
+            strip_position(lines[j], &pl, &pc);
+        }
+        for (size_t j = 1; j + 2 < n; j++) {
+            char lhs[128], rhs[512];
+            /* j : retain %tX : T (sans lhs) */
+            if (!split_instr_copy(lines[j], lhs, sizeof lhs, rhs, sizeof rhs)) continue;
+            if (lhs[0]) continue;
+            char tokX[128], tyX[256];
+            if (!parse_typed_operand(rhs, "retain ", tokX, sizeof tokX,
+                                     tyX, sizeof tyX)) continue;
+            /* j-1 : %tX = load %sK : T (même type) */
+            char lhs0[128], rhs0[512];
+            if (!split_instr_copy(lines[j - 1], lhs0, sizeof lhs0,
+                                  rhs0, sizeof rhs0)) continue;
+            if (strcmp(lhs0, tokX)) continue;
+            char tokK[128], tyK[256];
+            if (!parse_typed_operand(rhs0, "load ", tokK, sizeof tokK,
+                                     tyK, sizeof tyK)) continue;
+            if (strcmp(tyK, tyX)) continue;
+            /* usage dans [j+1, j+8] : get.field / get.index de source %tX */
+            size_t use = (size_t)-1;
+            for (size_t q = j + 1; q < n && q <= j + 8; q++) {
+                char lhsq[128], rhsq[512];
+                if (!split_instr_copy(lines[q], lhsq, sizeof lhsq,
+                                      rhsq, sizeof rhsq)) continue;
+                if (!lhsq[0]) continue;
+                char src2[128];
+                if ((parse_index_source(rhsq, "get.field ", src2, sizeof src2) ||
+                     parse_index_source(rhsq, "get.index ", src2, sizeof src2)) &&
+                    !strcmp(src2, tokX)) { use = q; break; }
+            }
+            if (use == (size_t)-1) continue;
+            /* release %tX : T dans [usage+1, usage+3] */
+            size_t rel = (size_t)-1;
+            for (size_t q = use + 1; q < n && q <= use + 3; q++) {
+                char lhsq[128], rhsq[512];
+                if (!split_instr_copy(lines[q], lhsq, sizeof lhsq,
+                                      rhsq, sizeof rhsq)) continue;
+                if (lhsq[0]) continue;
+                char tk2[128], ty2[256];
+                if (!parse_typed_operand(rhsq, "release ", tk2, sizeof tk2,
+                                         ty2, sizeof ty2)) continue;
+                if (!strcmp(tk2, tokX) && !strcmp(ty2, tyX)) { rel = q; break; }
+            }
+            if (rel == (size_t)-1) continue;
+            /* fenêtre ]j, rel[ sûre : ni jeton %sK, ni release, ni call */
+            bool safe = true;
+            for (size_t q = j + 1; q < rel; q++) {
+                if (count_token_text(lines[q], tokK)) { safe = false; break; }
+                char lhsq[128], rhsq[512];
+                if (!split_instr_copy(lines[q], lhsq, sizeof lhsq,
+                                      rhsq, sizeof rhsq)) { safe = false; break; }
+                if (!strncmp(rhsq, "release ", 8) || !strncmp(rhsq, "call ", 5)) {
+                    safe = false;
+                    break;
+                }
+            }
+            if (!safe) continue;
+            /* %tX : exactement 4 occurrences dans toute la fonction */
+            if (count_token_func(src, tokX) != 4) continue;
+            skip[boff + j] = true;
+            skip[boff + rel] = true;
+        }
+        for (size_t j = 0; j < n; j++) free(lines[j]);
+        free(lines);
+        boff += n;
+    }
+}
+
+/* ------------------------------------------------------------------ */
 /* Traduction d'une instruction (texte canonique de spec/ir.md)        */
 
 static void translate_instr(Ctx *c, const char *text) {
@@ -5672,8 +5866,11 @@ static void translate_instr(Ctx *c, const char *text) {
     /* Instruction absorbée par le patron accumulateur (retain du
      * maillon feuille, releases post-appel, release de l'ancienne
      * valeur) : la référence correspondante est consommée par
-     * tom_arr_push_owned, rien à émettre. */
-    if (c->pat_skip && c->pat_skip[c->pat_idx]) return;
+     * tom_arr_push_owned, rien à émettre. Ou pair retain/release
+     * redondant autour d'un accès emprunté (règle E) : le slot source
+     * garde la propriété pendant la fenêtre, rien à émettre. */
+    if ((c->pat_skip && c->pat_skip[c->pat_idx]) ||
+        (c->borrow_skip && c->borrow_skip[c->pat_idx])) return;
     g->dbg_line = text;
     char *line = xstrdup(text);
     long l = 0, col = 0;
@@ -6879,8 +7076,9 @@ static void translate_func(Gen *g, const TomIrFunc *tf, int fnidx) {
     bool *ret_fuse_def = calloc(ninstr ? ninstr : 1, sizeof *ret_fuse_def);
     int *cbr_cond = calloc(ninstr ? ninstr : 1, sizeof *cbr_cond);
     bool *cbr_fuse_def = calloc(ninstr ? ninstr : 1, sizeof *cbr_fuse_def);
+    bool *borrow_skip = calloc(ninstr ? ninstr : 1, sizeof *borrow_skip);
     if (!pat_owned || !pat_skip || !pat_ctor || !copy_marks || !read_skip || !const_skip ||
-        !ret_skip || !ret_fuse_def || !cbr_cond || !cbr_fuse_def) exit(70);
+        !ret_skip || !ret_fuse_def || !cbr_cond || !cbr_fuse_def || !borrow_skip) exit(70);
     scan_ctor_patterns(g, tf, pat_ctor, pat_skip);
     scan_push_patterns(tf, pat_owned, pat_skip);
     scan_copy_patterns(&c, tf, pat_skip, copy_marks, pat_owned, pat_ctor);
@@ -6894,6 +7092,9 @@ static void translate_func(Gen *g, const TomIrFunc *tf, int fnidx) {
                     pat_owned, pat_ctor);
     scan_cbr_fusion(&c, tf, cbr_cond, cbr_fuse_def, pat_skip, copy_marks,
                     pat_owned, pat_ctor);
+    /* Règle E (emprunts) : après les autres pré-passes, marquée dans un
+     * tableau dédié consulté seulement à l'émission. */
+    scan_borrow_pairs(tf, borrow_skip);
     /* Spill des paramètres APRÈS les pré-passes : la règle C peut
      * rediriger le slot d'un paramètre vers celui de sa variable
      * locale, et le spill doit alors écrire dans le slot redirigé.
@@ -6902,6 +7103,7 @@ static void translate_func(Gen *g, const TomIrFunc *tf, int fnidx) {
     c.pat_owned = pat_owned;
     c.pat_skip = pat_skip;
     c.pat_ctor = pat_ctor;
+    c.borrow_skip = borrow_skip;
     c.ret_skip = ret_skip;
     c.cbr_cond = cbr_cond;
     size_t gidx = 0;
@@ -6922,6 +7124,7 @@ static void translate_func(Gen *g, const TomIrFunc *tf, int fnidx) {
     free(pat_owned);
     free(pat_skip);
     free(pat_ctor);
+    free(borrow_skip);
     free(copy_marks);
     free(read_skip);
     free(const_skip);

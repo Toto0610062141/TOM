@@ -683,3 +683,52 @@ chacun ; mini 10/10 et decouper ×200 12/12 stables ; corpus natif
 baseline. Seul le chemin ELF (non testable sur cette machine Windows)
 perd la sonde — retour au comportement d'origine sous Linux, où le bug
 n'a jamais été reproduit.
+
+### 19. Règle E « emprunts » — élision des paires retain/release redondantes autour des accès (get.field / get.index) (commit « Backend natif : règle E — élision des retain/release redondants autour des accès empruntés (gap NNUE ×2-3) »)
+
+**Contexte** : la piste NNUE (gap ~3× natif vs c11 concentré dans
+l'évaluation, perft 4 déjà au niveau c11 après la règle du triple
+paramètre §17) a été ouverte avec le repro-nnue de candide-nnue
+(evaluer ×2000 et acc_apres ×5000 sur le vrai réseau, sommes de
+contrôle de parité).
+
+**Cause racine** : l'émetteur IR (ir.c) enveloppe chaque accès
+d'un `retain` puis d'un `release` de la valeur conteneur — pour un
+champ de struct, du **struct entier** (tous ses champs à compteur,
+7 tableaux pour `Reseau`). Ce pair est neutre (retain puis release
+de la même valeur) mais coûte ~100 instructions par accès
+`r.c1_poids[wo + ii]` — 16 384 accès par eval — là où le backend
+C11 (basé AST) lit le champ directement : **zéro**
+retain/release de struct dans tout le C généré (vérifié par grep).
+Les `array_push` COW étaient innocentés au préalable (le patron
+accumulateur owned fire bien côté natif).
+
+**Correctif** (nativegen.c seul, pré-passe `scan_borrow_pairs`) :
+marque les paires retain/release redondantes selon le pattern
+`load %sK : T` (adjacent) → `retain %tX : T` → usage
+`get.field`/`get.index` de source %tX → `release %tX : T`, avec
+gardes : %tX à exactement 4 occurrences dans toute la fonction,
+fenêtre ]retain, release[ sans jeton %sK ni release ni call.
+`translate_instr` saute les instructions marquées (tableau dédié
+`borrow_skip`, consulté uniquement à l'émission — les indices
+globaux des autres pré-passes sont inchangés). Le release de
+sortie de scope du paramètre struct n'est **pas** élidé (vrai
+release, pas un pair — vérifié sur evaluer : 6 paires élidées,
+1 release de scope conservé). Trajectoire de compteur identique
+après la fenêtre : rien n'observe les compteurs dans la fenêtre
+(pas d'appel, pas de release).
+
+**Mesures** (repro-nnue, vrai réseau, sommes de contrôle
+identiques avant/après/c11 : somme1=-480000, somme2=-500000) :
+evaluer ×2000 : 909 → **426 ms (×2,13)** ; acc_apres ×5000 :
+595 → **296 ms (×2,01)** ; c11 : 273 / 167 ms. Repro synthétique
+evaluer : A/B entrelacé N=8, médianes, **×3,21**. Gap restant vs
+c11 (~1,6-1,8×) : structurel — setup d'arguments d'appel via slots
+et absence d'allocation de registres (c11/clang passe les args en
+registres), hors périmètre de cette itération.
+
+**Validation** : corpus natif 151 PASS / 3 échecs préexistants ;
+suite compilateur 20 PASS / 317 FAIL = baseline Windows ; goldens
+IR 37/2 identiques à la baseline ; sorties des 9 benches
+identiques ; repros stables (mini 10/10, decouper ×200 12/12,
+pile N=205/215/220 10/10 chacun).
