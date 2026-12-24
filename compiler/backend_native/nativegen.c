@@ -7316,6 +7316,294 @@ static void gen_export_wrapper(Gen *g, const char *line) {
 }
 
 /* ------------------------------------------------------------------ */
+/* Inlining de fonctions feuilles mono-bloc (v1)                       */
+/*                                                                     */
+/* Callee éligible : un seul bloc de 3–24 instructions, 1–4 paramètres */
+/* et résultat scalaires Int/UInt, aucun appel, aucun branchement,     */
+/* allocs scalaires uniquement, aucun store vers un paramètre, dernier */
+/* instr « ret %t » avec %t non-paramètre, non exportée, non-entry, et */
+/* exactement UN site d'appel dans tout le module. À ce site           */
+/* « %lhs = call @f(%args…) : T », on épisse le corps renommé :        */
+/* temporaires préfixés « %x<site>_ », params → args, opérande du ret  */
+/* → %lhs (l'instr ret est supprimée : le contrôle coule vers           */
+/* l'instruction suivante du caller). Les positions @ligne:col sont    */
+/* préservées (diagnostics corrects). La callee reste émise (code mort */
+/* inoffensif). v1 mono-bloc : les callees à branches necessiteront le */
+/* renommage d'étiquettes (v2).                                        */
+
+typedef struct { const char *from; const char *to; } RenamePair;
+
+/* Remplace les jetons « %nom » du texte selon la table ; tous les autres
+ * octets (positions, ponctuation) sont copiés tels quels. Rend une
+ * chaîne allouée (le buyer la libère). */
+static char *rename_tokens(const char *text, const RenamePair *map, size_t nmap) {
+    Str out;
+    str_init(&out);
+    const char *p = text;
+    while (*p) {
+        if (*p == '%') {
+            const char *q = p + 1;
+            while (isalnum((unsigned char)*q) || *q == '_') q++;
+            size_t len = (size_t)(q - p);
+            const char *rep = NULL;
+            for (size_t i = 0; i < nmap; i++)
+                if (strlen(map[i].from) == len && !strncmp(map[i].from, p, len)) {
+                    rep = map[i].to;
+                    break;
+                }
+            if (rep) str_add(&out, rep);
+            else str_addn(&out, p, len);
+            p = q;
+        } else {
+            str_addn(&out, p, 1);
+            p++;
+        }
+    }
+    return out.buf;
+}
+
+static size_t count_call_sites(TomIrFunc **funcs, size_t nfuncs, const char *name) {
+    char needle[300];
+    snprintf(needle, sizeof needle, "call @%s(", name);
+    size_t n = 0;
+    for (size_t i = 0; i < nfuncs; i++) {
+        TomIrFunc *f = funcs[i];
+        for (size_t b = 0; b < f->nblocks; b++)
+            for (size_t j = 0; j < f->blocks[b].count; j++)
+                if (strstr(f->blocks[b].instrs[j].text, needle)) n++;
+    }
+    return n;
+}
+
+static bool leaf_eligible(Gen *g, const TomIrModule *m, size_t i,
+                          char *retname, size_t retcap) {
+    const TomIrFunc *f = &m->funcs[i];
+    FuncInfo *fi = &g->funcs[i];
+    if (strlen(f->name) > 200) return false;
+    if (f->nblocks != 1) return false;
+    const TomIrBlock *blk = &f->blocks[0];
+    if (blk->count < 3 || blk->count > 24) return false;
+    if (fi->nparams < 1 || fi->nparams > 4) return false;
+    for (size_t k = 0; k < fi->nparams; k++)
+        if (fi->ptypes[k]->kind != TK_INT && fi->ptypes[k]->kind != TK_UINT) return false;
+    if (fi->ret->kind != TK_INT && fi->ret->kind != TK_UINT) return false;
+    if (m->entry && !strcmp(f->name, m->entry)) return false;
+    for (size_t e = 0; e < m->nexports; e++)
+        if (strstr(m->exports[e], f->name)) return false;
+    for (size_t j = 0; j < blk->count; j++) {
+        const char *t = blk->instrs[j].text;
+        if (strstr(t, "call ") || strstr(t, "cbr ") || strstr(t, "br ->") ||
+            strstr(t, "unreachable") || strstr(t, "retain ") || strstr(t, "release ") ||
+            strstr(t, "make."))
+            return false;
+        if (!strncmp(t, "store %a", 8)) return false; /* store vers un param */
+        const char *al = strstr(t, " = alloc : ");
+        if (al) {
+            const char *ty = al + 11;
+            if (strncmp(ty, "Int", 3) && strncmp(ty, "UInt", 4) && strncmp(ty, "Bool", 4))
+                return false;
+        }
+    }
+    /* dernier instr : « ret %nom » (position éventuelle ignorée) ;
+     * l'opérande ne doit pas être un paramètre. */
+    char *last = xstrdup(blk->instrs[blk->count - 1].text);
+    long pl, pc;
+    strip_position(last, &pl, &pc);
+    bool ok = false;
+    if (!strncmp(last, "ret ", 4) && last[4] == '%') {
+        const char *p = last + 4;
+        size_t n = 0;
+        while ((isalnum((unsigned char)*p) || *p == '_' || *p == '%') && n + 1 < retcap)
+            retname[n++] = *p++;
+        retname[n] = '\0';
+        while (*p == ' ') p++;
+        ok = (*p == '\0') && n > 1;
+        for (size_t k = 0; k < fi->nparams && ok; k++)
+            if (!strcmp(retname, fi->pnames[k])) ok = false;
+    }
+    free(last);
+    return ok;
+}
+
+/* Trouve l'unique site « %lhs = call @name(%args…) : T » dans les
+ * fonctions effectives. Rend false si introuvable ou forme inattendue. */
+static bool find_call_site(TomIrFunc **funcs, size_t nfuncs, const char *name,
+                           size_t *fi_out, size_t *bi_out, size_t *ji_out,
+                           char *lhs, size_t lhsz, char args[][128], int *nargs_out) {
+    char needle[300];
+    snprintf(needle, sizeof needle, " = call @%s(", name);
+    for (size_t i = 0; i < nfuncs; i++) {
+        TomIrFunc *f = funcs[i];
+        for (size_t b = 0; b < f->nblocks; b++) {
+            TomIrBlock *blk = &f->blocks[b];
+            for (size_t j = 0; j < blk->count; j++) {
+                const char *t = blk->instrs[j].text;
+                const char *hit = strstr(t, needle);
+                if (!hit) continue;
+                /* lhs = texte avant « = call » (espaces finaux retirés) */
+                size_t llen = (size_t)(hit - t);
+                while (llen > 0 && t[llen - 1] == ' ') llen--;
+                if (llen == 0 || llen >= lhsz || t[0] != '%') return false;
+                memcpy(lhs, t, llen);
+                lhs[llen] = '\0';
+                const char *lp = hit + strlen(needle) - 1; /* sur « ( » */
+                const char *rp = match_paren(lp);
+                if (!rp) return false;
+                char *argstr = xstrndup(lp + 1, (size_t)(rp - lp - 1));
+                char **an = NULL;
+                int na = argstr[0] ? parse_names_dyn(argstr, &an) : 0;
+                free(argstr);
+                if (na < 1 || na > 4) {
+                    for (int q = 0; q < na; q++) free(an[q]);
+                    free(an);
+                    return false;
+                }
+                for (int q = 0; q < na; q++) {
+                    if (strlen(an[q]) >= 128) { /* nom trop long : abandon */
+                        for (int r = 0; r < na; r++) free(an[r]);
+                        free(an);
+                        return false;
+                    }
+                    strcpy(args[q], an[q]);
+                    free(an[q]);
+                }
+                free(an);
+                *fi_out = i; *bi_out = b; *ji_out = j;
+                *nargs_out = na;
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+static void free_func_copy(TomIrFunc *f) {
+    if (!f) return;
+    free(f->name);
+    free(f->header);
+    for (size_t b = 0; b < f->nblocks; b++) {
+        free(f->blocks[b].label);
+        for (size_t j = 0; j < f->blocks[b].count; j++) free(f->blocks[b].instrs[j].text);
+        free(f->blocks[b].instrs);
+    }
+    free(f->blocks);
+    free(f);
+}
+
+/* Copie profonde du caller avec le corps renommé de la callee épissé à
+ * la place de l'instruction d'appel (ji) du bloc bi. */
+static TomIrFunc *build_inlined_caller(TomIrFunc *caller, size_t bi, size_t ji,
+                                       const TomIrFunc *callee, FuncInfo *cfi,
+                                       const char *retname, const char *lhs,
+                                       char args[][128], int nargs, int site) {
+    const TomIrBlock *cblk = &callee->blocks[0];
+    /* table de renommage */
+    RenamePair map[256];
+    size_t nmap = 0;
+    char (*pref_names)[160] = calloc(256, sizeof *pref_names);
+    size_t npref = 0;
+    if (!pref_names) exit(70);
+    char pref[32];
+    snprintf(pref, sizeof pref, "%%x%d_", site);
+    map[nmap].from = retname; map[nmap].to = lhs; nmap++;
+    for (int k = 0; k < nargs; k++) {
+        map[nmap].from = cfi->pnames[k];
+        map[nmap].to = args[k];
+        nmap++;
+    }
+    /* autres noms du corps → préfixés (dédoublonnés contre toute la table) */
+    for (size_t j = 0; j + 1 < cblk->count; j++) {
+        char *tmp = xstrdup(cblk->instrs[j].text);
+        char **tk = NULL;
+        size_t nt = ir_name_tokens(tmp, &tk);
+        for (size_t q = 0; q < nt; q++) {
+            bool known = false;
+            for (size_t r = 0; r < nmap; r++)
+                if (!strcmp(map[r].from, tk[q])) { known = true; break; }
+            if (!known && nmap < 256 && npref < 256) {
+                snprintf(pref_names[npref], 160, "%s%s", pref, tk[q] + 1);
+                map[nmap].from = xstrdup(tk[q]); /* copie : tk est libéré */
+                map[nmap].to = pref_names[npref];
+                nmap++;
+                npref++;
+            }
+            free(tk[q]);
+        }
+        free(tk);
+        free(tmp);
+    }
+    /* copie profonde + épissure */
+    TomIrFunc *out = calloc(1, sizeof *out);
+    if (!out) exit(70);
+    out->name = xstrdup(caller->name);
+    out->header = xstrdup(caller->header);
+    out->nblocks = out->capblocks = caller->nblocks;
+    out->blocks = calloc(out->nblocks, sizeof *out->blocks);
+    if (!out->blocks) exit(70);
+    for (size_t b = 0; b < caller->nblocks; b++) {
+        TomIrBlock *ob = &out->blocks[b];
+        const TomIrBlock *cb = &caller->blocks[b];
+        ob->label = xstrdup(cb->label);
+        if (b != bi) {
+            ob->count = ob->cap = cb->count;
+            ob->instrs = calloc(cb->count ? cb->count : 1, sizeof *ob->instrs);
+            if (!ob->instrs) exit(70);
+            for (size_t j = 0; j < cb->count; j++)
+                ob->instrs[j].text = xstrdup(cb->instrs[j].text);
+        } else {
+            size_t nnew = cb->count - 1 + (cblk->count - 1);
+            ob->count = ob->cap = nnew;
+            ob->instrs = calloc(nnew ? nnew : 1, sizeof *ob->instrs);
+            if (!ob->instrs) exit(70);
+            size_t w = 0;
+            for (size_t j = 0; j < ji; j++)
+                ob->instrs[w++].text = xstrdup(cb->instrs[j].text);
+            for (size_t k = 0; k + 1 < cblk->count; k++)
+                ob->instrs[w++].text = rename_tokens(cblk->instrs[k].text, map, nmap);
+            for (size_t j = ji + 1; j < cb->count; j++)
+                ob->instrs[w++].text = xstrdup(cb->instrs[j].text);
+        }
+    }
+    /* libère les « from » alloués (map[0]=retname et map[1..nargs]=pnames
+     * pointent vers des chaînes du buyer, non allouées ici) */
+    for (size_t r = 1 + (size_t)nargs; r < nmap; r++) free((void *)map[r].from);
+    free(pref_names);
+    return out;
+}
+
+/* Passe d'inlining : rend le tableau des fonctions effectives à traduisre
+ * (pointeurs originaux ou copies modifiées, à libérer par free_func_copy). */
+static TomIrFunc **inline_leaf_pass(Gen *g, const TomIrModule *m) {
+    size_t n = m->nfuncs;
+    TomIrFunc **eff = malloc((n ? n : 1) * sizeof *eff);
+    if (!eff) exit(70);
+    for (size_t i = 0; i < n; i++) eff[i] = &m->funcs[i];
+    int site = 0;
+    for (size_t i = 0; i < n; i++) {
+        char retname[128];
+        if (!leaf_eligible(g, m, i, retname, sizeof retname)) continue;
+        if (count_call_sites(eff, n, m->funcs[i].name) != 1) continue;
+        size_t fi, bi, ji;
+        char lhs[128];
+        char args[4][128];
+        int nargs = 0;
+        if (!find_call_site(eff, n, m->funcs[i].name, &fi, &bi, &ji,
+                            lhs, sizeof lhs, args, &nargs))
+            continue;
+        if (fi == i) continue; /* récursion (garde) */
+        if (nargs != (int)g->funcs[i].nparams) continue;
+        TomIrFunc *mod = build_inlined_caller(eff[fi], bi, ji, &m->funcs[i],
+                                              &g->funcs[i], retname, lhs,
+                                              args, nargs, site);
+        if (!mod) continue;
+        if (eff[fi] != &m->funcs[fi]) free_func_copy(eff[fi]);
+        eff[fi] = mod;
+        site++;
+    }
+    return eff;
+}
+
+/* ------------------------------------------------------------------ */
 /* Point d'entrée du backend                                           */
 
 bool tom_nativegen(FILE *out, const TomIrModule *m, const char *source_path, int main_line,
@@ -7335,8 +7623,13 @@ bool tom_nativegen(FILE *out, const TomIrModule *m, const char *source_path, int
     g.nfuncs = m->nfuncs;
     for (size_t i = 0; i < m->nfuncs; i++) parse_header(&g, &m->funcs[i], &g.funcs[i]);
     parse_externs(&g);
+    /* Inlining des feuilles mono-bloc : traduit les copies modifiées. */
+    TomIrFunc **eff = inline_leaf_pass(&g, m);
     for (size_t i = 0; i < m->nfuncs && !g.failed; i++)
-        translate_func(&g, &m->funcs[i], (int)i);
+        translate_func(&g, eff[i], (int)i);
+    for (size_t i = 0; i < m->nfuncs; i++)
+        if (eff[i] != &m->funcs[i]) free_func_copy(eff[i]);
+    free(eff);
     for (size_t e = 0; e < m->nexports && !g.failed; e++) gen_export_wrapper(&g, m->exports[e]);
     if (!g.failed && !m->entry) g.failed = true;
     if (!g.failed) {
