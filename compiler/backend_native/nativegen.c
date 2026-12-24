@@ -1901,11 +1901,19 @@ static void ctx_label(Ctx *c, char *buf, size_t cap); /* définie plus bas */
  * équivalent en ligne de __chkstk, sans dépendance externe. %rax est
  * libre au prologue (aucune valeur vivante ; la réception des
  * paramètres n'utilise pas %rax et le corps recharge tout
- * explicitement). Sans effet pour les cadres ≤ 4088 octets. */
+ * explicitement). Sans effet pour les cadres ≤ 4088 octets.
+ *
+ * Garde TOM_NATWIN (proposition Muse adoptée) : le sondage n'est émis
+ * que dans les builds Windows de tomc (_WIN32 && __x86_64__) ; le chemin
+ * ELF reste strictement inchangé (sous Linux la pile s'étend sur faute,
+ * il n'y a pas de page de garde PE à respecter). Seuil conservé à 4088
+ * octets, strictement plus sûr que 4096 : le push d'adresse de retour à
+ * [rsp-8] tombe SOUS le bas du cadre. */
 static void ctx_prologue(Ctx *c) {
     outl(c, "\tpushq %%rbp");
     outl(c, "\tmovq %%rsp, %%rbp");
     if (c->framesize <= 0) return;
+#ifdef TOM_NATWIN
     if (c->framesize <= 4088) {
         outf(c, "subq $%ld, %%rsp", c->framesize);
         return;
@@ -1920,6 +1928,11 @@ static void ctx_prologue(Ctx *c) {
     outf(c, "jge %s", lprobe);
     outf(c, "subq %%rax, %%rsp");
     outf(c, "addq $8, %%rsp");
+#else
+    /* Chemin ELF inchangé (proposition Muse adoptée) : pas de sondage
+     * de page de garde hors Windows. */
+    outf(c, "subq $%ld, %%rsp", c->framesize);
+#endif
 }
 
 /* Finalise la taille du cadre après l'enregistrement des valeurs :

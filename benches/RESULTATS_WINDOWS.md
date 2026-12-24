@@ -657,3 +657,29 @@ le gain relatif serait plus grand.
 suite compilateur 20 PASS / 317 FAIL = baseline Windows ; goldens IR
 37/2 identiques à la baseline ; sorties des 9 benches identiques ;
 repros stables (mini 10/10, decouper ×200 12/12).
+
+### 18. Garde `TOM_NATWIN` sur le sondage de pile (proposition Muse adoptée) (commit « Backend natif : garde TOM_NATWIN sur le sondage de pile (proposition Muse, chemin ELF inchangé) »)
+
+**Décision** : à la suite de la contre-validation de Muse (reproduction sous
+Linux : le bug mono-bloc §14 y est **réfuté** à toutes tailles — jusqu'à
+6 000 asserts, cadre de 336 Ko — car la pile Linux s'étend sur faute,
+sans page de garde PE), le sondage de pile du correctif §15 est
+désormais émis **uniquement dans les builds Windows de tomc**
+(`TOM_NATWIN`, défini pour `_WIN32 && __x86_64__` en tête de
+nativegen.c). Le chemin ELF redevient strictement celui d'avant le
+correctif : `subq $cadre, %rsp` sans sondage.
+
+**Seuil conservé à 4088 octets** (et non 4096 comme proposé initialement)
+: le push d'adresse de retour de tout `call` tombe à `[rsp-8]`, **sous**
+le bas du cadre — la fenêtre (4088, 4096] garderait un trou
+d'alignement ASLR (~0,2 %). Sous Windows, le code émis est
+**strictement inchangé** par rapport au correctif §15.
+
+**Validation** : preuve par diff d'asm avant/après sur Windows —
+repro à grand cadre (26 784 octets, sonde présente), e_appels et mini :
+**byte-identiques** ; repros de pile N=205/215/220 : 10/10 runs propres
+chacun ; mini 10/10 et decouper ×200 12/12 stables ; corpus natif
+151/3, suite 20/317, goldens IR 37/2 et 9 benches identiques à la
+baseline. Seul le chemin ELF (non testable sur cette machine Windows)
+perd la sonde — retour au comportement d'origine sous Linux, où le bug
+n'a jamais été reproduit.
