@@ -1858,6 +1858,34 @@ static unsigned ir_extern_call(IrGen *g, const TomNode *e, const TomSymbol *s) {
     return k;
 }
 
+/* Ops fonctionnelles (0.6) dont le helper emprunte une charge de
+ * l'argument 0 dans son résultat (miroir de la discipline du backend
+ * C11, qui ne libère jamais les arguments de ces helpers) :
+ * unwrap_or_* rend la charge (ou le défaut, emprunté lui aussi) ;
+ * filter_option rend l'Option d'entrée (branche Some) ;
+ * map_result/flat_map_result rendent l'erreur d'entrée (branche Err) ;
+ * map_error_result rend la charge d'entrée (branche Ok).
+ * Le retain du temporaire d'argument est donc TRANSFÉRÉ au résultat :
+ * il faut omettre le release post-appel, sinon le résultat pendouille
+ * dès la libération du conteneur (UAF constaté : corruption du tas
+ * 0xC0000374 sur string_from_bytes + unwrap_or_result en backend
+ * natif, repro déterministe 5/5). Les autres ops (map_option,
+ * flat_map_option, map_array, flat_map_array, filter_array) rendent
+ * des valeurs fraîches : leur release post-appel reste émis. */
+static bool ir_op_borrows_arg0(TomBuiltinId b) {
+    switch (b) {
+    case TOM_B_UNWRAP_OR_OPTION:
+    case TOM_B_UNWRAP_OR_RESULT:
+    case TOM_B_FILTER_OPTION:
+    case TOM_B_MAP_RESULT:
+    case TOM_B_FLAT_MAP_RESULT:
+    case TOM_B_MAP_ERROR_RESULT:
+        return true;
+    default:
+        return false;
+    }
+}
+
 static unsigned ir_call(IrGen *g, const TomNode *e) {
     const TomNode *callee = e->a;
     const TomModule *smod = NULL;
@@ -1945,9 +1973,22 @@ static unsigned ir_call(IrGen *g, const TomNode *e) {
      * builtins (retain avant / release apres). Sans ce release, chaque
      * argument a compteur passe a un builtin fuit une reference dans
      * le backend LLVM (mesure LSan, audit 1.2). */
-    if (s->kind == TOM_SYM_BUILTIN)
-        for (size_t i = 0; i < n; i++)
+    if (s->kind == TOM_SYM_BUILTIN) {
+        /* Exception : helpers d'opérations qui empruntent (voir
+         * ir_op_borrows_arg0) — le retain de l'argument 0 est transféré
+         * au résultat emprunté, son release est omis. unwrap_or_*
+         * emprunte aussi l'argument 1 (le défaut rendu sur la branche
+         * Err/None) : son release est omis également. Omettre un
+         * release ne peut qu'augmenter un compteur (fuite, sans danger) ;
+         * l'émettre là où la charge est empruntée provoque un UAF. */
+        bool borrow0 = ir_op_borrows_arg0(s->builtin);
+        bool borrow1 = s->builtin == TOM_B_UNWRAP_OR_OPTION ||
+                       s->builtin == TOM_B_UNWRAP_OR_RESULT;
+        for (size_t i = 0; i < n; i++) {
+            if ((i == 0 && borrow0) || (i == 1 && borrow1)) continue;
             ir_release_val(g, type_of(g, e->list.items[i]), args[i]);
+        }
+    }
     return k;
 }
 

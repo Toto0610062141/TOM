@@ -568,3 +568,56 @@ compilateur 20 PASS / 317 FAIL = baseline Windows ; sorties des
 9 benches identiques avant/après. Impact performance : nul sur
 le code normal (sonde absente des petits cadres), quelques
 instructions de prologue pour les très grands cadres uniquement.
+
+### 16. Correctif : release post-appel omis pour les ops fonctionnelles qui empruntent une charge (commit « IR : retain transféré au résultat pour les ops 0.6 qui empruntent (fix corruption du tas) »)
+
+**Symptôme** (signalé par le chantier candide-nnue, BUG-NATIF.md) :
+toute utilisation native de `decouper` (découpage de chaînes par
+`string_from_bytes` + `unwrap_or_result`) provoquait une **corruption
+du tas 0xC0000374** — reproductible à 5/5 sur un mini-programme
+déterministe, 12/12 sur « decouper ×200 », alors que le backend c11
+avec le même tomc et les mêmes sources était stable partout. Le code
+natif était fonctionnellement correct quand il survivait (perft 4
+exact : 197 281), d'où un bug mémoire intermittent.
+
+**Cause racine** — `compiler/ir/ir.c` (émetteur TOM-IR, commun aux
+backends natif et LLVM) : après **tout** appel `@builtin.*`,
+l'émetteur libérait tous les arguments (`ir_release_val` en boucle).
+Or les helpers d'opérations fonctionnelles 0.6 (`tom_op_*`, abaissés
+en BK_OP côté natif) ont une discipline différente, celle du backend
+C11 (`builtin_is_op_helper`, codegen.c) : **le retain de l'argument
+avant l'appel est transféré au résultat emprunté — aucun release chez
+l'appelant** (leurs corps ne retiennent rien : `return v.ok ? v.value
+: def;`). L'IR faisant retain **puis** release, le solde était nul :
+le résultat d'`unwrap_or_result` n'appartenait à personne, `cur`
+pointait vers une chaîne dont le conteneur (%s4) était libéré en fin
+d'itération → **pointeur pendouillant** → l'itération suivante
+libérait l'ancien `cur` en **écrivant dans du tas libéré** →
+0xC0000374. La ladder de minimisation s'explique entièrement : les
+contrôles stables utilisaient des littéraux de chaîne **immortels**
+(ref = −1, retain/release sans effet) ; seule `string_from_bytes`
+crée une chaîne **mortelle** (ref = 1).
+
+**Correctif** (ir.c uniquement, aucun changement de backend) :
+`ir_op_borrows_arg0` identifie les ops dont le helper emprunte une
+charge de l'argument 0 dans son résultat — `unwrap_or_option`,
+`unwrap_or_result` (qui empruntent **aussi** l'argument 1, le défaut),
+`filter_option` (branche Some), `map_result`/`flat_map_result`
+(branche Err), `map_error_result` (branche Ok) — et la boucle
+post-appel **omet leur release**. Les ops à résultat frais
+(`map_option`, `flat_map_option`, `map_array`, `flat_map_array`,
+`filter_array`) conservent leur release (solde nul, correct).
+Omettre un release ne peut qu'**augmenter** un compteur (fuite,
+direction sûre) ; l'émettre là où la charge est empruntée provoquait
+l'UAF. Sur les branches « fraîches » des ops mixtes (ex. branche Ok de
+`map_result`), le retain non libéré fuit une référence — comportement
+identique au backend C11 de référence, sans danger.
+
+**Validation** : mini-repro déterministe natif 5/5 crash → **10/10
+stable** ; « decouper ×200 » autonome 12/12 crash → **12/12 stable** ;
+mix map_array/filter_array/unwrap_or_option stable et correct ;
+goldens IR 37 PASS / 2 FAIL **identiques à la baseline** (échecs
+environnementaux Windows : format `%a` des flottants MSVCRT, exemple
+modules) ; corpus natif 151 PASS / 3 échecs préexistants ; suite
+compilateur 20 PASS / 317 FAIL = baseline Windows ; sorties des
+9 benches identiques avant/après.
