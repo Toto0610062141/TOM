@@ -621,3 +621,39 @@ environnementaux Windows : format `%a` des flottants MSVCRT, exemple
 modules) ; corpus natif 151 PASS / 3 échecs préexistants ; suite
 compilateur 20 PASS / 317 FAIL = baseline Windows ; sorties des
 9 benches identiques avant/après.
+
+### 17. Substitution du triple paramètre dans l'inlining — forwarding d'opérandes (commit « Backend natif : substitution du triple alloc+store+load de paramètre dans l'inlining »)
+
+**Constat** : dans le corps inliné d'une feuille éligible, le slot du
+paramètre (`alloc %sK ; store %sK,%aJ ; %tN = load %sK`) ne fait que
+copier l'argument. La chaîne générée coûtait 4 instructions pour amener
+l'argument à sa première utilisation (store fusionné par la règle B +
+copie du `load` via %r10/%r11 + rechargement de l'opérande).
+
+**Correctif** (`build_inlined_caller`, nativegen.c) : quand le slot %sK
+n'a que ces **trois occurrences** dans le corps, on supprime les trois
+instructions et on renomme %tN **directement vers l'argument de
+l'appelant** (args[J]) dans la table de renommage — l'argument est
+désormais utilisé sans copie. Gardes : %tN différent de retname (sinon
+le lhs de l'appel ne serait plus défini) et absent de la table ;
+occurrence exacte 3 (tout store/load supplémentaire du slot interdit la
+substitution) ; les callees éligibles (`leaf_eligible`) n'ont que des
+paramètres scalaires Int/UInt sans retain/release ni appels — aucune
+discipline de compteur n'est en jeu.
+
+**Mesures** : asm e_appels **264 → 262 instructions** (−2 ; chaîne
+paramètre de bb2 : 4 → 2 instrs). A/B entrelacé (passes alternées,
+médianes) sur variante 100M itérations, **5 séries indépendantes** :
+ratios avant/après **1,030 / 1,083 / 1,032 / 1,030 / 1,074**
+(médiane **~+3,4 %**) ; plancher de bruit mesuré par contrôles
+même-binaire : 0,979–0,985 (**±2 %**) ; témoins c2_concat_long,
+d_struct, g_dense : **asm byte-identique** avant/après. Bench court
+(10M itérations) : +1,9 % (dilué par le démarrage de processus). Le
+gain est plafonné par le goulot `idivq` de la boucle du bench
+(throughput du diviseur) ; sur des boucles d'appels sans division,
+le gain relatif serait plus grand.
+
+**Validation** : corpus natif 151 PASS / 3 échecs préexistants ;
+suite compilateur 20 PASS / 317 FAIL = baseline Windows ; goldens IR
+37/2 identiques à la baseline ; sorties des 9 benches identiques ;
+repros stables (mini 10/10, decouper ×200 12/12).

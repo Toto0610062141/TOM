@@ -7547,6 +7547,89 @@ static TomIrFunc *build_inlined_caller(TomIrFunc *caller, size_t bi, size_t ji,
         map[nmap].to = args[k];
         nmap++;
     }
+    /* Substitution du triple paramètre « alloc %sK ; store %sK,%aJ ;
+     * %tN = load %sK » : quand le slot %sK n'a que ces trois occurrences
+     * dans le corps, il ne fait que copier l'argument — on supprime les
+     * trois instructions et on renomme %tN directement vers l'argument de
+     * l'appelant (args[J]), ce qui supprime la chaîne de copie paramètre
+     * (store + copie du load + rechargement de l'opérande). Gardes :
+     * %tN différent de retname (sinon le lhs de l'appel ne serait plus
+     * défini) et absent de la table ; les callees éligibles n'ont que des
+     * paramètres scalaires Int/UInt sans retain/release (leaf_eligible),
+     * donc aucune discipline de compteur n'est en jeu. */
+    bool drop[64] = {false};
+    size_t ndrop = 0;
+    for (size_t j = 0; j + 1 < cblk->count && j < 64; j++) {
+        const char *t = cblk->instrs[j].text;
+        if (strncmp(t, "store %", 7) != 0) continue;
+        /* « store %sK, %src » : extrait les deux noms */
+        const char *p = t + 7, *q = p;
+        while (isalnum((unsigned char)*q) || *q == '_') q++;
+        if (q == p || q[0] != ',' || q[1] != ' ') continue;
+        const char *r = q + 2;
+        if (r[0] != '%') continue;
+        const char *s = r + 1;
+        while (isalnum((unsigned char)*s) || *s == '_') s++;
+        if (s == r + 1) continue;
+        char slot[128], src[128];
+        if ((size_t)(q - p) + 1 >= sizeof slot || (size_t)(s - r) >= sizeof src) continue;
+        slot[0] = '%';
+        memcpy(slot + 1, p, (size_t)(q - p));
+        slot[q - p + 1] = '\0';
+        memcpy(src, r, (size_t)(s - r));
+        src[s - r] = '\0';
+        /* la source doit être un paramètre de la callee */
+        int J = -1;
+        for (int k = 0; k < nargs; k++)
+            if (!strcmp(src, cfi->pnames[k])) { J = k; break; }
+        if (J < 0) continue;
+        /* le slot ne doit avoir que 3 occurrences : alloc + store + load */
+        size_t occ = 0;
+        for (size_t u = 0; u < cblk->count; u++) {
+            char **tk = NULL;
+            size_t nt = ir_name_tokens(cblk->instrs[u].text, &tk);
+            for (size_t z = 0; z < nt; z++) {
+                if (!strcmp(tk[z], slot)) occ++;
+                free(tk[z]);
+            }
+            free(tk);
+        }
+        if (occ != 3) continue;
+        /* repère l'alloc et le load du slot */
+        size_t ia = (size_t)-1, il = (size_t)-1;
+        char lhsname[128] = "";
+        size_t slen = strlen(slot);
+        for (size_t u = 0; u + 1 < cblk->count; u++) {
+            const char *w = cblk->instrs[u].text;
+            if (!strncmp(w, slot, slen) && !strncmp(w + slen, " = alloc : ", 11))
+                ia = u;
+            const char *eq = strstr(w, " = load ");
+            if (eq && w[0] == '%') {
+                const char *ls = eq + 8;
+                if (!strncmp(ls, slot, slen) &&
+                    (ls[slen] == ' ' || ls[slen] == '\0')) {
+                    size_t ll = (size_t)(eq - w);
+                    if (ll > 0 && ll < sizeof lhsname) {
+                        memcpy(lhsname, w, ll);
+                        lhsname[ll] = '\0';
+                        il = u;
+                    }
+                }
+            }
+        }
+        if (ia == (size_t)-1 || il == (size_t)-1 || !lhsname[0]) continue;
+        if (!strcmp(lhsname, retname)) continue; /* lhs de l'appel à préserver */
+        bool known = false;
+        for (size_t r2 = 0; r2 < nmap; r2++)
+            if (!strcmp(map[r2].from, lhsname)) { known = true; break; }
+        if (known || nmap >= 256) continue;
+        map[nmap].from = xstrdup(lhsname);
+        map[nmap].to = args[J];
+        nmap++;
+        if (!drop[ia]) { drop[ia] = true; ndrop++; }
+        if (!drop[j]) { drop[j] = true; ndrop++; }
+        if (!drop[il]) { drop[il] = true; ndrop++; }
+    }
     /* autres noms du corps → préfixés (dédoublonnés contre toute la table) */
     for (size_t j = 0; j + 1 < cblk->count; j++) {
         char *tmp = xstrdup(cblk->instrs[j].text);
@@ -7587,15 +7670,17 @@ static TomIrFunc *build_inlined_caller(TomIrFunc *caller, size_t bi, size_t ji,
             for (size_t j = 0; j < cb->count; j++)
                 ob->instrs[j].text = xstrdup(cb->instrs[j].text);
         } else {
-            size_t nnew = cb->count - 1 + (cblk->count - 1);
+            size_t nnew = cb->count - 1 + (cblk->count - 1) - ndrop;
             ob->count = ob->cap = nnew;
             ob->instrs = calloc(nnew ? nnew : 1, sizeof *ob->instrs);
             if (!ob->instrs) exit(70);
             size_t w = 0;
             for (size_t j = 0; j < ji; j++)
                 ob->instrs[w++].text = xstrdup(cb->instrs[j].text);
-            for (size_t k = 0; k + 1 < cblk->count; k++)
+            for (size_t k = 0; k + 1 < cblk->count; k++) {
+                if (k < 64 && drop[k]) continue;
                 ob->instrs[w++].text = rename_tokens(cblk->instrs[k].text, map, nmap);
+            }
             for (size_t j = ji + 1; j < cb->count; j++)
                 ob->instrs[w++].text = xstrdup(cb->instrs[j].text);
         }
