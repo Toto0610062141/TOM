@@ -1,0 +1,569 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="" xml:lang="">
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <title>TOM Flow — La bibliothèque de confort et de composition — Apprendre TOM</title>
+  <style>
+    code{white-space: pre-wrap;}
+    span.smallcaps{font-variant: small-caps;}
+    div.columns{display: flex; gap: min(4vw, 1.5em);}
+    div.column{flex: auto; overflow-x: auto;}
+    div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+    /* The extra [class] is a hack that increases specificity enough to
+       override a similar rule in reveal.js */
+    ul.task-list[class]{list-style: none;}
+    ul.task-list li input[type="checkbox"] {
+      font-size: inherit;
+      width: 0.8em;
+      margin: 0 0.8em 0.2em -1.6em;
+      vertical-align: middle;
+    }
+    .display.math{display: block; text-align: center; margin: 0.5rem auto;}
+  </style>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+<header id="title-block-header">
+<h1 class="title">TOM Flow — La bibliothèque de confort et de
+composition — Apprendre TOM</h1>
+</header>
+<h1 id="tom-flow-la-bibliothèque-de-confort-et-de-composition">TOM Flow
+— La bibliothèque de confort et de composition</h1>
+<h2 id="le-problème-le-même-code-partout">17.1 Le problème : le même
+code, partout</h2>
+<p>Ouvrons ce chapitre sur un problème concret, que nous résoudrons deux
+fois à la fin du chapitre : une fois avec les outils des chapitres 11 et
+12, une fois avec la bibliothèque présentée ici.</p>
+<p>Vous tenez les notes d’une partie d’échecs sous forme de liste de
+coups et de scores, et vous voulez, à partir d’une liste de nombres
+relevés pendant l’analyse : (1) ne garder que les scores positifs, (2)
+les doubler pour les ramener à une échelle commune, (3) connaître leur
+somme et leur nombre, (4) afficher le premier d’entre eux, et savoir
+proprement dire qu’il n’y en a aucun quand la liste filtrée est
+vide.</p>
+<p>Écrit avec les seuls outils des chapitres 11 et 12, ce programme
+fonctionne — le §17.3 le donne en entier, vérifié par le compilateur.
+Mais relisez-le : l’essentiel de ses lignes ne dit pas <em>ce que vous
+voulez</em>, il dit <em>comment parcourir un tableau</em>. Ce motif —
+parcourir, tester, accumuler — se répète dans presque tous les
+programmes un peu longs : l’analyseur du chapitre 16 compte ainsi ses
+pièces à la main, et le moteur SYBIL-TOM, écrit en TOM, aligne des
+centaines de boucles d’accumulation du même dessin.</p>
+<p>:::idee Le projet présenté dans ce chapitre Cette bibliothèque a un
+nom : <strong>TOM Flow</strong>. C’est un ensemble de fonctions libres,
+courtes et typées — sélectionner, transformer, filtrer, agir — qui
+nomment ces motifs une fois pour toutes. Son cahier des charges, version
+0.1, a fixé son périmètre, ses signatures et ses règles ; sa
+spécification 0.2 a intégré les décisions D1 à D10, arrêtées par Thomas
+le 12 décembre 2026, et ses signatures ont été vérifiées par compilation
+(voir le §17.6).</p>
+<p><strong>État réel, à la date de cette édition (12 décembre 2026) :
+TOM Flow est implémentée et livrée dans <code>tomc</code>
+1.6.0.</strong> Le core (étape 0.3 : sélections, transformations, tri,
+rendu, statistiques, passerelles) et le regroupement (étape 0.4) forment
+le module <code>std.flow</code> de la bibliothèque standard :
+<code>import std.flow</code> fonctionne, et tous les exemples de ce
+chapitre qui l’utilisent sont, comme partout dans ce livre, compilés et
+exécutés par <code>tomc</code>, avec leur sortie réelle. :::</p>
+<h2 id="philosophie-sélectionner-transformer-filtrer-agir">17.2
+Philosophie : sélectionner, transformer, filtrer, agir</h2>
+<p>L’inspiration revendiquée est celle des bibliothèques qui ont rendu
+un environnement plus agréable sans en changer le langage — l’esprit de
+jQuery pour le web, transposé à un langage natif, statiquement typé et
+sans méthodes. La transposition impose trois fidélités au langage, qui
+sont les règles non négociables du cahier des charges :</p>
+<ol type="1">
+<li><strong>Immutabilité par défaut.</strong> Filtrer, transformer ou
+trier produit une <em>nouvelle</em> valeur ; la collection de départ
+n’est jamais modifiée en douce. C’est la sémantique de valeur de TOM,
+prolongée.</li>
+<li><strong>Aucune variante mutante.</strong> Décision D4, arrêtée le 12
+décembre 2026 : TOM Flow ne propose ni variante à suffixe
+<code>_mut</code>, ni variante à préfixe <code>mut_</code>, ni homonyme
+mutant d’une fonction pure. Une éventuelle mutation future exigerait une
+décision nouvelle et un nom distinct ; elle n’est ni préparée ni
+préfigurée.</li>
+<li><strong>Erreurs explicites en valeurs.</strong> Une absence se dit
+<code>Option</code>, un échec se dit <code>Result</code> — jamais un
+code sentinelle, jamais une exception.</li>
+</ol>
+<p>Et une fidélité de forme, décidée dès l’audit des zêtas (décision
+D-02) : <strong>TOM n’a pas de méthodes</strong>. La bibliothèque ne
+propose donc aucun enchaînement par points. On écrit des fonctions
+libres composées, des liaisons nommées, et — pour les traitements
+composés — des zêtas reliées par <code>&gt;&gt;</code> et
+<code>&gt;&gt;?</code> (chapitre 15).</p>
+<h2 id="aujourdhui-le-même-programme-avec-le-tom-existant">17.3
+Aujourd’hui : le même programme, avec le TOM existant</h2>
+<p>Voici le problème du §17.1, résolu avec les outils déjà livrés —
+prélude (<code>filter_array</code>, <code>map_array</code>) et
+<code>std.collections</code> (<code>fold</code>, <code>count_if</code>,
+<code>find</code>). Ce programme est complet et vérifié ;
+exécutez-le.</p>
+<pre class="tomrun"><code>import std.collections
+
+def main() -&gt; Int:
+    let scores = [5, 12, 7, 20, 3]
+    let positifs = filter_array[Int](scores, x =&gt; x &gt; 10)
+    let doubles = map_array[Int, Int](positifs, x =&gt; x * 2)
+    let total = collections.fold[Int, Int](doubles, 0, (acc, x) =&gt; acc + x)
+    let n = collections.count_if[Int](doubles, x =&gt; x &gt; 0)
+    let _a = stdout_write(concat(&quot;total=&quot;, concat(to_string(total), &quot;\n&quot;)))
+    let _b = stdout_write(concat(&quot;nombre=&quot;, concat(to_string(n), &quot;\n&quot;)))
+    match collections.find[Int](doubles, x =&gt; x &gt; 0):
+        Some(v):
+            let _c = stdout_write(concat(&quot;premier=&quot;, concat(to_string(v), &quot;\n&quot;)))
+        None:
+            let _c = stdout_write(&quot;premier=aucun\n&quot;)
+    return 0</code></pre>
+<pre class="sortie"><code>total=64
+nombre=2
+premier=24</code></pre>
+<p>Lisez ce programme comme une liste de courses : chaque ligne nomme
+une intention (<em>filtrer</em>, <em>transformer</em>, <em>réduire</em>,
+<em>compter</em>, <em>chercher</em>), mais l’intention est dispersée
+entre trois provenances (prélude, module, motifs de boucle déguisés en
+lambdas) et l’ordre de lecture suit l’ordre d’exécution pas à pas. C’est
+exactement l’écart que TOM Flow réduit — sans rien retirer au typage :
+remarquez les crochets génériques obligatoires,
+<code>filter_array[Int]</code>, <code>map_array[Int, Int]</code>, qui
+restent la règle.</p>
+<p>Le même écart se voit sur les données structurées. Voici, toujours en
+TOM existant et vérifié, la lecture d’une petite donnée JSON avec
+<code>std.json</code> (chapitre 12) :</p>
+<pre class="tomrun"><code>import std.json
+
+def main() -&gt; Int:
+    match json.parse(&quot;{\&quot;n\&quot;: 42}&quot;):
+        Ok(v):
+            match json.get(v, &quot;n&quot;):
+                Some(x):
+                    match json.as_int(x):
+                        Some(n):
+                            let _r = stdout_write(concat(to_string(n), &quot;\n&quot;))
+                        None:
+                            let _r = stdout_write(&quot;pas un entier\n&quot;)
+                None:
+                    let _r = stdout_write(&quot;absent\n&quot;)
+        Err(e):
+            let _r = stdout_write(&quot;erreur json\n&quot;)
+    return 0</code></pre>
+<pre class="sortie"><code>42</code></pre>
+<p>Trois <code>match</code> imbriqués pour une lecture — correcte,
+explicite, mais lourde à répéter à chaque champ. Le cahier des charges y
+répond par des passerelles composées sur <code>std.json</code> et
+<code>std.fs</code>, dont les échecs restent des <code>Result</code>
+rendus sous une erreur unifiée, <code>DataError</code> (décision D8),
+qui transporte l’erreur d’origine elle-même : pour un échec JSON,
+l’offset et le message de l’erreur d’origine sont conservés, ainsi que
+le chemin du fichier en cause. Le §17.4 les met en œuvre.</p>
+<h2 id="les-programmes-avec-tom-flow">17.4 Les programmes, avec TOM
+Flow</h2>
+<p>TOM Flow est un module de la bibliothèque standard (décision D3) : on
+l’importe par <code>import std.flow</code>, et ses fonctions s’appellent
+sous le qualificatif <code>flow.</code>, comme <code>json.</code> ou
+<code>collections.</code> pour leurs modules respectifs. Voici le
+programme du §17.3, réécrit avec TOM Flow — même entrée, même sortie,
+vérifiée :</p>
+<pre class="tomrun"><code>import std.flow
+
+def main() -&gt; Int:
+    let scores = [5, 12, 7, 20, 3]
+    let positifs = flow.where[Int](scores, x =&gt; x &gt; 10)
+    let doubles = flow.map[Int, Int](positifs, x =&gt; x * 2)
+    let total = flow.sum_int(doubles)
+    let n = array_len[Int](doubles)
+    let _a = stdout_write(concat(&quot;total=&quot;, concat(to_string(total), &quot;\n&quot;)))
+    let _b = stdout_write(concat(&quot;nombre=&quot;, concat(to_string(n), &quot;\n&quot;)))
+    match flow.first[Int](doubles):
+        Some(v):
+            let _c = stdout_write(concat(&quot;premier=&quot;, concat(to_string(v), &quot;\n&quot;)))
+        None:
+            let _c = stdout_write(&quot;premier=aucun\n&quot;)
+    return 0</code></pre>
+<pre class="sortie"><code>total=64
+nombre=2
+premier=24</code></pre>
+<p>Ce qui change : un vocabulaire unique et court (<code>where</code>,
+<code>map</code>, <code>first</code> — décision D5 : un seul nom par
+opération, sans doublon ; <code>keep</code> et <code>pluck</code> ont
+été écartés, <code>drop</code> est reporté), une provenance unique, et
+des spécialisations sans lambda quand le motif est banal
+(<code>sum_int</code>). Ce qui ne change pas : les génériques
+explicites, les lambdas de la forme <code>x =&gt; expression</code>,
+l’absence rendue par <code>Option</code> (<code>first</code> rend
+<code>Option[Int]</code>, à déballer par <code>match</code> ou
+<code>?</code>), et l’immutabilité — <code>scores</code> et
+<code>positifs</code> restent intacts. Le module offre aussi
+<code>last</code> (le symétrique de <code>first</code>) et
+<code>each</code>, le parcours terminal « pour agir », seule fonction
+dont l’effet est le but.</p>
+<p>Le tri par clé extraite est l’autre geste courant.
+<code>sort_by</code> est la seule fonction de tri retenue (décision D7)
+; <code>min_opt</code> et <code>max_opt</code> sont reportés. Comparer
+les clés exige un ordre déclaré : la bibliothèque définit pour cela un
+trait d’ordre nommé <code>Ordre</code>, dont elle fournit les
+implémentations pour <code>Int</code>, <code>Float</code> et
+<code>String</code> ; un programme implémente <code>Ordre</code> pour
+ses propres types de clés, dans le module qui possède ces types. Le tri
+est croissant et <strong>stable</strong> : à score égal, <code>d4</code>
+reste devant <code>Cf3</code>, comme dans l’entrée.</p>
+<pre class="tomrun"><code>import std.flow
+
+struct Coup:
+    nom: String
+    score: Int
+
+def main() -&gt; Int:
+    let coups = [Coup(&quot;e4&quot;, 30), Coup(&quot;d4&quot;, 10), Coup(&quot;Cf3&quot;, 10),
+                 Coup(&quot;c4&quot;, 20)]
+    let tries = flow.sort_by[Coup, Int](coups, m =&gt; m.score)
+    let noms = flow.map[Coup, String](tries, m =&gt; m.nom)
+    let _r = stdout_write(concat(flow.render[String](noms, &quot; &quot;), &quot;\n&quot;))
+    return 0</code></pre>
+<pre class="sortie"><code>d4 Cf3 c4 e4</code></pre>
+<p>Le regroupement repose sur un type défini par la bibliothèque, la
+struct générique <code>Groupe[K, T]</code> (décision D9) : un groupe est
+une clé (<code>cle</code>) et le tableau de ses éléments
+(<code>elements</code>). <code>group_by</code> rend les groupes dans
+l’ordre de première apparition de leur clé, éléments dans l’ordre
+d’origine ; la comparaison des clés passe par un trait
+<code>Egalite</code>, dont la bibliothèque fournit les implémentations
+pour <code>Int</code> et <code>String</code>. Et <code>count_by</code>
+compte par clé — avec une lecture qu’il faut énoncer honnêtement : sa
+signature rend des <code>Groupe[K, Int]</code>, donc chaque groupe y
+regroupe les <strong>positions</strong> (les indices dans l’entrée) des
+éléments de sa clé ; l’effectif d’une clé est la longueur de son tableau
+<code>elements</code>, égale à la taille du groupe <code>group_by</code>
+correspondant.</p>
+<pre class="tomrun"><code>import std.flow
+
+def ligne(s: String):
+    let _r = stdout_write(concat(s, &quot;\n&quot;))
+
+def main() -&gt; Int:
+    let mots = [&quot;un&quot;, &quot;deux&quot;, &quot;trois&quot;, &quot;quatre&quot;, &quot;cinq&quot;]
+    let groupes = flow.group_by[String, Int](mots, m =&gt; byte_len(m))
+    for g in groupes:
+        ligne(concat(concat(to_string(g.cle), &quot;: &quot;),
+                     flow.render[String](g.elements, &quot; &quot;)))
+    let comptes = flow.count_by[String, Int](mots, m =&gt; byte_len(m))
+    for c in comptes:
+        ligne(concat(concat(to_string(c.cle), &quot;: effectif &quot;),
+                     concat(to_string(array_len[Int](c.elements)),
+                            concat(&quot;, positions &quot;,
+                                   flow.render[Int](c.elements, &quot;,&quot;)))))
+    return 0</code></pre>
+<pre class="sortie"><code>2: un
+4: deux cinq
+5: trois
+6: quatre
+2: effectif 1, positions 0
+4: effectif 2, positions 1,4
+5: effectif 1, positions 2
+6: effectif 1, positions 3</code></pre>
+<p>Le rendu <code>render</code> (décision D10) est inclus, texte
+seulement : il joint les éléments convertis en chaînes — par le trait
+<code>Affichable</code> de <code>std.text</code> — avec un séparateur,
+sans préfixe ni suffixe. Les statistiques simples complètent le volet
+données : sommes spécialisées (<code>sum_int</code>,
+<code>sum_float</code>) et moyenne rendue en <code>Option</code>
+(<code>mean</code> rend <code>None</code> sur un tableau vide, jamais
+une erreur).</p>
+<pre class="tomrun"><code>import std.flow
+
+def ligne(s: String):
+    let _r = stdout_write(concat(s, &quot;\n&quot;))
+
+def main() -&gt; Int:
+    ligne(flow.render[String]([&quot;Thomas&quot;, &quot;Emilie&quot;, &quot;TOM&quot;], &quot;, &quot;))
+    ligne(flow.render[Int]([1, 2, 3], &quot;-&quot;))
+    let notes = [12.0, 15.0, 9.0]
+    ligne(concat(&quot;somme=&quot;, float_to_string(flow.sum_float(notes))))
+    match flow.mean(notes):
+        Some(m):
+            ligne(concat(&quot;moyenne=&quot;, float_to_string(m)))
+        None:
+            ligne(&quot;moyenne=aucune&quot;)
+    ligne(concat(&quot;entiers=&quot;, to_string(flow.sum_int([1, 2, 3]))))
+    return 0</code></pre>
+<pre class="sortie"><code>Thomas, Emilie, TOM
+1-2-3
+somme=36
+moyenne=12
+entiers=6</code></pre>
+<p>Restent les passerelles de données. <code>read_json</code> lit un
+fichier et l’analyse en une seule étape ; ses échecs sont des
+<code>Err(DataError)</code> (décision D8, §17.3) : le variant
+<code>Fichier</code> porte l’erreur d’E/S d’origine et le chemin, le
+variant <code>Json</code> porte la <code>JsonError</code> d’origine —
+offset et message conservés — et le chemin. L’extraction des champs,
+ensuite, reste l’affaire des accesseurs de <code>std.json</code>, comme
+au §17.3.</p>
+<pre class="tomrun"><code>import std.flow
+import std.fs
+import std.json
+
+def ligne(s: String):
+    let _r = stdout_write(concat(s, &quot;\n&quot;))
+
+def decrit(e: flow.DataError) -&gt; String:
+    match e:
+        Fichier(_, chemin):
+            return concat(&quot;fichier: &quot;, chemin)
+        Json(je, chemin):
+            return concat(&quot;json: &quot;, concat(chemin,
+                          concat(&quot; offset &quot;, to_string(je.offset))))
+
+def main() -&gt; Int:
+    let _w = fs.write_text(&quot;donnees.json&quot;, &quot;{\&quot;n\&quot;: 42}&quot;)
+    match flow.read_json(&quot;donnees.json&quot;):
+        Ok(v):
+            match json.get(v, &quot;n&quot;):
+                Some(x):
+                    match json.as_int(x):
+                        Some(n):
+                            ligne(concat(&quot;n=&quot;, to_string(n)))
+                        None:
+                            ligne(&quot;pas un entier&quot;)
+                None:
+                    ligne(&quot;absent&quot;)
+        Err(e):
+            ligne(decrit(e))
+    match flow.read_json(&quot;absent.json&quot;):
+        Ok(_):
+            ligne(&quot;ok inattendu&quot;)
+        Err(e):
+            ligne(decrit(e))
+    let _w2 = fs.write_text(&quot;invalide.json&quot;, &quot;{\&quot;a\&quot;: 42,}&quot;)
+    match flow.read_json(&quot;invalide.json&quot;):
+        Ok(_):
+            ligne(&quot;ok inattendu&quot;)
+        Err(e):
+            ligne(decrit(e))
+    return 0</code></pre>
+<pre class="sortie"><code>n=42
+fichier: absent.json
+json: invalide.json offset 9</code></pre>
+<p>Lisez la dernière ligne : le fichier est mal formé (virgule
+traînante), et l’erreur qui remonte est celle du parseur JSON d’origine
+— détection à l’offset 9 — transportée, non résumée, par
+<code>DataError</code>, avec le chemin en cause. La passerelle
+symétrique, <code>write_json</code>, sérialise une
+<code>JsonValue</code> et l’écrit dans un fichier, sous la même erreur
+unifiée.</p>
+<p>Pour les traitements composés, TOM Flow ne crée rien : elle réutilise
+les zêtas du chapitre 15, les fonctions de la bibliothèque étant
+appelées <em>à l’intérieur</em> des étapes. La composition reste
+<code>&gt;&gt;</code> pour les étapes totales et <code>&gt;&gt;?</code>
+pour celles qui rendent <code>Option</code> ou <code>Result</code>, avec
+<code>run</code> pour exécuter. Le chapitre 15 reste donc, tel quel, le
+mode d’emploi de cette intégration.</p>
+<p>Le périmètre arrêté par les décisions D1 à D10 tient en un seul
+module, <code>std.flow</code>, organisé en deux sections internes — la
+distinction « core / data » de la 0.1 est une organisation interne du
+module, pas deux espaces de noms :</p>
+<ul>
+<li><strong>Core</strong> : <code>where</code>, <code>map</code>,
+<code>first</code>, <code>last</code>, <code>each</code>, en reprenant
+le socle existant (<code>map_array</code>, <code>filter_array</code> du
+prélude, auxquels <code>where</code> et <code>map</code> délèguent) sans
+le dupliquer.</li>
+<li><strong>Data</strong> : tri par clé extraite (<code>sort_by</code>
+et le trait <code>Ordre</code>), regroupement (<code>Groupe</code>, le
+trait <code>Egalite</code>, <code>group_by</code>,
+<code>count_by</code>), statistiques simples (sommes spécialisées,
+moyenne rendue en <code>Option</code>), rendu texte
+(<code>render</code>), et passerelles JSON/fichiers appuyées sur la
+bibliothèque standard livrée, sous l’erreur unifiée
+<code>DataError</code>.</li>
+</ul>
+<p>Deux volets restent <strong>explicitement exclus</strong>, et le
+cahier des charges le dit noir sur blanc : le DOM et le navigateur (TOM
+est natif, il n’y a pas de document web à sélectionner) et
+l’asynchrone/événementiel (la concurrence est écartée à ce stade du
+langage ; les idées <code>watch</code> et <code>bind</code> de la note
+d’origine sont repoussées, porte ouverte proprement pour une version
+ultérieure si le langage tranche un modèle d’exécution). Le nom
+<code>grab</code>, un temps envisagé pour une sélection à la jQuery, est
+écarté et simplement réservé pour une version ultérieure (décision D6) :
+il ne désigne aucune fonction de TOM Flow.</p>
+<p>Une limite, enfin, doit être dite sans détour — elle relève du
+compilateur, pas de la bibliothèque. Le regroupement fonctionne sur les
+deux backends pour les clés et éléments primitifs (<code>Int</code>,
+<code>String</code>, …), comme dans les exemples ci-dessus. Mais une clé
+ou un élément de type struct défini par l’utilisateur n’est générable
+que sur le backend C11 : le backend LLVM refuse tout struct générique
+instancié avec un type struct en argument de type (diagnostic
+TOM-BUILD-004, frontière connue du compilateur, dite OD-078). Un
+programme qui regrouperait par un type clé maison à égalité propre — le
+trait <code>Egalite</code> le permet, et le cas est écrit et vérifié sur
+C11 — attend donc, pour tourner aussi sur LLVM, un chantier du
+compilateur ; aucune forme dégradée ne lui est substituée dans la
+bibliothèque.</p>
+<h2 id="le-problème-du-début-résolu-deux-fois">17.5 Le problème du
+début, résolu deux fois</h2>
+<p>Revenons au problème du §17.1. Il est résolu <strong>des deux
+façons</strong>, et les deux programmes sont vérifiés, avec la même
+sortie réelle : par le programme du §17.3, en TOM existant (prélude et
+<code>std.collections</code>), et par le programme du §17.4, en TOM Flow
+(<code>where</code>, <code>map</code>, <code>sum_int</code>,
+<code>first</code>) — <code>total=64</code>, <code>nombre=2</code>,
+<code>premier=24</code> dans les deux cas.</p>
+<p>La différence n’est pas la puissance : TOM Flow n’ajoute aucune
+capacité que le TOM actuel n’ait déjà. La différence est le <em>coût de
+lecture</em> des programmes ordinaires, payé à chaque relecture, par
+chaque lecteur. C’est un objectif modeste et mesurable — et c’est pour
+cela qu’il a été mené comme un projet conçu, spécifié puis implémenté,
+chiffré par un inventaire du code répétitif réel (boucles d’accumulation
+de SYBIL-TOM, comptages du chapitre 16, tris écrits à la main), plutôt
+que comme une promesse.</p>
+<h2 id="feuille-de-route-et-décisions-arrêtées">17.6 Feuille de route et
+décisions arrêtées</h2>
+<p>Les décisions D1 à D10 ont été rendues par Thomas le 12 décembre 2026
+; elles sont arrêtées, et ce chapitre les présente comme telles :</p>
+<ul>
+<li><strong>D1 — Nom : TOM Flow.</strong> <strong>D2 — Titre de ce
+chapitre</strong> : « TOM Flow — La bibliothèque de confort et de
+composition ». <strong>D3 — Espace de noms</strong> : module
+<code>std.flow</code>, intégré à la bibliothèque standard et versionné
+avec TOM ; appels <code>flow.&lt;fonction&gt;</code>.</li>
+<li><strong>D4 — Aucune variante mutante</strong> : ni
+<code>_mut</code>, ni <code>mut_</code>, ni homonyme mutant (§17.2).
+<strong>D5 — Vocabulaire unique</strong> : <code>where</code>,
+<code>map</code>, <code>first</code>, <code>last</code>,
+<code>each</code> retenus ; <code>keep</code> et <code>pluck</code>
+écartés comme doublons ; <code>drop</code> reporté. <strong>D6 —
+<code>grab</code> écarté</strong>, nom réservé pour une version
+ultérieure.</li>
+<li><strong>D7 — <code>sort_by</code> seul</strong>, avec un trait
+d’ordre nommé <code>Ordre</code> défini par la bibliothèque ;
+<code>min_opt</code> et <code>max_opt</code> reportés. <strong>D8 —
+Erreur unifiée <code>DataError</code></strong>, qui préserve l’erreur
+d’origine (offset et message JSON conservés, origine portée par chaque
+variant). <strong>D9 — Struct générique <code>Groupe[K, T]</code>
+retenue</strong> et validée par compilation ; son implémentation
+attendait la correction du compilateur décrite ci-dessous, sans
+contournement. <strong>D10 — <code>render</code> inclus</strong>, texte
+seulement.</li>
+</ul>
+<p>La feuille de route est aujourd’hui entièrement parcourue :</p>
+<ul>
+<li><strong>0.1 — Cahier des charges : livrée.</strong> Périmètre,
+signatures typées, règles d’immutabilité et d’erreurs, intégration aux
+zêtas, plan de tests de conformité.</li>
+<li><strong>0.2 — Spécification arbitrée : livrée.</strong> Arbitrages
+D1–D10 rendus par Thomas le 12 décembre 2026, intégrés au cahier des
+charges, et signatures vérifiées par compilation sur <code>tomc</code>
+1.5.1 : des programmes de sonde ont compilé et exécuté les formes
+retenues — import d’un module <code>std.*</code>, vocabulaire,
+<code>sort_by</code> avec le trait <code>Ordre</code>,
+<code>DataError</code>, le type <code>Groupe[K, T]</code> — et établi le
+défaut du backend C11 qui conditionnait <code>group_by</code>. Aucune
+implémentation n’était contenue dans cette étape.</li>
+<li><strong>0.3 — Core : livrée, intégrée à <code>tomc</code>
+1.6.0.</strong> Sélections et transformations, <code>sort_by</code> et
+le trait <code>Ordre</code>, <code>render</code>, statistiques simples
+et passerelles sous <code>DataError</code>, fermée par la suite de tests
+du cahier des charges : immutabilité vérifiée entrée par entrée, cas
+vides, lois de composition, propagation des erreurs, et parité des deux
+backends, C11 et LLVM.</li>
+<li><strong>0.4 — Regroupement : livré, intégré à <code>tomc</code>
+1.6.0.</strong> Le défaut du backend C11 qui le conditionnait (un struct
+générique à champ tableau manipulé depuis une fonction générique y
+produisait un code C invalide) a été corrigé à la racine par
+<code>tomc</code> 1.5.2 ; <code>Groupe</code>, le trait
+<code>Egalite</code>, <code>group_by</code> et <code>count_by</code>
+sont alors livrés sous leurs signatures figées, sans aucune forme
+dégradée. Reste la frontière OD-078, honnêtement mentionnée au §17.4 :
+sur le backend LLVM, les clés et éléments de regroupement de type struct
+restent refusés (TOM-BUILD-004) ; leur levée relèvera d’un chantier du
+compilateur.</li>
+<li><strong>Plus tard, seulement sur décision nouvelle</strong> : retour
+éventuel de <code>min_opt</code>/<code>max_opt</code> et de
+<code>drop</code> sur usage attesté, <code>grab</code>, sélection sur
+des structures typées, articulation avec une éventuelle interface
+graphique native, et volet événementiel si le langage l’admet un
+jour.</li>
+</ul>
+<p>Le statut d’ensemble, à la date de cette édition, tient en une phrase
+: TOM Flow est <strong>conçue (0.1), arbitrée et spécifiée (0.2),
+implémentée et livrée (0.3 et 0.4) dans <code>tomc</code> 1.6.0</strong>
+— <code>import std.flow</code> fonctionne.</p>
+<p>:::remarque Comment lire la suite de ce livre Ce chapitre est le
+dernier chapitre numéroté du cours. Les annexes qui suivent restent
+l’outil de travail quotidien : corrigés de tous les exercices — y
+compris ceux de ce chapitre — en annexe A, diagnostics en annexe B,
+aide-mémoire en annexe C. :::</p>
+<h2 id="résumé">Résumé</h2>
+<ul>
+<li>TOM Flow, la bibliothèque de confort de TOM, est
+<strong>conçue</strong> (cahier des charges 0.1 livré), <strong>arbitrée
+et spécifiée</strong> (0.2 : décisions D1–D10 arrêtées par Thomas le 12
+décembre 2026, signatures vérifiées par compilation) et
+<strong>implémentée</strong> : le core (0.3) et le regroupement (0.4)
+sont livrés dans <code>tomc</code> 1.6.0, et
+<code>import std.flow</code> fonctionne.</li>
+<li>Sa philosophie — sélectionner, transformer, filtrer, agir — se
+traduit dans les idiomes réels de TOM : fonctions libres (jamais de
+méthodes), génériques explicites, lambdas
+<code>x =&gt; expression</code>, composition par zêtas en
+<code>&gt;&gt;</code> et <code>&gt;&gt;?</code>.</li>
+<li>Ses trois règles : immutabilité par défaut, aucune variante mutante,
+erreurs en <code>Option</code>/<code>Result</code> — avec, pour les
+passerelles de données, l’erreur unifiée <code>DataError</code> qui
+préserve l’erreur d’origine.</li>
+<li>Son périmètre : un seul module, <code>std.flow</code> (appels
+<code>flow.&lt;fonction&gt;</code>), en deux sections — core
+(<code>where</code>, <code>map</code>, <code>first</code>,
+<code>last</code>, <code>each</code>) et data (<code>sort_by</code> et
+le trait <code>Ordre</code>, <code>Groupe</code>, le trait
+<code>Egalite</code> et le regroupement, statistiques simples,
+<code>render</code> en texte seulement, JSON et fichiers sur la
+bibliothèque standard). DOM et asynchrone sont explicitement exclus ;
+<code>grab</code> est un nom réservé, pas une fonction.</li>
+<li><code>count_by</code> regroupe, par clé, les positions des éléments
+: l’effectif d’une clé est la longueur du tableau <code>elements</code>
+de son groupe, égale à la taille du groupe <code>group_by</code>
+correspondant.</li>
+<li>Le regroupement par un type clé struct défini par l’utilisateur
+reste limité au backend C11 : le backend LLVM refuse les structs
+génériques à argument de type struct (TOM-BUILD-004, frontière OD-078),
+chantier du compilateur à venir.</li>
+<li>Tout ce que TOM Flow raccourcit s’écrit aussi en TOM existant : le
+§17.3 en est la preuve exécutable, et le §17.5 montre les deux
+résolutions du même problème, à sortie égale.</li>
+</ul>
+<h2 id="exercices">Exercices</h2>
+<h3 id="exercice-1-relire-le-programme-du-17.3">Exercice 1 — Relire le
+programme du §17.3</h3>
+<p>Sans changer sa sortie, réécrivez le programme du §17.3 en remplaçant
+l’appel à <code>collections.count_if</code> par un
+<code>collections.fold</code> équivalent. Prédisez la sortie, puis
+vérifiez en exécutant.</p>
+<h3 id="exercice-2-le-cas-vide-aujourdhui">Exercice 2 — Le cas vide,
+aujourd’hui</h3>
+<p>Modifiez le programme du §17.3 pour que la liste de départ ne
+contienne aucun score supérieur à 10. Prédisez les trois lignes de
+sortie, en justifiant le comportement de chaque étape (filtrage,
+transformation, réduction, recherche), puis vérifiez en exécutant.</p>
+<h3 id="exercice-3-forme-visée-lecture-critique">Exercice 3 — Forme
+visée, lecture critique</h3>
+<p>On vous propose, pour une future bibliothèque, l’écriture
+<code>scores.where(x =&gt; x &gt; 10).sort()</code> présentée comme « du
+TOM ». Relevez au moins trois raisons pour lesquelles cette écriture
+n’est pas du TOM, en citant les règles du langage vues dans ce livre.
+Cet exercice est un exercice de lecture : il n’y a rien à compiler, et
+c’est le sujet.</p>
+<h3 id="exercice-4-concevoir-sans-implémenter">Exercice 4 — Concevoir
+sans implémenter</h3>
+<p>Choisissez un motif de boucle que vous avez écrit au chapitre 16 (par
+exemple le comptage des pièces). Rédigez, en français et en signatures
+TOM, la fonction de bibliothèque qui le nommerait : nom, paramètres
+génériques, type de retour, comportement sur l’entrée vide, et
+justification par l’usage réel. Ne l’implémentez pas : la conception
+d’abord, comme le cahier des charges.</p>
+</body>
+</html>

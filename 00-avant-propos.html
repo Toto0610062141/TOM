@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="" xml:lang="">
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <title>Avant-propos — Apprendre TOM</title>
+  <style>
+    code{white-space: pre-wrap;}
+    span.smallcaps{font-variant: small-caps;}
+    div.columns{display: flex; gap: min(4vw, 1.5em);}
+    div.column{flex: auto; overflow-x: auto;}
+    div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+    /* The extra [class] is a hack that increases specificity enough to
+       override a similar rule in reveal.js */
+    ul.task-list[class]{list-style: none;}
+    ul.task-list li input[type="checkbox"] {
+      font-size: inherit;
+      width: 0.8em;
+      margin: 0 0.8em 0.2em -1.6em;
+      vertical-align: middle;
+    }
+    .display.math{display: block; text-align: center; margin: 0.5rem auto;}
+  </style>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+<header id="title-block-header">
+<h1 class="title">Avant-propos — Apprendre TOM</h1>
+</header>
+<h1 id="avant-propos">Avant-propos</h1>
+<h2 id="à-qui-sadresse-ce-livre">À qui s’adresse ce livre ?</h2>
+<p>À vous, qui ouvrez ce livre sans rien connaître — ou presque — à la
+programmation, ou qui connaissez un autre langage et voulez comprendre
+ce que TOM fait différemment. Aucune connaissance préalable n’est exigée
+: chaque notion est définie avant d’être utilisée, chaque programme est
+expliqué ligne par ligne lorsqu’il introduit quelque chose de nouveau,
+et les exercices, progressifs, permettent de vérifier à chaque chapitre
+que le terrain est solide avant de bâtir dessus. À la fin du parcours,
+vous saurez écrire, structurer, tester et compiler des programmes TOM
+réels — et vous comprendrez <em>pourquoi</em> le langage est fait
+ainsi.</p>
+<h2 id="ce-quest-tom">Ce qu’est TOM</h2>
+<p>TOM est un langage de programmation compilé, créé par Thomas, dont le
+compilateur <code>tomc</code> a atteint la version 2.0.0 en décembre
+2026 (le langage décrit dans ce livre est TOM 1.6 ; seul le compilateur
+porte le numéro 2.0.0). C’est un langage à typage statique : le type de
+chaque valeur est connu et vérifié avant l’exécution. C’est aussi un
+langage qui fait un pari, et tout ce livre est l’exploration de ce pari
+: <strong>la plupart des erreurs d’un programme peuvent être rendues
+impossibles, ou visibles, avant même qu’il ne tourne</strong>.
+Immuabilité par défaut, pas d’exceptions, arithmétique entière vérifiée,
+effets déclarés, contrats vérifiés : TOM préfère refuser un programme
+douteux à la compilation plutôt que de le laisser échouer en
+production.</p>
+<p>Sa syntaxe doit beaucoup à Python — indentation significative,
+absence d’accolades et de points-virgules, lisibilité revendiquée. Sa
+discipline doit beaucoup à Haskell — pureté explicite,
+<code>Option</code> et <code>Result</code> plutôt que valeurs nulles et
+exceptions, fonctions d’ordre supérieur, lois algébriques énoncées et
+testées. Mais TOM n’est ni un Python typé ni un Haskell simplifié :
+c’est un langage impératif et compilé vers du code natif, qui assume ses
+choix et documente ses refus. Chaque chapitre de ce livre prend le temps
+de dire, lorsqu’une comparaison éclaire, ce que TOM reprend à l’un ou à
+l’autre, ce qu’il refuse, et pourquoi.</p>
+<h2 id="comment-ce-livre-est-construit">Comment ce livre est
+construit</h2>
+<p>La pédagogie suit celle des cours de Jean-Baptiste Yunès (Master 1
+d’informatique, Université de Paris), dont la démarche a inspiré cet
+ouvrage : définir proprement avant d’utiliser, isoler l’idée clé de
+chaque notion, procéder par exemples progressifs — un exemple minimal,
+puis un exemple développé —, signaler les pièges et les « bizarreries »
+là où l’intuition trompe, et ne jamais laisser un mot de vocabulaire
+sans définition. Chaque chapitre se termine par un résumé et des
+exercices ; les corrigés sont regroupés dans l’annexe A.</p>
+<p>Une particularité de ce livre doit être signalée dès maintenant, car
+elle engage sa fiabilité : <strong>tous les programmes TOM qui y
+figurent ont été réellement compilés et, lorsqu’ils produisent une
+sortie, réellement exécutés avec <code>tomc</code> 2.0.0</strong>. Les
+sorties reproduites ne sont pas des sorties « attendues » recopiées à la
+main : ce sont les sorties obtenues. Les diagnostics d’erreur cités sont
+ceux que le compilateur émet effectivement. Les captures de terminal qui
+illustrent les chapitres sont, de même, le rendu d’exécutions réelles,
+et non des reconstitutions. Si un exemple de ce livre ne se comporte pas
+chez vous comme il est écrit ici, c’est donc soit que votre version de
+<code>tomc</code> diffère, soit que le livre a tort — et dans les deux
+cas, le compilateur fait foi.</p>
+<h2 id="comment-lire-ce-livre">Comment lire ce livre</h2>
+<p>Dans l’ordre, au moins la première fois : les chapitres forment une
+progression où chaque notion s’appuie sur les précédentes. Le lecteur
+pressé qui connaît déjà un langage impératif peut parcourir rapidement
+les chapitres 3 à 5, mais pas les sauter : le vocabulaire y est fixé. Le
+chapitre 15, consacré aux <em>zêtas</em> — le système de calculs
+composables propre à TOM —, couronne l’ensemble et suppose tout le reste
+; le chapitre 16 est un projet complet qui mobilise l’intégralité du
+livre, jusqu’à analyser une position d’échecs.</p>
+<p>Conventions typographiques : le code TOM, Python ou Haskell est
+présenté en police à chasse fixe ; les sorties de programmes sont
+reproduites telles quelles ; les encadrés « Idée clé » isolent ce qu’il
+faut retenir même si l’on oublie le reste ; les encadrés « Piège »
+signalent les erreurs que tout débutant commet — et que l’auteur de ces
+lignes a commises en préparant les exemples. Les figures « Terminal »
+sont des captures d’exécutions réelles de <code>tomc</code>.</p>
+<h2 id="ce-que-ce-livre-nest-pas">Ce que ce livre n’est pas</h2>
+<p>Ce n’est pas la spécification du langage : en cas de doute ou de
+contradiction, la spécification normative du kit de développement TOM
+fait foi, et le comportement du compilateur tranche. Ce n’est pas non
+plus un plaidoyer : lorsque TOM refuse quelque chose que d’autres
+langages permettent — les exceptions, les conversions implicites, la
+mutation libre —, ce livre explique le refus et son prix, y compris
+lorsque le prix est réel. Un langage se juge à ses compromis autant qu’à
+ses promesses.</p>
+<p>Bon parcours. Le premier chapitre commence par la question la plus
+simple et la plus profonde : qu’est-ce qu’un programme ?</p>
+</body>
+</html>

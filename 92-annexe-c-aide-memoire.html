@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="" xml:lang="">
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <title>Annexe C — Aide-mémoire du langage — Apprendre TOM</title>
+  <style>
+    code{white-space: pre-wrap;}
+    span.smallcaps{font-variant: small-caps;}
+    div.columns{display: flex; gap: min(4vw, 1.5em);}
+    div.column{flex: auto; overflow-x: auto;}
+    div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+    /* The extra [class] is a hack that increases specificity enough to
+       override a similar rule in reveal.js */
+    ul.task-list[class]{list-style: none;}
+    ul.task-list li input[type="checkbox"] {
+      font-size: inherit;
+      width: 0.8em;
+      margin: 0 0.8em 0.2em -1.6em;
+      vertical-align: middle;
+    }
+    .display.math{display: block; text-align: center; margin: 0.5rem auto;}
+  </style>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+<header id="title-block-header">
+<h1 class="title">Annexe C — Aide-mémoire du langage — Apprendre
+TOM</h1>
+</header>
+<h1 id="annexe-c-aide-mémoire-du-langage">Annexe C — Aide-mémoire du
+langage</h1>
+<h2 id="c.1-le-programme-minimal">C.1 Le programme minimal</h2>
+<pre class="tom"><code>def main() -&gt; Int:
+    let _r = stdout_write(&quot;Bonjour, TOM !\n&quot;)
+    return 0</code></pre>
+<p>Un fichier = un module. Au niveau fichier : uniquement des
+déclarations (<code>def</code>, <code>enum</code>, <code>struct</code>,
+<code>trait</code>, <code>impl</code>, <code>extern def</code>,
+<code>zeta</code>, <code>chain</code>) et des <code>import</code> en
+tête. Indentation : 4 espaces par niveau, jamais de tabulation.
+Commentaires par <code>#</code>. Pas de <code>;</code>, pas
+d’accolades.</p>
+<h2 id="c.2-types">C.2 Types</h2>
+<pre class="text"><code>Int      entiers signés 64 bits, arithmétique vérifiée
+UInt     entiers non signés 64 bits, bits (bit_and, shl…)
+Float    IEEE-754 double précision
+Bool     true / false
+String   UTF-8 immuable ; longueurs et indices en octets (byte_len)
+Unit     absence de valeur utile ; retour par défaut
+Option[T]        Some(v) | None
+Result[T, E]     Ok(v) | Err(e)
+Array[T]         tableau à sémantique de valeur
+fn(P1, P2) -&gt; R  fonction (fermeture)
+Zeta[In, Out]    zêta (valeur de compilation, chapitre 15)</code></pre>
+<p>Littéraux : <code>42</code>, <code>1_000_000</code>,
+<code>0xFF</code>, <code>0b1010</code>, <code>1.5</code>,
+<code>1.0e9</code> (partie fractionnaire obligatoire),
+<code>true</code>, <code>"texte\n"</code>, <code>[1, 2, 3]</code>.</p>
+<h2 id="c.3-liaisons-et-contrôle">C.3 Liaisons et contrôle</h2>
+<pre class="text"><code>let x = e            liaison immuable (type inféré)
+let x: T = e         liaison annotée (type vérifié)
+let mut x = e        liaison mutable
+x = e ; x += e …     affectations (=, +=, -=, *=, /=, %=)
+p.champ = e ; a[i] = e    cibles membre et indexée
+if c: … elif c: … else: …
+while c: …
+for x in tableau: …        (Array seulement, x immuable)
+break ; continue ; return [e]
+match v:                   motifs : littéraux, nom, _, V(x, y),
+    Motif: …                 struct positionnel, imbriqués</code></pre>
+<h2 id="c.4-fonctions-contrats-génériques">C.4 Fonctions, contrats,
+génériques</h2>
+<pre class="text"><code>[pub] [pure] def nom[T, U](x: T) -&gt; U:
+    requires &lt;Bool&gt;          clauses en tête de corps seulement
+    ensures &lt;Bool, result&gt;   result : valeur de retour, ensures seul
+    …
+appel générique : f[T, U](args)   — crochets obligatoires
+constructeur générique : Pile[Int](…)
+lambda : x =&gt; e ; (x, y) =&gt; e ; (x: Int) =&gt; e   captures figées</code></pre>
+<h2 id="c.5-priorités-des-opérateurs">C.5 Priorités des opérateurs</h2>
+<pre class="text"><code>10  or                         (court-circuit)
+20  and                        (court-circuit)
+25  &gt;&gt;  &gt;&gt;?                    composition des zêtas, associatif à gauche
+30  == != &lt; &lt;= &gt; &gt;=            non associatives
+40  + -
+50  * / %
+60  not, - unaire
+70  .  []  ()  ?               postfixes</code></pre>
+<h2 id="c.6-prélude-sans-import-lessentiel">C.6 Prélude (sans import) —
+l’essentiel</h2>
+<pre class="text"><code>to_string(Int) -&gt; String          float_to_string, uint_to_string,
+                                  bool_to_string
+stdout_write(String) -&gt; Result[Unit, IoError]     [impure]
+stdin_read_line() -&gt; Result[String, IoError]      [impure]
+parse_int(String) -&gt; Result[Int, ParseError]
+parse_float(String) -&gt; Result[Float, ParseError]
+int_to_float, float_to_int (†), int_to_uint (†), uint_to_int (†)
+                                  († : échec fatal TOM-RUN-009)
+concat(String, String) -&gt; String ; byte_len(String) -&gt; Int
+assert(Bool, String) -&gt; Unit      (faux : TOM-RUN-003)
+abs, min, max (Int) ; sqrt, sin, cos, log, pow (Float)
+arg_count() -&gt; Int ; arg(Int) -&gt; Option[String]
+random_int(Int, Int) -&gt; Int       [impure] inclusif ; a &gt; b : RUN-006
+bit_and, bit_or, bit_xor, bit_not (UInt) ; shl, shr (≥ 64 : RUN-010)
+array_new[T]() ; array_len[T](a) ; array_push[T](a, x) -&gt; nouveau
+read_file / write_file / read_file_text / write_file_text  [impures]
+path_exists, path_is_dir, list_dir, create_dir, remove_file,
+remove_dir  (1.4)  [impures]
+string_bytes, string_from_bytes, byte_at, monotonic_ns [impure]
+map_option, flat_map_option, filter_option, unwrap_or_option
+map_result, flat_map_result, map_error_result, unwrap_or_result
+map_array, flat_map_array, filter_array   (crochets obligatoires)</code></pre>
+<h2 id="c.7-bibliothèque-standard-par-import-std.nom">C.7 Bibliothèque
+standard (par <code>import std.&lt;nom&gt;</code>)</h2>
+<pre class="text"><code>std.text        trait Affichable (affiche) ;
+                vers_chaine[T: Affichable](x) -&gt; String ;
+                repeat, is_empty, slice, starts_with,
+                trim_ascii, to_upper_ascii, to_lower_ascii
+std.collections fold, find, count_if, reverse,
+                concat_arrays, slice_array
+std.io          read_text, write_text, read_bytes, write_bytes
+std.time        Instant, Duration (champ ns: Int) ; now,
+                elapsed_since, between, duration_ms,
+                duration_ns, add, sub ;
+                (1.5) WallTime, Civil ; wall_now, wall_ns,
+                to_civil, from_civil, format_iso,
+                format_duration  [UTC seulement]
+std.math (1.5)  pi, e, tau, log10, log2, abs_float, min_float,
+                max_float, clamp, to_radians, to_degrees,
+                is_nan, is_inf, is_finite, gcd, lcm  [pures]
+                (+ prélude 1.5 : exp, tan, asin, acos, atan,
+                atan2, hypot, floor, ceil, trunc, round,
+                realtime_ns)
+std.encoding    hex_encode, hex_decode, base64_encode,
+(1.5)           base64_decode, hex_encode_string,
+                hex_decode_string, base64_encode_string,
+                base64_decode_string  [pures, erreurs : None]
+std.json (1.4)  JsonValue (Null, Boolean, Integer, Floating, Text,
+                List, Object), JsonEntry (key, value),
+                JsonError (offset, message) ;
+                parse -&gt; Result, stringify, pretty,
+                get, has, as_int, as_float, as_string, as_bool
+                [fonctions pures]
+std.path (1.4)  join, normalize, filename, dirname, extension,
+                stem  [lexical POSIX, fonctions pures]
+std.fs (1.4)    exists, is_dir, read_text, write_text, read_bytes,
+                write_bytes, read_dir, make_dir, delete_file,
+                delete_dir  [impures]</code></pre>
+<h2 id="c.8-traits">C.8 Traits</h2>
+<pre class="text"><code>trait Nom:
+    def methode(x: Self) -&gt; T        signatures sans corps
+
+impl[T] Nom for Type:
+    def methode(x: Type) -&gt; T: …     définitions complètes
+
+borne : def f[T: Nom](x: T) -&gt; …     un impl par couple (trait, type) ;
+                                     module du trait ou du type</code></pre>
+<h2 id="c.9-zêtas">C.9 Zêtas</h2>
+<pre class="text"><code>zeta nom(x: In) -&gt; Out:
+    context res: TypeRes, …          tête de corps, zêtas seulement
+    effects Pure | IO, State, …      catégories fermées ; défaut Pure
+    requires … ; ensures …           contrats ordinaires
+    return …
+
+référence : zeta nom                 type Zeta[In, Out]
+composition : a &gt;&gt; b                 sortie == entrée, exact
+              a &gt;&gt;? b                sortie Option/Result, court-circuit
+chaîne : chain nom = zeta a &gt;&gt; zeta b &gt;&gt;? zeta c
+exécution : run(chaine, entrée, res = valeur, …)
+            injections nommées = contexte fusionné, exactement
+outils : tomc run --zeta-trace ; tomc check --zeta-graph dot|json</code></pre>
+<h2 id="c.10-la-commande-tomc">C.10 La commande <code>tomc</code></h2>
+<pre class="text"><code>tomc check &lt;f.tom&gt; [--contracts] [--zeta-graph dot|json]
+tomc build &lt;f.tom&gt; [-o exe] [--backend c11|llvm] [--link f.c]
+                   [--zeta-trace] [--manifest m.json]
+                   [--header h.h] [--shared]   (FFI 1.3, build seul)
+tomc run &lt;f.tom&gt; [--zeta-trace] [-- args…]
+tomc test [projet]      tomc fmt [--check] &lt;f…&gt;
+tomc lint &lt;f.tom&gt;       tomc ir &lt;f.tom&gt;
+tomc explain &lt;TOM-XXX-NNN&gt;    tomc --version
+codes de sortie : 0 ok ; 1 programme refusé ; 2 usage ;
+101 erreur fatale du programme exécuté</code></pre>
+<h2 id="c.11-ffi">C.11 FFI</h2>
+<pre class="text"><code>unsafe module                       première ligne significative du fichier
+extern def nom(x: Int) -&gt; Int       sans corps ; types admis 1.3 ci-dessous
+unsafe:                             seul lieu d&#39;appel des extern et
+    r = nom(21)                     d&#39;accès aux champs d&#39;extern struct
+liaison : tomc build f.tom --link aide.c
+
+Byte                    uint8_t C ; int_to_byte (vérifiée, TOM-RUN-012),
+                        byte_to_int ; aucune arithmétique, aucun littéral
+extern type Nom         poignée opaque ; seule opération : == / !=
+Option[Nom]             NULL &lt;-&gt; None (paramètre et retour)
+extern struct Nom:      boîte à disposition C ; Nom() zéro,
+    champ: Type         Nom(v1, ...) tous les champs ; passage par pointeur
+Array[T], String        paramètres seulement : pointeur + longueur,
+                        sans copie ; jamais en retour
+CString                 const char * ; cstr_to_string / str_as_cstr
+                        (bloc unsafe: seulement)
+modes (extern/export)   défaut : emprunt lecture (pointeur const)
+  mut                   Array, String, extern struct : écriture par C
+  owned                 opaque, extern struct : propriété transférée au C
+  out                   scalaire, opaque, Option[opaque], extern struct ;
+                        à l&#39;appel : nom d&#39;une variable let mut
+callback fn(P) -&gt; R     def nommée ou lambda SANS capture (TOM-TYPE-033) ;
+                        P, R : scalaires, Byte, opaques
+export def nom(...)     module principal seul ; mêmes règles qu&#39;extern
+tomc build --header h.h en-tête C généré (TOM_FFI_ABI_VERSION 1)
+tomc build --shared     bibliothèque partagée, sans main exigé</code></pre>
+</body>
+</html>

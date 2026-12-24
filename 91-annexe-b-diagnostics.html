@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="" xml:lang="">
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <title>Annexe B — Lire les diagnostics — Apprendre TOM</title>
+  <style>
+    code{white-space: pre-wrap;}
+    span.smallcaps{font-variant: small-caps;}
+    div.columns{display: flex; gap: min(4vw, 1.5em);}
+    div.column{flex: auto; overflow-x: auto;}
+    div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+    /* The extra [class] is a hack that increases specificity enough to
+       override a similar rule in reveal.js */
+    ul.task-list[class]{list-style: none;}
+    ul.task-list li input[type="checkbox"] {
+      font-size: inherit;
+      width: 0.8em;
+      margin: 0 0.8em 0.2em -1.6em;
+      vertical-align: middle;
+    }
+    .display.math{display: block; text-align: center; margin: 0.5rem auto;}
+  </style>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+<header id="title-block-header">
+<h1 class="title">Annexe B — Lire les diagnostics — Apprendre TOM</h1>
+</header>
+<h1 id="annexe-b-lire-les-diagnostics">Annexe B — Lire les
+diagnostics</h1>
+<h2 id="b.1-lanatomie-dun-diagnostic">B.1 L’anatomie d’un
+diagnostic</h2>
+<p>Tout message de <code>tomc</code> suit le même format, qu’il faut
+savoir décomposer :</p>
+<pre class="text"><code>fichier.tom:ligne:colonne: erreur[TOM-TYPE-001]: types incompatibles : attendu Int, obtenu String
+  aide : …
+  note : …</code></pre>
+<ul>
+<li>la <strong>position</strong> (fichier, ligne, colonne) désigne
+l’endroit du texte responsable — pour une violation de contrat, c’est la
+position de la clause ; pour une erreur d’exécution, celle de
+l’opération ;</li>
+<li>la <strong>sévérité</strong> : <code>erreur</code> (bloquant),
+<code>avertissement</code> (non bloquant, mais à lire),
+<code>erreur d'exécution</code> (le programme tournait, code de sortie
+101) ;</li>
+<li>le <strong>code</strong>
+<code>TOM-&lt;FAMILLE&gt;-&lt;NNN&gt;</code>, stable d’une version à
+l’autre, qui identifie la règle enfreinte ;</li>
+<li>le <strong>message</strong>, puis éventuellement une ligne
+<code>aide</code> (la correction probable) et des <code>note</code> (les
+positions liées, par exemple la première déclaration d’un nom
+redéclaré).</li>
+</ul>
+<p>Les familles : <code>LEX</code> (texte et littéraux),
+<code>PARSE</code> (grammaire), <code>NAME</code> (noms, visibilité,
+modules), <code>TYPE</code> (types, pureté, contrats statiques, zêtas),
+<code>MUT</code> (mutations non déclarées), <code>RUN</code> (erreurs
+d’exécution), <code>VERIFY</code> (vérificateur), <code>BUILD</code>
+(construction, manifeste, amorçage), <code>LINT</code> (avertissements
+de style, jamais bloquants).</p>
+<h2 id="b.2-tomc-explain-la-fiche-de-chaque-code">B.2
+<code>tomc explain</code> : la fiche de chaque code</h2>
+<p>Chaque code possède une fiche intégrée au compilateur :</p>
+<pre class="tom"><code>def main() -&gt; Int:
+    return 0</code></pre>
+<p><code>cli tomc explain TOM-RUN-008 TOM-RUN-008   sévérité : erreur   description : Accès à un tableau hors bornes (DR-06, 0.3)   statut : enregistré</code></p>
+<p>Réflexe à acquérir : devant un code inconnu,
+<code>tomc explain &lt;code&gt;</code> <em>avant</em> toute autre
+recherche. La fiche donne la sévérité, la description normative et le
+statut du code.</p>
+<h2 id="b.3-les-codes-rencontrés-dans-ce-livre">B.3 Les codes rencontrés
+dans ce livre</h2>
+<p>Compilation — <code>TOM-LEX-002</code> indentation irrégulière (saut
+de plus d’un niveau, tabulation) ; <code>TOM-LEX-005</code> échappement
+inconnu dans une chaîne ; <code>TOM-LEX-006</code> littéral numérique
+mal formé (<code>1e3</code>) ; <code>TOM-PARSE-003</code> comparaisons
+chaînées ; <code>TOM-PARSE-004</code> mot réservé utilisé comme
+construction (<code>throw</code>, <code>try</code>…) ;
+<code>TOM-PARSE-009</code> clause de contrat mal placée ;
+<code>TOM-PARSE-010</code> import après une déclaration ;
+<code>TOM-PARSE-011</code> <code>unsafe module</code> mal placé ;
+<code>TOM-PARSE-012</code> clause
+<code>context</code>/<code>effects</code> hors d’une zêta ;
+<code>TOM-PARSE-013</code> déclaration FFI 1.3 mal formée
+(<code>extern type</code> sans nom, <code>extern struct</code> sans
+champ, <code>export</code> non suivi de <code>def</code>, mode écrit
+hors d’un paramètre FFI) ; <code>TOM-NAME-002</code> nom redéclaré dans
+une portée ; <code>TOM-NAME-004</code> <code>main</code> absent ;
+<code>TOM-NAME-005</code> nom de type ou de variant déjà pris ;
+<code>TOM-NAME-006</code> nom non public d’un autre module ;
+<code>TOM-NAME-007</code> module introuvable ; <code>TOM-NAME-008</code>
+cycle d’imports ; <code>TOM-NAME-009</code> alias d’import déjà pris ;
+<code>TOM-NAME-010</code> deux implémentations d’un même couple (trait,
+type) ; <code>TOM-NAME-011</code> implémentation orpheline ;
+<code>TOM-NAME-012</code> <code>zeta &lt;nom&gt;</code> ne désigne pas
+une zêta ; <code>TOM-TYPE-001</code> types incompatibles ;
+<code>TOM-TYPE-006</code> opération non supportée sur ce type (moins
+unaire sur <code>UInt</code>, <code>==</code> sur <code>Unit</code>,
+indexation d’un non-tableau…) ; <code>TOM-TYPE-007</code> avertissement
+: <code>Result</code> ignoré ; <code>TOM-TYPE-009</code> type
+indéterminé pour <code>None</code>/<code>Ok</code>/<code>Err</code> ou
+un littéral vide ; <code>TOM-TYPE-010</code> <code>?</code> incompatible
+avec le type de retour ; <code>TOM-TYPE-011</code> <code>match</code>
+non exhaustif ; <code>TOM-TYPE-012</code> motif invalide ;
+<code>TOM-TYPE-013</code> pureté violée ; <code>TOM-TYPE-014</code>
+crochets de générique manquants ou faux à l’appel ;
+<code>TOM-TYPE-016</code> clause de contrat non booléenne ;
+<code>TOM-TYPE-017</code> <code>result</code> hors d’un
+<code>ensures</code> ; <code>TOM-TYPE-018</code> <code>?</code> dans une
+clause de contrat ; <code>TOM-TYPE-019</code> implémentation de trait
+non conforme, ou borne non satisfaite ; <code>TOM-TYPE-020</code>
+paramètre de lambda sans type inférable ; <code>TOM-TYPE-021</code>
+appel <code>extern</code>, accès à un champ d’<code>extern struct</code>
+ou fonction FFI du prélude hors d’un bloc <code>unsafe:</code> ;
+<code>TOM-TYPE-022</code> FFI hors d’un module
+<code>unsafe module</code> ; <code>TOM-TYPE-023</code> type non admis
+dans une signature <code>extern</code> (ensemble 1.3 : scalaires,
+<code>Byte</code>, opaques, <code>extern struct</code>,
+<code>Array</code>/<code>String</code>/<code>CString</code> en
+paramètres, callbacks ; jamais <code>String</code>, <code>Array</code>
+ou <code>extern struct</code> par valeur en retour) ;
+<code>TOM-TYPE-030</code> type non admis comme champ
+d’<code>extern struct</code> ou dans une signature de callback ;
+<code>TOM-TYPE-031</code> mode de propriété (<code>mut</code>,
+<code>owned</code>, <code>out</code>) incompatible avec le type du
+paramètre ; <code>TOM-TYPE-032</code> argument d’un paramètre
+<code>out</code> qui n’est pas le nom d’une variable locale
+<code>let mut</code> ; <code>TOM-TYPE-033</code> callback non conforme
+(lambda avec captures, <code>def</code> de signature incompatible, autre
+valeur fonction) ; <code>TOM-TYPE-034</code> <code>export def</code>
+hors du module principal ou signature d’export non conforme ;
+<code>TOM-TYPE-024</code> effet de zêta utilisé mais non déclaré ;
+<code>TOM-TYPE-025</code> composition de zêtas incompatible ou chaîne
+cyclique ; <code>TOM-TYPE-026</code> conflit de fusion de contextes ;
+<code>TOM-TYPE-027</code> <code>run</code> invalide (entrée ou
+injections) ; <code>TOM-TYPE-028</code> valeur <code>Zeta</code> hors
+composition/exécution, ou zêta générique ; <code>TOM-TYPE-029</code>
+catégorie d’effet inconnue ou <code>Pure</code> combiné ;
+<code>TOM-MUT-001</code> mutation d’une liaison immuable (y compris
+capture de lambda).</p>
+<p>Exécution (toutes fatales, code de sortie 101) —
+<code>TOM-RUN-001</code> dépassement entier ; <code>TOM-RUN-002</code>
+division ou reste par zéro ; <code>TOM-RUN-003</code>
+<code>assert</code> faux ; <code>TOM-RUN-004</code> retour de
+<code>main</code> hors de 0..255 ; <code>TOM-RUN-005</code> erreur
+interne du runtime ; <code>TOM-RUN-006</code>
+<code>random_int(a, b)</code> avec <code>a &gt; b</code> ;
+<code>TOM-RUN-007</code> pile d’appels épuisée ;
+<code>TOM-RUN-008</code> indice hors bornes ; <code>TOM-RUN-009</code>
+conversion impossible ; <code>TOM-RUN-010</code> décalage de bits ≥ 64 ;
+<code>TOM-RUN-011</code> violation de contrat ; <code>TOM-RUN-012</code>
+conversion <code>int_to_byte</code> hors de [0, 255].</p>
+<p>Avertissements de lint — <code>TOM-LINT-005</code> bras de
+<code>match</code> redondant ; <code>TOM-LINT-006</code> zêta privée
+inutilisée ; <code>TOM-LINT-007</code> ressource de contexte inutilisée.
+Les avertissements n’empêchent jamais la compilation ; les ignorer
+systématiquement est néanmoins une mauvaise habitude : ils signalent
+presque toujours une intention mal exprimée.</p>
+<h2 id="b.4-méthode-de-débogage-en-cinq-temps">B.4 Méthode de débogage
+en cinq temps</h2>
+<ol type="1">
+<li><strong>Lire le code d’abord</strong>, le message ensuite : la
+famille dit quelle passe parle, donc quelle sorte de faute
+chercher.</li>
+<li><strong>Aller à la position</strong> et relire la ligne <em>dans son
+contexte</em> — la faute est souvent dans la déclaration du nom ou du
+type, pas à l’endroit du message (les <code>note</code> pointent ces
+endroits liés).</li>
+<li><strong>Suivre l’<code>aide</code></strong> lorsqu’elle existe :
+elle propose la correction la plus probable, pas toujours la bonne.</li>
+<li><strong>Réduire</strong> : extraire un programme minimal qui
+reproduit le diagnostic ; neuf fois sur dix, la réduction <em>est</em>
+l’explication.</li>
+<li><strong>Vérifier une hypothèse à la fois</strong> : corriger,
+relancer <code>tomc check</code>, relire. Le compilateur est
+déterministe — même texte, même diagnostic ; si le message change, vous
+avez appris quelque chose.</li>
+</ol>
+</body>
+</html>

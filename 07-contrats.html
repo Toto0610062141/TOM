@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="" xml:lang="">
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <title>Contrats : dire ce que la fonction promet — Apprendre TOM</title>
+  <style>
+    code{white-space: pre-wrap;}
+    span.smallcaps{font-variant: small-caps;}
+    div.columns{display: flex; gap: min(4vw, 1.5em);}
+    div.column{flex: auto; overflow-x: auto;}
+    div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+    /* The extra [class] is a hack that increases specificity enough to
+       override a similar rule in reveal.js */
+    ul.task-list[class]{list-style: none;}
+    ul.task-list li input[type="checkbox"] {
+      font-size: inherit;
+      width: 0.8em;
+      margin: 0 0.8em 0.2em -1.6em;
+      vertical-align: middle;
+    }
+    .display.math{display: block; text-align: center; margin: 0.5rem auto;}
+  </style>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+<header id="title-block-header">
+<h1 class="title">Contrats : dire ce que la fonction promet — Apprendre
+TOM</h1>
+</header>
+<h1 id="contrats-dire-ce-que-la-fonction-promet">Contrats : dire ce que
+la fonction promet</h1>
+<h2 id="pourquoi-des-contrats">7.1 Pourquoi des contrats ?</h2>
+<p>Une signature dit <em>les types</em> :
+<code>racine_carree(x: Int) -&gt; Int</code> promet qu’un entier entre
+et qu’un entier sort. Elle ne dit pas que l’entier d’entrée doit être
+positif, ni que celui de sortie est la racine du premier. Ces propriétés
+— les plus importantes pour qui appelle la fonction — vivaient jusqu’ici
+dans les commentaires, c’est-à-dire nulle part où une machine puisse les
+vérifier. Les <strong>contrats</strong> les font entrer dans le langage
+: une clause <code>requires</code> énonce la
+<strong>précondition</strong> (ce que l’appelant doit garantir), une
+clause <code>ensures</code> énonce la <strong>postcondition</strong> (ce
+que la fonction garantit si la précondition tenait). L’idée est ancienne
+— on la doit aux travaux sur la conception par contrat, popularisés par
+le langage Eiffel —, mais TOM lui donne une forme et une discipline qui
+lui sont propres, et ce chapitre les expose avec une honnêteté
+particulière : nous distinguerons soigneusement, à chaque instant, ce
+qui est <em>prouvé</em>, ce qui est <em>vérifié à l’exécution</em>, et
+ce qui ne l’est pas.</p>
+<h2 id="syntaxe-et-placement">7.2 Syntaxe et placement</h2>
+<p>Les clauses se placent <strong>en tête du corps</strong> de la
+fonction, avant toute autre instruction, dans n’importe quel ordre entre
+elles. Une clause est une expression de type <code>Bool</code>. Dans une
+clause <code>ensures</code>, le mot <code>result</code> désigne la
+valeur que la fonction s’apprête à rendre ; il n’existe nulle part
+ailleurs.</p>
+<pre class="tomrun"><code>def racine_carree(x: Int) -&gt; Int:
+    requires x &gt;= 0
+    ensures result &gt;= 0
+    ensures result * result &lt;= x
+    ensures (result + 1) * (result + 1) &gt; x
+    let mut r = 0
+    while (r + 1) * (r + 1) &lt;= x:
+        r += 1
+    return r
+
+def main() -&gt; Int:
+    let _r = stdout_write(concat(to_string(racine_carree(17)), &quot;\n&quot;))
+    return 0</code></pre>
+<pre class="sortie"><code>4</code></pre>
+<p>Ce contrat est remarquablement complet : les deux dernières clauses
+<em>caractérisent</em> la racine carrée entière (le plus grand entier
+dont le carré ne dépasse pas <code>x</code>). Remarquez ce qu’une clause
+peut voir : les paramètres de la fonction, <code>result</code> dans
+<code>ensures</code>, et les fonctions du fichier — mais jamais les
+<code>let</code> du corps : un contrat parle de l’interface, pas de la
+cuisine interne. Les clauses font aussi partie de la fonction au regard
+de la pureté : dans une <code>pure def</code>, une clause ne peut
+appeler que des fonctions pures.</p>
+<p>Le placement est une règle de syntaxe, sanctionnée comme telle :</p>
+<pre class="tomerr"><code>def f(x: Int) -&gt; Int:
+    let y = x + 1
+    requires x &gt;= 0
+    return y
+
+def main() -&gt; Int:
+    return 0</code></pre>
+<pre class="diag"><code>TOM-PARSE-009</code></pre>
+<p>De même, <code>result</code> dans un <code>requires</code> est refusé
+(<code>TOM-TYPE-017</code>) — la valeur de retour n’existe pas encore à
+l’entrée —, une clause non booléenne est refusée
+(<code>TOM-TYPE-016</code>), et l’opérateur <code>?</code> est interdit
+dans les clauses (<code>TOM-TYPE-018</code>) : un contrat ne doit pas
+lui-même échouer en se propageant.</p>
+<h2 id="la-vérification-à-lexécution-le-socle">7.3 La vérification à
+l’exécution : le socle</h2>
+<p>Le premier niveau de garantie est <strong>dynamique</strong> : à
+chaque appel, les clauses <code>requires</code> sont évaluées avant le
+corps, les clauses <code>ensures</code> à chaque sortie — y compris les
+<code>return</code> anticipés et les sorties par <code>?</code>. Une
+clause fausse provoque l’erreur fatale <code>TOM-RUN-011</code>, code de
+sortie 101, avec un diagnostic qui nomme la fonction, la clause et sa
+position. La [[fig:contrats]] est une capture réelle en deux actes :
+d’abord le rapport de <code>tomc check --contracts</code> (nous y
+reviendrons), puis l’exécution d’un appel fautif,
+<code>racine_carree(-4)</code>, et son diagnostic exact :
+<code>contrat « requires » violé dans « racine_carree » : x &gt;= 0</code>.</p>
+<p><span class="citation" data-cites="figure">@figure</span>: contrats |
+Le rapport des obligations (<code>--contracts</code>), puis la violation
+d’un <code>requires</code> à l’exécution : <code>TOM-RUN-011</code>,
+code de sortie 101.</p>
+<p>Il faut insister sur la signification de ce mécanisme : le contrat
+transforme un <em>résultat faux silencieux</em> en <em>arrêt bruyant et
+localisé</em>. Sans contrat, <code>racine_carree(-4)</code> aurait rendu
+<code>0</code> (la boucle ne tourne pas) et le faux résultat se serait
+propagé. Avec contrat, le programme s’arrête à la frontière exacte de la
+fonction fautive, en nommant la promesse rompue et le responsable :
+l’appelant, qui n’a pas respecté la précondition. Une violation de
+<code>ensures</code>, symétriquement, accuse la fonction elle-même.
+C’est cette attribution claire des responsabilités qui fait la valeur
+pratique des contrats, bien avant toute preuve formelle.</p>
+<h2 id="le-rapport-des-obligations-et-le-prouveur">7.4 Le rapport des
+obligations et le prouveur</h2>
+<p><code>tomc check --contracts</code> produit, pour chaque clause de
+chaque fonction, une ligne d’<strong>obligation</strong> avec un
+<strong>statut</strong> :</p>
+<ul>
+<li><strong>PROVED</strong> : le compilateur a <em>démontré</em> la
+clause, pour tous les appels possibles ;</li>
+<li><strong>RUNTIME_CHECKED</strong> : la clause n’est pas démontrée,
+mais elle est vérifiée à chaque exécution (c’est le statut par défaut,
+et le sort de l’immense majorité des clauses) ;</li>
+<li><strong>FAILED</strong> : le compilateur a démontré que la clause
+est <em>fausse</em> — un avertissement sérieux dès la compilation ;</li>
+<li><strong>UNKNOWN</strong> : le compilateur ne sait rien dire. Le
+prouveur actuel n’émet jamais ce statut (toute clause non démontrée
+reste <code>RUNTIME_CHECKED</code>), mais le schéma du rapport le
+prévoit.</li>
+</ul>
+<p>La ligne donne aussi un niveau de présentation (P0 à P5, de FAILED à
+PROVED-ensures) et, pour les clauses prouvées, la règle qui a servi.
+Voici un rapport réel, produit sur quatre petites fonctions :</p>
+<pre class="tom"><code>def identite_positive(x: Int) -&gt; Int:
+    requires x &gt;= 0
+    ensures result &gt;= 0
+    return x
+
+def valeur_absolue(x: Int) -&gt; Int:
+    ensures result &gt;= 0
+    if x &gt;= 0:
+        return x
+    return -x
+
+def mystere(x: Int) -&gt; Int:
+    ensures result != 42
+    return x * x
+
+def main() -&gt; Int:
+    return 0</code></pre>
+<p><code>cli tomc check --contracts {f} identite_positive requires "x &gt;= 0" main.tom:2:5 RUNTIME_CHECKED P2 [] identite_positive ensures "result &gt;= 0" main.tom:3:5 PROVED P5 [R2] intervalles : comparaison toujours vraie valeur_absolue ensures "result &gt;= 0" main.tom:7:5 RUNTIME_CHECKED P3 [] mystere ensures "result != 42" main.tom:13:5 RUNTIME_CHECKED P3 []</code></p>
+<p>Lisons ce rapport comme un document de travail, car il enseigne trois
+choses :</p>
+<ol type="1">
+<li><code>identite_positive</code> voit sa postcondition
+<strong>prouvée</strong> par la règle <strong>R2</strong> (intervalles)
+: sachant <code>x &gt;= 0</code> par le <code>requires</code>, et
+<code>result</code> étant <code>x</code> lui-même,
+<code>result &gt;= 0</code> est « toujours vraie ». Le prouveur
+raisonne, mais sur un domaine étroit.</li>
+<li><code>valeur_absolue</code> garde sa postcondition en
+<code>RUNTIME_CHECKED</code> alors qu’elle semble « évidente » : le
+prouveur ne suit pas ce raisonnement par cas jusqu’au bout. La clause
+reste donc vérifiée à l’exécution — la garantie réelle est la même en
+cas de violation, seule la <em>connaissance à la compilation</em>
+diffère.</li>
+<li><code>mystere</code> promet <code>result != 42</code> pour
+<code>x * x</code> : c’est faux pour certaines entrées… lesquelles ?
+Aucun entier ne donne 42 au carré, donc la clause est vraie — mais le
+prouveur, qui ne raisonne pas sur les carrés, la laisse en
+<code>RUNTIME_CHECKED</code>. Si le programme appelait la fonction de
+façon à la violer, l’exécution s’arrêterait ; ici elle ne le peut pas,
+et seule l’exécution le confirmera, appel par appel.</li>
+</ol>
+<h2 id="ce-que-le-prouveur-sait-faire-et-ce-quil-ne-fera-jamais">7.5 Ce
+que le prouveur sait faire — et ce qu’il ne fera jamais</h2>
+<p>Le prouveur de TOM est volontairement <strong>petit et sûr</strong>.
+Il applique quatre règles :</p>
+<ul>
+<li><strong>R1 — évaluation constante</strong> : clauses ne faisant
+intervenir que des littéraux ;</li>
+<li><strong>R2 — intervalles</strong> : expressions <em>linéaires</em>
+sur <code>Int</code> (additions, soustractions, comparaisons), en
+propageant les bornes données par les <code>requires</code> et les
+affectations simples ; depuis la version 1.2, la multiplication par une
+<em>constante</em> est admise dans ces formes linéaires
+(<code>2 * x</code> est linéaire, <code>x * y</code> ne l’est pas)
+;</li>
+<li><strong>R3 — conditions d’un <code>if</code> englobant</strong> :
+sur une sortie donnée, la condition du <code>if</code> qui la domine
+peut être supposée ;</li>
+<li><strong>R4 — intervalles compositionnels</strong> (depuis la 1.2) :
+l’intervalle d’une expression quelconque sur <code>Int</code> est
+calculé de proche en proche — celui d’un produit est l’enveloppe des
+quatre produits des bornes — et décide une comparaison quand l’enveloppe
+suffit. Ainsi <code>x * x &gt;= 4</code> est <strong>prouvée</strong>
+dès que <code>requires x &gt;= 2</code>. Mais l’enveloppe est une
+approximation : pour <code>x</code> entre −3 et 3, elle donne
+<code>x * x</code> entre −9 et 9, et <code>x * x &gt;= 0</code> reste
+<em>non prouvée</em> — le prouveur préfère se taire plutôt que d’affiner
+au-delà de ce qu’il sait démontrer.</li>
+</ul>
+<p>Et il <strong>ne prouve jamais</strong> : ce qui touche aux flottants
+et à NaN, aux chaînes, aux tableaux, aux appels de fonctions, aux effets
+de bord, aux types génériques abstraits. Une règle d’or, gravée dans la
+spécification : <strong>UNKNOWN n’est jamais présenté comme
+PROVED</strong> — le prouveur préfère se taire plutôt que d’affirmer
+sans preuve. Enfin, même lorsqu’une clause est PROVED, <strong>le
+contrôle du contrat à l’exécution est conservé</strong> : la preuve est
+un bonus de connaissance, pas une dispense de vérification.</p>
+<p>Depuis la version 1.2, ces mêmes preuves servent aussi la
+<em>vitesse</em> : c’est le <strong>Proof-Guided Optimization</strong>
+(PGO). Quand l’analyse démontre formellement qu’une opération entière
+précise du corps — une addition bornée par la condition d’une boucle, un
+produit dont les deux intervalles tiennent dans <code>Int</code> — ne
+peut pas déborder, le compilateur émet l’opération machine native au
+lieu de l’aide vérifiée qui contrôle chaque débordement. La distinction
+est nette : les contrôles de <em>contrats</em>
+(<code>requires</code>/<code>ensures</code>) sont toujours exécutés ;
+seuls les contrôles <em>arithmétiques internes</em> rendus redondants
+par une preuve sont allégés, opération par opération. Sans preuve, rien
+ne change : l’opération reste vérifiée et lève la même erreur qu’avant.
+Et l’option <code>--no-pgo</code> désactive entièrement le mécanisme
+pour revenir à l’émission tout-vérifié. Le gain se concentre sur les
+boucles arithmétiques bornées ; une multiplication de deux éléments de
+tableau, dont le prouveur ignore les bornes, reste vérifiée — le PGO ne
+devine jamais.</p>
+<p>:::idee Le contrat a deux vies Une clause de contrat sert deux fois :
+à l’exécution, elle <em>surveille</em> chaque appel (et arrête le
+programme en nommant le coupable) ; à la compilation, elle
+<em>informe</em> — le rapport <code>--contracts</code> dit exactement ce
+qui est démontré, ce qui est seulement surveillé, et ce qui est réfuté.
+Un contrat n’est jamais une décoration : au pire, il est un garde-fou
+dynamique ; au mieux, une théorème machine-vérifié. :::</p>
+<p>:::piege Le contrat trop faible, ou trop fort Deux fautes symétriques
+guettent. Le contrat <em>trop faible</em>
+(<code>ensures result &gt;= 0</code> pour une fonction qui devrait
+garantir bien plus) donne un sentiment de sécurité sans contenu : il ne
+sera jamais violé, parce qu’il ne promet rien. Le contrat <em>trop
+fort</em> — promettre ce que la fonction ne tient que « presque toujours
+» — transforme le garde-fou en générateur d’arrêts. La bonne clause est
+celle qui énonce la propriété dont les <em>appelants</em> ont réellement
+besoin pour raisonner : ni plus, ni moins. Relisez la racine carrée de
+la section 7.2 : ses quatre clauses caractérisent complètement le
+résultat, et c’est exactement ce qu’il faut pour utiliser la fonction
+sans rouvrir son code. :::</p>
+<h2 id="contrats-et-assert-ne-pas-confondre">7.6 Contrats et
+<code>assert</code> : ne pas confondre</h2>
+<p>Le prélude offre aussi <code>assert(condition, message)</code>, qui
+arrête le programme (<code>TOM-RUN-003</code>) si la condition est
+fausse. La différence est de nature : <code>assert</code> est une
+vérification <em>ponctuelle</em>, écrite dans le corps, à l’endroit
+choisi par le programmeur ; le contrat est une obligation <em>attachée à
+la fonction</em>, vérifiée à son entrée et à chacune de ses sorties, y
+compris celles que le corps emprunte sans y penser (retours anticipés,
+propagation par <code>?</code>). Ils ne partagent pas le même code
+d’erreur, précisément pour que les journaux distinguent une hypothèse
+interne démentie (<code>assert</code>) d’une promesse d’interface rompue
+(contrat).</p>
+<p>:::parallele Les contrats ailleurs Python n’a pas de contrats natifs
+: on y écrit des <code>assert</code> et des tests, ou l’on importe des
+bibliothèques de conception par contrat — rien n’est vérifié par le
+langage, et les <code>assert</code> disparaissent avec l’option
+<code>-O</code>. Haskell exprime beaucoup de propriétés <em>dans les
+types</em> (un type « entier positif » maison, par exemple) et dispose
+d’outils de raffinement externes ; les préconditions y sont souvent de
+simples gardes. TOM choisit une voie médiane et explicite : des clauses
+dans le langage, vérifiées dynamiquement par défaut, démontrées quand un
+petit prouveur sûr y parvient, et un rapport qui dit lequel des deux.
+C’est moins puissant qu’un démonstrateur général — et infiniment plus
+honnête qu’un commentaire. :::</p>
+<h2 id="résumé">Résumé</h2>
+<ul>
+<li><code>requires</code> (précondition, à la charge de l’appelant) et
+<code>ensures</code> (postcondition, à la charge de la fonction, avec
+<code>result</code>) se placent en tête de corps, avant toute
+instruction (<code>TOM-PARSE-009</code> sinon).</li>
+<li>Toute clause est vérifiée à chaque exécution ; sa violation est
+l’erreur fatale <code>TOM-RUN-011</code> (code 101), qui nomme la
+fonction et la clause.</li>
+<li><code>tomc check --contracts</code> attribue à chaque clause un
+statut : PROVED, RUNTIME_CHECKED (défaut), FAILED, UNKNOWN (jamais émis
+par le prouveur actuel).</li>
+<li>Le prouveur est limité et sûr : constantes (R1), intervalles
+linéaires sur <code>Int</code> (R2, multiplication par une constante
+admise depuis la 1.2), conditions d’un <code>if</code> englobant (R3),
+intervalles compositionnels (R4, depuis la 1.2). Il ne prouve jamais les
+flottants, chaînes, tableaux, appels.</li>
+<li>Même PROVED, le contrôle dynamique du contrat subsiste. Depuis la
+1.2, les preuves alimentent aussi le PGO : une opération arithmétique
+interne <em>prouvée</em> sans débordement est émise en natif, sans aide
+vérifiée (désactivable par <code>--no-pgo</code>) ; sans preuve, tout
+reste vérifié. <code>assert</code> (TOM-RUN-003) est une vérification
+ponctuelle interne, distincte du contrat d’interface.</li>
+</ul>
+<h2 id="exercices">Exercices</h2>
+<h3 id="exercice-1-le-contrat-dune-division">Exercice 1 — Le contrat
+d’une division</h3>
+<p>Écrivez <code>quotient_sur(a: Int, b: Int) -&gt; Int</code> avec les
+contrats qui s’imposent. Appelez-la correctement, puis avec
+<code>b = 0</code> : quel diagnostic, et quelle clause est citée ?</p>
+<h3 id="exercice-2-lire-un-rapport">Exercice 2 — Lire un rapport</h3>
+<p>Reproduisez les quatre fonctions de la section 7.4 et leur rapport
+<code>--contracts</code>. Ajoutez
+<code>def plus_un(x: Int) -&gt; Int: requires x &gt;= 0 ensures result &gt; x: return x + 1</code>
+: prédisez le statut de chaque clause, puis vérifiez.</p>
+<h3 id="exercice-3-caractériser-complètement">Exercice 3 — Caractériser
+complètement</h3>
+<p>Pour <code>maximum(a: Int, b: Int) -&gt; Int</code> de l’exercice 1
+du chapitre 4, écrivez les <code>ensures</code> qui caractérisent
+complètement le résultat (deux clauses suffisent). Leur statut est-il
+PROVED ? Expliquez pourquoi, en nommant la règle qui bloque ou qui
+passe.</p>
+<h3 id="exercice-4-le-contrat-qui-accuse-le-bon-coupable">Exercice 4 —
+Le contrat qui accuse le bon coupable</h3>
+<p>Une fonction
+<code>indice_valide(a: Array[Int], i: Int) -&gt; Int</code> rend
+<code>a[i]</code> et déclare
+<code>requires i &gt;= 0 and i &lt; array_len[Int](a)</code>. Écrivez
+deux programmes fautifs : l’un viole le contrat par l’appel, l’autre
+respecte le <code>requires</code> mais l’implémentation est fausse (elle
+rend <code>a[0]</code> toujours) avec un <code>ensures</code> qui la
+dénonce. Lisez les deux diagnostics <code>TOM-RUN-011</code> et comparez
+ce qu’ils accusent.</p>
+<h3 id="exercice-5-trop-fort-trop-faible">Exercice 5 — Trop fort, trop
+faible</h3>
+<p>Voici trois contrats pour une fonction
+<code>clamp(x: Int, lo: Int, hi: Int) -&gt; Int</code> censée ramener
+<code>x</code> dans <code>[lo, hi]</code> : (a)
+<code>ensures result &gt;= lo</code> ; (b)
+<code>ensures result &gt;= lo and result &lt;= hi</code> ; (c) (b) plus
+<code>ensures (x &gt;= lo and x &lt;= hi) implies…</code> — TOM n’a pas
+d’implication : comment exprimer (c) avec les connecteurs disponibles ?
+Lequel des trois contrats est le bon, et quel <code>requires</code>
+faut-il ajouter sur <code>lo</code> et <code>hi</code> ?</p>
+</body>
+</html>

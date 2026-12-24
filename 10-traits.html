@@ -1,0 +1,593 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="" xml:lang="">
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <title>Traits — Apprendre TOM</title>
+  <style>
+    code{white-space: pre-wrap;}
+    span.smallcaps{font-variant: small-caps;}
+    div.columns{display: flex; gap: min(4vw, 1.5em);}
+    div.column{flex: auto; overflow-x: auto;}
+    div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+    /* The extra [class] is a hack that increases specificity enough to
+       override a similar rule in reveal.js */
+    ul.task-list[class]{list-style: none;}
+    ul.task-list li input[type="checkbox"] {
+      font-size: inherit;
+      width: 0.8em;
+      margin: 0 0.8em 0.2em -1.6em;
+      vertical-align: middle;
+    }
+    .display.math{display: block; text-align: center; margin: 0.5rem auto;}
+  </style>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+<header id="title-block-header">
+<h1 class="title">Traits — Apprendre TOM</h1>
+</header>
+<h1 id="traits">Traits</h1>
+<h2 id="le-problème-la-même-opération-plusieurs-types">10.1 Le problème
+: la même opération, plusieurs types</h2>
+<h3 id="là-où-le-chapitre-9-sarrêtait">10.1.1 Là où le chapitre 9
+s’arrêtait</h3>
+<p>Le chapitre 9 nous a appris à écrire des algorithmes qui ne font que
+déplacer leurs données. Mais beaucoup d’algorithmes utiles ont besoin
+d’<strong>une</strong> opération précise sur leurs éléments : les
+afficher, les comparer, les résumer, les additionner. Au chapitre 9,
+nous avions rencontré ce mur :</p>
+<pre class="tomerr"><code>def double_generique[T](x: T) -&gt; T:
+    return x + x
+
+def main() -&gt; Int:
+    return 0</code></pre>
+<pre class="diag"><code>TOM-TYPE-001</code></pre>
+<p><code>+</code> n’existe pas pour un <code>T</code> inconnu, et le
+compilateur a raison de refuser : <code>+</code> n’existe ni pour les
+chaînes ni pour la plupart des types de l’utilisateur.</p>
+<p>Il reste une autre situation, symétrique : nous voulons <strong>un
+seul nom d’opération</strong> qui désigne un comportement
+<strong>différent selon le type</strong>. « Résumer » un point, ce n’est
+pas résumer un entier ni résumer une chaîne. Sans mécanisme dédié, on
+écope de noms démultipliés — <code>resume_point</code>,
+<code>resume_entier</code>, <code>resume_chaine</code> — et, surtout,
+aucune fonction générique ne peut appeler « le résumé » d’un
+<code>T</code> quelconque, puisqu’il n’y a pas de nom commun à
+appeler.</p>
+<h3
+id="la-solution-déclarer-lopération-puis-limplémenter-par-type">10.1.2
+La solution : déclarer l’opération, puis l’implémenter par type</h3>
+<p>Le mécanisme de TOM s’appelle un <strong>trait</strong>. Il comporte
+trois pièces :</p>
+<ol type="1">
+<li>Le <strong>trait</strong> déclare un ensemble de
+<strong>signatures</strong> : des noms de méthodes avec leurs types,
+mais <strong>sans corps</strong>. C’est un contrat : « tout type qui se
+réclame de ce trait sait faire ceci ».</li>
+<li>Une <strong>implémentation</strong> (<code>impl</code>) fournit,
+pour un type précis, les corps de toutes les méthodes du trait.</li>
+<li>Une <strong>borne</strong> <code>[T: Trait]</code> sur un paramètre
+de type générique déclare : « ce paramètre ne sera instancié que par des
+types qui implémentent le trait » — et, en échange, le corps générique a
+le droit d’appeler les méthodes du trait sur ses valeurs de type
+<code>T</code>.</li>
+</ol>
+<p>:::idee Définition — trait Un <strong>trait</strong> est une
+déclaration qui regroupe des signatures de méthodes autour du type
+spécial <strong><code>Self</code></strong>, qui désigne le type qui
+implémentera le trait. Un type <strong>implémente</strong> un trait
+lorsqu’une déclaration <code>impl</code> fournit, dans un module
+autorisé, un corps pour chacune des méthodes du trait. L’appel d’une
+méthode de trait se fait comme un appel de fonction ordinaire ; il est
+<strong>résolu statiquement</strong> d’après le type du <strong>premier
+argument</strong>. :::</p>
+<p>Ce chapitre construit le mécanisme pas à pas, puis l’étudie sur
+l’exemple réel de la bibliothèque standard : le trait
+<code>Affichable</code> de <code>std.text</code> et la fonction
+<code>vers_chaine</code>.</p>
+<h2 id="déclarer-un-trait">10.2 Déclarer un trait</h2>
+<h3 id="syntaxe">10.2.1 Syntaxe</h3>
+<p>Un trait se déclare avec le mot-clé <code>trait</code>, suivi de son
+nom, puis d’un bloc indenté de signatures. Chaque signature est un
+<code>def</code> sans corps : nom, paramètres, type de retour, et rien
+d’autre.</p>
+<pre class="tom"><code>trait Resumable:
+    def resume(x: Self) -&gt; String</code></pre>
+<p>Le type <code>Self</code> — avec une majuscule, comme un nom de type
+— désigne le type receveur, celui pour lequel on écrira les
+implémentations. Dans la signature ci-dessus, <code>resume</code> reçoit
+une valeur du type qui implémentera <code>Resumable</code> et rend sa
+description textuelle.</p>
+<p>Trois précisions de vocabulaire et de règles :</p>
+<ul>
+<li>Les méthodes d’un trait sont ses <strong>signatures</strong> ; les
+corps fournis par une implémentation sont ses
+<strong>définitions</strong>.</li>
+<li>Une signature peut être déclarée <code>pure def</code> : toute
+implémentation devra alors être elle-même <code>pure</code> (section
+10.3.3).</li>
+<li>Un trait sans aucune signature est refusé dès l’analyse syntaxique
+(TOM-PARSE-008) : un contrat vide n’a pas de sens.</li>
+<li><code>Self</code> n’a de signification que dans les signatures d’un
+trait et dans les implémentations ; l’employer ailleurs est refusé
+(TOM-TYPE-006).</li>
+</ul>
+<p>Un trait peut déclarer plusieurs méthodes ; l’implémentation devra
+les fournir <strong>toutes</strong> :</p>
+<pre class="tom"><code>trait Mesurable:
+    def taille(x: Self) -&gt; Int
+    def est_vide(x: Self) -&gt; Bool</code></pre>
+<h3 id="ce-quun-trait-nest-pas">10.2.2 Ce qu’un trait n’est pas</h3>
+<p>Un trait TOM n’est ni une classe ni un type. On ne construit pas de
+valeur « de type <code>Resumable</code> » ; on ne déclare pas une
+variable dont le type serait un trait. Un trait est un <strong>contrat
+nommé</strong> entre des types et des algorithmes génériques : il sert à
+écrire des bornes et à résoudre des appels. Il n’y a en TOM ni héritage,
+ni objet à interface dynamique : la résolution est entièrement statique,
+au moment de la compilation.</p>
+<h2 id="implémenter-un-trait">10.3 Implémenter un trait</h2>
+<h3 id="syntaxe-de-impl">10.3.1 Syntaxe de <code>impl</code></h3>
+<p>Pour donner à un type les méthodes d’un trait, on écrit un bloc
+<code>impl</code> qui nomme le trait, le mot-clé <code>for</code>, puis
+le type receveur. Le bloc contient les définitions complètes, où
+<code>Self</code> est remplacé par le type concret.</p>
+<pre class="tomrun"><code>trait Resumable:
+    def resume(x: Self) -&gt; String
+
+struct Point:
+    x: Int
+    y: Int
+
+impl Resumable for Point:
+    def resume(p: Point) -&gt; String:
+        return concat(&quot;point &quot;, concat(to_string(p.x), concat(&quot;/&quot;, to_string(p.y))))
+
+def main() -&gt; Int:
+    let p = Point(3, 4)
+    let _r = stdout_write(concat(resume(p), &quot;\n&quot;))
+    return 0</code></pre>
+<pre class="sortie"><code>point 3/4</code></pre>
+<p>Notez l’appel : <code>resume(p)</code> — <strong>comme une fonction
+ordinaire</strong>, sans syntaxe d’appel de méthode, sans point. Le
+compilateur regarde le type du premier argument (<code>Point</code>),
+cherche l’implémentation de <code>Resumable</code> pour
+<code>Point</code>, et appelle la définition correspondante. C’est la
+règle de résolution des traits :</p>
+<p>:::idee Résolution par le premier argument Un appel à un nom de
+méthode de trait est résolu <strong>statiquement</strong> par le type du
+<strong>premier argument</strong> de l’appel. Il faut donc qu’au moins
+la première signature du trait reçoive un <code>Self</code> en premier
+paramètre — c’est le cas de toutes les méthodes des traits de la
+bibliothèque standard. Si aucune implémentation ne fournit la méthode
+pour ce type, ou si deux traits différents la fournissent tous deux pour
+ce type (ambiguïté), l’appel est refusé par
+<strong>TOM-TYPE-019</strong>. Un nom de fonction ordinaire, hors trait,
+garde la priorité sur les méthodes de trait de même nom. :::</p>
+<h3 id="exactement-les-méthodes-du-trait">10.3.2 Exactement les méthodes
+du trait</h3>
+<p>L’implémentation doit définir <strong>exactement</strong> les
+méthodes de la signature, après substitution de <code>Self</code> et des
+éventuels paramètres de type de l’<code>impl</code> : ni méthode
+manquante, ni méthode en trop, ni type différent. Toute discordance est
+TOM-TYPE-019.</p>
+<p>:::piege Méthode manquante : TOM-TYPE-019</p>
+<pre class="tomerr"><code>trait Mesurable:
+    def taille(x: Self) -&gt; Int
+    def est_vide(x: Self) -&gt; Bool
+
+struct Sac:
+    contenu: Int
+
+impl Mesurable for Sac:
+    def taille(s: Sac) -&gt; Int:
+        return s.contenu
+
+def main() -&gt; Int:
+    return 0</code></pre>
+<pre class="diag"><code>TOM-TYPE-019</code></pre>
+<p>Le diagnostic dit précisément : « l’implémentation de
+<code>Mesurable</code> ne définit pas la méthode <code>est_vide</code>
+». Un trait est un contrat complet : l’implémenter à moitié n’est pas
+implémenter. :::</p>
+<h3 id="pureté-des-signatures">10.3.3 Pureté des signatures</h3>
+<p>Si une signature est déclarée <code>pure def</code>, l’implémentation
+doit être pure elle aussi — sinon, un code générique qui s’appuierait
+sur la pureté promise serait trahi par l’implémentation.</p>
+<p>:::piege Implémentation impure d’une signature pure :
+TOM-TYPE-019</p>
+<pre class="tomerr"><code>trait Bruiteur:
+    pure def niveau(x: Self) -&gt; Int
+
+impl Bruiteur for Int:
+    def niveau(x: Int) -&gt; Int:
+        let _r = stdout_write(&quot;boum\n&quot;)
+        return x
+
+def main() -&gt; Int:
+    return 0</code></pre>
+<pre class="diag"><code>TOM-TYPE-019</code></pre>
+<p>« La méthode <code>niveau</code> doit être <code>pure</code> : la
+signature du trait <code>Bruiteur</code> l’exige. » :::</p>
+<h3 id="un-seul-impl-par-couple-tom-name-010">10.3.4 Un seul
+<code>impl</code> par couple : TOM-NAME-010</h3>
+<p>Il ne peut exister, dans tout le programme, qu’<strong>une
+seule</strong> implémentation d’un trait donné pour un type donné. Sans
+cette règle, le compilateur ne saurait pas quelle définition choisir
+pour <code>resume(p)</code>.</p>
+<p>:::piege Deux implémentations du même couple : TOM-NAME-010</p>
+<pre class="tomerr"><code>trait T1:
+    def m(x: Self) -&gt; Int
+
+impl T1 for Int:
+    def m(x: Int) -&gt; Int:
+        return x
+
+impl T1 for Int:
+    def m(x: Int) -&gt; Int:
+        return x + 1
+
+def main() -&gt; Int:
+    return 0</code></pre>
+<pre class="diag"><code>TOM-NAME-010</code></pre>
+<p>« Deux implémentations de <code>T1</code> pour Int » ; l’aide
+rappelle : « une seule implémentation par couple (trait, type) ». La
+règle vaut à l’échelle du <strong>programme entier</strong>, tous
+modules confondus : deux bibliothèques qui implémenteraient chacune le
+même trait pour le même type ne peuvent pas être utilisées ensemble.
+:::</p>
+<h3 id="la-règle-de-lorphelin-tom-name-011">10.3.5 La règle de
+l’orphelin : TOM-NAME-011</h3>
+<p>Qui a le droit d’écrire un <code>impl</code> ? TOM répond par la
+<strong>règle de l’orphelin</strong> : une implémentation doit vivre
+<strong>dans le module du trait ou dans le module du type</strong>. Un
+module tiers, qui ne possède ni l’un ni l’autre, n’a pas le droit d’en
+écrire — une telle implémentation est dite <strong>orpheline</strong> et
+refusée par TOM-NAME-011.</p>
+<p>La raison est la cohérence du programme : si n’importe quel module
+pouvait implémenter n’importe quel trait pour n’importe quel type, deux
+modules pourraient fournir, chacun de son côté, des implémentations
+différentes du même couple — et l’unicité de la section précédente
+deviendrait impossible à garantir à l’échelle d’un écosystème de
+bibliothèques.</p>
+<p>Cas particuliers à connaître :</p>
+<ul>
+<li>Les types primitifs (<code>Int</code>, <code>String</code>, …),
+<code>Option</code>, <code>Result</code> et <code>Array</code> «
+appartiennent » au module racine de la bibliothèque standard. Leurs
+implémentations vivent donc dans la bibliothèque standard, <strong>ou
+dans le module d’un trait de l’utilisateur</strong> : vous pouvez
+implémenter <em>votre</em> trait pour <code>Int</code> dans votre
+module, car votre module est celui du trait.</li>
+<li>Symétriquement, vous pouvez implémenter un trait de la bibliothèque
+standard pour <em>votre</em> type dans votre module, car votre module
+est celui du type. C’est exactement ce que fera la section 10.5 avec
+<code>Affichable</code>.</li>
+</ul>
+<p>:::piege Implémentation orpheline : TOM-NAME-011 Le montage suivant
+répartit le trait, le type et l’implémentation dans trois modules
+distincts (la mécanique des modules est au chapitre 12 ; retenez
+seulement qu’un fichier = un module) :</p>
+<p><code>tom fichier=formes.tom pub trait Forme:     def etiquette(x: Self) -&gt; String</code></p>
+<p><code>tom fichier=choses.tom pub struct Chose:     n: Int</code></p>
+<pre class="tomerr"><code>import formes
+import choses
+
+impl formes.Forme for choses.Chose:
+    def etiquette(x: choses.Chose) -&gt; String:
+        return &quot;chose&quot;
+
+def main() -&gt; Int:
+    return 0</code></pre>
+<pre class="diag"><code>TOM-NAME-011</code></pre>
+<p>Le module principal ne possède ni le trait <code>Forme</code> (il est
+à <code>formes</code>) ni le type <code>Chose</code> (il est à
+<code>choses</code>) : « implémentation orpheline : ni le trait ni le
+type n’appartiennent à ce module ». La correction consiste à déplacer
+l’<code>impl</code> dans <code>formes.tom</code> ou dans
+<code>choses.tom</code>. :::</p>
+<h2 id="les-bornes-t-trait">10.4 Les bornes :
+<code>[T: Trait]</code></h2>
+<h3 id="déclarer-le-besoin">10.4.1 Déclarer le besoin</h3>
+<p>Nous pouvons maintenant rouvrir le dossier du chapitre 9. Pour
+appeler une méthode de trait sur une valeur de type <code>T</code> dans
+un corps générique, il faut <strong>déclarer</strong> que <code>T</code>
+implémente ce trait : c’est la <strong>borne</strong>, qui s’écrit entre
+les crochets du paramètre de type, séparée du nom par deux-points.</p>
+<pre class="tomrun"><code>trait Resumable:
+    def resume(x: Self) -&gt; String
+
+struct Point:
+    x: Int
+    y: Int
+
+impl Resumable for Point:
+    def resume(p: Point) -&gt; String:
+        return concat(&quot;point &quot;, concat(to_string(p.x), concat(&quot;/&quot;, to_string(p.y))))
+
+def decrit[T: Resumable](v: T) -&gt; String:
+    return resume(v)
+
+def decrit_deux[T: Resumable](a: T, b: T) -&gt; String:
+    return concat(decrit[T](a), concat(&quot; ; &quot;, decrit[T](b)))
+
+def main() -&gt; Int:
+    let p = Point(3, 4)
+    let q = Point(-1, 2)
+    let _r = stdout_write(concat(decrit_deux[Point](p, q), &quot;\n&quot;))
+    return 0</code></pre>
+<pre class="sortie"><code>point 3/4 ; point -1/2</code></pre>
+<p>À l’intérieur de <code>decrit</code>, l’appel <code>resume(v)</code>
+est légal : la borne garantit que tout type concret substitué à
+<code>T</code> possédera une implémentation de <code>Resumable</code>,
+donc une méthode <code>resume</code>. Hors borne, le même appel sur un
+<code>T</code> nu serait refusé comme toute opération sur un type
+abstrait.</p>
+<h3 id="la-borne-est-vérifiée-à-la-spécialisation">10.4.2 La borne est
+vérifiée à la spécialisation</h3>
+<p>La contrepartie de la borne est un contrôle à chaque appel : le type
+concret fourni doit effectivement implémenter le trait, faute de quoi
+l’appel est refusé — toujours TOM-TYPE-019, mais cette fois au point
+d’appel.</p>
+<p>:::piege Borne non satisfaite : TOM-TYPE-019 à l’appel</p>
+<pre class="tomerr"><code>trait Resumable:
+    def resume(x: Self) -&gt; String
+
+struct Point:
+    x: Int
+    y: Int
+
+def decrit[T: Resumable](v: T) -&gt; String:
+    return resume(v)
+
+def main() -&gt; Int:
+    let p = Point(1, 2)
+    let _r = stdout_write(decrit[Point](p))
+    return 0</code></pre>
+<pre class="diag"><code>TOM-TYPE-019</code></pre>
+<p>Ici, personne n’a écrit d’<code>impl Resumable for Point</code> : «
+borne de trait non satisfaite : aucune implémentation de
+<code>Resumable</code> pour <code>Point</code> ». La borne n’est pas une
+intention, c’est une exigence vérifiée. :::</p>
+<p>Remarquez la symétrie des deux usages de TOM-TYPE-019 dans ce
+chapitre : le même code couvre les discordances d’implémentation et les
+appels impossibles — dans tous les cas, il s’agit d’un contrat de trait
+que le programme ne tient pas.</p>
+<h3 id="appeler-une-méthode-sans-implémentation">10.4.3 Appeler une
+méthode sans implémentation</h3>
+<p>Le cas le plus simple d’appel impossible : invoquer une méthode de
+trait pour un type qui n’a aucune implémentation du trait en
+question.</p>
+<pre class="tomerr"><code>trait Resumable:
+    def resume(x: Self) -&gt; String
+
+def main() -&gt; Int:
+    let _r = stdout_write(resume(42))
+    return 0</code></pre>
+<pre class="diag"><code>TOM-TYPE-019</code></pre>
+<p>« Aucune implémentation de trait ne fournit <code>resume</code> pour
+Int. » (Avec la bibliothèque standard importée, la situation peut
+différer selon le trait ; l’exemple ci-dessus est volontairement
+auto-suffisant.)</p>
+<h3 id="impl-générique">10.4.4 <code>impl</code> générique</h3>
+<p>Un bloc <code>impl</code> peut lui-même déclarer des paramètres de
+type : <code>impl[T] Nom for Type[T]:</code> fournit alors
+l’implémentation pour toute une famille de types d’un coup. Les méthodes
+y sont vérifiées après substitution de <code>Self</code> et des
+paramètres de l’<code>impl</code>. Nous n’en aurons qu’un usage modéré
+dans ce livre, mais le mécanisme est celui qui permettrait, par exemple,
+d’implémenter un trait pour tous les <code>Array[T]</code> en une seule
+déclaration.</p>
+<h2 id="exemple-développé-affichable-et-vers_chaine">10.5 Exemple
+développé : <code>Affichable</code> et <code>vers_chaine</code></h2>
+<h3 id="le-trait-de-la-bibliothèque-standard">10.5.1 Le trait de la
+bibliothèque standard</h3>
+<p>Le module <code>std.text</code> fournit le trait qui sert, dans tout
+l’écosystème TOM, à répondre à la question « comment ce type s’écrit-il
+en texte ? » :</p>
+<pre class="tom"><code>pub trait Affichable:
+    pure def affiche(x: Self) -&gt; String</code></pre>
+<p>La bibliothèque fournit les implémentations pour <code>Int</code>,
+<code>UInt</code>, <code>Float</code>, <code>Bool</code> et
+<code>String</code> : pour les nombres et les booléens,
+<code>affiche</code> rend ce que rendent <code>to_string</code> et ses
+variantes du prélude ; pour <code>String</code>, elle rend la chaîne
+elle-même. La signature est <code>pure</code> : afficher une valeur ne
+doit rien faire d’autre que produire sa chaîne.</p>
+<h3 id="vers_chaine-la-fonction-générique-sous-borne">10.5.2
+<code>vers_chaine</code> : la fonction générique sous borne</h3>
+<p>Par-dessus le trait, <code>std.text</code> définit la fonction
+générique que les programmes appellent effectivement :</p>
+<pre class="text"><code>pub pure def vers_chaine[T: Affichable](x: T) -&gt; String:
+    return affiche(x)</code></pre>
+<p>C’est la borne <code>[T: Affichable]</code> qui rend le corps
+possible : sans elle, <code>affiche(x)</code> sur un <code>T</code>
+abstrait serait refusé. Et c’est la résolution par le premier argument
+qui choisit, à chaque spécialisation, la bonne définition
+d’<code>affiche</code>.</p>
+<pre class="tomrun"><code>import std.text
+
+def main() -&gt; Int:
+    let _r1 = stdout_write(concat(text.vers_chaine[Int](42), &quot;\n&quot;))
+    let _r2 = stdout_write(concat(text.vers_chaine[Bool](true), &quot;\n&quot;))
+    let _r3 = stdout_write(concat(text.vers_chaine[String](&quot;déjà une chaîne&quot;), &quot;\n&quot;))
+    let _r4 = stdout_write(concat(text.vers_chaine[Float](2.5), &quot;\n&quot;))
+    return 0</code></pre>
+<pre class="sortie"><code>42
+true
+déjà une chaîne
+2.5</code></pre>
+<p>Notez l’accès qualifié : <code>import std.text</code> donne l’alias
+<code>text</code>, et les noms importés s’écrivent
+<code>text.vers_chaine</code> (chapitre 12). Les crochets, eux, restent
+à leur place habituelle : après le nom de la fonction, donc après la
+qualification.</p>
+<h3 id="rendre-son-propre-type-affichable">10.5.3 Rendre son propre type
+affichable</h3>
+<p>Le vrai bénéfice du trait apparaît avec vos propres types. Déclarons
+un type <code>Point</code> dans notre module et implémentons
+<code>Affichable</code> pour lui — licite au regard de la règle de
+l’orphelin, puisque notre module est celui du type :</p>
+<pre class="tomrun"><code>import std.text
+
+struct Point:
+    x: Int
+    y: Int
+
+impl text.Affichable for Point:
+    pure def affiche(p: Point) -&gt; String:
+        return concat(&quot;(&quot;, concat(to_string(p.x), concat(&quot;, &quot;, concat(to_string(p.y), &quot;)&quot;))))
+
+def main() -&gt; Int:
+    let p = Point(3, 4)
+    let _r1 = stdout_write(concat(&quot;point=&quot;, concat(text.vers_chaine[Point](p), &quot;\n&quot;)))
+    let _r2 = stdout_write(concat(&quot;entier=&quot;, concat(text.vers_chaine[Int](7), &quot;\n&quot;)))
+    return 0</code></pre>
+<pre class="sortie"><code>point=(3, 4)
+entier=7</code></pre>
+<p>Trois détails méritent l’attention :</p>
+<ul>
+<li>Le nom du trait peut être <strong>qualifié</strong> dans l’en-tête
+de l’<code>impl</code> : <code>impl text.Affichable for Point</code>.
+C’est nécessaire dès que le trait vient d’un autre module.</li>
+<li>L’implémentation est <code>pure def affiche</code>, comme l’exige la
+signature du trait (section 10.3.3).</li>
+<li>Une fois l’<code>impl</code> écrit, <code>vers_chaine[Point]</code>
+fonctionne sans aucune modification de la bibliothèque : le contrat est
+ouvert aux types nouveaux, fermé aux modifications des types existants —
+c’est le fameux « problème de l’expression », résolu ici du côté des
+types.</li>
+</ul>
+<p>Il n’y a pas d’interpolation de chaînes en TOM :
+<code>vers_chaine</code> et <code>concat</code> sont les outils de mise
+en forme, et ce chapitre montre qu’ils suffisent à construire un
+affichage uniforme pour tous les types, connus ou à venir.</p>
+<h2 id="conception-écrire-de-bons-traits">10.6 Conception : écrire de
+bons traits</h2>
+<p>Quelques règles de conduite, qui valent pour vos propres traits :</p>
+<ul>
+<li><strong>Un trait = une capacité cohérente.</strong>
+<code>Resumable</code> promet une chose. Un trait qui promet cinq choses
+sans rapport oblige chaque implémentation à tout fournir, même ce qui
+n’a pas de sens pour elle.</li>
+<li><strong>Peu de méthodes.</strong> Chaque méthode est une obligation
+pour tous les implémenteurs, présente et future. Commencez par une seule
+méthode ; n’en ajoutez que si tous les types visés peuvent
+l’honorer.</li>
+<li><strong>Des signatures pures quand c’est possible.</strong> Une
+signature <code>pure</code> garantit aux algorithmes génériques que
+l’appel est sans effet : ils peuvent le multiplier, le réordonner, le
+mettre en cache.</li>
+<li><strong>Le premier paramètre est le receveur.</strong> La résolution
+se fait sur le premier argument : une méthode dont le premier paramètre
+n’est pas un <code>Self</code> ne pourra pas être résolue comme les
+autres. Gardez la convention : <code>Self</code> d’abord.</li>
+</ul>
+<p>:::parallele Haskell : les classes de types, la parenté réelle Les
+traits de TOM sont les descendants directs des <strong>classes de
+types</strong> de Haskell :
+<code>class Show a where show :: a -&gt; String</code> est, trait pour
+trait, notre <code>Affichable</code>, et
+<code>instance Show Point where …</code> est notre <code>impl</code>.
+Haskell connaît la même règle de cohérence — une seule instance par
+couple (classe, type) dans tout le programme — et une règle de
+l’orphelin analogue, que les Haskellers contournent avec des
+<em>newtypes</em> quand elle les gêne. Différences : Haskell infère les
+contraintes et les propage automatiquement dans les signatures, là où
+TOM exige la borne écrite et les crochets à l’appel ; et Haskell
+autorise des classes à plusieurs paramètres et des méthodes sans
+argument de type <code>a</code>, ce que la résolution TOM par le premier
+argument interdit de fait. :::</p>
+<p>:::parallele Python et Java : interfaces et protocoles En Python, les
+<code>Protocol</code> (PEP 544) décrivent la même idée mais en
+<strong>structurel</strong> : un type « implémente » un protocole s’il
+possède les bonnes méthodes, sans aucune déclaration — l’implémentation
+est implicite, et l’erreur ne se voit qu’à l’exécution ou sous mypy. En
+Java, les <code>interface</code> sont nominales comme les traits TOM,
+mais liées aux classes par l’héritage et résolues dynamiquement. TOM se
+place ailleurs : déclaration <strong>nominale et explicite</strong>
+(l’<code>impl</code> se voit dans le code), résolution
+<strong>statique</strong> (aucune table virtuelle, aucune surprise à
+l’exécution), et séparation nette entre le type et ses capacités — un
+même type implémente autant de traits qu’on veut, sans hiérarchie.
+:::</p>
+<h2 id="résumé">Résumé</h2>
+<ul>
+<li>Un <strong>trait</strong> déclare des <strong>signatures sans
+corps</strong> autour du type <code>Self</code> ; c’est un contrat, pas
+un type ni une classe. Un trait vide est refusé (TOM-PARSE-008) ;
+<code>Self</code> hors trait/impl est refusé (TOM-TYPE-006).</li>
+<li>Un <strong><code>impl Trait for Type</code></strong> fournit les
+corps de <strong>toutes</strong> les méthodes, aux types exacts, avec la
+pureté exigée par les signatures — toute discordance :
+<strong>TOM-TYPE-019</strong>.</li>
+<li><strong>Un seul <code>impl</code> par couple (trait, type)</strong>
+dans tout le programme : <strong>TOM-NAME-010</strong>.
+L’<code>impl</code> doit vivre dans le module du trait ou celui du type
+: <strong>règle de l’orphelin, TOM-NAME-011</strong>.</li>
+<li>L’appel d’une méthode ressemble à un appel de fonction ; il est
+<strong>résolu statiquement par le type du premier argument</strong>.
+Pas d’implémentation applicable ou ambiguïté : TOM-TYPE-019.</li>
+<li>Une <strong>borne</strong> <code>[T: Trait]</code> rend les méthodes
+du trait appelables sur les valeurs de type <code>T</code> dans un corps
+générique ; la borne est <strong>vérifiée à chaque
+spécialisation</strong> (TOM-TYPE-019 à l’appel si elle n’est pas
+satisfaite).</li>
+<li>La bibliothèque standard illustre le mécanisme : trait
+<code>Affichable</code> et fonction
+<code>vers_chaine[T: Affichable]</code> dans <code>std.text</code>.</li>
+</ul>
+<h2 id="exercices">Exercices</h2>
+<h3 id="exercice-1-premier-trait">Exercice 1 — Premier trait</h3>
+<p>Déclarez un trait <code>Nom</code> avec une méthode
+<code>nom(x: Self) -&gt; String</code>. Implémentez-le pour un
+<code>struct Personne</code> (champ <code>prenom: String</code>) et pour
+un <code>struct Equipe</code> (champ <code>titre: String</code>).
+Écrivez une fonction générique
+<code>salue[T: Nom](v: T) -&gt; String</code> qui rend
+<code>"bonjour, "</code> suivi du nom, et un programme qui salue une
+personne et une équipe.</p>
+<h3 id="exercice-2-borne-et-spécialisation">Exercice 2 — Borne et
+spécialisation</h3>
+<p>Écrivez un trait <code>Double</code> de méthode
+<code>double(x: Self) -&gt; Self</code>, implémentez-le pour
+<code>Int</code>, puis écrivez une fonction générique
+<code>quadruple[T: Double](x: T) -&gt; T</code> qui applique
+<code>double</code> deux fois. Que se passe-t-il si le programme appelle
+<code>quadruple[String]("ab")</code> ? Donnez le diagnostic attendu et
+expliquez à quel moment de la vérification il est produit.</p>
+<h3 id="exercice-3-diagnostiquer">Exercice 3 — Diagnostiquer</h3>
+<p>Trois programmes échouent : (a) un <code>impl</code> qui oublie une
+des deux méthodes d’un trait ; (b) deux modules qui implémentent chacun
+le même trait pour <code>Int</code> ; (c) une fonction générique qui
+appelle une méthode de trait sur un paramètre déclaré <code>[T]</code>
+sans borne. Pour chacun, donnez le code du diagnostic et la correction
+minimale.</p>
+<h3 id="exercice-4-affichable-partout">Exercice 4 — Affichable
+partout</h3>
+<p>En reprenant la section 10.5, rendez affichables un
+<code>enum Forme</code> (variants <code>Cercle(Int)</code> et
+<code>Carre(Int)</code>) et un <code>struct Adresse</code> (deux champs
+de chaîne). Affichez ensuite, dans un même programme, un entier, un
+booléen, une forme et une adresse, uniquement par
+<code>vers_chaine</code>.</p>
+<h3 id="exercice-5-concevoir-un-trait">Exercice 5 — Concevoir un
+trait</h3>
+<p>Concevez un trait <code>Somme</code> qui permette d’écrire une
+fonction générique <code>somme_tous[T: Somme]</code> rendant la somme
+des éléments d’un <code>Array[T]</code>. Quelles méthodes le trait
+doit-il déclarer (pensez au cas du tableau vide) ? Implémentez-le pour
+<code>Int</code> et pour <code>Float</code>, et testez
+<code>somme_tous</code> sur les deux types.</p>
+<h3 id="exercice-6-la-règle-de-lorphelin-en-pratique">Exercice 6 — La
+règle de l’orphelin en pratique</h3>
+<p>Un module <code>jeu.tom</code> déclare un <code>struct Carte</code>.
+Un module <code>affichage.tom</code> déclare un trait
+<code>Dessinable</code>. Dans quels modules peut-on légalement écrire
+<code>impl Dessinable for Carte</code> ? Où ne peut-on pas, et quel
+diagnostic obtient-on ? Et pour <code>impl Dessinable for Int</code> ?
+Rédigez la réponse en citant les règles des sections 10.3.4 et
+10.3.5.</p>
+</body>
+</html>

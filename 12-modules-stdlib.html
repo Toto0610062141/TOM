@@ -1,0 +1,1093 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="" xml:lang="">
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <title>Modules et bibliothèque standard — Apprendre TOM</title>
+  <style>
+    code{white-space: pre-wrap;}
+    span.smallcaps{font-variant: small-caps;}
+    div.columns{display: flex; gap: min(4vw, 1.5em);}
+    div.column{flex: auto; overflow-x: auto;}
+    div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+    /* The extra [class] is a hack that increases specificity enough to
+       override a similar rule in reveal.js */
+    ul.task-list[class]{list-style: none;}
+    ul.task-list li input[type="checkbox"] {
+      font-size: inherit;
+      width: 0.8em;
+      margin: 0 0.8em 0.2em -1.6em;
+      vertical-align: middle;
+    }
+    .display.math{display: block; text-align: center; margin: 0.5rem auto;}
+  </style>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+<header id="title-block-header">
+<h1 class="title">Modules et bibliothèque standard — Apprendre TOM</h1>
+</header>
+<h1 id="modules-et-bibliothèque-standard">Modules et bibliothèque
+standard</h1>
+<h2 id="un-fichier-un-module">12.1 Un fichier = un module</h2>
+<h3 id="pourquoi-découper">12.1.1 Pourquoi découper ?</h3>
+<p>Tous les programmes de ce livre tenaient dans un seul fichier. Les
+vrais programmes n’ont pas cette chance : ils grandissent, se
+répartissent entre plusieurs auteurs, et certaines parties — un type
+géométrique, un format de fichier, un algorithme — méritent d’exister
+comme des unités nommées, testées séparément, réutilisables.</p>
+<p>TOM répond par la règle la plus simple qui soit :</p>
+<p>:::idee Définition — module En TOM, <strong>un fichier = un
+module</strong>. Le fichier <code>util.tom</code> <em>est</em> le module
+<code>util</code> : il n’y a ni déclaration de module en tête, ni
+fichier d’en-tête, ni liste de fichiers à maintenir. Le nom du module
+est le nom du fichier sans son extension ; un chemin pointé
+<code>a.b.c</code> désigne le fichier <code>a/b/c.tom</code>. :::</p>
+<h3 id="import-charger-un-module">12.1.2 <code>import</code> : charger
+un module</h3>
+<p>Pour utiliser les noms d’un autre module, on écrit un
+<code>import</code> <strong>en tête de fichier</strong>, avant toute
+déclaration :</p>
+<pre class="text"><code>import util
+import std.text</code></pre>
+<ul>
+<li><code>import util</code> charge le fichier <code>util.tom</code>,
+cherché d’abord <strong>relativement au fichier qui importe</strong>,
+puis, à défaut, relativement à la <strong>racine du
+projet</strong>.</li>
+<li><code>import std.text</code> charge le module <code>text</code> de
+la <strong>bibliothèque standard</strong>, embarquée dans le compilateur
+: il n’y a aucun fichier à fournir.</li>
+<li>L’<strong>alias</strong> du module est son <strong>dernier
+segment</strong> : <code>std.text</code> s’utilise sous l’alias
+<code>text</code>, <code>a.b.c</code> sous l’alias <code>c</code>. Il
+n’y a pas de syntaxe de renommage : l’alias est déterminé par le
+chemin.</li>
+<li>Les noms étrangers s’écrivent toujours <strong>qualifiés</strong>
+par l’alias : <code>util.somme(p)</code>,
+<code>text.repeat("ab", 3)</code>. Il n’existe pas d’import « sauvage »
+qui déverserait les noms d’un module dans le vôtre.</li>
+<li>Importer deux fois le même module est admis et sans effet.</li>
+</ul>
+<p>:::piege Un <code>import</code> mal placé : TOM-PARSE-010 Les imports
+forment le préambule du fichier. Un <code>import</code> après une
+déclaration est refusé dès l’analyse :</p>
+<pre class="tomerr"><code>def f() -&gt; Int:
+    return 1
+
+import std.text
+
+def main() -&gt; Int:
+    return f()</code></pre>
+<pre class="diag"><code>TOM-PARSE-010</code></pre>
+<p>:::</p>
+<p>Deux autres refus fréquents, à connaître :</p>
+<pre class="tomerr"><code>import inexistant
+
+def main() -&gt; Int:
+    return 0</code></pre>
+<pre class="diag"><code>TOM-NAME-007</code></pre>
+<p>Le module <code>inexistant</code> n’existe ni près du fichier ni à la
+racine du projet : TOM-NAME-007, « module introuvable ». Et si deux
+imports donnent le même alias, c’est TOM-NAME-009.</p>
+<h3 id="pub-ce-qui-se-voit-ce-qui-ne-se-voit-pas">12.1.3
+<code>pub</code> : ce qui se voit, ce qui ne se voit pas</h3>
+<p>Par défaut, un nom déclaré dans un module est <strong>privé</strong>
+: visible dans son seul fichier. Le mot-clé <code>pub</code>, placé
+devant la déclaration, le rend accessible aux modules qui importent
+:</p>
+<pre class="tom"><code>pub struct Point:
+    x: Int
+    y: Int
+
+pub def somme(p: Point) -&gt; Int:
+    return p.x + p.y
+
+def code_interne() -&gt; Int:
+    return 7</code></pre>
+<ul>
+<li>Un type <code>pub</code> expose son constructeur, ses champs et ses
+variants : la visibilité d’un type est tout ou rien.</li>
+<li>Une fonction ou un type non <code>pub</code> est
+<strong>invisible</strong> de l’extérieur, y compris pour les messages
+d’erreur : c’est un outil d’encapsulation au niveau du module, pas de la
+classe — TOM n’a pas de classes.</li>
+<li><code>main</code> n’est jamais importé : la fonction
+<code>main</code> doit se trouver dans le fichier d’entrée du
+programme.</li>
+</ul>
+<p>:::piege Accéder à un nom non public : TOM-NAME-006 ```tom
+fichier=atelier.tom pub def taille() -&gt; Int: return 3</p>
+<p>def secret() -&gt; Int: return 42</p>
+<pre><code>
+```tomerr
+import atelier
+
+def main() -&gt; Int:
+    return atelier.secret()</code></pre>
+<pre class="diag"><code>TOM-NAME-006</code></pre>
+<p>« <code>atelier.secret</code> n’est pas public » ; l’aide suggère de
+déclarer le nom avec <code>pub</code> dans son module. La correction est
+donc dans le module détenteur du nom, pas chez l’appelant : c’est le
+détenteur qui décide de son exposition. :::</p>
+<h3 id="identité-des-types-et-cycles">12.1.4 Identité des types et
+cycles</h3>
+<p>Un type utilisateur est identifié par le couple <strong>(module,
+nom)</strong> : deux modules peuvent déclarer chacun leur
+<code>Point</code> sans collision ; dans les messages, un type étranger
+s’écrit <code>module.Nom</code>, par exemple
+<code>util.Point</code>.</p>
+<p>En revanche, les <strong>cycles d’imports sont interdits</strong> :
+si <code>c</code> importe <code>d</code> et <code>d</code> importe
+<code>c</code>, le chargement tourne en rond et TOM refuse.</p>
+<p>:::piege Cycle d’imports : TOM-NAME-008 ```tom fichier=c.tom import
+d</p>
+<p>pub def fc() -&gt; Int: return 1</p>
+<pre><code>
+```tom fichier=d.tom
+import c
+
+pub def fd() -&gt; Int:
+    return 2</code></pre>
+<pre class="tomerr"><code>import c
+
+def main() -&gt; Int:
+    return c.fc()</code></pre>
+<pre class="diag"><code>TOM-NAME-008</code></pre>
+<p>« Cycle d’imports : <code>c</code> est déjà en cours de chargement. »
+Le graphe des modules d’un programme TOM est donc toujours un graphe
+orienté <strong>sans cycle</strong> : il existe un ordre de chargement,
+des feuilles vers l’entrée. Quand un cycle apparaît, la correction
+habituelle est d’extraire la partie commune dans un troisième module,
+importé par les deux autres. :::</p>
+<h2 id="le-projet-tom.toml-et-tomc-test">12.2 Le projet :
+<code>tom.toml</code> et <code>tomc test</code></h2>
+<h3 id="décrire-un-projet">12.2.1 Décrire un projet</h3>
+<p>Un répertoire de projet peut contenir un fichier
+<code>tom.toml</code> qui le décrit par trois champs, tous des chaînes
+:</p>
+<pre class="text"><code>name = &quot;mesures&quot;
+version = &quot;0.1.0&quot;
+entry = &quot;main.tom&quot;</code></pre>
+<p><code>name</code> nomme le projet, <code>version</code> est sa
+version, <code>entry</code> désigne le fichier d’entrée — celui qui
+contient <code>main</code>. Le fichier est <strong>facultatif</strong>
+pour compiler un programme isolé ; il devient le point d’ancrage des
+outils de projet. Un <code>tom.toml</code> mal formé est refusé par
+TOM-BUILD-003.</p>
+<h3 id="tomc-test-tester-le-projet">12.2.2 <code>tomc test</code> :
+tester le projet</h3>
+<p>La commande <code>tomc test</code>, lancée à la racine du projet,
+découvre les fichiers de test dans le sous-répertoire
+<code>tests/</code> et exécute toutes les fonctions dont le nom commence
+par <code>test_</code> :</p>
+<ul>
+<li>les fichiers de test sont des modules TOM ordinaires, placés dans
+<code>tests/*.tom</code> ;</li>
+<li>une fonction de test est déclarée <code>pub def test_…()</code> :
+sans paramètre, rendant <code>Unit</code> (le succès est l’absence
+d’erreur — les vérifications passent par <code>assert</code>) ou
+<code>Bool</code> (vrai = succès) ;</li>
+<li>chaque test est rapporté par une ligne
+<code>PASS &lt;fichier&gt;::&lt;fonction&gt;</code> ou
+<code>FAIL</code>, et la commande se termine par un bilan
+<code>tests : N PASS, M FAIL</code>.</li>
+</ul>
+<p>Montons le projet complet : un module <code>util</code> sous test, un
+fichier d’entrée, le <code>tom.toml</code>, et un fichier de tests.</p>
+<p><code>tom fichier=tom.toml name = "mesures" version = "0.1.0" entry = "main.tom"</code></p>
+<p>```tom fichier=util.tom pub def double(n: Int) -&gt; Int: return n *
+2</p>
+<p>pub def carre(n: Int) -&gt; Int: return n * n</p>
+<pre><code>
+```tom fichier=tests/tests_util.tom
+import util
+
+pub def test_double():
+    assert(util.double(21) == 42, &quot;double de 21&quot;)
+    assert(util.double(-3) == -6, &quot;double de -3&quot;)
+
+pub def test_carre():
+    assert(util.carre(5) == 25, &quot;carre de 5&quot;)</code></pre>
+<pre class="tomrun"><code>import util
+
+def main() -&gt; Int:
+    let _r = stdout_write(concat(to_string(util.double(21)), &quot;\n&quot;))
+    return 0</code></pre>
+<pre class="sortie"><code>42</code></pre>
+<p><code>cli tomc test</code></p>
+<pre class="sortie"><code>PASS tests_util::test_double
+PASS tests_util::test_carre
+tests : 2 PASS, 0 FAIL</code></pre>
+<p><span class="citation" data-cites="figure">@figure</span>:
+tests-projet | Le projet « mesures » sous <code>tomc test</code> : le
+module util.tom, ses tests dans tests/tests_util.tom et le bilan 2 PASS,
+0 FAIL.</p>
+<p>La [[fig:tests-projet]] montre cette exécution : les tests vivent
+<strong>hors</strong> du code livré, dans leur propre répertoire, et
+exercent les modules par leurs seuls noms publics — un test ne peut pas
+tricher avec l’interne d’un module, ce qui en fait une véritable
+vérification de l’interface publiée. C’est aussi l’endroit naturel où
+ranger les vérifications de lois du chapitre 11, ou les perft et
+exemples des chapitres précédents devenus des régressions à
+surveiller.</p>
+<h2 id="visite-guidée-de-la-bibliothèque-standard">12.3 Visite guidée de
+la bibliothèque standard</h2>
+<p>La bibliothèque standard compte sept modules, écrits en TOM et
+embarqués dans le compilateur : <code>std.text</code>,
+<code>std.collections</code>, <code>std.io</code> et
+<code>std.time</code> depuis le jalon 0.5, et — depuis la version 1.4 —
+<code>std.json</code>, <code>std.path</code> et <code>std.fs</code>.
+Voici la visite complète, exemples exécutés à l’appui. Tout ce qui n’est
+ni dans ces modules ni dans le prélude n’existe pas : pas de réseau, pas
+de collections associatives.</p>
+<h3 id="std.text-les-chaînes">12.3.1 <code>std.text</code> : les
+chaînes</h3>
+<p>Outre le trait <code>Affichable</code> et <code>vers_chaine</code>
+(chapitre 10), <code>std.text</code> fournit les opérations de chaînes
+qui ne sont pas dans le prélude. Rappel du modèle : une chaîne est une
+suite d’<strong>octets UTF-8</strong>, et ces fonctions travaillent au
+niveau octet.</p>
+<pre class="tomrun"><code>import std.text
+
+def ecrire(s: String):
+    let _r = stdout_write(s)
+
+def main() -&gt; Int:
+    ecrire(concat(&quot;repete=&quot;, concat(text.repeat(&quot;ab&quot;, 3), &quot;\n&quot;)))
+    ecrire(concat(&quot;maj=&quot;, concat(text.to_upper_ascii(&quot;bonjour&quot;), &quot;\n&quot;)))
+    ecrire(concat(&quot;min=&quot;, concat(text.to_lower_ascii(&quot;ToM&quot;), &quot;\n&quot;)))
+    ecrire(concat(&quot;tranche=&quot;, concat(text.slice(&quot;bonjour&quot;, 2, 3), &quot;\n&quot;)))
+    ecrire(concat(&quot;prefixe=&quot;, concat(bool_to_string(text.starts_with(&quot;bonjour&quot;, &quot;bon&quot;)), &quot;\n&quot;)))
+    ecrire(concat(&quot;nettoye=[&quot;, concat(text.trim_ascii(&quot;  salut  &quot;), &quot;]\n&quot;)))
+    ecrire(concat(&quot;vide=&quot;, concat(bool_to_string(text.is_empty(&quot;&quot;)), &quot;\n&quot;)))
+    return 0</code></pre>
+<pre class="sortie"><code>repete=ababab
+maj=BONJOUR
+min=tom
+tranche=njo
+prefixe=true
+nettoye=[salut]
+vide=true</code></pre>
+<p>Les signatures et les comportements à retenir :</p>
+<ul>
+<li><code>repeat(s, n)</code> : <code>s</code> répété <code>n</code>
+fois ; <code>n &lt;= 0</code> rend la chaîne vide.</li>
+<li><code>is_empty(s)</code> : vrai si
+<code>byte_len(s) == 0</code>.</li>
+<li><code>slice(s, debut, longueur)</code> : la sous-chaîne d’octets
+<code>[debut, debut + longueur)</code>, bornes <strong>ramenées</strong>
+dans la chaîne (un début négatif vaut 0). Si la coupe traverse un
+caractère UTF-8 multi-octets, ses octets sont omis : jamais de chaîne
+invalide. Ici, <code>slice("bonjour", 2, 3)</code> extrait les octets 2,
+3, 4 : <code>njo</code>.</li>
+<li><code>starts_with(s, prefixe)</code> : comparaison octet par
+octet.</li>
+<li><code>trim_ascii(s)</code> : retire en tête et en queue les
+espacements ASCII (espace, tabulation, LF, CR) — pas les espaces Unicode
+exotiques.</li>
+<li><code>to_upper_ascii</code> / <code>to_lower_ascii</code> :
+<code>a-z</code> ↔︎ <code>A-Z</code> ; tout le reste, y compris les
+octets ≥ 0x80 des accentués, est inchangé : ce sont des fonctions
+<strong>ASCII</strong>, comme leur nom l’annonce.</li>
+</ul>
+<h3 id="std.collections-les-tableaux">12.3.2
+<code>std.collections</code> : les tableaux</h3>
+<p>Le prélude donne <code>map_array</code>, <code>filter_array</code>,
+<code>flat_map_array</code> ; <code>std.collections</code> complète avec
+les opérations de parcours et de combinaison. La pièce centrale est
+<code>fold</code>, la <strong>réduction</strong> : on combine les
+éléments un à un dans un accumulateur.</p>
+<pre class="tomrun"><code>import std.collections
+
+def ecrire(s: String):
+    let _r = stdout_write(s)
+
+def main() -&gt; Int:
+    let a = [3, 1, 4, 1, 5]
+    let somme = collections.fold[Int, Int](a, 0, (acc, x) =&gt; acc + x)
+    ecrire(concat(&quot;somme=&quot;, concat(to_string(somme), &quot;\n&quot;)))
+    match collections.find[Int](a, x =&gt; x &gt; 3):
+        Some(v):
+            ecrire(concat(&quot;trouve=&quot;, concat(to_string(v), &quot;\n&quot;)))
+        None:
+            ecrire(&quot;rien\n&quot;)
+    ecrire(concat(&quot;uns=&quot;, concat(to_string(collections.count_if[Int](a, x =&gt; x == 1)), &quot;\n&quot;)))
+    let inv = collections.reverse[Int](a)
+    ecrire(concat(&quot;inverse0=&quot;, concat(to_string(inv[0]), &quot;\n&quot;)))
+    let deux = collections.concat_arrays[Int]([1, 2], [3])
+    ecrire(concat(&quot;concat-len=&quot;, concat(to_string(array_len[Int](deux)), &quot;\n&quot;)))
+    let tranche = collections.slice_array[Int](a, 1, 2)
+    ecrire(concat(&quot;tranche=&quot;, concat(to_string(tranche[0]), concat(&quot;/&quot;, concat(to_string(tranche[1]), &quot;\n&quot;)))))
+    return 0</code></pre>
+<pre class="sortie"><code>somme=14
+trouve=4
+uns=2
+inverse0=5
+concat-len=3
+tranche=1/4</code></pre>
+<p>Signatures (toutes génériques, crochets obligatoires) :</p>
+<ul>
+<li><code>fold[T, U](a, init, f)</code> :
+<code>f(...f(f(init, a[0]), a[1])...)</code>, de gauche à droite.
+L’accumulateur peut être d’un autre type que les éléments — sommer des
+longueurs de chaînes dans un <code>Int</code>, par exemple. La capture
+d’une variable environnante dans la lambda d’un <code>fold</code> est le
+motif de l’exemple de la section 12.4.</li>
+<li><code>find[T](a, pred)</code> : le <strong>premier</strong> élément
+satisfaisant le prédicat, ou <code>None</code> — d’où le
+<code>match</code>.</li>
+<li><code>count_if[T](a, pred)</code> : le nombre d’éléments
+satisfaisant le prédicat.</li>
+<li><code>reverse[T](a)</code> : un <strong>nouveau</strong> tableau
+inversé ; <code>a</code> est inchangé.</li>
+<li><code>concat_arrays[T](a, b)</code> : un nouveau tableau, éléments
+de <code>a</code> puis de <code>b</code>.</li>
+<li><code>slice_array[T](a, debut, longueur)</code> : sous-tableau,
+bornes ramenées comme <code>slice</code> de <code>std.text</code>.</li>
+</ul>
+<h3 id="std.io-les-fichiers">12.3.3 <code>std.io</code> : les
+fichiers</h3>
+<p><code>std.io</code> enveloppe les primitives de fichiers du prélude
+sous des noms réguliers. Toutes rendent un <code>Result</code> : un
+fichier peut toujours être absent, illisible, ou le disque plein — TOM
+n’a pas d’exceptions, donc l’échec fait partie du type.</p>
+<pre class="tomrun"><code>import std.io
+
+def ecrire(s: String):
+    let _r = stdout_write(s)
+
+def main() -&gt; Int:
+    match io.write_text(&quot;note.txt&quot;, &quot;bonjour TOM&quot;):
+        Ok(_):
+            ecrire(&quot;ecrit\n&quot;)
+        Err(_):
+            ecrire(&quot;erreur ecriture\n&quot;)
+    match io.read_text(&quot;note.txt&quot;):
+        Ok(contenu):
+            ecrire(concat(&quot;relu=&quot;, concat(contenu, &quot;\n&quot;)))
+        Err(_):
+            ecrire(&quot;erreur lecture\n&quot;)
+    match io.read_bytes(&quot;note.txt&quot;):
+        Ok(bs):
+            ecrire(concat(&quot;octets=&quot;, concat(to_string(array_len[UInt](bs)), &quot;\n&quot;)))
+        Err(_):
+            ecrire(&quot;erreur octets\n&quot;)
+    return 0</code></pre>
+<pre class="sortie"><code>ecrit
+relu=bonjour TOM
+octets=11</code></pre>
+<ul>
+<li><code>read_text(chemin) -&gt; Result[String, IoError]</code> : lit
+tout le fichier et valide l’UTF-8 (contenu non UTF-8 :
+<code>Err</code>).</li>
+<li><code>write_text(chemin, contenu) -&gt; Result[Unit, IoError]</code>
+: crée ou tronque le fichier, écrit la chaîne telle quelle.</li>
+<li><code>read_bytes(chemin) -&gt; Result[Array[UInt], IoError]</code>
+et <code>write_bytes(chemin, octets)</code> : les variantes brutes, sans
+validation UTF-8, pour les formats binaires.</li>
+</ul>
+<h3 id="std.time-instants-et-durées">12.3.4 <code>std.time</code> :
+instants et durées</h3>
+<p><code>std.time</code> repose sur l’horloge <strong>monotone</strong>
+du système (la primitive <code>monotonic_ns</code> du prélude) : elle ne
+donne pas l’heure civile, elle mesure des écarts, et ne recule jamais.
+Ses deux types sont des <code>struct</code> à un champ :</p>
+<ul>
+<li><code>Instant</code> : un point de l’horloge, champ
+<code>ns: Int</code> (nanosecondes depuis une origine arbitraire) ;</li>
+<li><code>Duration</code> : un écart, champ <code>ns: Int</code>.</li>
+</ul>
+<pre class="tomrun"><code>import std.time
+
+def ecrire(s: String):
+    let _r = stdout_write(s)
+
+def main() -&gt; Int:
+    let d = time.between(time.Instant(1_000_000), time.Instant(4_500_000))
+    ecrire(concat(&quot;duree-ms=&quot;, concat(to_string(time.duration_ms(d)), &quot;\n&quot;)))
+    let somme = time.add(time.Duration(1_000), time.Duration(2_500))
+    ecrire(concat(&quot;somme-ns=&quot;, concat(to_string(time.duration_ns(somme)), &quot;\n&quot;)))
+    let diff = time.sub(time.Duration(5_000), time.Duration(1_500))
+    ecrire(concat(&quot;diff-ns=&quot;, concat(to_string(time.duration_ns(diff)), &quot;\n&quot;)))
+    let debut = time.now()
+    let ecoule = time.elapsed_since(debut)
+    ecrire(concat(&quot;ecoule&gt;=0: &quot;, concat(bool_to_string(time.duration_ns(ecoule) &gt;= 0), &quot;\n&quot;)))
+    return 0</code></pre>
+<pre class="sortie"><code>duree-ms=3
+somme-ns=3500
+diff-ns=3500
+ecoule&gt;=0: true</code></pre>
+<ul>
+<li><code>now()</code> : l’instant présent de l’horloge monotone.</li>
+<li><code>elapsed_since(i)</code> : la durée entre <code>i</code> et
+maintenant (négative si <code>i</code> est « dans le futur » de
+l’horloge).</li>
+<li><code>between(a, b)</code> : <code>b - a</code> en nanosecondes —
+ici 3 500 000 ns, soit 3 ms une fois tronqué par
+<code>duration_ms</code>.</li>
+<li><code>duration_ms(d)</code> : les nanosecondes divisées par 1 000
+000, tronquées vers zéro ; <code>duration_ns(d)</code> rend le champ
+brut.</li>
+<li><code>add</code> / <code>sub</code> : somme et différence de durées,
+avec l’arithmétique vérifiée de TOM (un dépassement serait
+TOM-RUN-001).</li>
+</ul>
+<p>Notez la discipline de l’exemple : la seule propriété affichée sur
+<code>now()</code> est déterministe (<code>ecoule &gt;= 0</code>). Un
+programme qui afficherait une durée mesurée réelle produirait une sortie
+non reproductible — à éviter dans les tests comme dans les livres.</p>
+<p><strong>L’horloge murale (1.5).</strong> Depuis la 1.5,
+<code>std.time</code> connaît aussi l’heure civile, par un type
+<em>distinct</em> : <code>WallTime</code> (nanosecondes depuis l’époque
+Unix, primitive <code>realtime_ns</code>), à ne pas confondre avec
+<code>Instant</code> — le typeur refuse de les mélanger, et c’est
+volontaire : une durée entre deux heures civiles n’a pas le sens d’une
+durée monotone (l’horloge murale peut reculer, par exemple à une
+correction NTP). <code>wall_now()</code> lit l’horloge murale ; la
+conversion en date est assurée, en TOM pur, par <code>to_civil</code> et
+<code>from_civil</code> (le type <code>Civil</code> porte année, mois,
+jour, heure, minute, seconde, nanosecondes), et le formatage par
+<code>format_iso</code> (ISO 8601) et <code>format_duration</code> :</p>
+<pre class="tomrun"><code>import std.time
+
+def ecrire(s: String):
+    let _r = stdout_write(s)
+
+def main() -&gt; Int:
+    let w = time.from_civil(time.Civil(2000, 2, 29, 12, 30, 45, 0))
+    ecrire(concat(time.format_iso(w), &quot;\n&quot;))
+    let veille = time.from_civil(time.Civil(1900, 2, 28, 0, 0, 0, 0))
+    let lendemain = time.WallTime(time.wall_ns(veille) + 86400000000000)
+    ecrire(concat(time.format_iso(lendemain), &quot;\n&quot;))
+    ecrire(concat(time.format_duration(time.Duration(90061000000000)), &quot;\n&quot;))
+    ecrire(concat(time.format_duration(time.Duration(1500000000)), &quot;\n&quot;))
+    return 0</code></pre>
+<pre class="sortie"><code>2000-02-29T12:30:45Z
+1900-03-01T00:00:00Z
+1d 1h 1m 1s
+1.500s</code></pre>
+<p>L’exemple est un piège à calendrier : 2000 <em>est</em> bissextile
+(le 29 février existe), 1900 ne l’est <em>pas</em> (année siècle non
+divisible par 400) — le lendemain du 28 février 1900 est le 1er mars.
+Deux limites à retenir : tout est en <strong>UTC</strong> (les fuseaux
+horaires sont hors périmètre, assumé), et le domaine représentable est
+borné par les nanosecondes d’un <code>Int</code> — environ les années
+1677 à 2262.</p>
+<h3 id="std.json-analyser-et-produire-du-json">12.3.5
+<code>std.json</code> : analyser et produire du JSON</h3>
+<p>La version 1.4 ajoute le format d’échange le plus répandu. Le type
+central est un <code>enum</code> ordinaire du langage — rien de magique
+:</p>
+<pre class="text"><code>pub enum JsonValue:
+    Null
+    Boolean(Bool)
+    Integer(Int)
+    Floating(Float)
+    Text(String)
+    List(Array[JsonValue])
+    Object(Array[JsonEntry])
+
+pub struct JsonEntry:
+    key: String
+    value: JsonValue
+
+pub struct JsonError:
+    offset: Int
+    message: String</code></pre>
+<p>Retenez les trois choix de représentation, arrêtés par la décision
+OD-098 :</p>
+<ul>
+<li><strong>Un objet est une liste ordonnée de paires.</strong> Pas une
+table associative : le type <code>Map</code> de TOM n’a volontairement
+aucune opération d’accès (chapitre 9), et une table ne préserverait ni
+l’ordre du texte source ni les clés dupliquées. Un objet JSON est donc
+un <code>Array[JsonEntry]</code>, dans l’ordre du texte ;
+<code>stringify</code> réémet les paires dans cet ordre, et
+l’aller-retour est fidèle. Le prix, assumé et documenté :
+<code>get</code> et <code>has</code> cherchent la
+<strong>première</strong> occurrence de la clé, par un parcours
+<strong>linéaire</strong>.</li>
+<li><strong>Deux variants pour les nombres.</strong> Un littéral entier
+qui tient dans <code>Int</code> devient <code>Integer</code>, exact ; un
+littéral avec fraction ou exposant devient <code>Floating</code>.
+Confondre les deux perdrait silencieusement la précision des grands
+entiers au-delà de 2^53. Un littéral entier hors plage de
+<code>Int</code> devient <code>Floating</code> par conversion —
+approximation documentée, jamais un échec ; une magnitude qui dépasse
+<code>Float</code> est, elle, une erreur de parse.</li>
+<li><strong>Les erreurs sont des valeurs positionnées.</strong>
+<code>parse</code> rend un <code>Result[JsonValue, JsonError]</code>, où
+<code>JsonError</code> est un <code>struct</code> portant
+<code>offset</code> (l’indice d’octet où l’erreur est détectée) et
+<code>message</code> (un texte français stable par catégorie). Aucune
+entrée malformée ne provoque de crash : grammaire stricte (RFC 8259),
+profondeur d’imbrication bornée à 128 niveaux, surrégats isolés refusés,
+tout contenu après la valeur de tête refusé.</li>
+</ul>
+<pre class="tomrun"><code>import std.json
+
+def ecrire(s: String):
+    let _r = stdout_write(s)
+
+def main() -&gt; Int:
+    let texte = &quot;{\&quot;nom\&quot;: \&quot;tom\&quot;, \&quot;version\&quot;: 2, \&quot;ratio\&quot;: 2.5}&quot;
+    match json.parse(texte):
+        Ok(v):
+            ecrire(concat(&quot;compact=&quot;, concat(json.stringify(v), &quot;\n&quot;)))
+            match json.get(v, &quot;nom&quot;):
+                Some(n):
+                    match json.as_string(n):
+                        Some(s):
+                            ecrire(concat(&quot;nom=&quot;, concat(s, &quot;\n&quot;)))
+                        None:
+                            ecrire(&quot;nom illisible\n&quot;)
+                None:
+                    ecrire(&quot;nom absent\n&quot;)
+            ecrire(concat(&quot;a-version=&quot;,
+                concat(bool_to_string(json.has(v, &quot;version&quot;)), &quot;\n&quot;)))
+        Err(e):
+            ecrire(concat(&quot;erreur a l&#39;octet &quot;,
+                concat(to_string(e.offset), &quot;\n&quot;)))
+    match json.parse(&quot;{\&quot;a\&quot;: }&quot;):
+        Ok(_):
+            ecrire(&quot;accepte a tort\n&quot;)
+        Err(e):
+            ecrire(concat(&quot;rejet=&quot;, concat(e.message, &quot;\n&quot;)))
+    match json.parse(&quot;2.0&quot;):
+        Ok(v):
+            ecrire(concat(&quot;flottant=&quot;, concat(json.stringify(v), &quot;\n&quot;)))
+        Err(_):
+            ecrire(&quot;rejet de 2.0\n&quot;)
+    return 0</code></pre>
+<pre class="sortie"><code>compact={&quot;nom&quot;:&quot;tom&quot;,&quot;version&quot;:2,&quot;ratio&quot;:2.5}
+nom=tom
+a-version=true
+rejet=valeur attendue
+flottant=2.0</code></pre>
+<p>Deux lignes méritent un commentaire.
+<code>rejet=valeur attendue</code> : le message est celui de la
+catégorie d’erreur, stable — un programme peut le comparer, même si
+c’est l’<code>offset</code> qui sert d’habitude au diagnostic fin. Et
+<code>flottant=2.0</code> : <code>float_to_string(2.0)</code> rend
+<code>"2"</code>, qui serait relu comme un <code>Integer</code> ;
+<code>stringify</code> ajoute donc <code>.0</code> aux
+<code>Floating</code> dont la représentation n’a ni point ni exposant.
+C’est le correctif d’aller-retour de la 1.4 : pour toute valeur
+<code>v</code> produite par <code>parse</code>,
+<code>parse(stringify(v)) == v</code>, sans exception pour les flottants
+entiers.</p>
+<p>Les autres fonctions du module :</p>
+<ul>
+<li><code>pretty(v)</code> : la même valeur, indentée de deux espaces
+par niveau, une paire par ligne sous la forme
+<code>"cle" : valeur</code> ; les conteneurs vides sont émis
+<code>{}</code> et <code>[]</code>, sans retour à la ligne final.</li>
+<li><code>as_int(v)</code> : <code>Integer</code> toujours ;
+<code>Floating</code> seulement s’il est exactement entier et dans la
+plage de <code>Int</code> ; sinon <code>None</code>.</li>
+<li><code>as_float(v)</code> : <code>Integer</code> converti,
+<code>Floating</code> tel quel.</li>
+<li><code>as_string(v)</code> / <code>as_bool(v)</code> :
+<code>Text</code> / <code>Boolean</code> seulement.</li>
+<li><code>stringify</code> émet un <code>Floating</code> non fini (NaN,
+infinis — constructibles à la main, jamais produits par
+<code>parse</code>) sous la forme <code>null</code> : JSON n’a pas de
+littéral pour ces valeurs.</li>
+</ul>
+<p>Toutes les fonctions de <code>std.json</code> sont
+<strong>pures</strong> : analyser un texte ne touche pas le monde
+extérieur, et le typechecker le vérifie.</p>
+<h3 id="std.path-les-chemins-sans-toucher-le-disque">12.3.6
+<code>std.path</code> : les chemins, sans toucher le disque</h3>
+<p><code>std.path</code> manipule les chemins
+<strong>lexicalement</strong> : aucune de ses six fonctions n’accède au
+système de fichiers — ce sont des fonctions pures sur les chaînes, et
+l’on peut normaliser le chemin d’un fichier qui n’existe pas. La
+sémantique est celle de POSIX : le séparateur est <code>/</code>, et le
+caractère <code>\</code> est un caractère ordinaire, comme un autre. La
+sémantique Windows n’est <strong>pas promise</strong> : la plateforme de
+référence de TOM est Linux, et promettre ce qui n’a jamais été testé
+serait malhonnête.</p>
+<pre class="tomrun"><code>import std.path
+
+def ecrire(s: String):
+    let _r = stdout_write(s)
+
+def ligne(etiquette: String, valeur: String):
+    ecrire(concat(etiquette, concat(valeur, &quot;\n&quot;)))
+
+def main() -&gt; Int:
+    ligne(&quot;join=&quot;, path.join(&quot;a/b&quot;, &quot;c.txt&quot;))
+    ligne(&quot;join-abs=&quot;, path.join(&quot;a/b&quot;, &quot;/c.txt&quot;))
+    ligne(&quot;norm=&quot;, path.normalize(&quot;a//b/./c&quot;))
+    ligne(&quot;norm2=&quot;, path.normalize(&quot;a/b/../c&quot;))
+    ligne(&quot;norm3=&quot;, path.normalize(&quot;/../a&quot;))
+    ligne(&quot;norm4=&quot;, path.normalize(&quot;../a&quot;))
+    ligne(&quot;norm5=&quot;, path.normalize(&quot;&quot;))
+    ligne(&quot;fichier=&quot;, path.filename(&quot;a/b/c.txt&quot;))
+    ligne(&quot;dossier=&quot;, path.dirname(&quot;a/b/c.txt&quot;))
+    ligne(&quot;racine=&quot;, path.dirname(&quot;/c.txt&quot;))
+    ligne(&quot;ext=&quot;, path.extension(&quot;archive.tar.gz&quot;))
+    ligne(&quot;tige=&quot;, path.stem(&quot;archive.tar.gz&quot;))
+    ligne(&quot;cache=&quot;, path.extension(&quot;.bashrc&quot;))
+    return 0</code></pre>
+<pre class="sortie"><code>join=a/b/c.txt
+join-abs=/c.txt
+norm=a/b/c
+norm2=a/c
+norm3=/a
+norm4=../a
+norm5=.
+fichier=c.txt
+dossier=a/b
+racine=/
+ext=gz
+tige=archive.tar
+cache=</code></pre>
+<p>Lisez la table comme la spécification du module — ce sont les
+exemples mêmes de <code>spec/stdlib-api.toml</code> :</p>
+<ul>
+<li><code>join(a, b)</code> : si <code>b</code> est absolu, il gagne ;
+sinon les deux morceaux sont joints par un seul <code>/</code>.</li>
+<li><code>normalize(p)</code> : les composants vides (slashs répétés) et
+<code>.</code> disparaissent ; <code>..</code> élimine le composant
+précédent — sauf en tête d’un chemin relatif, où il est conservé (on ne
+sait pas ce qu’il y a au-dessus), et à la racine d’un chemin absolu, où
+il s’élimine. Un chemin relatif qui se réduit à rien donne
+<code>.</code>.</li>
+<li><code>filename(p)</code> / <code>dirname(p)</code> : le dernier
+composant, et tout ce qui le précède ; les slashs finaux sont
+ignorés.</li>
+<li><code>extension(p)</code> : le texte après le dernier point du nom,
+sans le point ; vide si le point est absent, premier (fichier caché :
+<code>.bashrc</code> n’a pas d’extension) ou dernier.</li>
+<li><code>stem(p)</code> : le nom privé de son extension —
+<code>archive.tar.gz</code> donne <code>archive.tar</code>, on ne retire
+que la dernière extension.</li>
+</ul>
+<h3 id="std.fs-le-système-de-fichiers">12.3.7 <code>std.fs</code> : le
+système de fichiers</h3>
+<p>Là où <code>std.path</code> calcule, <code>std.fs</code>
+<strong>agit</strong> : ses dix fonctions sont impures, enveloppes TOM
+des primitives du prélude (le contenu des fichiers depuis 0.5,
+l’existence et les répertoires depuis 1.4).</p>
+<pre class="tomrun"><code>import std.fs
+
+def ecrire(s: String):
+    let _r = stdout_write(s)
+
+def bilan(etiquette: String, r: Result[Unit, IoError]):
+    match r:
+        Ok(_):
+            ecrire(concat(etiquette, &quot;Ok\n&quot;))
+        Err(_):
+            ecrire(concat(etiquette, &quot;Err\n&quot;))
+
+def main() -&gt; Int:
+    bilan(&quot;cree=&quot;, fs.make_dir(&quot;dossier&quot;))
+    bilan(&quot;fichier=&quot;, fs.write_text(&quot;dossier/b.txt&quot;, &quot;b&quot;))
+    bilan(&quot;fichier=&quot;, fs.write_text(&quot;dossier/a.txt&quot;, &quot;a&quot;))
+    ecrire(concat(&quot;est-dossier=&quot;,
+        concat(bool_to_string(fs.is_dir(&quot;dossier&quot;)), &quot;\n&quot;)))
+    match fs.read_dir(&quot;dossier&quot;):
+        Ok(noms):
+            let mut i = 0
+            while i &lt; array_len[String](noms):
+                ecrire(concat(&quot;entree=&quot;, concat(noms[i], &quot;\n&quot;)))
+                i = i + 1
+        Err(_):
+            ecrire(&quot;lecture impossible\n&quot;)
+    bilan(&quot;supprime=&quot;, fs.delete_file(&quot;dossier/a.txt&quot;))
+    bilan(&quot;supprime=&quot;, fs.delete_file(&quot;dossier/b.txt&quot;))
+    bilan(&quot;supprime-dossier=&quot;, fs.delete_dir(&quot;dossier&quot;))
+    ecrire(concat(&quot;reste=&quot;,
+        concat(bool_to_string(fs.exists(&quot;dossier&quot;)), &quot;\n&quot;)))
+    return 0</code></pre>
+<pre class="sortie"><code>cree=Ok
+fichier=Ok
+fichier=Ok
+est-dossier=true
+entree=a.txt
+entree=b.txt
+supprime=Ok
+supprime=Ok
+supprime-dossier=Ok
+reste=false</code></pre>
+<p>Les dix fonctions : <code>exists</code>, <code>is_dir</code> (des
+<code>Bool</code>, jamais d’erreur), <code>read_text</code>,
+<code>write_text</code>, <code>read_bytes</code>,
+<code>write_bytes</code> (le contenu) et <code>read_dir</code>,
+<code>make_dir</code>, <code>delete_file</code>, <code>delete_dir</code>
+(les répertoires). Trois remarques :</p>
+<ul>
+<li><strong>Le rapport avec <code>std.io</code>.</strong> Les quatre
+fonctions de contenu ont exactement les mêmes sémantiques que celles de
+<code>std.io</code> — ce sont les mêmes primitives du prélude en
+dessous. <code>std.io</code> (0.5) reste inchangé pour les programmes
+existants ; <code>std.fs</code> est le module complet du système de
+fichiers, celui des nouveaux programmes.</li>
+<li><strong><code>read_dir</code> est trié.</strong> Les noms reviennent
+par ordre d’octets croissant — <code>a.txt</code> avant
+<code>b.txt</code> bien que créé après — pour que le résultat soit
+déterministe et identique sur les deux backends. Ce n’est pas l’ordre du
+système de fichiers, et il ne faut pas y lire un âge ou une
+importance.</li>
+<li><strong>Les limites sont dans les types.</strong>
+<code>make_dir</code> crée <strong>un seul niveau</strong> : parent
+absent, <code>Err</code>. <code>delete_dir</code> ne supprime qu’un
+répertoire <strong>vide</strong>. Et <code>exists</code> rend
+<code>false</code> aussi bien pour un chemin absent que pour un accès
+refusé : les deux cas sont indistinguables, c’est documenté, pas
+caché.</li>
+</ul>
+<p>:::piege La règle de nommage du point 9 : une leçon du langage
+Pourquoi <code>read_dir</code>, <code>make_dir</code>,
+<code>delete_file</code>, <code>delete_dir</code> — et pas les noms des
+primitives <code>list_dir</code>, <code>create_dir</code>,
+<code>remove_file</code>, <code>remove_dir</code>, qui semblaient tout
+désignés ? Parce que la première version du module les portait, et
+qu’elle bouclait à l’infini. En TOM, une fonction de module
+<strong>masque</strong> la fonction du prélude de même nom dans tout le
+module (c’est l’avertissement TOM-NAME-003) : le corps de
+<code>list_dir</code>, censé appeler la primitive <code>list_dir</code>,
+s’appelait donc <strong>lui-même</strong>. Et TOM n’offre aucune syntaxe
+pour qualifier le prélude et échapper au masquage. Deux issues : une
+règle spéciale du resolver pour ce seul cas — un changement de langage,
+avec son risque de régression et son cas particulier à apprendre — ou
+des noms d’enveloppes distincts, comme <code>std.io</code> l’avait déjà
+fait en 0.5 (<code>read_text</code> enveloppe
+<code>read_file_text</code>). La 1.4 a choisi la seconde, et l’a
+consignée comme le point 9 de la décision OD-098. Leçon générale : quand
+un langage refuse un contournement, la réponse est souvent dans ses
+conventions, pas dans une exception. :::</p>
+<h3 id="std.math-les-mathématiques-usuelles-1.5">12.3.8
+<code>std.math</code> : les mathématiques usuelles (1.5)</h3>
+<p>Le prélude portait déjà <code>sqrt</code>, <code>sin</code>,
+<code>cos</code>, <code>log</code>, <code>pow</code> (et
+<code>abs</code>, <code>min</code>, <code>max</code> sur les entiers).
+La 1.5 complète le socle par onze primitives libm — <code>exp</code>,
+<code>tan</code>, <code>asin</code>, <code>acos</code>,
+<code>atan</code>, <code>atan2</code>, <code>hypot</code>,
+<code>floor</code>, <code>ceil</code>, <code>trunc</code>,
+<code>round</code> — qui sont des <em>primitives</em> et non des
+fonctions TOM pour une raison précise : elles doivent respecter IEEE-754
+sur tout leur domaine. <code>floor</code> rend un <code>Float</code>, y
+compris pour les infinis et NaN, là où <code>float_to_int</code> lève
+TOM-RUN-009 hors plage ; <code>exp</code> calculé par
+<code>pow(e(), x)</code> subirait un double arrondi. Le module
+<code>std.math</code>, lui, est écrit en TOM et regroupe ce qui se
+dérive proprement :</p>
+<pre class="tomrun"><code>import std.math
+
+def ecrire(s: String):
+    let _r = stdout_write(s)
+
+def main() -&gt; Int:
+    ecrire(concat(float_to_string(floor(2.7)), &quot;\n&quot;))
+    ecrire(concat(float_to_string(round(-2.5)), &quot;\n&quot;))
+    ecrire(concat(float_to_string(math.log10(1000.0)), &quot;\n&quot;))
+    ecrire(concat(to_string(math.gcd(48, 36)), &quot;\n&quot;))
+    ecrire(concat(to_string(math.lcm(4, 6)), &quot;\n&quot;))
+    ecrire(concat(bool_to_string(math.is_nan(0.0 / 0.0)), &quot;\n&quot;))
+    ecrire(concat(float_to_string(math.clamp(-3.0, 0.0, 10.0)), &quot;\n&quot;))
+    return 0</code></pre>
+<pre class="sortie"><code>2
+-3
+2.9999999999999996
+12
+12
+true
+0</code></pre>
+<p>Trois leçons dans cette sortie. <code>round</code> arrondit les demis
+<em>en s’éloignant de zéro</em> (−2.5 → −3) : c’est le choix documenté
+de la libm, pas celui de l’arrondi bancaire. <code>log10(1000.0)</code>
+vaut 2.9999999999999996 et non 3 : <code>log10</code> et
+<code>log2</code> sont <em>dérivés</em> de <code>log</code> en TOM (un
+<code>log</code> correctement arrondi, puis une division) — la perte est
+bornée à quelques ulp et <strong>documentée au catalogue</strong>,
+plutôt que cachée. Enfin <code>pi()</code>, <code>e()</code>,
+<code>tau()</code> sont des <em>fonctions</em> : TOM n’a pas de
+constantes de module, et la visite de <code>std.math</code> le rappelle
+— avec <code>abs_float</code>,
+<code>min_float</code>/<code>max_float</code> (NaN propagé),
+<code>to_radians</code>/<code>to_degrees</code>, <code>is_inf</code>,
+<code>is_finite</code>, et côté entiers
+<code>gcd</code>/<code>lcm</code> (signes ignorés,
+<code>gcd(0, 0) = 0</code>, débordement en TOM-RUN-001, jamais
+silencieux).</p>
+<h3 id="std.encoding-hexadécimal-et-base64-1.5">12.3.9
+<code>std.encoding</code> : hexadécimal et base64 (1.5)</h3>
+<p><code>std.encoding</code>, écrit en TOM pur, convertit des octets —
+<code>Array[UInt]</code>, la représentation de <code>read_file</code> —
+en texte et retour : <code>hex_encode</code>/<code>hex_decode</code>,
+<code>base64_encode</code>/<code>base64_decode</code> (RFC 4648,
+alphabet standard, avec padding), plus les enveloppes
+<code>*_string</code> pour les chaînes. Le décodage suit la discipline
+des erreurs <em>en valeur</em> rencontrée chez <code>std.json</code> :
+toute entrée invalide rend <code>None</code>, jamais un crash.</p>
+<pre class="tomrun"><code>import std.encoding
+
+def ecrire(s: String):
+    let _r = stdout_write(s)
+
+def main() -&gt; Int:
+    ecrire(concat(encoding.hex_encode_string(&quot;é&quot;), &quot;\n&quot;))
+    ecrire(concat(encoding.base64_encode_string(&quot;é&quot;), &quot;\n&quot;))
+    ecrire(concat(encoding.base64_encode_string(&quot;TOM&quot;), &quot;\n&quot;))
+    match encoding.hex_decode_string(&quot;zz&quot;):
+        Some(_):
+            ecrire(&quot;some\n&quot;)
+        None:
+            ecrire(&quot;none\n&quot;)
+    match encoding.base64_decode_string(&quot;VE9N&quot;):
+        Some(s):
+            ecrire(concat(s, &quot;\n&quot;))
+        None:
+            ecrire(&quot;none\n&quot;)
+    return 0</code></pre>
+<pre class="sortie"><code>c3a9
+w6k=
+VE9N
+none
+TOM</code></pre>
+<p>Le « é » rappelle que ces fonctions travaillent sur les
+<strong>octets UTF-8</strong> de la chaîne : deux octets
+(<code>c3 a9</code>), d’où <code>w6k=</code> en base64. L’aller-retour
+<code>decode(encode(x)) == x</code> est une propriété vérifiée par le
+corpus du module, y compris sur la chaîne vide et sur les 256 valeurs
+d’octet.</p>
+<p><em>Et ce qui n’y est pas.</em> Trois modules envisagés en 1.5 ont
+été <strong>reportés</strong> par décision motivée (OD-100) :
+<code>std.regex</code> (un moteur d’expressions régulières se conçoit —
+syntaxe des motifs, garanties de complexité —, il ne s’improvise pas en
+enveloppe), <code>std.process</code> (surface impure non spécifiée :
+modèle d’exécution, capture des flux), <code>std.env</code> (aucune
+primitive d’environnement, et un modèle d’accès à trancher). Les nommer
+ici, avec leur raison, fait partie de la visite : une bibliothèque
+standard honnête dit aussi ce qu’elle ne contient pas encore, et
+pourquoi.</p>
+<h2 id="écrire-son-propre-module">12.4 Écrire son propre module</h2>
+<p>Assemblons tout : un module <code>util</code> qui déclare un type,
+ses fonctions, une implémentation d’<code>Affichable</code> (licite : ce
+module possède le type) et une fonction privée ; et un programme
+principal qui consomme deux modules locaux et la bibliothèque standard.
+C’est, en réduction, l’exemple <code>examples/modules/</code> du kit de
+développement.</p>
+<p>```tom fichier=util.tom import std.text</p>
+<p>pub struct Point: x: Int y: Int</p>
+<p>pub def somme(p: Point) -&gt; Int: return p.x + p.y</p>
+<p>pub def deplace(p: Point, dx: Int, dy: Int) -&gt; Point: return
+Point(p.x + dx, p.y + dy)</p>
+<p>def code_interne() -&gt; Int: return 7</p>
+<p>impl text.Affichable for Point: pure def affiche(p: Point) -&gt;
+String: return concat(“(”, concat(to_string(p.x), concat(“,”,
+concat(to_string(p.y), “)”))))</p>
+<pre><code>
+Le programme principal qui consomme ce module :
+
+```tomrun
+import util
+import std.text
+import std.collections
+
+def ecrire(s: String):
+    let _r = stdout_write(s)
+
+def main() -&gt; Int:
+    let facteur = 3
+    let nombres = [1, 2, 3, 4]
+    let total = collections.fold[Int, Int](nombres, 0, (acc, x) =&gt; acc + x * facteur)
+    ecrire(concat(&quot;total=&quot;, concat(text.vers_chaine[Int](total), &quot;\n&quot;)))
+    let p = util.deplace(util.Point(3, 4), 1, -1)
+    ecrire(concat(&quot;point=&quot;, concat(text.vers_chaine[util.Point](p), &quot;\n&quot;)))
+    ecrire(concat(&quot;somme=&quot;, concat(to_string(util.somme(p)), &quot;\n&quot;)))
+    return 0</code></pre>
+<pre class="sortie"><code>total=30
+point=(4, 3)
+somme=7</code></pre>
+<p>Relisez le programme en suivant les règles du chapitre :</p>
+<ul>
+<li><code>util.Point(3, 4)</code> : le constructeur du type public de
+<code>util</code>, qualifié par l’alias. Dans
+<code>vers_chaine[util.Point]</code>, l’argument de type est lui-même un
+nom qualifié.</li>
+<li>La lambda du <code>fold</code>,
+<code>(acc, x) =&gt; acc + x * facteur</code>, <strong>capture</strong>
+<code>facteur</code> (chapitre 11) : le module consommateur compose
+librement bibliothèque standard et fermetures.</li>
+<li><code>code_interne</code> est invisible depuis <code>main</code> :
+l’essayer serait TOM-NAME-006.</li>
+<li>L’<code>impl text.Affichable for Point</code> vit dans
+<code>util</code>, module du type : la règle de l’orphelin (chapitre 10)
+est respectée, et <code>vers_chaine[util.Point]</code> fonctionne sans
+que <code>std.text</code> ait jamais entendu parler de
+<code>Point</code>.</li>
+</ul>
+<p>:::idee Découper en modules : la méthode Un bon module TOM regroupe
+<strong>un sujet</strong> (un type et ses opérations, un format, un
+algorithme), publie <strong>le minimum</strong> (tout ce qui peut rester
+sans <code>pub</code> reste sans <code>pub</code>), et n’importe que ce
+qu’il utilise. Le graphe des modules, sans cycle, se lit alors comme un
+plan : les feuilles ne dépendent de rien, l’entrée dépend de tout.
+:::</p>
+<h2 id="loutillage-du-projet-tomc-fmt">12.5 L’outillage du projet :
+<code>tomc fmt</code></h2>
+<p>Dernier outil du chapitre, le formateur.
+<code>tomc fmt fichier.tom</code> <strong>réécrit le fichier en
+place</strong> dans le style canonique du langage — indentation de
+quatre espaces, espaces autour des opérateurs — et n’affiche rien.
+Aucune option de style : le format est celui du langage, décidé une
+fois.</p>
+<p>Un extrait avant formatage :</p>
+<pre class="text"><code>def main() -&gt; Int:
+    let x=1+2
+    return x</code></pre>
+<p>Après <code>tomc fmt</code>, le même fichier devient :</p>
+<pre class="text"><code>def main() -&gt; Int:
+    let x = 1 + 2
+    return x</code></pre>
+<p><span class="citation" data-cites="figure">@figure</span>: fmt | Un
+fichier TOM avant et après <code>tomc fmt</code> : le formateur réécrit
+le fichier en place, dans le style canonique du langage.</p>
+<p>La [[fig:fmt]] montre l’opération réelle sur ce fichier. Retenez le
+principe qui vaut pour tout l’outillage TOM — <code>check</code>,
+<code>build</code>, <code>run</code>, <code>test</code>,
+<code>fmt</code>, <code>ir</code>, <code>explain</code> : chaque
+commande fait une chose, avec des diagnostics stables et documentés.</p>
+<p>:::parallele Python : packages, <code>__init__</code> et importations
+Python organise le code en modules (un fichier <code>.py</code>) et en
+<em>packages</em> (un répertoire, historiquement marqué par
+<code>__init__.py</code>) ; <code>import a.b.c</code> ressemble beaucoup
+à TOM. Différences : en Python, tout nom non préfixé par <code>_</code>
+est de fait accessible (le <code>_</code> est une convention, pas un
+contrôle), là où <code>pub</code> de TOM est vérifié par le compilateur
+; les imports Python sont des exécutions — le module importé
+<em>tourne</em> — là où l’import TOM est une simple mise à disposition
+de déclarations ; et les cycles d’imports Python sont tolérés, avec des
+effets parfois subtils, là où TOM les refuse net (TOM-NAME-008). :::</p>
+<p>:::parallele Haskell : modules et listes d’exportation Haskell
+partage avec TOM l’idée « un fichier, un module », et sa déclaration
+<code>module M (f, T(..)) where</code> joue le rôle de <code>pub</code>
+: seuls les noms listés sont exportés. Haskell autorise en outre
+l’import qualifié (<code>import qualified Data.Text as T</code>),
+l’import de noms choisis et même l’import non qualifié — souplesse que
+TOM refuse au nom de la lisibilité : chez TOM, un nom étranger porte
+<strong>toujours</strong> son alias, et l’on sait d’un coup d’œil d’où
+vient chaque nom d’un programme. :::</p>
+<h2 id="résumé">Résumé</h2>
+<ul>
+<li><strong>Un fichier = un module</strong> ; <code>import a.b.c</code>
+charge <code>a/b/c.tom</code> (relatif au fichier, puis à la racine du
+projet) ; <code>import std.nom</code> charge la bibliothèque standard.
+L’<strong>alias</strong> est le dernier segment ; les noms étrangers
+sont toujours qualifiés. Imports en tête de fichier (TOM-PARSE-010),
+module introuvable (TOM-NAME-007), alias déjà pris (TOM-NAME-009).</li>
+<li>Seuls les noms <strong><code>pub</code></strong> sont visibles de
+l’extérieur (<strong>TOM-NAME-006</strong> sinon) ; un type
+<code>pub</code> expose constructeur, champs et variants. Un type est
+identifié par (module, nom). Les <strong>cycles</strong> d’imports sont
+refusés (<strong>TOM-NAME-008</strong>).</li>
+<li>Un projet se décrit par <strong><code>tom.toml</code></strong>
+(<code>name</code>, <code>version</code>, <code>entry</code>) ;
+<strong><code>tomc test</code></strong> exécute les
+<code>pub def test_…()</code> de <code>tests/*.tom</code> et rapporte
+PASS/FAIL par test.</li>
+<li>La bibliothèque standard : <strong><code>std.text</code></strong>
+(chaînes au niveau octet, trait <code>Affichable</code>),
+<strong><code>std.collections</code></strong> (<code>fold</code>,
+<code>find</code>, <code>count_if</code>, <code>reverse</code>,
+<code>concat_arrays</code>, <code>slice_array</code>),
+<strong><code>std.io</code></strong> (<code>read_text</code>,
+<code>write_text</code>, <code>read_bytes</code>,
+<code>write_bytes</code>, toutes en <code>Result</code>),
+<strong><code>std.time</code></strong>
+(<code>Instant</code>/<code>Duration</code> sur l’horloge monotone), et
+depuis la 1.4 <strong><code>std.json</code></strong>
+(<code>JsonValue</code> en liste ordonnée de paires, deux variants
+nombres, <code>JsonError</code> positionnée,
+<code>parse</code>/<code>stringify</code>/<code>pretty</code>/accesseurs,
+fonctions pures), <strong><code>std.path</code></strong> (chemins POSIX
+purement lexicaux : <code>join</code>, <code>normalize</code>,
+<code>filename</code>, <code>dirname</code>, <code>extension</code>,
+<code>stem</code>) et <strong><code>std.fs</code></strong> (le système
+de fichiers en dix fonctions impures ; enveloppes jamais nommées comme
+leurs primitives, OD-098 point 9) ; et depuis la 1.5
+<strong><code>std.math</code></strong> (constantes en fonctions,
+<code>log10</code>/ <code>log2</code> dérivés et documentés,
+<code>gcd</code>/<code>lcm</code>, classification des flottants —
+au-dessus des primitives libm du prélude étendu),
+<strong><code>std.encoding</code></strong> (hexadécimal et base64 RFC
+4648 sur les octets, erreurs en valeur <code>None</code>) et
+<strong><code>std.time</code></strong> étendu (horloge murale
+<code>WallTime</code>, temps civil UTC,
+<code>format_iso</code>/<code>format_duration</code>).
+<code>std.regex</code>, <code>std.process</code> et <code>std.env</code>
+sont reportés par décision motivée (OD-100).</li>
+<li><code>tomc fmt</code> réécrit un fichier en place dans le style
+canonique, sans option.</li>
+</ul>
+<h2 id="exercices">Exercices</h2>
+<h3 id="exercice-1-premier-découpage">Exercice 1 — Premier
+découpage</h3>
+<p>Reprenez un programme d’un chapitre précédent (par exemple la pile du
+chapitre 9) et découpez-le en deux modules : <code>pile.tom</code> (le
+type et ses opérations, avec le minimum de <code>pub</code>) et
+<code>main.tom</code> (l’entrée, qui importe <code>pile</code>). Quels
+noms devez-vous publier, et lesquels peuvent rester privés ?</p>
+<h3 id="exercice-2-diagnostiquer">Exercice 2 — Diagnostiquer</h3>
+<p>Pour chaque situation, donnez le diagnostic et la correction : (a) un
+programme appelle <code>atelier.secret()</code> où <code>secret</code>
+n’est pas <code>pub</code> ; (b) <code>a.tom</code> importe
+<code>b.tom</code> qui importe <code>a.tom</code> ; (c) un
+<code>import</code> placé après la première fonction du fichier ; (d)
+<code>import std.texte</code> (avec un « e » final).</p>
+<h3 id="exercice-3-un-projet-testé">Exercice 3 — Un projet testé</h3>
+<p>Créez un projet <code>chaines</code> avec un module
+<code>mots.tom</code> offrant une fonction
+<code>compte_voyelles(s: String) -&gt; Int</code> (voyelles ASCII) et un
+fichier <code>tests/tests_mots.tom</code> de trois tests au moins, dont
+un sur la chaîne vide. Faites passer <code>tomc test</code>, puis cassez
+volontairement la fonction et observez le rapport FAIL.</p>
+<h3 id="exercice-4-visite-de-std.collections">Exercice 4 — Visite de
+<code>std.collections</code></h3>
+<p>Sans utiliser de boucle, écrivez un programme qui, sur le tableau
+<code>[4, 8, 15, 16, 23, 42]</code>, calcule et affiche : le produit de
+tous les éléments (par <code>fold</code>), le premier élément divisible
+par 7 (par <code>find</code>), le nombre d’éléments pairs (par
+<code>count_if</code>), et le tableau renversé suivi du tableau
+d’origine, pour prouver que <code>reverse</code> ne modifie pas son
+argument.</p>
+<h3 id="exercice-5-journal-en-std.io-et-std.time">Exercice 5 — Journal
+en <code>std.io</code> et <code>std.time</code></h3>
+<p>Écrivez un programme qui lit un fichier <code>journal.txt</code>
+(s’il existe), y ajoute une ligne contenant la durée écoulée depuis un
+instant pris au démarrage (en millisecondes, par <code>std.time</code>),
+et réécrit le fichier. Traitez tous les <code>Result</code> par
+<code>match</code>. Quelle propriété de l’horloge monotone rend la durée
+affichée toujours positive ou nulle ?</p>
+<h3 id="exercice-6-concevoir-une-bibliothèque">Exercice 6 — Concevoir
+une bibliothèque</h3>
+<p>Esquissez (sur papier ou en TOM) une bibliothèque de trois modules
+pour manipuler des fractions : <code>fraction.tom</code> (le type et
+l’arithmétique), <code>fraction_io.tom</code> (lecture/écriture texte,
+en s’appuyant sur <code>std.text</code> et <code>std.io</code>), et un
+programme d’exemple. Dessinez le graphe d’imports, vérifiez qu’il est
+sans cycle, et justifiez pour chaque module la liste de ses noms
+<code>pub</code>.</p>
+<h3 id="exercice-7-encodages-et-calendrier-1.5">Exercice 7 — Encodages
+et calendrier (1.5)</h3>
+<ol type="a">
+<li>Sans exécuter, prédisez la sortie de
+<code>base64_encode_string("TO")</code> et de
+<code>hex_encode_string("TO")</code>, puis vérifiez par un programme.
+(b) Un programme affiche
+<code>format_iso(from_civil(Civil(2100, 2, 28, 23, 59, 59, 0)) + 1 s)</code>
+(en ajoutant 1 000 000 000 ns) : quelle date affiche-t-il, et pourquoi
+pas le 29 février ? (c) Pourquoi <code>log10(1000.0)</code> ne vaut-il
+pas exactement 3 dans <code>std.math</code>, et où cette perte est-elle
+documentée ?</li>
+</ol>
+</body>
+</html>

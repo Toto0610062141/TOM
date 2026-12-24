@@ -1,0 +1,359 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="" xml:lang="">
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <title>Données : `enum` et `struct` — Apprendre TOM</title>
+  <style>
+    code{white-space: pre-wrap;}
+    span.smallcaps{font-variant: small-caps;}
+    div.columns{display: flex; gap: min(4vw, 1.5em);}
+    div.column{flex: auto; overflow-x: auto;}
+    div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+    /* The extra [class] is a hack that increases specificity enough to
+       override a similar rule in reveal.js */
+    ul.task-list[class]{list-style: none;}
+    ul.task-list li input[type="checkbox"] {
+      font-size: inherit;
+      width: 0.8em;
+      margin: 0 0.8em 0.2em -1.6em;
+      vertical-align: middle;
+    }
+    .display.math{display: block; text-align: center; margin: 0.5rem auto;}
+  </style>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+<header id="title-block-header">
+<h1 class="title">Données : `enum` et `struct` — Apprendre TOM</h1>
+</header>
+<h1 id="données-enum-et-struct">Données : <code>enum</code> et
+<code>struct</code></h1>
+<h2 id="modéliser-le-programme-parle-du-monde">6.1 Modéliser : le
+programme parle du monde</h2>
+<p>Jusqu’ici, nos programmes manipulaient des nombres et des textes. Les
+programmes réels parlent de <em>choses</em> : un point du plan, un coup
+aux échecs, un utilisateur, une commande. Le chapitre des
+<em>Classes</em> du cours de Yunès pose la question fondatrice : comment
+passer du monde — des entités, leurs propriétés, leurs comportements — à
+leur représentation dans le programme ? La réponse de TOM n’est pas la
+classe à héritage des langages objets, mais un couple plus sobre et plus
+strict : le <strong><code>struct</code></strong>, qui regroupe des
+données, et l’<strong><code>enum</code></strong>, qui énumère des cas.
+Ce chapitre les présente, ainsi que la sémantique de valeur qui les rend
+prévisibles.</p>
+<h2 id="le-struct-regrouper-des-champs">6.2 Le <code>struct</code> :
+regrouper des champs</h2>
+<p>Un <code>struct</code> déclare un type nouveau comme un produit de
+<strong>champs</strong> nommés et typés :</p>
+<pre class="tomrun"><code>struct Point:
+    x: Int
+    y: Int
+
+def somme(p: Point) -&gt; Int:
+    return p.x + p.y
+
+def main() -&gt; Int:
+    let p = Point(3, 4)
+    let _a = stdout_write(concat(&quot;somme = &quot;, to_string(somme(p))))
+    let _b = stdout_write(concat(&quot;\ndeplace = &quot;, to_string(somme(Point(p.x + 1, p.y + 1)))))
+    let _c = stdout_write(&quot;\n&quot;)
+    return 0</code></pre>
+<pre class="sortie"><code>somme = 7
+deplace = 9</code></pre>
+<p>Le <strong>constructeur</strong> porte le nom du type et reçoit les
+champs <em>dans l’ordre de déclaration</em> : <code>Point(3, 4)</code>.
+L’accès à un champ se fait par <code>p.x</code> ; l’affectation de champ
+<code>p.x = v</code> est permise si <code>p</code> est une liaison
+<code>mut</code> — la mutation reste, comme toujours, déclarée et
+locale. Un type utilisateur porte un nom capitalisé, unique dans le
+fichier ; tenter de redéfinir un nom déjà pris (par un primitif, un
+autre type, ou un variant) est refusé (<code>TOM-NAME-005</code>). Les
+champs sont uniques dans leur <code>struct</code>.</p>
+<p>Un <code>struct</code> n’a ni méthodes ni héritage : les opérations
+sur un <code>Point</code> sont des <em>fonctions</em> qui le reçoivent
+en paramètre. Ce choix, qui surprend les habitués des classes, a une
+vertu : le graphe des opérations est plat et lisible, et le chapitre 10
+montrera comment les <em>traits</em> restaurent, sans héritage, la
+possibilité d’écrire des opérations communes à plusieurs types.</p>
+<h2 id="lenum-énumérer-les-cas">6.3 L’<code>enum</code> : énumérer les
+cas</h2>
+<p>Un <code>enum</code> déclare un type comme une
+<strong>alternative</strong> entre des <strong>variants</strong> nommés.
+Un variant peut porter des données (ses <em>charges</em>), entre
+parenthèses :</p>
+<pre class="tomrun"><code>enum Coup:
+    Prendre(Int)
+    Abandonner
+
+def decrire(c: Coup) -&gt; String:
+    let mut texte = &quot;&quot;
+    match c:
+        Prendre(n):
+            texte = concat(&quot;prendre &quot;, to_string(n))
+        Abandonner:
+            texte = &quot;abandonner&quot;
+    return texte
+
+def main() -&gt; Int:
+    let _a = stdout_write(concat(decrire(Prendre(3)), concat(&quot; / &quot;, decrire(Abandonner))))
+    let _b = stdout_write(&quot;\n&quot;)
+    return 0</code></pre>
+<pre class="sortie"><code>prendre 3 / abandonner</code></pre>
+<p>La construction d’un variant avec charges est un appel :
+<code>Prendre(3)</code> ; un variant sans charge s’utilise nu :
+<code>Abandonner</code>. Les noms de variants sont capitalisés et
+uniques <em>dans tout le fichier</em> — les constructeurs se résolvent
+par leur seul nom, sans préfixe. Dans un <code>match</code>, le motif
+<code>Prendre(n)</code> correspond au variant et lie sa charge à
+<code>n</code> ; les motifs peuvent s’imbriquer (un variant dans un
+variant) et se combiner aux motifs littéraux et au joker.</p>
+<p>La garantie du chapitre 5 devient ici un outil de conception : le
+<code>match</code> sur un <code>enum</code> doit couvrir <em>tous</em>
+les variants, ou comporter un <code>_</code>. Oublier un cas est refusé
+:</p>
+<pre class="tomerr"><code>enum Lumiere:
+    Rouge
+    Orange
+    Vert
+
+def action(l: Lumiere) -&gt; String:
+    let mut s = &quot;&quot;
+    match l:
+        Rouge:
+            s = &quot;stop&quot;
+        Vert:
+            s = &quot;allez-y&quot;
+    return s
+
+def main() -&gt; Int:
+    return 0</code></pre>
+<pre class="diag"><code>TOM-TYPE-011</code></pre>
+<p>Réfléchissez à ce que cela signifie à l’échelle d’un programme réel :
+le jour où l’on ajoute le variant <code>Clignotant</code> à
+<code>Lumiere</code>, le compilateur désigne <em>tous</em> les
+<code>match</code> devenus incomplets. La maintenance cesse d’être une
+chasse au trésor.</p>
+<p>:::idee Produit et somme : les deux formes de toute donnée Un
+<code>struct</code> est un <strong>produit</strong> : une valeur de
+<code>Point</code> contient un <code>x</code> <em>et</em> un
+<code>y</code>. Un <code>enum</code> est une <strong>somme</strong> :
+une valeur de <code>Coup</code> est <code>Prendre</code> <em>ou</em>
+<code>Abandonner</code>. Toute donnée composée de TOM — et, Haskell le
+montre depuis longtemps, de bien des langages — se ramène à ces deux
+formes combinées. Les langages objets atteignent des effets voisins par
+l’héritage (une classe mère, des sous-classes) ; la somme explicite a
+sur l’héritage un avantage décisif : la liste des cas est <em>close</em>
+et <em>connue du compilateur</em>, donc vérifiable exhaustivement.
+:::</p>
+<h2 id="sémantique-de-valeur-copier-plutôt-que-partager">6.4 Sémantique
+de valeur : copier plutôt que partager</h2>
+<p>Que vaut <code>let q = p</code> lorsque <code>p</code> est un
+<code>Point</code> ? En TOM, <code>q</code> reçoit une
+<strong>copie</strong> de la valeur : modifier ensuite <code>q.x</code>
+ne touche pas <code>p</code>. C’est la <strong>sémantique de
+valeur</strong>, et elle vaut pour les <code>struct</code>, les
+<code>enum</code>, et — sous une forme optimisée — pour les
+<code>Array</code> et les <code>String</code>.</p>
+<pre class="tomrun"><code>struct Point:
+    x: Int
+    y: Int
+
+def main() -&gt; Int:
+    let p = Point(1, 2)
+    let mut q = p
+    q.x = 99
+    let _a = stdout_write(concat(&quot;p.x = &quot;, concat(to_string(p.x), concat(&quot;, q.x = &quot;, to_string(q.x)))))
+    let _b = stdout_write(&quot;\n&quot;)
+    return 0</code></pre>
+<pre class="sortie"><code>p.x = 1, q.x = 99</code></pre>
+<p>Pour les tableaux, la copie intégrale à chaque liaison serait
+coûteuse ; TOM emploie le <strong>comptage de références</strong>
+assorti de la <strong>copie à l’écriture</strong> : deux tableaux
+peuvent partager le même stockage tant qu’aucun n’écrit ; la première
+écriture sur un tableau partagé le <em>détache</em> (copie de l’en-tête
+et des éléments) avant de modifier. Le comportement observable est
+exactement celui d’une copie — l’optimisation est invisible, sauf en
+performance. La [[fig:tableau-memoire]] montre la disposition mémoire
+qui rend ce mécanisme possible : un en-tête (compteur de références,
+longueur, capacité) suivi des éléments.</p>
+<p><span class="citation" data-cites="figure">@figure</span>:
+tableau-memoire | Disposition mémoire d’un <code>Array[T]</code> :
+l’en-tête partagé porte le compteur qui décide, à la première écriture,
+du détachement (copie à l’écriture).</p>
+<pre class="tomrun"><code>def main() -&gt; Int:
+    let a = [1, 2, 3]
+    let mut b = a
+    b[0] = 99
+    let _r = stdout_write(concat(to_string(a[0]), concat(&quot; &quot;, to_string(b[0]))))
+    let _s = stdout_write(&quot;\n&quot;)
+    return 0</code></pre>
+<pre class="sortie"><code>1 99</code></pre>
+<p>:::piege Le partage invisible des langages à références En Python,
+<code>b = a</code> sur une liste ne copie rien : <code>b[0] = 99</code>
+modifie aussi <code>a</code>, et ce partage implicite est une source
+inépuisable de bogues d’action à distance. En TOM, la question ne se
+pose pas : la valeur de <code>a</code> ne peut pas changer sous l’effet
+d’une écriture sur <code>b</code>. Si vous venez de Python, c’est
+probablement le changement d’habitude le plus rentable de ce livre.
+:::</p>
+<h2 id="légalité-structurelle">6.5 L’égalité structurelle</h2>
+<p>Comparer deux valeurs composées se fait par <code>==</code> et
+<code>!=</code>, définis <strong>structurellement</strong> : deux
+<code>struct</code> sont égaux si leurs champs sont égaux dans l’ordre ;
+deux <code>enum</code> s’ils portent le même variant avec des charges
+égales ; deux tableaux s’ils ont même longueur et des éléments égaux
+dans l’ordre. La règle est récursive : elle descend dans les composants,
+qui doivent eux-mêmes être comparables (les types fonction et
+<code>Unit</code> ne le sont pas ; comparer des <code>Unit</code> est
+refusé par <code>TOM-TYPE-006</code>). Les opérateurs d’ordre
+(<code>&lt;</code>, <code>&lt;=</code>…) restent, eux, réservés aux
+nombres : il n’y a pas d’ordre naturel des points ou des coups.</p>
+<pre class="tomrun"><code>struct Point:
+    x: Int
+    y: Int
+
+def main() -&gt; Int:
+    let memes = [1, 2, 3] == [1, 2, 3]
+    let meme_point = Point(3, 4) == Point(3, 4)
+    let _a = stdout_write(concat(bool_to_string(memes), concat(&quot; &quot;, bool_to_string(meme_point))))
+    let _b = stdout_write(&quot;\n&quot;)
+    return 0</code></pre>
+<pre class="sortie"><code>true true</code></pre>
+<h2 id="types-récursifs">6.6 Types récursifs</h2>
+<p>Un type peut se mentionner lui-même, à condition de passer par une
+indirection — un <code>Array</code> ou un autre type composé —, faute de
+quoi sa taille serait infinie et le compilateur le refuse. L’exemple
+canonique est la liste chaînée par tableaux… ou, plus directement,
+l’arbre :</p>
+<pre class="tomrun"><code>enum Arbre:
+    Feuille(Int)
+    Noeud(Array[Arbre])
+
+def somme_arbre(a: Arbre) -&gt; Int:
+    let mut total = 0
+    match a:
+        Feuille(v):
+            total = v
+        Noeud(enfants):
+            for e in enfants:
+                total += somme_arbre(e)
+    return total
+
+def main() -&gt; Int:
+    let a = Noeud([Feuille(1), Noeud([Feuille(2), Feuille(3)]), Feuille(4)])
+    let _r = stdout_write(concat(to_string(somme_arbre(a)), &quot;\n&quot;))
+    return 0</code></pre>
+<pre class="sortie"><code>10</code></pre>
+<h2 id="exemple-développé-les-pièces-dun-échiquier">6.7 Exemple
+développé : les pièces d’un échiquier</h2>
+<p>Terminons par un modèle qui servira de fil discret jusqu’au projet
+final du chapitre 16 : les pièces d’échecs. Un <code>enum</code> pour la
+pièce (avec le camp comme charge ou comme type compagnon), un
+<code>struct</code> pour la case, et un <code>match</code> pour la
+valeur matérielle :</p>
+<pre class="tomrun"><code>enum Piece:
+    Pion
+    Cavalier
+    Fou
+    Tour
+    Dame
+    Roi
+
+pure def valeur(p: Piece) -&gt; Int:
+    let mut v = 0
+    match p:
+        Pion:
+            v = 100
+        Cavalier:
+            v = 300
+        Fou:
+            v = 300
+        Tour:
+            v = 500
+        Dame:
+            v = 900
+        Roi:
+            v = 0
+    return v
+
+def main() -&gt; Int:
+    let armee = [Dame, Tour, Cavalier, Pion, Pion]
+    let mut total = 0
+    for p in armee:
+        total += valeur(p)
+    let _r = stdout_write(concat(&quot;matériel : &quot;, concat(to_string(total), &quot;\n&quot;)))
+    return 0</code></pre>
+<pre class="sortie"><code>matériel : 1900</code></pre>
+<p>Notez que <code>valeur</code> est déclarée <code>pure</code> : elle
+ne fait que calculer. Et notez ce qui se passerait si une sixième pièce
+apparaissait dans l’<code>enum</code> : le <code>match</code> de
+<code>valeur</code> deviendrait non exhaustif, et le compilateur
+exigerait sa mise à jour. La donnée et ses traitements vieillissent
+ensemble, sous surveillance.</p>
+<p>:::parallele Classes contre types algébriques Le cours de Yunès
+montre comment le C++ modélise par classes : état encapsulé, méthodes,
+puis héritage pour la spécialisation. Haskell modélise par <em>types
+algébriques</em> : <code>data Piece = Pion | Cavalier | …</code>,
+produits par des enregistrements — exactement le couple
+<code>enum</code>/<code>struct</code> de TOM, qui en hérite presque tel
+quel. Python, sans classes obligatoires, utilise souvent des tuples, des
+dictionnaires ou des <code>dataclasses</code> sans garantie
+d’exhaustivité. La position de TOM est celle de Haskell, pour une raison
+que le chapitre 10 nuancera : la donnée est <em>close</em> (la liste des
+cas est finie et connue), tandis que le comportement ouvert — ajouter
+des opérations — sera l’affaire des traits, pas de l’héritage. :::</p>
+<h2 id="résumé">Résumé</h2>
+<ul>
+<li><code>struct</code> = produit de champs nommés ; constructeur
+positionnel ; accès <code>p.champ</code> ; pas de méthodes ni
+d’héritage.</li>
+<li><code>enum</code> = somme de variants, avec charges ; construction
+par appel ou nom nu ; noms de variants uniques dans le fichier.</li>
+<li><code>match</code> sur les types composés : motifs constructeurs,
+imbrication, exhaustivité vérifiée (<code>TOM-TYPE-011</code>).</li>
+<li>Sémantique de valeur partout : copies pour
+<code>struct</code>/<code>enum</code>, comptage de références et copie à
+l’écriture pour <code>Array</code>/<code>String</code>.</li>
+<li>Égalité structurelle <code>==</code>/<code>!=</code> récursive ; pas
+d’opérateurs d’ordre sur les composés.</li>
+<li>Types récursifs par indirection (<code>Array</code>).</li>
+</ul>
+<h2 id="exercices">Exercices</h2>
+<h3 id="exercice-1-un-rectangle-bien-élevé">Exercice 1 — Un rectangle
+bien élevé</h3>
+<p>Déclarez <code>struct Rectangle: largeur: Int, hauteur: Int</code>,
+puis les fonctions pures <code>aire</code>, <code>perimetre</code> et
+<code>est_carre</code>. Que se passe-t-il si l’on construit
+<code>Rectangle(3)</code> ? Et <code>Rectangle(3, 4, 5)</code> ? Lisez
+les diagnostics.</p>
+<h3 id="exercice-2-les-feux-tricolores-suite">Exercice 2 — Les feux
+tricolores, suite</h3>
+<p>reprenez l’<code>enum Lumiere</code> de la section 6.3, complétez
+<code>action</code>, puis ajoutez le variant <code>Clignotant</code>.
+Laissez le compilateur vous guider : listez tous les endroits qu’il
+désigne, et traitez chacun.</p>
+<h3 id="exercice-3-formes-et-périmètres">Exercice 3 — Formes et
+périmètres</h3>
+<p>Modélisez des formes géométriques par un <code>enum Forme</code>
+(<code>Cercle(Int)</code> pour le rayon, <code>Carre(Int)</code> pour le
+côté, <code>Rectangle(Int, Int)</code>), et écrivez par
+<code>match</code> une fonction <code>aire_approx</code> qui rend l’aire
+(pour le cercle, utilisez <code>3</code> comme approximation entière de
+π… puis une version <code>Float</code> avec <code>3.14159</code>).</p>
+<h3 id="exercice-4-copie-ou-partage">Exercice 4 — Copie ou partage
+?</h3>
+<p>Prédisez, puis vérifiez par programme : (a)
+<code>let a = [1, 2]</code> ; <code>let b = a</code> ; peut-on écrire
+<code>b[0] = 9</code> ? pourquoi ? (b) Même question avec
+<code>let mut b = a</code> : que valent <code>a[0]</code> et
+<code>b[0]</code> après <code>b[0] = 9</code> ? (c) Même expérience avec
+un <code>struct</code> contenant un champ <code>Array[Int]</code>.</p>
+<h3 id="exercice-5-un-arbre-de-plus">Exercice 5 — Un arbre de plus</h3>
+<p>Étendez l’<code>Arbre</code> de la section 6.6 d’une fonction
+<code>profondeur</code> (une feuille est de profondeur 1) et d’une
+fonction <code>nombre_de_feuilles</code>. Testez sur l’arbre du chapitre
+et sur <code>Feuille(7)</code> seul.</p>
+</body>
+</html>

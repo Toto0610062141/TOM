@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="" xml:lang="">
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <title>Fonctions et pureté — Apprendre TOM</title>
+  <style>
+    code{white-space: pre-wrap;}
+    span.smallcaps{font-variant: small-caps;}
+    div.columns{display: flex; gap: min(4vw, 1.5em);}
+    div.column{flex: auto; overflow-x: auto;}
+    div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+    /* The extra [class] is a hack that increases specificity enough to
+       override a similar rule in reveal.js */
+    ul.task-list[class]{list-style: none;}
+    ul.task-list li input[type="checkbox"] {
+      font-size: inherit;
+      width: 0.8em;
+      margin: 0 0.8em 0.2em -1.6em;
+      vertical-align: middle;
+    }
+    .display.math{display: block; text-align: center; margin: 0.5rem auto;}
+  </style>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+<header id="title-block-header">
+<h1 class="title">Fonctions et pureté — Apprendre TOM</h1>
+</header>
+<h1 id="fonctions-et-pureté">Fonctions et pureté</h1>
+<h2 id="définir-une-fonction">4.1 Définir une fonction</h2>
+<p>Une <strong>fonction</strong> est un calcul nommé, paramétré et typé.
+Sa déclaration donne, dans l’ordre : le mot-clé <code>def</code>, le
+nom, les <strong>paramètres</strong> entre parenthèses — chacun avec son
+nom <em>et</em> son type —, le type de retour après <code>-&gt;</code>,
+et le <strong>corps</strong> : un bloc indenté d’instructions qui se
+termine par <code>return</code> (ou rend <code>Unit</code> si aucun type
+de retour n’est déclaré).</p>
+<pre class="tomrun"><code>def carre(x: Int) -&gt; Int:
+    return x * x
+
+def saluer(nom: String) -&gt; String:
+    return concat(&quot;Bonjour, &quot;, concat(nom, &quot; !&quot;))
+
+def main() -&gt; Int:
+    let _a = stdout_write(concat(to_string(carre(7)), &quot;\n&quot;))
+    let _b = stdout_write(concat(saluer(&quot;Ada&quot;), &quot;\n&quot;))
+    return 0</code></pre>
+<pre class="sortie"><code>49
+Bonjour, Ada !</code></pre>
+<p>Trois règles structurent toutes les fonctions TOM :</p>
+<ul>
+<li><strong>Les signatures sont explicites.</strong> Les types des
+paramètres et du retour s’écrivent toujours ; le compilateur ne les
+infère pas. Une signature est un contrat de lecture autant que de
+vérification.</li>
+<li><strong>Pas de surcharge.</strong> Deux fonctions du même fichier ne
+peuvent pas porter le même nom, même avec des paramètres différents : le
+nom désigne une seule fonction. (Le chapitre 10 montrera comment les
+traits offrent une forme contrôlée de spécialisation par type.)</li>
+<li><strong>Les fonctions sont visibles dans tout le fichier.</strong>
+Une fonction peut en appeler une autre déclarée plus bas, et deux
+fonctions peuvent s’appeler mutuellement (§4.4). En revanche, il
+n’existe pas de fonction <em>imbriquée</em> : toute fonction se déclare
+au niveau du fichier.</li>
+</ul>
+<p>L’<strong>appel</strong> s’écrit <code>nom(arguments)</code>, les
+arguments étant évalués de gauche à droite. Une fonction qui ne rend
+rien d’utile omet le <code>-&gt; Type</code> : elle rend
+<code>Unit</code>, et son corps peut se terminer sans
+<code>return</code>, ou par un <code>return</code> nu.</p>
+<h2 id="la-valeur-de-retour-et-les-sorties-anticipées">4.2 La valeur de
+retour et les sorties anticipées</h2>
+<p><code>return expression</code> évalue l’expression, termine l’appel
+en cours et rend la valeur à l’appelant. Il peut apparaître plusieurs
+fois : chaque chemin du corps doit, soit atteindre un
+<code>return</code> du bon type, soit — pour les fonctions
+<code>Unit</code> — atteindre la fin du bloc. Un usage idiomatique
+consiste à traiter les cas simples d’abord et à « sortir tôt » :</p>
+<pre class="tomrun"><code>def mention(note: Int) -&gt; String:
+    if note &lt; 0:
+        return &quot;note invalide&quot;
+    if note &lt; 10:
+        return &quot;ajourné&quot;
+    if note &lt; 12:
+        return &quot;passable&quot;
+    if note &lt; 16:
+        return &quot;bien&quot;
+    return &quot;excellent&quot;
+
+def main() -&gt; Int:
+    let _a = stdout_write(concat(mention(9), concat(&quot; / &quot;, mention(15))))
+    let _b = stdout_write(&quot;\n&quot;)
+    return 0</code></pre>
+<pre class="sortie"><code>ajourné / bien</code></pre>
+<p>:::piege Oublier un chemin Si une fonction déclarée
+<code>-&gt; Int</code> peut atteindre la fin de son corps sans
+<code>return</code>, le compilateur la refuse : chaque chemin doit
+rendre une valeur du type annoncé. C’est une conséquence directe du
+typage des signatures : l’appelant compte sur un <code>Int</code>, il
+n’est pas question de lui rendre « rien » sur un chemin oublié. Relisez
+vos fins de fonction : le cas général doit y figurer, pas seulement les
+cas particuliers. :::</p>
+<h2 id="fonctions-pures-fonctions-impures">4.3 Fonctions pures,
+fonctions impures</h2>
+<p>Revenons à la notion du chapitre 2. Une fonction est
+<strong>pure</strong> si son résultat ne dépend que de ses arguments et
+si elle n’a aucun effet sur le monde. <code>carre</code> et
+<code>mention</code> ci-dessus sont pures. <code>main</code> ne l’est
+pas : elle affiche. TOM permet de <em>déclarer</em> cette propriété par
+le mot-clé <code>pure</code>, placé avant <code>def</code> :</p>
+<pre class="tomrun"><code>pure def triple(x: Int) -&gt; Int:
+    return 3 * x
+
+pure def aire_carre(cote: Int) -&gt; Int:
+    return triple(cote) * cote / 3
+
+def main() -&gt; Int:
+    let _r = stdout_write(concat(to_string(aire_carre(5)), &quot;\n&quot;))
+    return 0</code></pre>
+<pre class="sortie"><code>25</code></pre>
+<p>La déclaration est <strong>vérifiée</strong> : une fonction
+<code>pure</code> ne peut appeler que des fonctions pures. Le prélude
+classe ses fonctions : <code>to_string</code>, <code>concat</code>,
+<code>parse_int</code>, les mathématiques sont pures ;
+<code>stdout_write</code>, <code>stdin_read_line</code>,
+<code>random_int</code>, les accès aux fichiers sont impures. Tenter
+d’afficher depuis une fonction pure est refusé à la compilation :</p>
+<pre class="tomerr"><code>pure def bavarde(x: Int) -&gt; Int:
+    let _r = stdout_write(&quot;je calcule&quot;)
+    return x * 2
+
+def main() -&gt; Int:
+    return 0</code></pre>
+<pre class="diag"><code>TOM-TYPE-013</code></pre>
+<p>Le diagnostic <code>TOM-TYPE-013</code> est la sentinelle de la
+pureté. Remarquez le mécanisme : la pureté se <em>propage</em> — si
+<code>aire_carre</code> appelle <code>triple</code>, la pureté de
+<code>triple</code> doit être établie pour que celle
+d’<code>aire_carre</code> le soit. En lisant une signature
+<code>pure def</code>, vous savez donc quelque chose de fort :
+<em>tout</em> le calcul en aval est sans effet. Inversement, une
+fonction sans <code>pure</code> peut tout faire — et c’est pourquoi les
+bibliothèques bien écrites déclarent <code>pure</code> partout où c’est
+vrai : c’est une documentation que la machine relit à chaque
+compilation.</p>
+<p>Deux précisions importantes. D’abord, appeler une <em>valeur</em>
+fonction (chapitre 11) depuis une fonction pure est en général refusé :
+la pureté d’une fonction reçue en argument est inconnue. Ensuite,
+<code>main</code> elle-même peut être déclarée
+<code>pure def main</code> — à condition de ne rien afficher ni lire :
+un tel programme calcule et rend son code de sortie, rien de plus.</p>
+<p>:::idee La pureté est un fait vérifié, pas une intention Dans
+beaucoup de langages, « cette fonction est pure » est un commentaire que
+rien ne contrôle. En TOM, c’est une propriété du programme au même titre
+que les types : déclarée dans la signature, propagée par les appels,
+sanctionnée par <code>TOM-TYPE-013</code>. Nous verrons qu’elle sert de
+fondation aux contrats (chapitre 7), aux opérations fonctionnelles
+(chapitre 11) et aux effets des zêtas (chapitre 15). :::</p>
+<h2 id="récursion">4.4 Récursion</h2>
+<p>Une fonction peut s’appeler elle-même : c’est la
+<strong>récursion</strong>. La définition récursive classique comporte
+un <em>cas de base</em> (qui termine) et un <em>cas inductif</em> (qui
+se ramène au cas de base) :</p>
+<pre class="tomrun"><code>def factorielle(n: Int) -&gt; Int:
+    if n &lt;= 1:
+        return 1
+    return n * factorielle(n - 1)
+
+def main() -&gt; Int:
+    let _r = stdout_write(concat(to_string(factorielle(10)), &quot;\n&quot;))
+    return 0</code></pre>
+<pre class="sortie"><code>3628800</code></pre>
+<p>Deux fonctions peuvent aussi s’appeler l’une l’autre —
+<strong>récursion mutuelle</strong> —, puisque les fonctions sont
+visibles dans tout le fichier :</p>
+<pre class="tomrun"><code>def pair(n: Int) -&gt; Bool:
+    if n == 0:
+        return true
+    return impair(n - 1)
+
+def impair(n: Int) -&gt; Bool:
+    if n == 0:
+        return false
+    return pair(n - 1)
+
+def main() -&gt; Int:
+    let _r = stdout_write(concat(bool_to_string(pair(10)), concat(&quot; &quot;, bool_to_string(impair(7)))))
+    let _s = stdout_write(&quot;\n&quot;)
+    return 0</code></pre>
+<pre class="sortie"><code>true true</code></pre>
+<p>La récursion consomme de la <strong>pile d’appels</strong> : chaque
+appel en cours occupe un cadre en mémoire. Une récursion trop profonde —
+par exemple <code>pair(10_000_000)</code> — épuise la pile et provoque
+l’erreur fatale <code>TOM-RUN-007</code>. TOM ne transforme pas les
+appels récursifs terminaux en boucles : lorsqu’un calcul doit itérer
+très longtemps, écrivez une boucle (chapitre 5). La récursion est
+l’outil des problèmes <em>structurellement</em> récursifs — arbres,
+expressions, divisions du problème —, pas un substitut universel à
+l’itération.</p>
+<p>:::parallele Définir et appeler : Python, Haskell, TOM Python définit
+par <code>def nom(x):</code> sans types obligatoires (les annotations y
+sont consultatives) et laisse les fonctions se déclarer n’importe où, y
+compris dans d’autres fonctions ; la pureté n’y est qu’une convention.
+Haskell définit par équations — <code>carre x = x * x</code> — et
+<em>toutes</em> ses fonctions sont pures, les effets étant relégués dans
+des types spéciaux ; la récursion y est l’outil d’itération principal,
+les boucles n’existant pas. TOM prend le milieu qui le caractérise :
+syntaxe impérative explicite (paramètres typés, <code>return</code>),
+pureté optionnelle mais vérifiée, récursion disponible mais boucles
+assumées. Aucune de ces positions n’est « la bonne » dans l’absolu ;
+elles se jugent aux erreurs qu’elles préviennent. :::</p>
+<h2 id="un-avant-goût-des-contrats">4.5 Un avant-goût des contrats</h2>
+<p>Il manque encore quelque chose à nos fonctions : exprimer <em>ce
+qu’elles supposent</em> et <em>ce qu’elles garantissent</em>. Que se
+passe-t-il si l’on appelle <code>factorielle(-3)</code> ? Le programme
+boucle… non : <code>n &lt;= 1</code> termine immédiatement et rend 1 —
+un résultat faux en silence, le pire des mondes. TOM permet d’attacher à
+la fonction des <strong>clauses de contrat</strong>, en tête de son
+corps : <code>requires</code> pour la précondition (ce que l’appelant
+doit garantir), <code>ensures</code> pour la postcondition (ce que la
+fonction garantit, avec le mot <code>result</code> pour désigner sa
+valeur de retour) :</p>
+<pre class="tomrun"><code>def factorielle(n: Int) -&gt; Int:
+    requires n &gt;= 0
+    ensures result &gt;= 1
+    if n &lt;= 1:
+        return 1
+    return n * factorielle(n - 1)
+
+def main() -&gt; Int:
+    let _r = stdout_write(concat(to_string(factorielle(5)), &quot;\n&quot;))
+    return 0</code></pre>
+<pre class="sortie"><code>120</code></pre>
+<p>Avec ce contrat, <code>factorielle(-3)</code> n’est plus un mensonge
+silencieux : c’est une violation détectée, erreur fatale
+<code>TOM-RUN-011</code>. Le chapitre 7 est entièrement consacré aux
+contrats — leur vérification à l’exécution, le prouveur qui démontre
+certaines clauses à la compilation, et l’honnêteté requise sur ce qui
+est prouvé et ce qui ne l’est pas. Pour l’instant, retenez la place de
+la notion : le contrat fait partie de la <em>signature élargie</em> de
+la fonction ; il se lit comme elle et se vérifie comme les types.</p>
+<h2 id="résumé">Résumé</h2>
+<ul>
+<li>Une fonction se déclare
+<code>def nom(param: Type, …) -&gt; Type:</code> ; signatures toujours
+explicites, pas de surcharge, visibilité dans tout le fichier, pas
+d’imbrication.</li>
+<li><code>return</code> termine l’appel ; chaque chemin doit rendre le
+type annoncé.</li>
+<li><code>pure def</code> déclare la pureté ; le compilateur la propage
+et la sanctionne (<code>TOM-TYPE-013</code>). Les fonctions du prélude
+sont classées pures ou impures.</li>
+<li>Récursion simple et mutuelle ; la profondeur est bornée par la pile
+(<code>TOM-RUN-007</code>) — les longues itérations relèvent des
+boucles.</li>
+<li>Les contrats (<code>requires</code>/<code>ensures</code>) prolongent
+la signature ; aperçu ici, traitement complet au chapitre 7.</li>
+</ul>
+<h2 id="exercices">Exercices</h2>
+<h3 id="exercice-1-fonctions-élémentaires">Exercice 1 — Fonctions
+élémentaires</h3>
+<p>Écrivez <code>pure def maximum(a: Int, b: Int) -&gt; Int</code>, puis
+<code>pure def maximum3(a: Int, b: Int, c: Int) -&gt; Int</code> en
+réutilisant <code>maximum</code>. Testez les deux sur des valeurs qui
+distinguent tous les cas (égalités comprises).</p>
+<h3 id="exercice-2-provoquer-la-sentinelle">Exercice 2 — Provoquer la
+sentinelle</h3>
+<p>Déclarez une fonction <code>pure</code> qui appelle
+<code>random_int</code>. Quel diagnostic obtenez-vous ? Retirez ensuite
+le mot <code>pure</code> de la <em>bonne</em> fonction pour faire taire
+le compilateur — il y a un choix à faire : laquelle des deux fonctions
+devait changer, et pourquoi ?</p>
+<h3 id="exercice-3-fibonacci-deux-fois">Exercice 3 — Fibonacci deux
+fois</h3>
+<p>Écrivez <code>fib</code> récursive naïve (cas de base
+<code>n &lt; 2</code>), puis une version itérative avec deux
+<code>let mut</code>. Comparez le temps d’exécution ressenti pour
+<code>fib(30)</code> dans les deux versions. Qu’en déduisez-vous sur la
+récursion naïve ?</p>
+<h3 id="exercice-4-un-contrat-qui-parle">Exercice 4 — Un contrat qui
+parle</h3>
+<p>Ajoutez à <code>somme_jusqua</code> du chapitre 1 un contrat complet
+: précondition sur <code>n</code>, postcondition reliant
+<code>result</code> et <code>n</code> dans le cas <code>n == 0</code> et
+<code>n == 1</code>. Appelez-la avec <code>-1</code> depuis
+<code>main</code> et lisez le diagnostic obtenu.</p>
+</body>
+</html>

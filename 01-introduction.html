@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="" xml:lang="">
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <title>Introduction : un premier programme, et ce qu'il révèle — Apprendre TOM</title>
+  <style>
+    code{white-space: pre-wrap;}
+    span.smallcaps{font-variant: small-caps;}
+    div.columns{display: flex; gap: min(4vw, 1.5em);}
+    div.column{flex: auto; overflow-x: auto;}
+    div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+    /* The extra [class] is a hack that increases specificity enough to
+       override a similar rule in reveal.js */
+    ul.task-list[class]{list-style: none;}
+    ul.task-list li input[type="checkbox"] {
+      font-size: inherit;
+      width: 0.8em;
+      margin: 0 0.8em 0.2em -1.6em;
+      vertical-align: middle;
+    }
+    .display.math{display: block; text-align: center; margin: 0.5rem auto;}
+  </style>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+<header id="title-block-header">
+<h1 class="title">Introduction : un premier programme, et ce qu'il
+révèle — Apprendre TOM</h1>
+</header>
+<h1
+id="introduction-un-premier-programme-et-ce-quil-révèle">Introduction :
+un premier programme, et ce qu’il révèle</h1>
+<h2 id="quest-ce-quun-programme">1.1 Qu’est-ce qu’un programme ?</h2>
+<p>Un <strong>programme</strong> est un texte. Cette phrase, banale en
+apparence, est la première idée sérieuse de ce livre : avant d’être une
+suite d’actions exécutées par une machine, un programme est un document
+écrit dans une langue artificielle — un <strong>langage de
+programmation</strong> —, lu par deux lecteurs très différents : la
+machine, qui l’exécute, et l’être humain, qui le comprend, le corrige et
+le fait évoluer. Toute la conception de TOM découle de cette double
+lecture : la syntaxe sert la lisibilité humaine, la rigueur sert la
+machine, et le compilateur est l’arbitre qui vérifie que les deux
+lectures coïncident.</p>
+<p>Le <strong>compilateur</strong> de TOM s’appelle <code>tomc</code>.
+Son travail : lire un fichier source (extension <code>.tom</code>),
+vérifier qu’il respecte les règles du langage — on dit qu’il est
+<em>bien formé</em> et <em>bien typé</em> —, puis produire un
+<strong>exécutable</strong>, c’est-à-dire un fichier que le système peut
+lancer directement. Si le programme enfreint une règle,
+<code>tomc</code> n’émet pas d’exécutable : il émet un
+<strong>diagnostic</strong>, un message précis qui indique le fichier,
+la ligne, la colonne et un code stable comme <code>TOM-TYPE-001</code>.
+Nous apprendrons à lire ces diagnostics dès ce chapitre : ils sont la
+moitié du dialogue avec le langage.</p>
+<p>:::idee Le programme est un texte, le compilateur est son premier
+lecteur Un programme TOM n’existe comme exécutable que si
+<code>tomc</code> a pu le lire <em>et</em> le vérifier entièrement. Une
+erreur de compilation n’est pas un échec : c’est le compilateur qui fait
+son travail de lecteur exigeant, avant que la machine — et vos
+utilisateurs — ne subissent l’erreur. :::</p>
+<h2 id="installer-et-vérifier-loutil">1.2 Installer et vérifier
+l’outil</h2>
+<p>Le kit de développement TOM fournit <code>tomc</code> pour Linux. Une
+fois le kit installé, la première chose à faire est de vérifier que
+l’outil répond, et d’apprendre son numéro de version : toute la
+documentation du langage, y compris ce livre, est écrite pour une
+version précise — ici, TOM 1.6 et <code>tomc</code> 2.0.0.</p>
+<p><span class="citation" data-cites="figure">@figure</span>: version |
+La commande <code>tomc --version</code>, et <code>tomc explain</code>
+qui documente chaque code de diagnostic : ici <code>TOM-TYPE-001</code>,
+« types incompatibles ».</p>
+<p>La [[fig:version]] montre deux commandes. La première,
+<code>tomc --version</code>, répond
+<code>tomc 2.0.0 (TOM 1.6, backends C11, LLVM et natif)</code> : nous
+verrons au chapitre 14 ce que sont ces trois <em>backends</em>. La
+seconde, <code>tomc explain TOM-TYPE-001</code>, montre que chaque
+diagnostic possède une fiche : sévérité, description, statut. Retenez ce
+réflexe : <strong>devant un code inconnu, <code>tomc explain</code>
+avant toute recherche</strong>.</p>
+<h2 id="le-premier-programme">1.3 Le premier programme</h2>
+<p>Voici le programme TOM le plus simple qui fasse quelque chose de
+visible. Écrivez-le dans un fichier nommé <code>bonjour.tom</code> :</p>
+<pre class="tomrun"><code># Bonjour TOM : affiche une ligne et rend le code de sortie 0.
+def main() -&gt; Int:
+    let _r = stdout_write(&quot;Bonjour, TOM !\n&quot;)
+    return 0</code></pre>
+<pre class="sortie"><code>Bonjour, TOM !</code></pre>
+<p>La [[fig:premier-programme]] montre l’exécution réelle de ce
+programme par la commande <code>tomc run bonjour.tom</code> :
+<code>tomc</code> compile le fichier, lance l’exécutable produit, et
+celui-ci affiche <code>Bonjour, TOM !</code>.</p>
+<p><span class="citation" data-cites="figure">@figure</span>:
+premier-programme | Première exécution : <code>tomc run</code> compile
+puis lance le programme, qui affiche son unique ligne.</p>
+<p>Lisons ce programme ligne par ligne, car chaque ligne contient une
+notion que les chapitres suivants développeront.</p>
+<ul>
+<li>La première ligne commence par <code>#</code> : c’est un
+<strong>commentaire</strong>, un texte destiné au lecteur humain, ignoré
+par le compilateur.</li>
+<li><code>def main() -&gt; Int:</code> déclare une
+<strong>fonction</strong> nommée <code>main</code>. Toute fonction TOM
+se déclare par <code>def</code>, suivi de son nom, de ses paramètres
+entre parenthèses (ici, aucun), puis — après <code>-&gt;</code> — de son
+<strong>type de retour</strong> : <code>main</code> rend un
+<code>Int</code>, un nombre entier. Le <code>:</code> final ouvre un
+<strong>bloc</strong> : les lignes indentées qui suivent appartiennent à
+la fonction.</li>
+<li>L’indentation — quatre espaces — est <strong>significative</strong>
+: elle fait partie de la syntaxe, comme en Python. Il n’y a ni accolades
+ni points-virgules en TOM.</li>
+<li><code>stdout_write("Bonjour, TOM !\n")</code>
+<strong>appelle</strong> la fonction <code>stdout_write</code>, fournie
+par le langage, qui écrit une <strong>chaîne de caractères</strong> (le
+texte entre guillemets) sur la <em>sortie standard</em> — le terminal,
+en pratique. Le <code>\n</code> est une notation spéciale dans la chaîne
+: elle désigne le caractère de fin de ligne.</li>
+<li><code>stdout_write</code> ne rend pas « rien » : elle rend un
+résultat qui peut signaler un échec d’écriture. La ligne commence donc
+par <code>let _r =</code> : elle <strong>lie</strong> ce résultat à un
+nom, <code>_r</code>, pour signifier « je sais que cette valeur existe
+et je choisis de ne pas l’examiner ici ». Le chapitre 8 expliquera ce
+que ce résultat contient et pourquoi TOM tient à ce qu’on ne l’ignore
+pas en silence.</li>
+<li><code>return 0</code> termine la fonction en rendant la valeur
+<code>0</code>. Pour <code>main</code>, cette valeur est le <strong>code
+de sortie</strong> du programme : par convention universelle,
+<code>0</code> signifie « tout s’est bien passé ». TOM exige que ce code
+soit entre 0 et 255.</li>
+</ul>
+<p>:::idee Le point d’entrée Tout programme TOM exécutable possède
+exactement une fonction <code>main</code>, de type
+<code>-&gt; Int</code>. Sans elle, <code>tomc</code> refuse de produire
+un exécutable : c’est le diagnostic <code>TOM-NAME-004</code>, « point
+d’entrée main absent ». Les bibliothèques et les exemples de ce livre
+qui n’ont pas de <code>main</code> sont des <em>fragments</em> : ils
+seront toujours complétés, tôt ou tard, par un programme qui les
+utilise. :::</p>
+<h2 id="compiler-vérifier-exécuter-trois-verbes-à-distinguer">1.4
+Compiler, vérifier, exécuter : trois verbes à distinguer</h2>
+<p><code>tomc</code> offre plusieurs sous-commandes, que ce livre
+emploiera constamment. Il faut les distinguer dès maintenant, car elles
+ne demandent pas la même chose au compilateur.</p>
+<ul>
+<li><code>tomc check fichier.tom</code> : vérifie le programme (syntaxe,
+noms, types, contrats déclarés) sans produire d’exécutable. C’est la
+commande de travail quotidien : rapide, elle répond « rien à signaler »
+par son silence et son code de sortie 0, ou elle émet des
+diagnostics.</li>
+<li><code>tomc build fichier.tom</code> : vérifie, puis produit un
+exécutable (option <code>-o</code> pour son nom).</li>
+<li><code>tomc run fichier.tom</code> : vérifie, produit un exécutable
+temporaire et le lance. Les arguments qui suivent <code>--</code> sont
+transmis au programme.</li>
+<li><code>tomc lint</code>, <code>tomc fmt</code>, <code>tomc ir</code>,
+<code>tomc test</code>, <code>tomc explain</code> : outillage — analyse
+de style, formatage canonique, inspection de la représentation
+intermédiaire, exécution des tests d’un projet, documentation des
+diagnostics. Chacun aura son moment dans ce livre.</li>
+</ul>
+<p>Le <strong>code de sortie</strong> de <code>tomc</code> lui-même
+obéit à une discipline simple : 0 si tout va bien, 1 si le programme
+source est refusé (diagnostics à l’appui), 2 si la commande elle-même
+est mal formée, 101 lorsque c’est le <em>programme exécuté</em> qui
+rencontre une erreur fatale — nous y reviendrons dès le chapitre 3.
+Distinguer « le compilateur refuse » (code 1, rien n’a été exécuté) de «
+le programme échoue » (code 101, l’exécution a commencé puis s’est
+arrêtée sur une violation) est essentiel pour diagnostiquer un
+problème.</p>
+<h2 id="un-deuxième-programme-calculer">1.5 Un deuxième programme :
+calculer</h2>
+<p>Afficher un texte figé ne fait pas un langage. Voici un programme qui
+calcule : il évalue la somme des entiers de 1 à 100 — le problème que le
+jeune Gauss aurait résolu, dit la légende, en quelques secondes.</p>
+<pre class="tomrun"><code>def somme_jusqua(n: Int) -&gt; Int:
+    let mut total = 0
+    let mut i = 1
+    while i &lt;= n:
+        total += i
+        i += 1
+    return total
+
+def main() -&gt; Int:
+    let reponse = somme_jusqua(100)
+    let _r = stdout_write(concat(&quot;La somme de 1 à 100 vaut &quot;, to_string(reponse)))
+    let _s = stdout_write(&quot;\n&quot;)
+    return 0</code></pre>
+<pre class="sortie"><code>La somme de 1 à 100 vaut 5050</code></pre>
+<p>Ce programme introduit, sans encore les théoriser : une fonction
+définie par l’utilisateur (<code>somme_jusqua</code>), des
+<strong>variables modifiables</strong> (<code>let mut</code>), une
+<strong>boucle</strong> (<code>while</code>), l’affectation composée
+(<code>+=</code>), la conversion explicite d’un entier en chaîne
+(<code>to_string</code>) et la concaténation de chaînes
+(<code>concat</code>). Notez dès à présent deux traits de caractère de
+TOM : la conversion de <code>reponse</code> en texte n’est
+<em>jamais</em> implicite — il faut l’écrire —, et <code>concat</code>
+ne prend que deux chaînes à la fois. Le langage préfère des opérations
+explicites et composables à des commodités cachées.</p>
+<p>:::parallele Le même programme en Python et en Haskell En Python, le
+premier programme de ce chapitre tiendrait en une ligne —
+<code>print("Bonjour, TOM !")</code> — sans fonction <code>main</code>
+obligatoire ni code de retour déclaré : Python est un langage
+<em>interprété</em> et <em>dynamiquement typé</em>, conçu pour la
+concision immédiate. TOM reprend à Python sa syntaxe par indentation et
+son souci de lisibilité, mais refuse l’exécution sans vérification
+préalable : le prix de cette exigence est la cérémonie du
+<code>def main() -&gt; Int:</code>, et son bénéfice est que des erreurs
+entières sont détectées avant le premier lancement. En Haskell, langage
+compilé et statiquement typé comme TOM, le programme principal s’écrit
+<code>main = putStrLn "Bonjour, TOM !"</code> : la parenté est réelle
+(typage fort, compilation), mais Haskell est un langage <em>purement
+fonctionnel</em> où même l’affichage est décrit comme une valeur dans un
+système d’effets — TOM, langage impératif, assume d’écrire sur le
+terminal par un appel de fonction ordinaire, en déclarant l’impureté
+autrement (chapitre 4). :::</p>
+<h2 id="ce-que-tom-promet-ce-quil-refuse">1.6 Ce que TOM promet, ce
+qu’il refuse</h2>
+<p>Il est temps de formuler le pari du langage, qui servira de fil
+conducteur. TOM promet :</p>
+<ul>
+<li><strong>Des types vérifiés avant l’exécution.</strong> Une valeur de
+type <code>String</code> ne sera jamais traitée comme un
+<code>Int</code> : le compilateur l’interdit (chapitres 3 et 9).</li>
+<li><strong>Une immutabilité par défaut.</strong> Ce qui est lié par
+<code>let</code> ne change pas ; la mutation doit être déclarée par
+<code>let mut</code> et reste visible (chapitre 3).</li>
+<li><strong>Aucune exception.</strong> Les échecs prévisibles sont des
+<em>valeurs</em> (<code>Option</code>, <code>Result</code>) que le
+programme doit examiner ; les échecs imprévisibles arrêtent le programme
+proprement, avec un diagnostic et le code 101 (chapitre 8).</li>
+<li><strong>Une arithmétique honnête.</strong> Les entiers ne débordent
+pas en silence : un dépassement est une erreur d’exécution détectée,
+jamais un résultat faux qui se propage (chapitre 3).</li>
+<li><strong>Des effets déclarés.</strong> Les fonctions pures sont
+marquées et vérifiées ; les calculs composés du chapitre 15 déclarent
+leurs effets et leurs besoins de contexte.</li>
+</ul>
+<p>En contrepartie, TOM refuse : les conversions implicites, les valeurs
+nulles, les exceptions, l’héritage de classes, les macros, la réflexion,
+les variables globales implicites. Chaque refus a un chapitre, et chaque
+chapitre dira ce que le refus coûte — car il coûte toujours quelque
+chose : des annotations, des crochets, des lignes supplémentaires. La
+question que ce livre vous apprendra à poser n’est pas « quel langage
+est le meilleur ? », mais « quelles erreurs ce langage rend-il
+impossibles, et à quel prix ? ».</p>
+<h2 id="résumé">Résumé</h2>
+<ul>
+<li>Un programme est un texte, lu par le compilateur avant d’être
+exécuté par la machine.</li>
+<li><code>tomc</code> vérifie (<code>check</code>), compile
+(<code>build</code>) ou compile et lance (<code>run</code>) ; son
+silence vaut approbation, ses diagnostics portent des codes stables que
+<code>tomc explain</code> documente.</li>
+<li>Tout programme possède une fonction <code>main() -&gt; Int</code> ;
+son retour est le code de sortie, 0 pour un succès.</li>
+<li>L’indentation (quatre espaces) est syntaxique ; <code>#</code>
+introduit un commentaire ; <code>\n</code> dans une chaîne est la fin de
+ligne.</li>
+<li>TOM : typage statique, immutabilité par défaut, pas d’exceptions,
+arithmétique vérifiée, effets déclarés. Sa syntaxe regarde vers Python,
+sa discipline vers Haskell.</li>
+</ul>
+<h2 id="exercices">Exercices</h2>
+<h3 id="exercice-1-se-présenter">Exercice 1 — Se présenter</h3>
+<p>Écrivez un programme qui affiche votre prénom et votre ville sur deux
+lignes distinctes, en utilisant deux appels à <code>stdout_write</code>.
+Vérifiez-le avec <code>tomc check</code>, puis exécutez-le avec
+<code>tomc run</code>.</p>
+<h3 id="exercice-2-le-code-de-sortie">Exercice 2 — Le code de
+sortie</h3>
+<p>Modifiez le programme <code>bonjour.tom</code> pour qu’il rende le
+code 7 au lieu de 0. Exécutez-le, puis affichez le code de sortie du
+shell (commande <code>echo $?</code> sous Linux). Que se passe-t-il si
+vous rendez 300 ? Émettez une hypothèse, puis vérifiez-la et lisez le
+diagnostic obtenu.</p>
+<h3 id="exercice-3-un-calcul-de-plus">Exercice 3 — Un calcul de
+plus</h3>
+<p>En partant du programme de la somme de 1 à 100, écrivez un programme
+qui affiche la somme des carrés de 1 à 10 (1 + 4 + 9 + … + 100). Le
+résultat attendu est 385.</p>
+<h3 id="exercice-4-lire-un-diagnostic">Exercice 4 — Lire un
+diagnostic</h3>
+<p>Écrivez volontairement un programme où <code>main</code> rend une
+chaîne (<code>return "fini"</code>). Lisez le diagnostic de
+<code>tomc</code> : quel est son code ? Que dit
+<code>tomc explain</code> de ce code ? Réparez ensuite le programme.</p>
+</body>
+</html>

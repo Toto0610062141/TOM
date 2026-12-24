@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="" xml:lang="">
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <title>Contrôle de flux et filtrage par motifs — Apprendre TOM</title>
+  <style>
+    code{white-space: pre-wrap;}
+    span.smallcaps{font-variant: small-caps;}
+    div.columns{display: flex; gap: min(4vw, 1.5em);}
+    div.column{flex: auto; overflow-x: auto;}
+    div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+    /* The extra [class] is a hack that increases specificity enough to
+       override a similar rule in reveal.js */
+    ul.task-list[class]{list-style: none;}
+    ul.task-list li input[type="checkbox"] {
+      font-size: inherit;
+      width: 0.8em;
+      margin: 0 0.8em 0.2em -1.6em;
+      vertical-align: middle;
+    }
+    .display.math{display: block; text-align: center; margin: 0.5rem auto;}
+  </style>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+<header id="title-block-header">
+<h1 class="title">Contrôle de flux et filtrage par motifs — Apprendre
+TOM</h1>
+</header>
+<h1 id="contrôle-de-flux-et-filtrage-par-motifs">Contrôle de flux et
+filtrage par motifs</h1>
+<h2 id="le-flot-dexécution">5.1 Le flot d’exécution</h2>
+<p>Par défaut, les instructions d’un bloc s’exécutent dans l’ordre du
+texte, de haut en bas. Le <strong>contrôle de flux</strong> est
+l’ensemble des constructions qui dévient de cet ordre : choisir
+(<code>if</code>, <code>match</code>), répéter (<code>while</code>,
+<code>for</code>), interrompre (<code>break</code>,
+<code>continue</code>, <code>return</code> déjà vu). Ce chapitre les
+présente toutes, avec le soin que mérite la partie la plus « impérative
+» du langage — celle où TOM ressemble le plus à Python, et où sa
+discipline reste néanmoins visible.</p>
+<h2 id="choisir-if-elif-else">5.2 Choisir : <code>if</code>,
+<code>elif</code>, <code>else</code></h2>
+<p>La condition d’un <code>if</code> est une expression de type
+<code>Bool</code> — rien d’autre : pas de conversion des nombres ou des
+chaînes en « vérité ». Les branches sont des blocs indentés ;
+<code>elif</code> enchaîne les alternatives ; <code>else</code> attrape
+le reste. Le <code>if</code> est une <em>instruction</em> : il ne vaut
+rien, il agit. (Pour « choisir une valeur », on écrira des fonctions
+avec des <code>return</code>, comme au chapitre 4, ou un
+<code>match</code> lorsque les cas sont des formes.)</p>
+<pre class="tomrun"><code>def signe(n: Int) -&gt; String:
+    if n &lt; 0:
+        return &quot;négatif&quot;
+    elif n == 0:
+        return &quot;nul&quot;
+    else:
+        return &quot;positif&quot;
+
+def main() -&gt; Int:
+    let _a = stdout_write(concat(signe(-3), concat(&quot; &quot;, concat(signe(0), concat(&quot; &quot;, signe(8))))))
+    let _b = stdout_write(&quot;\n&quot;)
+    return 0</code></pre>
+<pre class="sortie"><code>négatif nul positif</code></pre>
+<h2 id="répéter-sous-condition-while">5.3 Répéter sous condition :
+<code>while</code></h2>
+<p><code>while condition:</code> répète son bloc tant que la condition
+est vraie ; elle est évaluée avant chaque tour. Toute boucle
+<code>while</code> bien élevée repose sur un <strong>variant</strong> :
+une quantité qui progresse vers la sortie (ici <code>i</code> croît vers
+<code>n</code>). Sans variant, la boucle est infinie — TOM ne vous en
+empêche pas : une boucle infinie est un programme valide, simplement un
+programme qui ne termine pas.</p>
+<pre class="tomrun"><code>def nombre_de_chiffres(n: Int) -&gt; Int:
+    let mut reste = n
+    let mut compte = 0
+    if reste == 0:
+        return 1
+    while reste != 0:
+        reste = reste / 10
+        compte += 1
+    return compte
+
+def main() -&gt; Int:
+    let _r = stdout_write(concat(to_string(nombre_de_chiffres(2026)), &quot;\n&quot;))
+    return 0</code></pre>
+<pre class="sortie"><code>4</code></pre>
+<p>Remarquez le traitement explicite du cas <code>0</code> :
+<code>while</code> ne fait aucun tour quand la condition est fausse
+d’emblée, et un programme correct doit décider ce que vaut ce cas-là.
+C’est le genre de décision que les contrats du chapitre 7 aideront à
+formuler.</p>
+<h2 id="les-tableaux-première-rencontre-arrayt">5.4 Les tableaux,
+première rencontre : <code>Array[T]</code></h2>
+<p>Pour répéter sur une collection, il faut une collection. Le type
+<code>Array[T]</code> — tableau d’éléments de type <code>T</code>, dans
+l’ordre, de longueur variable — est le premier type composé du livre. On
+le construit par un <strong>littéral</strong> <code>[1, 2, 3]</code>
+(éléments de même type, sinon erreur de type), par
+<code>array_new[T]()</code> (tableau vide), et on le fait grandir par
+<code>array_push[T](a, x)</code>, qui rend un <strong>nouveau</strong>
+tableau — le tableau d’origine n’est pas modifié, fidélité à la
+sémantique de valeur du chapitre 2. L’accès se fait par
+<code>a[i]</code>, indice de type <code>Int</code>, à partir de 0 ;
+<code>array_len[T](a)</code> donne la longueur.</p>
+<pre class="tomrun"><code>def main() -&gt; Int:
+    let mut notes = array_new[Int]()
+    notes = array_push[Int](notes, 12)
+    notes = array_push[Int](notes, 15)
+    notes = array_push[Int](notes, 9)
+    let _a = stdout_write(concat(&quot;longueur : &quot;, to_string(array_len[Int](notes))))
+    let _b = stdout_write(concat(&quot;\npremière : &quot;, to_string(notes[0])))
+    let _c = stdout_write(&quot;\n&quot;)
+    return 0</code></pre>
+<pre class="sortie"><code>longueur : 3
+première : 12</code></pre>
+<p>Sortir du tableau — indice négatif ou supérieur ou égal à la longueur
+— est une erreur fatale vérifiée à l’exécution,
+<code>TOM-RUN-008</code>, code 101. Ni lecture d’une mémoire étrangère
+comme en C, ni valeur spéciale silencieuse : un arrêt net et
+diagnostiqué.</p>
+<pre class="tomrunerr"><code>def main() -&gt; Int:
+    let a = [10, 20, 30]
+    let _r = stdout_write(to_string(a[3]))
+    return 0</code></pre>
+<pre class="diag"><code>TOM-RUN-008</code></pre>
+<h2 id="répéter-sur-un-tableau-for">5.5 Répéter sur un tableau :
+<code>for</code></h2>
+<p><code>for x in tableau:</code> parcourt les éléments dans l’ordre ;
+la variable de boucle est une liaison <em>immuable</em>, locale au
+corps. Le tableau parcouru est figé à l’entrée de la boucle : modifier
+la variable qui le contient dans le corps ne change pas le parcours en
+cours. Le <code>for</code> n’accepte que les <code>Array</code> — tenter
+de parcourir un <code>Int</code> ou une <code>String</code> est une
+erreur de type (<code>TOM-TYPE-001</code>) : en particulier, on ne
+parcourt pas une chaîne caractère par caractère, car TOM raisonne en
+octets (chapitre 3) ; la bibliothèque <code>std.text</code> offre les
+parcours pertinents.</p>
+<pre class="tomrun"><code>def somme(a: Array[Int]) -&gt; Int:
+    let mut total = 0
+    for x in a:
+        total += x
+    return total
+
+def main() -&gt; Int:
+    let _r = stdout_write(concat(to_string(somme([4, 8, 15, 16, 23, 42])), &quot;\n&quot;))
+    return 0</code></pre>
+<pre class="sortie"><code>108</code></pre>
+<h2 id="interrompre-break-et-continue">5.6 Interrompre :
+<code>break</code> et <code>continue</code></h2>
+<p><code>break</code> sort immédiatement de la boucle englobante ;
+<code>continue</code> passe au tour suivant. Hors d’une boucle, ce sont
+des erreurs de syntaxe. Leur bon usage est la <em>sortie de
+recherche</em> : on parcourt jusqu’à trouver, puis on s’arrête.</p>
+<pre class="tomrun"><code>def premier_indice(a: Array[Int], cible: Int) -&gt; Int:
+    let mut i = 0
+    let mut trouve = -1
+    while i &lt; array_len[Int](a):
+        if a[i] == cible:
+            trouve = i
+            break
+        i += 1
+    return trouve
+
+def main() -&gt; Int:
+    let _r = stdout_write(concat(to_string(premier_indice([5, 7, 9, 7], 9)), &quot;\n&quot;))
+    return 0</code></pre>
+<pre class="sortie"><code>2</code></pre>
+<p>:::piege <code>break</code> n’est pas un <code>return</code>
+Confondre les deux est un classique : <code>break</code> ne fait que
+quitter la boucle — le code <em>après</em> la boucle s’exécutera, avec
+les variables dans l’état où la sortie les a laissées (d’où la variable
+<code>trouve</code> initialisée à -1 ci-dessus, qui sert de signal « pas
+trouvé »). Si l’intention est de terminer la fonction, écrivez
+<code>return</code>. Et si le « pas trouvé » doit être distingué
+proprement d’un indice, le chapitre 8 présentera le type fait pour cela
+: <code>Option</code>. :::</p>
+<h2 id="choisir-par-la-forme-match">5.7 Choisir par la forme :
+<code>match</code></h2>
+<p>Reste le choix le plus caractéristique de TOM : le <strong>filtrage
+par motifs</strong>. <code>match valeur:</code> examine une valeur et
+exécute le bloc du premier <strong>motif</strong> qui correspond. Un
+motif peut être un littéral (<code>0</code>, <code>"quit"</code>), le
+joker <code>_</code> (tout, sans rien lier), un nom minuscule (qui lie
+la valeur à ce nom dans le bloc), ou — dès le chapitre 6 — un
+constructeur de type de données. Le compilateur vérifie
+l’<strong>exhaustivité</strong> : s’il existe une valeur qu’aucun motif
+ne couvre, le programme est refusé (<code>TOM-TYPE-011</code>). Cette
+garantie est précieuse : elle interdit d’oublier un cas.</p>
+<pre class="tomrun"><code>def nom_du_jour(n: Int) -&gt; String:
+    let mut nom = &quot;&quot;
+    match n:
+        1:
+            nom = &quot;lundi&quot;
+        2:
+            nom = &quot;mardi&quot;
+        3:
+            nom = &quot;mercredi&quot;
+        4:
+            nom = &quot;jeudi&quot;
+        5:
+            nom = &quot;vendredi&quot;
+        6:
+            nom = &quot;samedi&quot;
+        7:
+            nom = &quot;dimanche&quot;
+        _:
+            nom = &quot;jour inconnu&quot;
+    return nom
+
+def main() -&gt; Int:
+    let _r = stdout_write(concat(nom_du_jour(3), concat(&quot; / &quot;, nom_du_jour(9))))
+    let _s = stdout_write(&quot;\n&quot;)
+    return 0</code></pre>
+<pre class="sortie"><code>mercredi / jour inconnu</code></pre>
+<p>Notez la mécanique : un motif littéral ne couvre que lui-même ; sans
+le bras <code>_</code>, le <code>match</code> ci-dessus serait rejeté
+comme non exhaustif — TOM sait que les entiers ne s’arrêtent pas à 7.
+Sur les types énumérés du chapitre 6, l’exhaustivité devient un outil de
+conception : ajouter un cas à un type rend <em>automatiquement</em>
+incomplets tous les <code>match</code> qui l’avaient oublié, et le
+compilateur les signale un par un. C’est l’une des formes les plus
+concrètes du pari de TOM : faire de l’oubli une erreur de
+compilation.</p>
+<h2 id="exemple-développé-fizzbuzz">5.8 Exemple développé :
+FizzBuzz</h2>
+<p>Assemblons tout le chapitre dans le classique FizzBuzz — pour les
+entiers de 1 à 20, afficher « Fizz » si l’entier est multiple de 3, «
+Buzz » s’il est multiple de 5, « FizzBuzz » s’il est multiple des deux,
+l’entier lui-même sinon. La structure du chapitre 4 (une fonction pure
+qui décide, une fonction <code>main</code> qui affiche) donne :</p>
+<pre class="tomrun"><code>def ligne(n: Int) -&gt; String:
+    if n % 15 == 0:
+        return &quot;FizzBuzz&quot;
+    elif n % 3 == 0:
+        return &quot;Fizz&quot;
+    elif n % 5 == 0:
+        return &quot;Buzz&quot;
+    else:
+        return to_string(n)
+
+def main() -&gt; Int:
+    let mut i = 1
+    while i &lt;= 20:
+        let _r = stdout_write(ligne(i))
+        let _s = stdout_write(&quot;\n&quot;)
+        i += 1
+    return 0</code></pre>
+<pre class="sortie"><code>1
+2
+Fizz
+4
+Buzz
+Fizz
+7
+8
+Fizz
+Buzz
+11
+Fizz
+13
+14
+FizzBuzz
+16
+17
+Fizz
+19
+Buzz</code></pre>
+<p>L’ordre des tests est la seule subtilité : tester les multiples de 15
+<em>avant</em> ceux de 3 et de 5, faute de quoi « FizzBuzz » ne serait
+jamais atteint. Un <code>match</code> sur le couple de restes serait
+possible, mais illisible ; le chapitre 11 montrera comment ce genre de
+programme se réécrit en style fonctionnel.</p>
+<p>:::parallele Le contrôle de flux ailleurs Python offre
+<code>if</code>/<code>while</code>/<code>for</code> presque à
+l’identique — TOM le lui emprunte, jusqu’au <code>for</code> qui
+parcourt une collection plutôt qu’un compteur. Deux différences de
+discipline : en Python, le <code>for</code> parcourt <em>tout</em>
+itérable (chaînes comprises) et les conditions acceptent toute valeur «
+truthy » ; en TOM, le <code>for</code> est réservé aux tableaux et les
+conditions sont des <code>Bool</code>, point. Haskell, lui, n’a ni
+boucle ni <code>if</code> instruction : il a des expressions
+<code>if … then … else</code> (qui valent), des gardes et la récursion.
+Le filtrage par motifs vient de cette famille : TOM le reçoit sous forme
+d’instruction, avec le même bénéfice — l’exhaustivité vérifiée — que les
+langages fonctionnels lui connaissent depuis longtemps. :::</p>
+<h2 id="résumé">Résumé</h2>
+<ul>
+<li><code>if</code>/<code>elif</code>/<code>else</code> sur des
+<code>Bool</code> uniquement ; <code>while</code> répète sous condition,
+guidé par un variant.</li>
+<li><code>Array[T]</code> : littéraux, <code>array_new</code>,
+<code>array_push</code> (nouveau tableau), accès <code>a[i]</code>
+vérifié (<code>TOM-RUN-008</code>), <code>array_len</code>.</li>
+<li><code>for x in tableau</code> parcourt dans l’ordre, variable
+immuable, tableau figé à l’entrée ; réservé aux tableaux.</li>
+<li><code>break</code> quitte la boucle (pas la fonction),
+<code>continue</code> passe au tour suivant.</li>
+<li><code>match</code> choisit par la forme ; motifs littéraux, liaison,
+<code>_</code> ; exhaustivité vérifiée (<code>TOM-TYPE-011</code>).</li>
+</ul>
+<h2 id="exercices">Exercices</h2>
+<h3 id="exercice-1-collatz">Exercice 1 — Collatz</h3>
+<p>Écrivez un programme qui, pour 27, affiche le nombre d’étapes de la
+suite de Collatz (si n est pair, n/2 ; sinon 3n+1 ; on s’arrête à 1). Le
+résultat attendu est 111. Structurez : une fonction pure qui compte, un
+<code>main</code> qui affiche.</p>
+<h3 id="exercice-2-recherche-et-absence">Exercice 2 — Recherche et
+absence</h3>
+<p>Réécrivez <code>premier_indice</code> avec un <code>for</code> et un
+compteur manuel, puis modifiez le programme pour afficher « absent »
+lorsque la cible n’est pas dans le tableau (testez les deux cas). Quelle
+information le type <code>Int</code> de retour vous empêche-t-il de
+distinguer proprement ?</p>
+<h3 id="exercice-3-le-match-des-saisons">Exercice 3 — Le match des
+saisons</h3>
+<p>Écrivez <code>saison(mois: Int) -&gt; String</code> par un
+<code>match</code> à douze bras, puis une seconde version qui regroupe
+les mois par motifs multiples… — attention : TOM n’a pas de motif « ou
+». Comment contourner proprement ? Comparez la lisibilité des deux
+versions.</p>
+<h3 id="exercice-4-boucle-à-variant">Exercice 4 — Boucle à variant</h3>
+<p>Écrivez <code>pgcd(a: Int, b: Int) -&gt; Int</code> par l’algorithme
+d’Euclide avec <code>while</code> et <code>%</code>. Identifiez le
+variant de la boucle et la condition qui garantit la terminaison ;
+testez <code>pgcd(48, 36) = 12</code> et
+<code>pgcd(17, 5) = 1</code>.</p>
+<h3 id="exercice-5-fizzbuzz-à-lenvers">Exercice 5 — FizzBuzz à
+l’envers</h3>
+<p>Modifiez FizzBuzz pour parcourir de 20 à 1, puis pour ne compter
+(sans les afficher) que les multiples de 3 : affichez le compte final.
+Quel rôle joue <code>continue</code> dans votre version ?</p>
+</body>
+</html>

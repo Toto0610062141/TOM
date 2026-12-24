@@ -1,0 +1,580 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="" xml:lang="">
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <title>Génériques — Apprendre TOM</title>
+  <style>
+    code{white-space: pre-wrap;}
+    span.smallcaps{font-variant: small-caps;}
+    div.columns{display: flex; gap: min(4vw, 1.5em);}
+    div.column{flex: auto; overflow-x: auto;}
+    div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+    /* The extra [class] is a hack that increases specificity enough to
+       override a similar rule in reveal.js */
+    ul.task-list[class]{list-style: none;}
+    ul.task-list li input[type="checkbox"] {
+      font-size: inherit;
+      width: 0.8em;
+      margin: 0 0.8em 0.2em -1.6em;
+      vertical-align: middle;
+    }
+    .display.math{display: block; text-align: center; margin: 0.5rem auto;}
+  </style>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+<header id="title-block-header">
+<h1 class="title">Génériques — Apprendre TOM</h1>
+</header>
+<h1 id="génériques">Génériques</h1>
+<h2 id="pourquoi-des-génériques">9.1 Pourquoi des génériques ?</h2>
+<h3 id="le-problème-le-même-algorithme-plusieurs-types">9.1.1 Le
+problème : le même algorithme, plusieurs types</h3>
+<p>Considérons une tâche banale : échanger deux valeurs. Pour des
+entiers, on écrit :</p>
+<pre class="tom"><code>def echange_int(a: Int, b: Int) -&gt; Array[Int]:
+    return [b, a]</code></pre>
+<p>Pour des chaînes, il faut écrire exactement la même fonction, mot
+pour mot, en remplaçant <code>Int</code> par <code>String</code> :</p>
+<pre class="tom"><code>def echange_chaine(a: String, b: String) -&gt; Array[String]:
+    return [b, a]</code></pre>
+<p>Et encore une fois pour les flottants, pour les booléens, pour chacun
+de vos types… Cette duplication a trois défauts graves :</p>
+<ul>
+<li><strong>Le code se répète.</strong> Chaque copie est un endroit de
+plus à corriger quand l’algorithme change.</li>
+<li><strong>Les copies divergent.</strong> On corrige un bogue dans
+l’une, on oublie l’autre : le programme devient incohérent.</li>
+<li><strong>Certains algorithmes sont impossibles à écrire.</strong> Une
+pile, une file, un tableau associatif doivent fonctionner pour un type
+d’élément que l’auteur de la bibliothèque ne connaît pas encore.</li>
+</ul>
+<p>Le besoin est donc le suivant : écrire <strong>une seule
+fois</strong> un algorithme ou un type de données, en laissant « en
+blanc » le nom du type sur lequel il travaille, puis
+<strong>instancier</strong> ce texte pour chaque type concret voulu.
+C’est exactement ce que fournissent les <strong>génériques</strong> de
+TOM, introduits au jalon 0.3 du langage.</p>
+<p>:::idee Définition — paramètre de type et générique Une déclaration
+est <strong>générique</strong> lorsqu’elle déclare un ou plusieurs
+<strong>paramètres de type</strong> : des noms, écrits entre crochets
+après le nom de la déclaration, qui tiennent lieu de types encore
+inconnus. À l’intérieur de la déclaration, le paramètre de type
+s’emploie comme un type. À l’extérieur, on fournit des <strong>arguments
+de type</strong> concrets pour obtenir une version ordinaire, appelée
+<strong>spécialisation</strong>, de la déclaration. :::</p>
+<h3 id="ce-que-tom-choisit-ce-quil-refuse">9.1.2 Ce que TOM choisit, ce
+qu’il refuse</h3>
+<p>TOM fait trois choix forts, qu’il faut connaître dès le départ car
+tout le chapitre en découle :</p>
+<ol type="1">
+<li><strong>Les arguments de type sont toujours explicites à
+l’appel.</strong> On écrit <code>identite[Int](42)</code>, jamais
+<code>identite(42)</code> en espérant que le compilateur devine. TOM ne
+pratique <strong>aucune inférence des arguments de type</strong> : ce
+qui n’est pas écrit n’existe pas.</li>
+<li><strong>Le corps générique est vérifié une fois</strong>, avec le
+paramètre de type traité comme un type abstrait : presque aucune
+opération n’est permise sur une valeur de type <code>T</code>, car on ne
+sait rien d’elle.</li>
+<li><strong>La génération de code se fait par monomorphisation</strong>
+: le compilateur produit une copie du code par combinaison d’arguments
+de type effectivement utilisée. Il n’y a ni effacement de type, ni code
+partagé générique à l’exécution.</li>
+</ol>
+<p>Nous détaillerons chacun de ces choix. Retenez dès maintenant la
+conséquence pratique : un programme générique TOM est un peu plus
+verbeux qu’en Haskell ou en C++, mais ce qu’il fait est entièrement
+visible dans le texte source.</p>
+<h2 id="première-fonction-générique">9.2 Première fonction
+générique</h2>
+<h3 id="syntaxe-les-crochets-après-le-nom">9.2.1 Syntaxe : les crochets
+après le nom</h3>
+<p>La fonction identité — qui rend son argument inchangé — est l’exemple
+canonique. Elle ne dépend d’aucune propriété du type de son argument,
+c’est donc la candidate parfaite :</p>
+<pre class="tom"><code>def identite[T](x: T) -&gt; T:
+    return x</code></pre>
+<p>Lecture de la première ligne :</p>
+<ul>
+<li><code>def identite</code> : on déclare une fonction nommée
+<code>identite</code> ;</li>
+<li><code>[T]</code> : on déclare un <strong>paramètre de type</strong>
+nommé <code>T</code>. Les noms de paramètres de type sont des
+identifiants <strong>capitalisés</strong>, comme les noms de types
+(<code>Int</code>, <code>String</code>…). Un paramètre de type ne peut
+pas porter le nom d’un type existant, et deux paramètres d’une même
+déclaration ne peuvent pas porter le même nom ;</li>
+<li><code>(x: T) -&gt; T</code> : la signature ordinaire, où
+<code>T</code> tient lieu de type.</li>
+</ul>
+<h3 id="lappel-les-crochets-sont-obligatoires">9.2.2 L’appel : les
+crochets sont obligatoires</h3>
+<p>Pour appeler une fonction générique, on écrit les arguments de type
+entre crochets, juste après le nom de la fonction, avant les parenthèses
+des arguments ordinaires :</p>
+<pre class="tomrun"><code>def identite[T](x: T) -&gt; T:
+    return x
+
+def main() -&gt; Int:
+    let a = identite[Int](42)
+    let b = identite[String](&quot;bonjour&quot;)
+    let _r1 = stdout_write(concat(to_string(a), &quot;\n&quot;))
+    let _r2 = stdout_write(concat(b, &quot;\n&quot;))
+    let _r3 = stdout_write(concat(bool_to_string(identite[Bool](true) == true), &quot;\n&quot;))
+    return 0</code></pre>
+<pre class="sortie"><code>42
+bonjour
+true</code></pre>
+<p>Chaque appel nomme sa spécialisation : <code>identite[Int]</code>,
+<code>identite[String]</code>, <code>identite[Bool]</code> sont, du
+point de vue du code produit, trois fonctions distinctes issues du même
+texte source.</p>
+<p>:::piege Oublier les crochets : TOM-TYPE-014 L’erreur la plus
+fréquente du chapitre. Sans crochets, TOM refuse l’appel — il ne devine
+pas <code>Int</code> à partir de <code>42</code> :</p>
+<pre class="tomerr"><code>def identite[T](x: T) -&gt; T:
+    return x
+
+def main() -&gt; Int:
+    let a = identite(42)
+    return 0</code></pre>
+<pre class="diag"><code>TOM-TYPE-014</code></pre>
+<p>Le diagnostic complet dit : « appel générique : 1 argument de type
+attendu, 0 fourni », avec l’aide « écrire les crochets avec un argument
+de type par paramètre de type déclaré ». Le même code sanctionne un
+nombre d’arguments de type incorrect, par exemple
+<code>identite[Int, String](42)</code>. :::</p>
+<h3 id="plusieurs-paramètres-de-type">9.2.3 Plusieurs paramètres de
+type</h3>
+<p>Une déclaration peut déclarer plusieurs paramètres de type, séparés
+par des virgules. Voici une fonction qui reçoit deux valeurs de types
+indépendants et rend la seconde, emballée dans un type générique que
+nous reverrons à la section 9.4 :</p>
+<pre class="tomrun"><code>enum Boite[T]:
+    Pleine(T)
+    Vide
+
+def emballe[T, U](a: T, b: U) -&gt; Boite[U]:
+    return Pleine[U](b)
+
+def main() -&gt; Int:
+    let b = emballe[Int, String](3, &quot;mot&quot;)
+    match b:
+        Pleine(s):
+            let _r = stdout_write(concat(s, &quot;\n&quot;))
+        Vide:
+            let _r2 = stdout_write(&quot;vide\n&quot;)
+    return 0</code></pre>
+<pre class="sortie"><code>mot</code></pre>
+<p>Notez <code>Pleine[U](b)</code> : le constructeur d’un variant
+d’<code>enum</code> générique qui porte une charge exige lui aussi les
+crochets, avec l’argument de type. Nous y reviendrons à la section
+9.4.2.</p>
+<h2 id="que-peut-on-faire-dune-valeur-de-type-t">9.3 Que peut-on faire
+d’une valeur de type <code>T</code> ?</h2>
+<h3 id="le-type-abstrait-presque-rien">9.3.1 Le type abstrait : presque
+rien</h3>
+<p>Pendant la vérification du corps d’une fonction générique,
+<code>T</code> est un <strong>type abstrait</strong> : le compilateur ne
+sait rien de lui, sinon qu’il désigne un type. Par conséquent, les
+seules opérations admises sur une valeur de type <code>T</code> sont
+celles qui n’exigent rien de ce type :</p>
+<ul>
+<li>la <strong>stocker</strong> (liaison <code>let</code>, champ,
+élément de tableau) ;</li>
+<li>la <strong>passer en argument</strong> à une fonction qui attend un
+<code>T</code> ;</li>
+<li>la <strong>rendre</strong> comme résultat.</li>
+</ul>
+<p>En particulier, aucune opération arithmétique, aucune comparaison,
+aucun affichage n’est possible : TOM ne sait ni additionner, ni
+comparer, ni convertir en chaîne un type inconnu.</p>
+<p>:::piege Opérer sur un <code>T</code> : TOM-TYPE-001 La tentative
+suivante est naturelle — doubler une valeur « quelconque » — et elle est
+refusée :</p>
+<pre class="tomerr"><code>def double_generique[T](x: T) -&gt; T:
+    return x + x
+
+def main() -&gt; Int:
+    return 0</code></pre>
+<pre class="diag"><code>TOM-TYPE-001</code></pre>
+<p>Le diagnostic dit : « <code>+</code> non défini pour le paramètre de
+type <code>T</code> ». Il n’existe pas de <code>T</code> universel :
+<code>+</code> n’existe ni pour <code>String</code> (on concatène avec
+<code>concat</code>), ni pour un <code>struct</code> de l’utilisateur.
+La solution, quand une opération est réellement nécessaire, sera le
+mécanisme des <strong>traits</strong> et des <strong>bornes</strong> du
+chapitre 10 : on y déclarera explicitement « <code>T</code> sait faire
+ceci », et alors seulement l’opération deviendra légale dans le corps
+générique. :::</p>
+<h3 id="vérification-en-deux-temps">9.3.2 Vérification en deux
+temps</h3>
+<p>La vérification d’un programme générique se fait en deux temps :</p>
+<ol type="1">
+<li><strong>Vérification de la définition, une seule fois.</strong> Le
+corps est typé avec <code>T</code> abstrait. C’est là que
+<code>x + x</code> est refusé : l’erreur est signalée dans la
+définition, même si la fonction n’est jamais appelée, et même si tous
+les appels envisagés porteraient sur <code>Int</code>.</li>
+<li><strong>Vérification des spécialisations.</strong> Chaque appel
+<code>f[Args](…)</code> substitue les types concrets aux paramètres, et
+le résultat est revérifié : les annotations, les arguments ordinaires et
+le type de retour doivent concorder après substitution.</li>
+</ol>
+<p>Ce schéma a une conséquence agréable : une erreur dans un corps
+générique est détectée <strong>tôt et une fois</strong>, à l’endroit où
+elle est écrite, et non pas répliquée à chaque point d’appel comme dans
+les templates C++.</p>
+<p>:::idee Le contrat du générique TOM « Écris ton algorithme en
+n’utilisant de <code>T</code> que ce qui vaut pour <strong>tous</strong>
+les types : le déplacer, le copier, le transmettre. Si tu as besoin de
+plus, dis-le — par une borne de trait (chapitre 10) — ou spécialise ton
+algorithme par type concret. » :::</p>
+<h3 id="exemple-développé-travailler-sur-arrayt">9.3.3 Exemple développé
+: travailler sur <code>Array[T]</code></h3>
+<p>Les tableaux fournissent un terrain d’exercice idéal : beaucoup
+d’algorithmes sur les tableaux ne regardent jamais les éléments, ils les
+déplacent. Longueur, premier élément, dernier élément, échange des
+extrémités : tout cela s’écrit une fois pour toutes.</p>
+<pre class="tomrun"><code>def premier[T](a: Array[T]) -&gt; Option[T]:
+    if array_len[T](a) == 0:
+        return None
+    return Some(a[0])
+
+def dernier[T](a: Array[T]) -&gt; Option[T]:
+    let n = array_len[T](a)
+    if n == 0:
+        return None
+    return Some(a[n - 1])
+
+def affiche_option_int(o: Option[Int]):
+    match o:
+        Some(v):
+            let _r1 = stdout_write(concat(to_string(v), &quot;\n&quot;))
+        None:
+            let _r2 = stdout_write(&quot;aucun\n&quot;)
+
+def main() -&gt; Int:
+    let nombres = [10, 20, 30]
+    affiche_option_int(premier[Int](nombres))
+    affiche_option_int(dernier[Int](nombres))
+    affiche_option_int(premier[Int](array_new[Int]()))
+    let mots = [&quot;un&quot;, &quot;deux&quot;]
+    match premier[String](mots):
+        Some(m):
+            let _r3 = stdout_write(concat(m, &quot;\n&quot;))
+        None:
+            let _r4 = stdout_write(&quot;aucun\n&quot;)
+    return 0</code></pre>
+<pre class="sortie"><code>10
+30
+aucun
+un</code></pre>
+<p>Remarquez <code>array_len[T](a)</code> : <code>array_len</code> est
+elle-même une fonction générique du prélude ; à l’intérieur d’un corps
+générique, on l’instancie avec le paramètre de type courant. Remarquez
+aussi que <code>premier</code> rend un <code>Option[T]</code> : rendre
+l’élément nu serait impossible à honorer pour un tableau vide, et lever
+une erreur fatale serait un mauvais service ; l’<code>Option</code> dit
+la vérité dans le type.</p>
+<h2 id="types-génériques-struct-et-enum">9.4 Types génériques :
+<code>struct</code> et <code>enum</code></h2>
+<h3 id="un-struct-générique-la-pile">9.4.1 Un <code>struct</code>
+générique : la pile</h3>
+<p>Les crochets se placent après le nom dans les déclarations de types
+comme dans celles de fonctions. Voici une pile immuable élémentaire :
+une pile est soit vide, soit un sommet et une pile plus petite —
+représentée ici par un tableau des éléments sous le sommet.</p>
+<pre class="tom"><code>struct Pile[T]:
+    sommet: T
+    reste: Array[T]</code></pre>
+<p>On construit une valeur avec le constructeur positionnel habituel,
+<strong>précédé des crochets</strong> :</p>
+<pre class="tomrun"><code>struct Pile[T]:
+    sommet: T
+    reste: Array[T]
+
+def empiler[T](p: Pile[T], x: T) -&gt; Pile[T]:
+    return Pile[T](x, array_push[T](p.reste, p.sommet))
+
+def main() -&gt; Int:
+    let mut p = Pile[Int](1, array_new[Int]())
+    p = empiler[Int](p, 2)
+    p = empiler[Int](p, 3)
+    let _r1 = stdout_write(concat(&quot;sommet=&quot;, concat(to_string(p.sommet), &quot;\n&quot;)))
+    let _r2 = stdout_write(concat(&quot;profondeur=&quot;, concat(to_string(array_len[Int](p.reste) + 1), &quot;\n&quot;)))
+    let q = Pile[String](&quot;premier&quot;, array_new[String]())
+    let _r3 = stdout_write(concat(&quot;sommet=&quot;, concat(q.sommet, &quot;\n&quot;)))
+    return 0</code></pre>
+<pre class="sortie"><code>sommet=3
+profondeur=3
+sommet=premier</code></pre>
+<p>La même déclaration <code>Pile[T]</code> a servi pour
+<code>Pile[Int]</code> et <code>Pile[String]</code> : deux types
+distincts, incompatibles entre eux — affecter une
+<code>Pile[String]</code> à une variable de type <code>Pile[Int]</code>
+est une erreur de type ordinaire.</p>
+<h3 id="constructeurs-génériques-le-piège-tom-type-014">9.4.2
+Constructeurs génériques : le piège TOM-TYPE-014</h3>
+<p>La règle d’appel est uniforme : <strong>tout constructeur d’un type
+générique exige ses crochets</strong>, pour un <code>struct</code> comme
+pour un variant d’<code>enum</code> avec charge. Et ce, <em>même quand
+le type attendu est écrit noir sur blanc</em> dans le contexte. TOM a
+tranché cette question explicitement (amendement du 9 décembre 2026) :
+la lisibilité prime sur l’économie de frappe.</p>
+<p>:::piege Le type attendu ne dispense pas des crochets</p>
+<pre class="tomerr"><code>struct Pile[T]:
+    sommet: T
+    reste: Array[T]
+
+def main() -&gt; Int:
+    let p: Pile[Int] = Pile(1, array_new[Int]())
+    return 0</code></pre>
+<pre class="diag"><code>TOM-TYPE-014</code></pre>
+<p>Le compilateur sait pourtant que <code>Pile[Int]</code> est attendu !
+Il refuse quand même : la forme correcte est
+<code>Pile[Int](1, array_new[Int]())</code>. La règle est mécanique et
+sans exception pour les appels et les constructeurs — c’est ce qui la
+rend facile à retenir et à enseigner. :::</p>
+<p>Il y a exactement deux exceptions, et elles ont la même cause : il
+n’y a <strong>aucun emplacement où écrire les crochets</strong>.</p>
+<ul>
+<li><strong>Un variant sans charge</strong> d’un <code>enum</code>
+générique s’utilise nu, comme <code>None</code> : son type est déduit du
+type attendu ; sans type attendu, c’est l’erreur TOM-TYPE-009 (type
+indéterminé), comme pour <code>None</code>.</li>
+<li><strong>Les motifs de <code>match</code></strong> ne portent pas de
+crochets : le type du constructeur en motif est déduit du type de la
+valeur examinée.</li>
+</ul>
+<pre class="tomrun"><code>enum Boite[T]:
+    Pleine(T)
+    Vide
+
+def main() -&gt; Int:
+    let b: Boite[String] = Vide
+    let c = Pleine[Int](7)
+    match b:
+        Pleine(s):
+            let _r1 = stdout_write(concat(s, &quot;\n&quot;))
+        Vide:
+            let _r2 = stdout_write(&quot;boite vide\n&quot;)
+    match c:
+        Pleine(n):
+            let _r3 = stdout_write(concat(to_string(n), &quot;\n&quot;))
+        Vide:
+            let _r4 = stdout_write(&quot;boite vide\n&quot;)
+    return 0</code></pre>
+<pre class="sortie"><code>boite vide
+7</code></pre>
+<p><code>let b: Boite[String] = Vide</code> est accepté parce que
+l’annotation fournit le type attendu ; <code>Pleine[Int](7)</code>, en
+revanche, porte ses crochets comme tout constructeur avec charge.</p>
+<h3 id="annotations-le-bon-nombre-darguments-tom-type-006">9.4.3
+Annotations : le bon nombre d’arguments, TOM-TYPE-006</h3>
+<p>Ne confondez pas les deux diagnostics voisins :</p>
+<ul>
+<li><strong>TOM-TYPE-014</strong> concerne les <strong>appels</strong>
+et les <strong>constructeurs</strong> : crochets absents ou en mauvais
+nombre.</li>
+<li><strong>TOM-TYPE-006</strong> concerne les <strong>annotations de
+type</strong> : écrire <code>Array[Int, String]</code> ou
+<code>Pile[Int, String]</code> pour un type déclaré <code>Pile[T]</code>
+est refusé par TOM-TYPE-006, car une annotation n’est ni un appel ni un
+constructeur.</li>
+</ul>
+<pre class="tomerr"><code>def main() -&gt; Int:
+    let a: Array[Int, String] = [1, 2]
+    return 0</code></pre>
+<pre class="diag"><code>TOM-TYPE-006</code></pre>
+<h2 id="récursion-générique-et-spécialisations">9.5 Récursion générique
+et spécialisations</h2>
+<h3 id="une-fonction-générique-peut-sappeler-elle-même">9.5.1 Une
+fonction générique peut s’appeler elle-même</h3>
+<p>La récursion ne change pas de nature parce que la fonction est
+générique : l’appel récursif porte les crochets, avec les mêmes
+arguments de type ou d’autres.</p>
+<pre class="tomrun"><code>def compte[T](a: Array[T], i: Int) -&gt; Int:
+    if i &gt;= array_len[T](a):
+        return 0
+    return 1 + compte[T](a, i + 1)
+
+def main() -&gt; Int:
+    let _r1 = stdout_write(concat(to_string(compte[Int]([5, 6, 7, 8], 0)), &quot;\n&quot;))
+    let _r2 = stdout_write(concat(to_string(compte[String]([&quot;a&quot;], 0)), &quot;\n&quot;))
+    return 0</code></pre>
+<pre class="sortie"><code>4
+1</code></pre>
+<p>Un appel récursif avec de <strong>nouveaux</strong> arguments de type
+est également possible : la spécialisation correspondante est alors
+ajoutée à l’ensemble des spécialisations à produire. C’est ce qui
+permet, par exemple, d’écrire un aplatissement de tableaux de tableaux
+qui s’appelle lui-même sur le type des éléments.</p>
+<h3 id="monomorphisation-ce-que-produit-le-compilateur">9.5.2
+Monomorphisation : ce que produit le compilateur</h3>
+<p>:::idee Définition — monomorphisation La
+<strong>monomorphisation</strong> est la stratégie de génération de code
+des génériques de TOM : pour chaque combinaison d’arguments de type
+effectivement utilisée dans le programme, le compilateur émet une copie
+spécialisée de la déclaration générique, où les paramètres de type sont
+remplacés par les types concrets. Le nom C de la spécialisation est
+<strong>manglé</strong> à partir des noms des types : la spécialisation
+de <code>identite</code> pour <code>Int</code> s’appelle
+<code>identite__int</code>. :::</p>
+<p>Conséquences concrètes :</p>
+<ul>
+<li><strong>À l’exécution, il ne reste aucune trace des
+génériques.</strong> Chaque spécialisation est une fonction ordinaire,
+avec des types concrets partout : pas de surcoût d’indirection, pas de
+conversion dynamique.</li>
+<li><strong>Le code produit grandit</strong> avec le nombre de
+spécialisations distinctes : un programme qui utilise <code>Pile</code>
+sur six types contient six copies des fonctions concernées. C’est le
+prix classique de la monomorphisation, le même qu’en C++ et en
+Rust.</li>
+<li><strong>L’ensemble des spécialisations est calculé par une file de
+travail</strong> : chaque appel générique rencontré, y compris récursif
+avec de nouveaux arguments, ajoute sa spécialisation à produire.</li>
+</ul>
+<p>On peut voir la monomorphisation à l’œuvre dans la représentation
+intermédiaire (TOM-IR) du programme de la section 9.2.2 : la
+spécialisation <code>identite__int</code> y apparaît comme une
+définition ordinaire.</p>
+<pre class="tom"><code>def identite[T](x: T) -&gt; T:
+    return x
+
+def main() -&gt; Int:
+    return identite[Int](3)</code></pre>
+<p><code>cli tomc ir {f}</code></p>
+<p>:::parallele Templates C++ et monomorphisation Le lecteur qui connaît
+les <em>templates</em> C++ reconnaîtra la stratégie : là aussi, chaque
+instanciation produit du code spécialisé. Deux différences majeures
+séparent TOM du C++ : le corps générique TOM est vérifié <strong>une
+fois, à sa définition</strong>, avec un <code>T</code> abstrait (en C++,
+le corps n’est vérifié qu’à l’instanciation, d’où des erreurs célèbres
+longues de plusieurs pages) ; et TOM n’a pas de spécialisation partielle
+ni de métaprogrammation : le texte générique est un texte ordinaire, pas
+un langage dans le langage. :::</p>
+<h2 id="ce-que-tom-refuse-et-pourquoi">9.6 Ce que TOM refuse, et
+pourquoi</h2>
+<p>Récapitulons les refus, car ils dessinent la philosophie du langage
+:</p>
+<ul>
+<li><strong>Pas d’inférence des arguments de type à l’appel.</strong>
+<code>f(42)</code> ne deviendra jamais <code>f[Int](42)</code> par
+magie. Raison : le lecteur du code doit voir quelle spécialisation est
+utilisée, et le compilateur n’a pas à résoudre un problème de recherche
+dont le résultat pourrait surprendre. Le prix — quelques crochets — est
+assumé.</li>
+<li><strong>Pas d’opérations sur le type abstrait.</strong> Sans borne,
+<code>T</code> est opaque. La solution n’est pas de contourner, mais de
+déclarer le besoin : c’est le rôle des bornes de traits, au chapitre
+10.</li>
+<li><strong>Pas de variance déclarée.</strong> <code>Pile[Int]</code>
+n’est ni un sous-type ni un sur-type d’un autre <code>Pile[U]</code> :
+les spécialisations sont des types distincts et sans relation. TOM n’a
+ni covariance ni contravariance des paramètres de type.</li>
+<li><strong>Pas de paramètres de type valeur.</strong> On ne peut pas
+paramétrer une déclaration par un entier ou une chaîne, seulement par
+des types.</li>
+</ul>
+<p>:::parallele Haskell : le polymorphisme paramétrique En Haskell,
+<code>id :: a -&gt; a</code> est l’analogue exact de notre
+<code>identite</code>, et la discipline est la même : dans le corps de
+<code>id</code>, on ne sait rien de <code>a</code>, donc on ne peut que
+rendre l’argument. Haskell appelle cela le <strong>polymorphisme
+paramétrique</strong>, et il en tire un théorème célèbre : la signature
+contraint tellement l’implémentation que certains programmes sont «
+gratuits » (<em>theorems for free</em>). La différence est à l’appel :
+Haskell <strong>infère</strong> les arguments de type
+(<code>id 42</code> suffit), là où TOM exige de les écrire. TOM reprend
+la discipline du corps, refuse l’inférence à l’appel. :::</p>
+<p>:::parallele Python : génériques et duck typing Python a longtemps
+vécu sans aucun contrôle : une fonction « générique » y est simplement
+une fonction qui appelle des méthodes sur ses arguments en espérant
+qu’elles existent (<em>duck typing</em>) — l’erreur n’apparaît qu’à
+l’exécution, parfois tard. Depuis Python 3.12, la syntaxe
+<code>def premier[T](a: list[T]) -&gt; T | None</code> permet d’annoter
+des génériques, mais ces annotations sont vérifiées par des outils
+externes (mypy) et effacées à l’exécution. TOM fait le choix inverse :
+les génériques sont vérifiés par le compilateur lui-même, font partie du
+langage, et la monomorphisation les transforme en code concret. En
+contrepartie, TOM refuse ce que le duck typing autorise : utiliser sur
+un <code>T</code> une opération que tous les types n’ont pas. :::</p>
+<h2 id="résumé">Résumé</h2>
+<ul>
+<li>Un <strong>générique</strong> déclare des <strong>paramètres de
+type</strong> entre crochets après son nom : <code>def f[T](…)</code>,
+<code>struct Pile[T]</code>, <code>enum Boite[T]</code>. Les paramètres
+de type sont capitalisés et uniques dans la déclaration.</li>
+<li>À l’appel comme à la construction, les <strong>arguments de type
+sont obligatoires et explicites</strong> : <code>f[Int](x)</code>,
+<code>Pile[Int](…)</code>, <code>Pleine[U](b)</code> — sinon
+<strong>TOM-TYPE-014</strong>. TOM n’infère jamais les arguments de
+type. Exceptions sans emplacement pour les crochets : variant nu
+d’<code>enum</code> générique et motifs de <code>match</code>, déduits
+du type attendu ou examiné.</li>
+<li>Une annotation avec un mauvais nombre d’arguments de type relève de
+<strong>TOM-TYPE-006</strong>, pas de TOM-TYPE-014.</li>
+<li>Le corps générique est <strong>vérifié une fois</strong> avec
+<code>T</code> <strong>abstrait</strong> : seules la transmission, le
+stockage et le retour sont permis ; toute opération sur un
+<code>T</code> est refusée (<strong>TOM-TYPE-001</strong>). Les
+opérations redeviennent possibles sous <strong>borne de trait</strong>
+(chapitre 10).</li>
+<li>La génération de code procède par <strong>monomorphisation</strong>
+: une spécialisation par combinaison d’arguments utilisée, nom C manglé
+(<code>identite__int</code>), aucun surcoût à l’exécution, code produit
+plus gros.</li>
+</ul>
+<h2 id="exercices">Exercices</h2>
+<h3 id="exercice-1-une-fonction-générique-simple">Exercice 1 — Une
+fonction générique simple</h3>
+<p>Écrivez une fonction générique <code>troisieme[T]</code> qui rend le
+troisième élément d’un <code>Array[T]</code> sous forme
+d’<code>Option[T]</code> (<code>None</code> si le tableau a moins de
+trois éléments). Testez-la sur un tableau d’entiers, un tableau de
+chaînes et un tableau vide.</p>
+<h3 id="exercice-2-diagnostiquer">Exercice 2 — Diagnostiquer</h3>
+<p>Pour chacun des extraits suivants, dites s’il compile ; sinon, donnez
+le code du diagnostic et la correction : (a) un appel
+<code>premier([1, 2])</code> où <code>premier</code> est la fonction de
+la section 9.3.3 ; (b) <code>let p = Pile[Int, String](1, [])</code> ;
+(c) une fonction <code>def somme[T](a: Array[T]) -&gt; T</code> dont le
+corps additionne les éléments ; (d)
+<code>let b: Boite[Int] = Pleine(3)</code>.</p>
+<h3 id="exercice-3-un-couple-générique">Exercice 3 — Un couple
+générique</h3>
+<p>Déclarez un <code>struct Couple[T, U]</code> à deux champs de types
+indépendants, une fonction <code>premier_du_couple[T, U]</code> et une
+fonction <code>echange_couple[T, U]</code> qui rend le couple des deux
+champs échangés (donc un <code>Couple[U, T]</code>). Écrivez un
+programme qui les exerce sur un <code>Couple[Int, String]</code>.</p>
+<h3 id="exercice-4-écrire-pour-tous-les-types">Exercice 4 — Écrire pour
+tous les types</h3>
+<p>On voudrait une fonction générique <code>contient_doublon[T]</code>.
+Avant de l’écrire, réfléchissez : quelles opérations faudrait-il sur
+<code>T</code> pour détecter un doublon dans un tableau ? Pourquoi la
+fonction ne peut-elle pas s’écrire au stade du chapitre 9 ? Écrivez
+alors, sans génériques, les versions pour <code>Int</code> et pour
+<code>String</code>, et notez précisément ce qui les distingue. (Le
+chapitre 10 donnera la solution générique.)</p>
+<h3 id="exercice-5-récursion-générique">Exercice 5 — Récursion
+générique</h3>
+<p>Écrivez une fonction générique récursive <code>renverse_rec[T]</code>
+qui rend un nouveau tableau contenant les éléments de son argument en
+ordre inverse, sans utiliser <code>std.collections</code>. Indication :
+traitez le premier élément, puis l’appel récursif sur la fin du tableau
+— qu’il faudra d’abord savoir extraire avec les seuls outils du
+chapitre.</p>
+<h3 id="exercice-6-spécialisations">Exercice 6 — Spécialisations</h3>
+<p>Pour le programme de la section 9.4.1, listez toutes les
+spécialisations que la monomorphisation doit produire (fonctions et
+types). Ajoutez mentalement un appel <code>empiler[Bool]</code> : que
+change-t-il à la liste ? Vérifiez votre réponse en inspectant la sortie
+de <code>tomc ir</code> sur le programme modifié.</p>
+</body>
+</html>

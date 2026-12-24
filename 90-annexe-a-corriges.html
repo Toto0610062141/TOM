@@ -1,0 +1,1242 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="" xml:lang="">
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <title>Annexe A — Corrigés des exercices — Apprendre TOM</title>
+  <style>
+    code{white-space: pre-wrap;}
+    span.smallcaps{font-variant: small-caps;}
+    div.columns{display: flex; gap: min(4vw, 1.5em);}
+    div.column{flex: auto; overflow-x: auto;}
+    div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+    /* The extra [class] is a hack that increases specificity enough to
+       override a similar rule in reveal.js */
+    ul.task-list[class]{list-style: none;}
+    ul.task-list li input[type="checkbox"] {
+      font-size: inherit;
+      width: 0.8em;
+      margin: 0 0.8em 0.2em -1.6em;
+      vertical-align: middle;
+    }
+    .display.math{display: block; text-align: center; margin: 0.5rem auto;}
+  </style>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+<header id="title-block-header">
+<h1 class="title">Annexe A — Corrigés des exercices — Apprendre TOM</h1>
+</header>
+<h1 id="annexe-a-corrigés-des-exercices">Annexe A — Corrigés des
+exercices</h1>
+<p>Les corrigés qui contiennent du code sont, comme tous les exemples de
+ce livre, compilés et exécutés par <code>tomc</code> 2.0.0 : les sorties
+reproduites sont les sorties réelles. Pour les exercices de réflexion,
+le corrigé donne les éléments de réponse essentiels — votre formulation
+peut différer, c’est la justesse du raisonnement qui compte.</p>
+<h2 id="a.1-chapitre-1-introduction">A.1 Chapitre 1 — Introduction</h2>
+<p><strong>Exercice 1.</strong> Un programme possible :</p>
+<pre class="tomrun"><code>def main() -&gt; Int:
+    let _a = stdout_write(&quot;Ada\n&quot;)
+    let _b = stdout_write(&quot;Paris\n&quot;)
+    return 0</code></pre>
+<pre class="sortie"><code>Ada
+Paris</code></pre>
+<p><strong>Exercice 2.</strong> Rendre 7 : le programme s’exécute
+normalement et <code>echo $?</code> affiche 7. Rendre 300 : le code de
+sortie d’un processus est un octet ; TOM le refuse proprement —
+l’exécution se termine par l’erreur fatale <code>TOM-RUN-004</code> («
+main rend une valeur hors de 0..255 »), code 101. C’est un exemple
+typique de la discipline du langage : plutôt que tronquer 300 en 44 en
+silence, TOM arrête le programme.</p>
+<p><strong>Exercice 3.</strong></p>
+<pre class="tomrun"><code>def somme_carres_jusqua(n: Int) -&gt; Int:
+    let mut total = 0
+    let mut i = 1
+    while i &lt;= n:
+        total += i * i
+        i += 1
+    return total
+
+def main() -&gt; Int:
+    let _r = stdout_write(concat(to_string(somme_carres_jusqua(10)), &quot;\n&quot;))
+    return 0</code></pre>
+<pre class="sortie"><code>385</code></pre>
+<p><strong>Exercice 4.</strong> Le diagnostic est
+<code>TOM-TYPE-001</code> : « types incompatibles : attendu Int, obtenu
+String ». <code>tomc explain TOM-TYPE-001</code> le décrit comme
+l’erreur de types incompatibles. La réparation : rendre un entier, ou
+déclarer un autre type de retour pour une fonction qui n’est pas
+<code>main</code>.</p>
+<h2 id="a.2-chapitre-2-le-paradigme">A.2 Chapitre 2 — Le paradigme</h2>
+<p><strong>Exercice 1.</strong> Dans la somme des carrés, seuls
+l’accumulateur (<code>total</code>) et le compteur de boucle
+(<code>i</code>) doivent être <code>mut</code> : ce sont les deux noms
+dont la valeur évolue au fil du calcul. Le paramètre <code>n</code> et
+toute liaison calculée en une fois restent des <code>let</code>.</p>
+<p><strong>Exercice 2.</strong> Le programme déclenche
+<code>TOM-MUT-001</code> (« réaffectation impossible : “x” est une
+liaison immuable »), avec l’aide « déclarer avec “let mut” ».
+<code>tomc explain TOM-MUT-001</code> confirme : la famille
+<code>MUT</code> sanctionne les mutations non déclarées.</p>
+<p><strong>Exercice 3.</strong> (a) Valeur : la saisie de l’utilisateur
+est par nature imprévisible — <code>parse_int</code> rend un
+<code>Result</code>. (b) Fatal : l’indice faux est une contradiction
+interne du programme (<code>TOM-RUN-008</code>). (c) Valeur : un fichier
+absent est un événement du monde, <code>read_file_text</code> rend un
+<code>Result</code>. (d) Fatal : le dépassement est une violation de
+l’arithmétique vérifiée (<code>TOM-RUN-001</code>).</p>
+<p><strong>Exercice 4.</strong> Les points à ne pas oublier :
+immuabilité par défaut, pureté déclarée, erreurs en valeurs ou arrêts
+nets, conversions explicites — et le prix de chacun.</p>
+<h2 id="a.3-chapitre-3-valeurs-types-et-expressions">A.3 Chapitre 3 —
+Valeurs, types et expressions</h2>
+<p><strong>Exercice 1.</strong> (a) <code>Int</code>, 3 (troncature vers
+zéro) ; (b) <code>Int</code>, 1 ; (c) <code>Int</code>, -3, et le reste
+vaudrait -1 (signe du dividende) ; (d) <code>Float</code>, 3.5 ; (e)
+<code>Int</code>, 18 ; (f) <code>Int</code>, 3 ; (g) <code>Int</code>, 2
+— le <code>ζ</code> occupe deux octets en UTF-8.</p>
+<p><strong>Exercice 2.</strong> Le dépassement est toujours détecté : la
+vérification porte sur l’<em>opération</em>, pas sur la forme du texte.
+<code>4611686018427387904 * 2</code> vaut exactement la borne, puis
+<code>+ 1</code> déclenche <code>TOM-RUN-001</code> à l’exécution. Le
+compilateur ne peut pas le refuser à la compilation car, en général, les
+valeurs dépendent des entrées : il vérifie les types, pas les valeurs
+(sauf le domaine étroit du prouveur de contrats).</p>
+<p><strong>Exercice 3.</strong></p>
+<pre class="tomrun"><code>def main() -&gt; Int:
+    let mot = &quot;zêta&quot;
+    let triple = concat(concat(mot, mot), mot)
+    let _a = stdout_write(concat(&quot;octets : &quot;, to_string(byte_len(mot))))
+    let _b = stdout_write(concat(&quot;\ntriple : &quot;, triple))
+    let _c = stdout_write(&quot;\n&quot;)
+    return 0</code></pre>
+<pre class="sortie"><code>octets : 5
+triple : zêtazêtazêta</code></pre>
+<p>Deux appels à <code>concat</code> pour trois exemplaires : chaque
+appel joint deux chaînes, il faut donc <em>n</em> − 1 appels pour
+<em>n</em> morceaux.</p>
+<p><strong>Exercice 4.</strong> Les trois erreurs : <code>2e3</code> —
+littéral flottant mal formé, <code>TOM-LEX-006</code> (famille lexicale)
+; <code>let x: String = 42</code> — <code>TOM-TYPE-001</code> (famille
+des types) ; <code>x = "ok"</code> — <code>TOM-MUT-001</code> (famille
+des mutations), car <code>x</code> est un <code>let</code>. Le
+compilateur s’arrête à la première famille qui échoue : on les découvre
+donc une par une, dans l’ordre des passes.</p>
+<p><strong>Exercice 5.</strong> <code>2 + 3 * 4 % 5</code> :
+<code>*</code> et <code>%</code> (niveau 50) d’abord, de gauche à droite
+: <code>3 * 4 = 12</code>, <code>12 % 5 = 2</code>, puis
+<code>2 + 2 = 4</code>. <code>not true == false</code> :
+<code>not</code> (niveau 60) lie plus fort que <code>==</code> (niveau
+30) : <code>(not true) == false</code>, soit
+<code>false == false</code>, donc <code>true</code>.
+<code>1 + 2 == 3 and 4 &lt; 5</code> : les comparaisons (30) avant
+<code>and</code> (20) : <code>(3 == 3) and (4 &lt; 5)</code>, donc
+<code>true</code>.</p>
+<h2 id="a.4-chapitre-4-fonctions-et-pureté">A.4 Chapitre 4 — Fonctions
+et pureté</h2>
+<p><strong>Exercice 1.</strong></p>
+<pre class="tomrun"><code>pure def maximum(a: Int, b: Int) -&gt; Int:
+    if a &gt;= b:
+        return a
+    return b
+
+pure def maximum3(a: Int, b: Int, c: Int) -&gt; Int:
+    return maximum(maximum(a, b), c)
+
+def main() -&gt; Int:
+    let _r = stdout_write(concat(to_string(maximum3(4, 9, 9)), &quot;\n&quot;))
+    return 0</code></pre>
+<pre class="sortie"><code>9</code></pre>
+<p><strong>Exercice 2.</strong> Le diagnostic est
+<code>TOM-TYPE-013</code> : une fonction pure ne peut appeler une
+fonction impure, et <code>random_int</code> est impure (son résultat ne
+dépend pas que de ses arguments). La bonne réparation est de retirer
+<code>pure</code> de la fonction <em>appelante</em> — celle qui a besoin
+du hasard —, non de « déclasser » <code>random_int</code>, dont
+l’impureté est un fait.</p>
+<p><strong>Exercice 3.</strong> La version naïve recalcule chaque valeur
+une multitude de fois (croissance exponentielle) ; la version itérative
+ne fait qu’une addition par rang. Conclusion : la récursion exprime la
+<em>définition</em>, la boucle exprime le <em>calcul efficace</em> ; TOM
+laisse le choix, en connaissance de cause.</p>
+<p><strong>Exercice 4.</strong></p>
+<pre class="tomrunerr"><code>def somme_jusqua(n: Int) -&gt; Int:
+    requires n &gt;= 0
+    ensures (n != 0) or (result == 0)
+    let mut total = 0
+    let mut i = 1
+    while i &lt;= n:
+        total += i
+        i += 1
+    return total
+
+def main() -&gt; Int:
+    let _r = stdout_write(concat(to_string(somme_jusqua(-1)), &quot;\n&quot;))
+    return 0</code></pre>
+<pre class="diag"><code>TOM-RUN-011</code></pre>
+<p>L’appel avec <code>-1</code> viole le <code>requires</code> : le
+diagnostic nomme la fonction et la clause, et le programme s’arrête au
+lieu de rendre 0 en silence.</p>
+<h2 id="a.5-chapitre-5-contrôle-de-flux-et-filtrage-par-motifs">A.5
+Chapitre 5 — Contrôle de flux et filtrage par motifs</h2>
+<p><strong>Exercice 1.</strong></p>
+<pre class="tomrun"><code>pure def etapes_collatz(depart: Int) -&gt; Int:
+    let mut n = depart
+    let mut k = 0
+    while n != 1:
+        if n % 2 == 0:
+            n = n / 2
+        else:
+            n = 3 * n + 1
+        k += 1
+    return k
+
+def main() -&gt; Int:
+    let _r = stdout_write(concat(to_string(etapes_collatz(27)), &quot;\n&quot;))
+    return 0</code></pre>
+<pre class="sortie"><code>111</code></pre>
+<p><strong>Exercice 2.</strong> Avec un <code>for</code>, on maintient
+un compteur d’indice à côté de la variable de parcours. Le problème de
+fond demeure : le type <code>Int</code> de retour doit coder deux
+informations disjointes — « trouvé à l’indice i » et « absent » — dans
+un seul entier, d’où la convention fragile du <code>-1</code>. Le
+chapitre 8 y répond par <code>Option[Int]</code>, où l’absence est un
+cas du type, pas une valeur magique.</p>
+<p><strong>Exercice 3.</strong> Sans motif « ou », on regroupe par la
+<em>logique</em> plutôt que par les bras : soit on calcule d’abord une
+catégorie (par exemple le trimestre ou un booléen par saison), soit on
+accepte les douze bras — qui ont l’avantage d’être exhaustifs et
+relisibles un par un. La version par calcul intermédiaire est
+généralement la plus claire en TOM.</p>
+<p><strong>Exercice 4.</strong></p>
+<pre class="tomrun"><code>pure def pgcd(a: Int, b: Int) -&gt; Int:
+    let mut x = a
+    let mut y = b
+    while y != 0:
+        let r = x % y
+        x = y
+        y = r
+    return x
+
+def main() -&gt; Int:
+    let _a = stdout_write(concat(to_string(pgcd(48, 36)), &quot;\n&quot;))
+    let _b = stdout_write(concat(to_string(pgcd(17, 5)), &quot;\n&quot;))
+    return 0</code></pre>
+<pre class="sortie"><code>12
+1</code></pre>
+<p>Le variant est <code>y</code> : le reste <code>x % y</code> est
+strictement inférieur à <code>y</code> (pour <code>y &gt; 0</code>),
+donc <code>y</code> décroît strictement vers 0 — la boucle termine.</p>
+<p><strong>Exercice 5.</strong> Le parcours décroissant utilise
+<code>i -= 1</code> et la condition <code>i &gt;= 1</code> ; le comptage
+sans affichage remplace l’écriture par <code>compte += 1</code>, et
+<code>continue</code> permet de sauter d’emblée les non-multiples de 3
+pour garder le corps de boucle minimal.</p>
+<h2 id="a.6-chapitre-6-données">A.6 Chapitre 6 — Données</h2>
+<p><strong>Exercice 1.</strong></p>
+<pre class="tomrun"><code>struct Rectangle:
+    largeur: Int
+    hauteur: Int
+
+pure def aire(r: Rectangle) -&gt; Int:
+    return r.largeur * r.hauteur
+
+pure def perimetre(r: Rectangle) -&gt; Int:
+    return 2 * (r.largeur + r.hauteur)
+
+pure def est_carre(r: Rectangle) -&gt; Bool:
+    return r.largeur == r.hauteur
+
+def main() -&gt; Int:
+    let r = Rectangle(3, 4)
+    let _a = stdout_write(concat(to_string(aire(r)), concat(&quot; &quot;, concat(to_string(perimetre(r)), concat(&quot; &quot;, bool_to_string(est_carre(r)))))))
+    let _b = stdout_write(&quot;\n&quot;)
+    return 0</code></pre>
+<pre class="sortie"><code>12 14 false</code></pre>
+<p><code>Rectangle(3)</code> et <code>Rectangle(3, 4, 5)</code> sont
+refusés à la compilation : le constructeur exige exactement les champs
+déclarés, dans l’ordre.</p>
+<p><strong>Exercice 2.</strong> Après ajout de <code>Clignotant</code>,
+le compilateur signale le <code>match</code> d’<code>action</code> comme
+non exhaustif (<code>TOM-TYPE-011</code>) ; c’est le seul endroit à
+traiter si <code>Lumiere</code> n’est filtré qu’à cet endroit — sinon,
+il les désigne tous, un par un.</p>
+<p><strong>Exercice 3.</strong></p>
+<pre class="tomrun"><code>enum Forme:
+    Cercle(Int)
+    Carre(Int)
+    Rectangle(Int, Int)
+
+pure def aire_approx(f: Forme) -&gt; Int:
+    let mut a = 0
+    match f:
+        Cercle(r):
+            a = 3 * r * r
+        Carre(c):
+            a = c * c
+        Rectangle(l, h):
+            a = l * h
+    return a
+
+def main() -&gt; Int:
+    let _r = stdout_write(concat(to_string(aire_approx(Rectangle(3, 4))), &quot;\n&quot;))
+    return 0</code></pre>
+<pre class="sortie"><code>12</code></pre>
+<p><strong>Exercice 4.</strong> (a) <code>b[0] = 9</code> est refusé :
+<code>b</code> est une liaison immuable, l’affectation par indice est
+une mutation (<code>TOM-MUT-001</code>). (b) Avec
+<code>let mut b = a</code> : après <code>b[0] = 9</code>,
+<code>a[0]</code> vaut toujours 1 et <code>b[0]</code> vaut 9 — la
+première écriture a détaché le stockage de <code>b</code> (copie à
+l’écriture). (c) Même comportement : le <code>struct</code> est copié,
+son champ tableau est partagé jusqu’à la première écriture, qui détache
+sans toucher l’original.</p>
+<pre class="tomerr"><code>def main() -&gt; Int:
+    let a = [1, 2]
+    let b = a
+    b[0] = 9
+    return 0</code></pre>
+<pre class="diag"><code>TOM-MUT-001</code></pre>
+<p><strong>Exercice 5.</strong></p>
+<pre class="tomrun"><code>enum Arbre:
+    Feuille(Int)
+    Noeud(Array[Arbre])
+
+pure def profondeur(a: Arbre) -&gt; Int:
+    let mut p = 1
+    match a:
+        Feuille(v):
+            p = 1
+        Noeud(enfants):
+            let mut m = 0
+            for e in enfants:
+                let pe = profondeur(e)
+                if pe &gt; m:
+                    m = pe
+            p = 1 + m
+    return p
+
+pure def nombre_de_feuilles(a: Arbre) -&gt; Int:
+    let mut n = 0
+    match a:
+        Feuille(v):
+            n = 1
+        Noeud(enfants):
+            for e in enfants:
+                n += nombre_de_feuilles(e)
+    return n
+
+def main() -&gt; Int:
+    let a = Noeud([Feuille(1), Noeud([Feuille(2), Feuille(3)]), Feuille(4)])
+    let _a = stdout_write(concat(to_string(profondeur(a)), concat(&quot; &quot;, to_string(nombre_de_feuilles(a)))))
+    let _b = stdout_write(&quot;\n&quot;)
+    return 0</code></pre>
+<pre class="sortie"><code>3 4</code></pre>
+<p>(La fonction est déclarée <code>pure</code> à titre d’exercice : la
+récursion et les boucles n’entament pas la pureté.)</p>
+<h2 id="a.7-chapitre-7-contrats">A.7 Chapitre 7 — Contrats</h2>
+<p><strong>Exercice 1.</strong></p>
+<pre class="tomrunerr"><code>def quotient_sur(a: Int, b: Int) -&gt; Int:
+    requires b != 0
+    ensures result * b &lt;= a
+    return a / b
+
+def main() -&gt; Int:
+    let _r = stdout_write(concat(to_string(quotient_sur(10, 0)), &quot;\n&quot;))
+    return 0</code></pre>
+<pre class="diag"><code>TOM-RUN-011</code></pre>
+<p>Le diagnostic cite la clause <code>requires</code> de
+<code>quotient_sur</code> : c’est l’appelant qui a rompu la
+promesse.</p>
+<p><strong>Exercice 2.</strong> Pour <code>plus_un</code> : le
+<code>requires x &gt;= 0</code> reste <code>RUNTIME_CHECKED</code>
+(c’est une hypothèse, rien ne la démontre à la compilation) ; et —
+surprise instructive — l’<code>ensures result &gt; x</code> reste lui
+aussi <code>RUNTIME_CHECKED</code> : bien que <code>result</code> vaille
+<code>x + 1</code>, le prouveur actuel ne démontre pas cette clause.
+Retenez la leçon du chapitre : le statut réel est celui du rapport, pas
+celui de votre intuition, et une clause « évidente » non prouvée n’en
+est pas moins vérifiée à chaque appel.</p>
+<p><strong>Exercice 3.</strong> Les deux clauses sont
+<code>ensures result &gt;= a and result &gt;= b</code>… non : il faut
+<em>deux</em> clauses ou une conjonction, plus la clause d’atteinte
+<code>result == a or result == b</code>. Ensemble, elles caractérisent
+le maximum. Leurs statuts réels, sur le compilateur actuel, réservent
+une surprise : les deux clauses <code>result &gt;= a</code> et
+<code>result &gt;= b</code> restent <code>RUNTIME_CHECKED</code>, mais
+la clause d’atteinte <code>result == a or result == b</code> est
+<strong>PROVED</strong> par intervalles (R2) — le prouveur y parvient en
+suivant les deux sorties du <code>if</code>. Morale : ne devinez jamais
+les statuts, lisez le rapport.</p>
+<p><strong>Exercice 4.</strong> Premier programme fautif : l’appel avec
+un indice hors bornes viole le <code>requires</code> — le diagnostic
+accuse l’appel (clause <code>requires</code> de
+<code>indice_valide</code>). Second programme : l’appel est licite, mais
+l’<code>ensures result == a[i]</code> est violé dès que
+<code>i != 0</code> — le diagnostic accuse la fonction (clause
+<code>ensures</code>). Même code d’erreur, deux responsabilités opposées
+: c’est toute la valeur du dispositif.</p>
+<p><strong>Exercice 5.</strong> Le bon contrat est (b), augmenté de ce
+qui rend (c) : sans opérateur d’implication, on écrit la contraposée par
+cas —
+<code>ensures (x &lt; lo or result == lo) and (x &gt; hi or result == hi) and (x &lt; lo or x &gt; hi or result == x)</code>…
+plus simplement :
+<code>ensures result &gt;= lo and result &lt;= hi</code> et
+<code>ensures x &lt; lo or x &gt; hi or result == x</code>. Et il faut
+un <code>requires lo &lt;= hi</code> : sans lui, les deux bornes peuvent
+se contredire et aucun résultat ne peut tenir la postcondition — le
+contrat le dit avant que le code ne le subisse.</p>
+<h2 id="a.8-chapitre-8-les-erreurs-sans-exceptions">A.8 Chapitre 8 — Les
+erreurs sans exceptions</h2>
+<p><strong>Exercice 1.</strong> Avec un argument, <code>arg(0)</code>
+vaut <code>Some("bonjour")</code> et le programme affiche « premier
+argument : bonjour ». <code>arg(1)</code> vaut <code>None</code> (il n’y
+a qu’un argument), et <code>arg(-1)</code> vaut <code>None</code>
+également : les indices négatifs sont hors plage, pas des parcours à
+rebours.</p>
+<p><strong>Exercice 2.</strong></p>
+<pre class="tomrun"><code>def division(a: Int, b: Int) -&gt; Result[Int, String]:
+    if b == 0:
+        return Err(&quot;division par zéro&quot;)
+    return Ok(a / b)
+
+def decrire(r: Result[Int, String]) -&gt; String:
+    let mut t = &quot;&quot;
+    match r:
+        Ok(v):
+            t = to_string(v)
+        Err(m):
+            t = concat(&quot;erreur : &quot;, m)
+    return t
+
+def main() -&gt; Int:
+    let _a = stdout_write(concat(decrire(division(100, 5)), &quot;\n&quot;))
+    let _b = stdout_write(concat(decrire(division(100, 0)), &quot;\n&quot;))
+    return 0</code></pre>
+<pre class="sortie"><code>20
+erreur : division par zéro</code></pre>
+<p><strong>Exercice 3.</strong> <code>moyenne_deux</code> s’écrit comme
+<code>somme_deux_nombres</code> de la section 8.5, en rendant
+<code>(x + y) / 2</code>. Si le premier texte est invalide, le premier
+<code>?</code> termine la fonction : le second texte n’est même pas
+examiné. Si seul le second est invalide, le premier a été converti, puis
+le second <code>?</code> propage l’erreur. Dans les deux cas, l’appelant
+reçoit un <code>Err</code> de type <code>ParseError</code>.</p>
+<p><strong>Exercice 4.</strong> Le <code>-1</code> magique perd trois
+choses : la <em>distinction</em> (la conversion légitime de
+<code>"-1"</code> devient indiscernable d’un échec) ;
+l’<em>obligation</em> (rien n’oblige l’appelant à tester la valeur,
+alors que <code>Result</code> déclenche <code>TOM-TYPE-007</code> s’il
+est ignoré) ; la <em>cause</em> (un <code>Err</code> transporte le
+pourquoi, un entier non). Et la signature ment : <code>-&gt; Int</code>
+ne dit pas que l’échec est possible.</p>
+<p><strong>Exercice 5.</strong> (a) Fatal, <code>TOM-RUN-009</code> : la
+conversion est hors capacité. (b) Valeur : <code>Err</code> de
+<code>ParseError</code>. (c) Valeur : <code>None</code>. (d) Fatal,
+<code>TOM-RUN-008</code>. (e) Fatal, <code>TOM-RUN-011</code>. (f)
+Fatal, <code>TOM-RUN-007</code> (pile épuisée).</p>
+<h2 id="a.9-chapitre-9-génériques">A.9 Chapitre 9 — Génériques</h2>
+<p><strong>Exercice 1.</strong></p>
+<pre class="tomrun"><code>def troisieme[T](a: Array[T]) -&gt; Option[T]:
+    if array_len[T](a) &lt; 3:
+        return None
+    return Some(a[2])
+
+def decrire(o: Option[Int]) -&gt; String:
+    let mut t = &quot;&quot;
+    match o:
+        Some(v):
+            t = to_string(v)
+        None:
+            t = &quot;rien&quot;
+    return t
+
+def main() -&gt; Int:
+    let _a = stdout_write(concat(decrire(troisieme[Int]([10, 20, 30, 40])), &quot;\n&quot;))
+    let _b = stdout_write(concat(decrire(troisieme[Int]([])), &quot;\n&quot;))
+    return 0</code></pre>
+<pre class="sortie"><code>30
+rien</code></pre>
+<p>(Le même corps sert pour <code>String</code> : seuls les crochets de
+l’appel changent — c’est exactement la promesse du générique.)</p>
+<p><strong>Exercice 2.</strong> (a) Ne compile pas :
+<code>TOM-TYPE-014</code>, l’appel d’une fonction générique exige les
+crochets — écrire <code>premier[Int]([1, 2])</code>. (b) Ne compile pas
+: <code>Pile[Int, String]</code> fournit deux arguments de type pour un
+paramètre — <code>TOM-TYPE-014</code> à la construction (et
+<code>TOM-TYPE-006</code> en simple annotation) ; écrire
+<code>Pile[Int](…)</code>. (c) Ne compile pas : le corps additionne des
+valeurs de type abstrait <code>T</code>, opération interdite —
+<code>TOM-TYPE-001</code> ; au stade du chapitre 9, il faut une version
+par type concret (ou attendre les bornes de traits du chapitre 10). (d)
+Ne compile pas : <code>Pleine(3)</code> sans crochets donne
+<code>TOM-TYPE-014</code> (« “Pleine” attend 1 argument de type, 0
+fourni ») ; la correction est <code>Pleine[Int](3)</code> — vérifié par
+<code>tomc</code>.</p>
+<p><strong>Exercice 3.</strong></p>
+<pre class="tomrun"><code>struct Couple[T, U]:
+    premier: T
+    second: U
+
+def premier_du_couple[T, U](c: Couple[T, U]) -&gt; T:
+    return c.premier
+
+def echange_couple[T, U](c: Couple[T, U]) -&gt; Couple[U, T]:
+    return Couple[U, T](c.second, c.premier)
+
+def main() -&gt; Int:
+    let c = Couple[Int, String](42, &quot;réponse&quot;)
+    let e = echange_couple[Int, String](c)
+    let _a = stdout_write(concat(to_string(premier_du_couple[Int, String](c)), &quot;\n&quot;))
+    let _b = stdout_write(concat(e.premier, concat(&quot; / &quot;, to_string(e.second))))
+    let _c = stdout_write(&quot;\n&quot;)
+    return 0</code></pre>
+<pre class="sortie"><code>42
+réponse / 42</code></pre>
+<p><strong>Exercice 4.</strong> Détecter un doublon exige de
+<em>comparer</em> les éléments (<code>==</code>). Or le corps d’une
+fonction générique est vérifié avec <code>T</code> abstrait, et aucune
+opération — pas même <code>==</code> — n’y est admise : la fonction est
+donc impossible au stade du chapitre 9. Les versions concrètes
+<code>contient_doublon_int</code> et
+<code>contient_doublon_chaine</code> ne diffèrent que par le type dans
+la signature et les crochets des appels internes : tout le reste du code
+est identique, ce qui motive précisément les bornes de traits
+(<code>[T: …]</code>) du chapitre 10 — à ceci près que l’égalité
+structurelle, elle, est déjà définie pour les types concrets
+comparables.</p>
+<p><strong>Exercice 5.</strong></p>
+<pre class="tomrun"><code>def queue[T](a: Array[T]) -&gt; Array[T]:
+    let mut r = array_new[T]()
+    let mut i = 1
+    while i &lt; array_len[T](a):
+        r = array_push[T](r, a[i])
+        i += 1
+    return r
+
+def renverse_rec[T](a: Array[T]) -&gt; Array[T]:
+    if array_len[T](a) == 0:
+        return a
+    return array_push[T](renverse_rec[T](queue[T](a)), a[0])
+
+def main() -&gt; Int:
+    let r = renverse_rec[Int]([1, 2, 3])
+    let _a = stdout_write(concat(to_string(r[0]), concat(to_string(r[1]), to_string(r[2]))))
+    let _b = stdout_write(&quot;\n&quot;)
+    return 0</code></pre>
+<pre class="sortie"><code>321</code></pre>
+<p><strong>Exercice 6.</strong> La monomorphisation produit une
+spécialisation par combinaison d’arguments de type <em>effectivement
+appelée</em>, pour les fonctions comme pour les types (noms manglés
+visibles dans <code>tomc ir</code> : <code>identite__int</code>, etc.).
+Ajouter un appel <code>empiler[Bool]</code> ajoute toutes les
+spécialisations <code>Bool</code> de la chaîne d’appels concernée — ni
+plus (les combinaisons jamais appelées ne sont pas produites), ni moins.
+La vérification se fait en comparant les sorties de <code>tomc ir</code>
+avant et après.</p>
+<h2 id="a.10-chapitre-10-traits">A.10 Chapitre 10 — Traits</h2>
+<p><strong>Exercice 1.</strong></p>
+<pre class="tomrun"><code>trait Nom:
+    def nom(x: Self) -&gt; String
+
+struct Personne:
+    prenom: String
+
+struct Equipe:
+    titre: String
+
+impl Nom for Personne:
+    def nom(x: Personne) -&gt; String:
+        return x.prenom
+
+impl Nom for Equipe:
+    def nom(x: Equipe) -&gt; String:
+        return x.titre
+
+def salue[T: Nom](v: T) -&gt; String:
+    return concat(&quot;bonjour, &quot;, nom(v))
+
+def main() -&gt; Int:
+    let _a = stdout_write(concat(salue[Personne](Personne(&quot;Ada&quot;)), &quot;\n&quot;))
+    let _b = stdout_write(concat(salue[Equipe](Equipe(&quot;TOM FC&quot;)), &quot;\n&quot;))
+    return 0</code></pre>
+<pre class="sortie"><code>bonjour, Ada
+bonjour, TOM FC</code></pre>
+<p><strong>Exercice 2.</strong> Pour <code>Int</code>,
+<code>quadruple(3)</code> rend 12. Pour <code>String</code> : le
+programme est refusé à la compilation par <code>TOM-TYPE-019</code> («
+borne de trait non satisfaite : aucune implémentation de “Double” pour
+String »), produit <em>au point d’appel</em>, lors de la vérification de
+la spécialisation <code>quadruple[String]</code> — pas à l’exécution, et
+pas dans le corps générique, qui lui est correct sous l’hypothèse de la
+borne.</p>
+<p><strong>Exercice 3.</strong> (a) <code>TOM-TYPE-019</code> :
+l’implémentation doit définir exactement les méthodes de la signature ;
+ajouter la méthode manquante (ou la retirer du trait). (b)
+<code>TOM-NAME-010</code> : deux implémentations du même couple (trait,
+type) dans le programme ; n’en conserver qu’une. (c)
+<code>TOM-TYPE-019</code> : « aucune borne de trait de T ne fournit la
+méthode » ; déclarer le paramètre <code>[T: LeTrait]</code>.</p>
+<p><strong>Exercice 4.</strong></p>
+<pre class="tomrun"><code>import std.text
+
+enum Forme:
+    Cercle(Int)
+    Carre(Int)
+
+struct Adresse:
+    rue: String
+    ville: String
+
+impl text.Affichable for Forme:
+    pure def affiche(x: Forme) -&gt; String:
+        let mut s = &quot;&quot;
+        match x:
+            Cercle(r):
+                s = concat(&quot;cercle de rayon &quot;, to_string(r))
+            Carre(c):
+                s = concat(&quot;carré de côté &quot;, to_string(c))
+        return s
+
+impl text.Affichable for Adresse:
+    pure def affiche(x: Adresse) -&gt; String:
+        return concat(x.rue, concat(&quot;, &quot;, x.ville))
+
+def main() -&gt; Int:
+    let _a = stdout_write(concat(text.vers_chaine[Int](42), &quot;\n&quot;))
+    let _b = stdout_write(concat(text.vers_chaine[Bool](true), &quot;\n&quot;))
+    let _c = stdout_write(concat(text.vers_chaine[Forme](Cercle(3)), &quot;\n&quot;))
+    let _d = stdout_write(concat(text.vers_chaine[Adresse](Adresse(&quot;1 rue des Lilas&quot;, &quot;Paris&quot;)), &quot;\n&quot;))
+    return 0</code></pre>
+<pre class="sortie"><code>42
+true
+cercle de rayon 3
+1 rue des Lilas, Paris</code></pre>
+<p>(Les deux <code>impl</code> sont licites : ils sont dans le module
+des types — la règle de l’orphelin est satisfaite par le type, le trait
+appartenant à <code>std.text</code>.)</p>
+<p><strong>Exercice 5.</strong> Le point délicat est le tableau vide :
+une méthode de trait reçoit toujours une valeur de <code>Self</code> en
+premier argument, il n’existe donc pas de « zéro » accessible sans
+valeur témoin. La conception propre consiste à ne déclarer que
+l’addition et à rendre une <code>Option</code> :</p>
+<pre class="tomrun"><code>trait Somme:
+    def plus(a: Self, b: Self) -&gt; Self
+
+impl Somme for Int:
+    def plus(a: Int, b: Int) -&gt; Int:
+        return a + b
+
+impl Somme for Float:
+    def plus(a: Float, b: Float) -&gt; Float:
+        return a + b
+
+def somme_tous[T: Somme](a: Array[T]) -&gt; Option[T]:
+    if array_len[T](a) == 0:
+        return None
+    let mut total = a[0]
+    let mut i = 1
+    while i &lt; array_len[T](a):
+        total = plus(total, a[i])
+        i += 1
+    return Some(total)
+
+def main() -&gt; Int:
+    let r = somme_tous[Int]([1, 2, 3, 4])
+    let mut t = &quot;&quot;
+    match r:
+        Some(v):
+            t = to_string(v)
+        None:
+            t = &quot;vide&quot;
+    let _a = stdout_write(concat(t, &quot;\n&quot;))
+    return 0</code></pre>
+<pre class="sortie"><code>10</code></pre>
+<p><strong>Exercice 6.</strong> <code>impl Dessinable for Carte</code>
+est légal dans <code>jeu.tom</code> (module du type) et dans
+<code>affichage.tom</code> (module du trait) ; partout ailleurs,
+<code>TOM-NAME-011</code> (implémentation orpheline). Pour
+<code>impl Dessinable for Int</code> : <code>Int</code> appartient au
+module racine de la bibliothèque standard ; l’implémentation n’est donc
+licite que dans <code>affichage.tom</code> (module du trait) — dans
+<code>jeu.tom</code>, elle serait orpheline des deux côtés.</p>
+<h2 id="a.11-chapitre-11-lambdas-et-style-fonctionnel">A.11 Chapitre 11
+— Lambdas et style fonctionnel</h2>
+<p><strong>Exercice 1.</strong></p>
+<pre class="tomrun"><code>def compte_si(a: Array[Int], p: fn(Int) -&gt; Bool) -&gt; Int:
+    let mut n = 0
+    for x in a:
+        if p(x):
+            n += 1
+    return n
+
+def est_pair(x: Int) -&gt; Bool:
+    return x % 2 == 0
+
+def main() -&gt; Int:
+    let a = [1, 2, 3, 4, 5, 6]
+    let _a = stdout_write(concat(to_string(compte_si(a, est_pair)), &quot;\n&quot;))
+    let _b = stdout_write(concat(to_string(compte_si(a, x =&gt; x &gt; 4)), &quot;\n&quot;))
+    return 0</code></pre>
+<pre class="sortie"><code>3
+2</code></pre>
+<p><strong>Exercice 2.</strong> La première lambda capture
+<code>seuil</code> <em>par valeur</em> au moment de sa création : elle
+compare donc toujours à 10, même après <code>seuil = 100</code>. Sur
+<code>[5, 15, 50, 150]</code>, le premier <code>filter_array</code> rend
+<code>[15, 50, 150]</code> ; la lambda fraîche, créée après la mutation,
+capture 100 et rend <code>[150]</code>. Les trois règles qui expliquent
+tout : capture à la création, par valeur, immuable dans la lambda.</p>
+<p><strong>Exercice 3.</strong></p>
+<pre class="tomrun"><code>def pipeline(s: String) -&gt; Result[String, ParseError]:
+    let double = map_result[Int, Int, ParseError](parse_int(s), x =&gt; 2 * x)
+    return map_result[Int, String, ParseError](double, y =&gt; to_string(y))
+
+def main() -&gt; Int:
+    let mut t = &quot;&quot;
+    match pipeline(&quot;21&quot;):
+        Ok(v):
+            t = v
+        Err(e):
+            t = &quot;échec&quot;
+    match pipeline(&quot;abc&quot;):
+        Ok(v):
+            t = concat(t, concat(&quot; / &quot;, v))
+        Err(e):
+            t = concat(t, &quot; / échec&quot;)
+    let _a = stdout_write(concat(t, &quot;\n&quot;))
+    return 0</code></pre>
+<pre class="sortie"><code>42 / échec</code></pre>
+<p>À la première étape, <code>T = Int</code>, <code>U = Int</code>,
+<code>E = ParseError</code> ; à la seconde, <code>T = Int</code>,
+<code>U = String</code>, <code>E = ParseError</code> — l’erreur ne
+change jamais de type dans une chaîne <code>map_result</code>.</p>
+<p><strong>Exercice 4.</strong> L’adaptation suit le programme de la
+section 11.5.2 en remplaçant <code>Option</code> par
+<code>Result[Int, String]</code>, <code>Some</code> par <code>Ok</code>,
+et en choisissant un <code>g</code> qui rend <code>Err</code> sur
+certaines entrées : les lois restent vraies <em>y compris sur les
+chemins d’échec</em>, parce que <code>flat_map_result</code> ne touche
+pas aux <code>Err</code>. L’égalité structurelle est indispensable :
+comparer deux <code>Result</code> par <code>==</code> compare le
+constructeur <em>et</em> la charge ; sans elle, il faudrait décomposer
+chaque résultat à la main pour énoncer la moindre loi — et les lois sont
+des égalités, il leur faut un <code>==</code> de plein droit.</p>
+<p><strong>Exercice 5.</strong></p>
+<pre class="tomrun"><code>import std.collections
+
+def main() -&gt; Int:
+    let a = [5, 12, 7, 20, 3]
+    let gardes = filter_array[Int](a, x =&gt; x &gt; 6)
+    let plus_un = map_array[Int, Int](gardes, x =&gt; x + 1)
+    let total = collections.fold[Int, Int](plus_un, 0, (acc, x) =&gt; acc + x)
+    let _a = stdout_write(concat(to_string(total), &quot;\n&quot;))
+    return 0</code></pre>
+<pre class="sortie"><code>42</code></pre>
+<p>([12, 7, 20] filtrés, [13, 8, 21] après <code>map</code>, somme 42.)
+La version fonctionnelle énonce le <em>quoi</em> en trois lignes sans
+variable d’état ; la version impérative montre le <em>comment</em> et
+expose les états intermédiaires. La préférence se discute — mais notez
+que la version fonctionnelle n’a ni indice à borner ni accumulateur à
+initialiser : deux classes de fautes ont disparu.</p>
+<p><strong>Exercice 6.</strong> Le corps de <code>trie</code>
+appellerait <code>cmp</code>, une <em>valeur</em> fonction reçue : sa
+pureté est inconnue du compilateur, donc l’appel est refusé dans un
+<code>pure def</code> (<code>TOM-TYPE-013</code>). Deux remaniements :
+(1) passer la comparaison par un <em>trait</em> borné
+(<code>[T: Comparable]</code>-style, méthodes déclarées
+<code>pure</code>) : la résolution statique rend la pureté vérifiable —
+on perd la souplesse des lambdas ad hoc, on gagne la garantie ; (2)
+retirer <code>pure</code> de <code>trie</code> : on garde la souplesse,
+on perd la garantie pour tous les appelants. Le choix dépend de ce que
+les appelants font de la pureté — c’est un arbitrage d’architecture, pas
+de syntaxe.</p>
+<h2 id="a.12-chapitre-12-modules-et-bibliothèque-standard">A.12 Chapitre
+12 — Modules et bibliothèque standard</h2>
+<p><strong>Exercice 1.</strong> À publier : le type et exactement les
+opérations que <code>main</code> utilise (constructeur compris, via le
+type <code>pub</code>). Restent privés : les fonctions auxiliaires
+internes et tout champ d’implémentation qui n’a pas de raison d’être
+connu. La règle de décision : un nom est <code>pub</code> s’il fait
+partie du <em>contrat</em> du module, pas de sa cuisine.</p>
+<p><strong>Exercice 2.</strong> (a) <code>TOM-NAME-006</code> (nom non
+public d’un autre module) : rendre <code>secret</code> public, ou mieux,
+exposer une fonction publique qui l’emploie. (b)
+<code>TOM-NAME-008</code> (cycle d’imports) : casser le cycle en
+extrayant le code commun dans un troisième module. (c)
+<code>TOM-PARSE-010</code> : remonter l’<code>import</code> en tête de
+fichier. (d) <code>TOM-NAME-007</code> (module introuvable) : le module
+s’appelle <code>std.text</code>, sans « e ».</p>
+<p><strong>Exercice 3.</strong> Le projet <code>chaines</code>
+(structure vérifiée par <code>tomc test</code>). La fonction compte les
+voyelles ASCII octet par octet, via <code>string_bytes</code> :</p>
+<p><code>tom fichier=mots.tom pub def compte_voyelles(s: String) -&gt; Int:     let bs = string_bytes(s)     let mut n = 0     for b in bs:         if b == 97 or b == 101 or b == 105 or b == 111 or b == 117:             n += 1     return n</code></p>
+<p>```tom fichier=tests/tests_mots.tom import mots</p>
+<p>pub def test_voyelles(): assert(mots.compte_voyelles(“bonjour”) == 3,
+“bonjour a 3 voyelles”) assert(mots.compte_voyelles(““) == 0,”vide”)
+assert(mots.compte_voyelles(“bcdfg”) == 0, “aucune”)
+assert(mots.compte_voyelles(“aeiou”) == 5, “toutes”)</p>
+<pre><code>
+```tom fichier=tom.toml
+name = &quot;chaines&quot;
+version = &quot;0.1.0&quot;
+entry = &quot;main.tom&quot;</code></pre>
+<pre class="tom"><code>import mots
+
+def main() -&gt; Int:
+    let _r = stdout_write(concat(to_string(mots.compte_voyelles(&quot;bonjour&quot;)), &quot;\n&quot;))
+    return 0</code></pre>
+<p><code>cli tomc test PASS tests_mots::test_voyelles tests : 1 PASS, 0 FAIL</code></p>
+<p>Casser la fonction (par exemple compter aussi les consonnes) fait
+passer le test en <code>FAIL tests_mots::test_voyelles</code> et le
+résumé en <code>1 FAIL</code> : c’est ce rapport, lu avant tout
+débogage, qui désigne le test — donc le comportement — fautif.</p>
+<p><strong>Exercice 4.</strong></p>
+<pre class="tomrun"><code>import std.collections
+
+def afficher(a: Array[Int]) -&gt; String:
+    let mut s = &quot;&quot;
+    for x in a:
+        s = concat(s, concat(to_string(x), &quot; &quot;))
+    return s
+
+def main() -&gt; Int:
+    let a = [4, 8, 15, 16, 23, 42]
+    let produit = collections.fold[Int, Int](a, 1, (acc, x) =&gt; acc * x)
+    let _a = stdout_write(concat(&quot;produit : &quot;, concat(to_string(produit), &quot;\n&quot;)))
+    let trouve = collections.find[Int](a, x =&gt; x % 7 == 0)
+    match trouve:
+        Some(v):
+            let _b = stdout_write(concat(&quot;divisible par 7 : &quot;, concat(to_string(v), &quot;\n&quot;)))
+        None:
+            let _b = stdout_write(&quot;aucun\n&quot;)
+    let pairs = collections.count_if[Int](a, x =&gt; x % 2 == 0)
+    let _c = stdout_write(concat(&quot;pairs : &quot;, concat(to_string(pairs), &quot;\n&quot;)))
+    let r = collections.reverse[Int](a)
+    let _d = stdout_write(concat(&quot;renversé : &quot;, concat(afficher(r), &quot;\n&quot;)))
+    let _e = stdout_write(concat(&quot;original : &quot;, concat(afficher(a), &quot;\n&quot;)))
+    return 0</code></pre>
+<pre class="sortie"><code>produit : 7418880
+divisible par 7 : 42
+pairs : 4
+renversé : 42 23 16 15 8 4 
+original : 4 8 15 16 23 42 </code></pre>
+<p><strong>Exercice 5.</strong> Le programme suit le schéma :
+<code>now()</code> au démarrage, <code>read_text("journal.txt")</code>
+traité par <code>match</code> (un <code>Err</code> signifie « pas encore
+de journal » : on part d’un contenu vide), calcul de
+<code>elapsed_since</code>, concaténation de l’ancienne et de la
+nouvelle ligne, <code>write_text</code> traité par <code>match</code>.
+La durée est positive ou nulle parce que l’horloge <em>monotone</em> ne
+recule jamais : <code>monotonic_ns</code> est non décroissante dans un
+processus, contrairement à l’heure civile, qu’un réglage d’horloge peut
+faire reculer — c’est exactement pour cela que <code>std.time</code>
+mesure des durées et ne donne pas l’heure.</p>
+<p><strong>Exercice 6.</strong> Le graphe d’imports doit être acyclique
+: <code>fraction_io</code> importe <code>fraction</code> et
+<code>std.text</code>/<code>std.io</code> ; le programme d’exemple
+importe les deux modules métier ; <code>fraction</code> n’importe rien
+de métier. Noms <code>pub</code> de <code>fraction</code> : le type
+<code>Fraction</code>, son constructeur normalisant, les opérations
+arithmétiques et la comparaison — pas les auxiliaires de calcul (pgcd
+interne). Noms <code>pub</code> de <code>fraction_io</code> :
+<code>lire_fraction</code> (qui rend un <code>Result</code>, l’analyse
+pouvant échouer) et <code>fraction_vers_chaine</code>. Tout le reste est
+privé : c’est la liste des <code>pub</code> qui constitue l’API, et elle
+se justifie nom par nom.</p>
+<p><strong>Exercice 7.</strong> (a)
+<code>base64_encode_string("TO")</code> vaut <code>VE8=</code> (deux
+octets, un groupe de trois incomplet, d’où le padding <code>=</code>) et
+<code>hex_encode_string("TO")</code> vaut <code>544f</code> (0x54 = « T
+», 0x4F = « O », en minuscules). (b) Il affiche
+<code>2100-03-01T00:00:00Z</code> : 2100 est une année siècle non
+divisible par 400, donc non bissextile — février 2100 n’a que 28 jours,
+comme 1900 dans l’exemple du chapitre (2000, divisible par 400, était
+l’exception bissextile). (c) Parce que <code>log10</code> n’est pas une
+primitive : <code>std.math</code> le dérive de <code>log</code> — un
+logarithme népérien correctement arrondi suivi d’une division par
+<code>log(10)</code>, elle-même arrondie ; la composition perd quelques
+ulp (2.9999999999999996 au lieu de 3). La perte est bornée et documentée
+au catalogue <code>spec/stdlib-api.toml</code> [stdlib_1_5], au même
+titre que les domaines des fonctions : c’est le prix, affiché, de ne pas
+avoir fait de <code>log10</code> une douzième primitive libm.</p>
+<h2 id="a.13-chapitre-13-ffi-et-unsafe">A.13 Chapitre 13 — FFI et
+<code>unsafe</code></h2>
+<p><strong>Exercice 1.</strong> Le programme complet (le C est dans
+<code>helper.c</code>, lié par <code>--link</code>) :</p>
+<p>```tom fichier=helper.c #include &lt;stdint.h&gt;</p>
+<p>int64_t c_double(int64_t x) { return 2 * x; } int64_t c_carre(int64_t
+x) { return x * x; }</p>
+<pre><code>
+```tom
+unsafe module
+
+extern def c_double(x: Int) -&gt; Int
+extern def c_carre(x: Int) -&gt; Int
+
+def main() -&gt; Int:
+    let mut r = 0
+    unsafe:
+        r = c_carre(7)
+    let _a = stdout_write(concat(to_string(r), &quot;\n&quot;))
+    return 0</code></pre>
+<p><code>cli tomc build main.tom --link helper.c -o appelc</code></p>
+<p>Le seul bloc <code>unsafe:</code> du programme contient les deux
+appels ou un seul — ici un seul suffit. L’exécution de
+<code>appelc</code> affiche 49 (c’est la session réelle de la figure du
+chapitre 13, étendue à <code>c_carre</code>).</p>
+<p><strong>Exercice 2.</strong> Les trois fautes minimales : (a) un
+<code>import</code> placé avant la ligne <code>unsafe module</code> —
+<code>TOM-PARSE-011</code> ; correction : la ligne
+<code>unsafe module</code> redevient la première du fichier. (b) Un
+programme <em>sans</em> <code>unsafe module</code> qui déclare un
+<code>extern def</code> ou contient un bloc <code>unsafe:</code> —
+<code>TOM-TYPE-022</code> ; correction : ajouter la ligne en tête, ou
+renoncer à la FFI dans ce module. (c) Un appel à l’<code>extern</code>
+hors d’un bloc <code>unsafe:</code> dans un module pourtant déclaré —
+<code>TOM-TYPE-021</code> ; correction : déplacer l’appel dans un bloc
+<code>unsafe:</code>. Dans les trois cas, la correction porte sur la
+ligne qui <em>déclare</em> le franchissement de frontière, jamais sur
+l’appel lui-même : c’est le principe du chapitre.</p>
+<p><strong>Exercice 3.</strong> L’enveloppe est nécessaire pour deux
+raisons. D’abord le nom : <code>sqrt</code> est déjà une fonction du
+prélude TOM ; déclarer <code>extern def sqrt</code> entrerait en
+collision avec elle. Ensuite la liaison : le symbole C appelé est le nom
+TOM exact, et l’enveloppe <code>c_racine</code> maîtrise entièrement sa
+propre définition (elle appelle <code>sqrt</code> de
+<code>&lt;math.h&gt;</code> dans le C, où les conventions de la
+bibliothèque mathématique sont chez elles). Le programme TOM ne voit
+qu’un <code>extern def c_racine(x: Float) -&gt; Float</code> scalaire,
+parfaitement dans les règles.</p>
+<p><strong>Exercice 4.</strong> Le module enveloppe déclare
+<code>unsafe module</code>, les deux <code>extern</code>, et deux
+fonctions <code>pub</code> ordinaires qui contiennent, chacune, le bloc
+<code>unsafe:</code> nécessaire. Le programme principal importe ce
+module et appelle les fonctions <code>pub</code> : il ne contient ni
+<code>extern</code> ni bloc <code>unsafe:</code>, et compile
+<em>sans</em> la ligne <code>unsafe module</code> — vérifié par
+<code>tomc check</code>. La frontière dangereuse est ainsi confinée dans
+un seul fichier, auditable en une lecture ; tout le reste du projet vit
+dans le monde sûr. (La liaison, elle, reste une affaire de construction
+: <code>tomc build … --link</code> au moment de produire
+l’exécutable.)</p>
+<p><strong>Exercice 5.</strong> Le refus est <code>TOM-TYPE-023</code>,
+mais sa raison a changé de nature depuis la 1.3 : <code>String</code>
+est désormais admise en <em>paramètre</em> d’<code>extern</code>
+(prototype dérivé pointeur + longueur, §13.9) — c’est le <em>retour</em>
+qui reste interdit, car rendre une chaîne obligerait à trancher
+implicitement qui possède le tampon rendu et qui le libère. Deux voies
+licites : (1) <code>CString</code> : déclarer
+<code>extern def nom_biblio() -&gt; CString</code> et convertir
+immédiatement le résultat par <code>cstr_to_string</code> dans le bloc
+<code>unsafe:</code> — le <code>CString</code> rendu est
+<em>emprunté</em> à la bibliothèque (souvent une chaîne statique), TOM
+ne le libère jamais ; la copie produite par la conversion est une
+<code>String</code> TOM ordinaire, propriété du programme, qui vit aussi
+longtemps que nécessaire. (2) Un tampon prêté en <code>mut</code> :
+déclarer un <code>Array[Byte]</code> rempli par le C (paramètre
+<code>mut buf: Array[Byte]</code>, longueur rendue par un paramètre
+<code>out</code> ou en retour) — le tampon reste une allocation TOM,
+propriété du programme TOM avant, pendant et après l’appel ; le C n’y
+écrit que pendant l’appel et ne le libère jamais. Dans les deux cas, la
+propriété est écrite dans la déclaration : c’est exactement ce qu’un
+retour <code>String</code> ne pourrait pas dire.</p>
+<p><strong>Exercice 6.</strong> Les trois déclarations (la poignée est
+un <code>extern type</code> déclaré dans le même module) :</p>
+<pre class="tom"><code>unsafe module
+
+extern type Flux
+extern def flux_ouvre(out f: Flux) -&gt; Int
+extern def flux_remplit(f: Flux, mut buf: Array[Byte],
+                        out n: Int) -&gt; Int
+extern def flux_ferme(owned f: Flux)</code></pre>
+<p>Justifications par la matrice du §13.10 : la poignée fabriquée par
+l’ouverture arrive par un paramètre <code>out</code> (admis sur les
+types opaques : le C écrit le pointeur dans l’emplacement de la variable
+<code>let mut</code> de l’appelant). Le tampon est un emprunt
+<code>mut</code> : le C y écrit pendant l’appel, mais le tampon reste
+une allocation TOM — <code>owned</code> y est <em>interdit</em> (matrice
+: <code>Array[T]</code> refuse <code>owned</code>), parce que le tampon
+vit dans une allocation à en-tête (compteur, longueur, capacité) que le
+C ne peut pas libérer correctement. La longueur utile est un
+<code>out</code> sur scalaire. La fermeture prend la poignée en
+<code>owned</code> : la propriété est transférée au C, qui la détruit ;
+après l’appel, le programme TOM ne doit plus utiliser la valeur —
+<code>owned</code> le documente dans la signature, là où un emprunt par
+défaut le tairait.</p>
+<h2 id="a.14-chapitre-14-comment-tom-compile">A.14 Chapitre 14 — Comment
+TOM compile</h2>
+<p><strong>Exercice 1.</strong> La passe se lit dans la famille du code
+: <code>LEX</code> = passe 1, <code>PARSE</code> = passe 2,
+<code>NAME</code> = passe 3, <code>TYPE</code> = passe 4,
+<code>VERIFY</code> (contrats) = passe 5, <code>BUILD</code> = passe 6
+et au-delà. Un échec de passe 1 : le <code>1e3</code> du chapitre 3
+(<code>TOM-LEX-006</code>) — le texte n’est même pas découpé en jetons
+valides. Un échec qui ne peut survenir qu’en passe 4 :
+<code>TOM-TYPE-013</code> (pureté) ou <code>TOM-TYPE-001</code> — il
+faut avoir résolu les noms (passe 3) et construit l’arbre pour seulement
+<em>énoncer</em> le problème ; aucune passe antérieure ne dispose des
+informations nécessaires.</p>
+<p><strong>Exercice 2.</strong> Dans l’IR d’un tel programme, on repère
+: les emplacements <code>%sN</code> (variables locales allouées), les
+temporaires <code>%tN</code> (résultats intermédiaires, en forme SSA —
+une seule affectation chacun), et le <code>match</code> abaissé en
+lecture de l’étiquette (<code>get.tag</code>) suivie de comparaisons et
+de sauts conditionnels vers les blocs des bras. Les positions source
+(<code>@ligne:colonne</code>) sont portées par les instructions qui
+correspondent à des opérations du programme source — appels, opérations
+—, pas par la machinerie (allocations, sauts).</p>
+<p><strong>Exercice 3.</strong> Le résultat attendu, et constaté sur le
+corpus du chapitre : identité complète — stdout, stderr et code de
+sortie —, y compris pour le programme en échec : le message
+<code>TOM-RUN-*</code> est émis par le <em>runtime</em>, commun aux deux
+backends, donc identique au caractère près, et le code est 101 des deux
+côtés. C’est la propriété de parité : le backend change la manière de
+produire le code, jamais la sémantique observable.</p>
+<p><strong>Exercice 4.</strong> Le script distingue d’abord le code de
+<code>tomc</code> lui-même : 0 (succès), 1 (programme refusé — lire les
+diagnostics), 2 (usage — relire la commande), 3 (échec d’outillage du
+backend, par exemple <code>TOM-BUILD-004</code> côté LLVM). Sous
+<code>tomc run</code>, un code 101 signale une erreur fatale <em>du
+programme</em> (le message <code>TOM-RUN-*</code> le confirme), tandis
+que tout autre code non nul est le code rendu par le <code>main</code>
+du programme — un succès du point de vue du langage. Les programmes
+d’exemple : un chapitre quelconque pour 0 ; <code>types.tom</code> du
+chapitre 3 pour 1 ; une commande mal formée pour 2 ; les programmes à
+dépassement ou à contrat violé pour 101.</p>
+<p><strong>Exercice 5.</strong> L’expérience montre la discipline
+complète : les contrats sont <em>ré-analysés à chaque vérification</em>.
+Si vous modifiez le corps de façon à violer la clause, soit le prouveur
+ne peut plus la démontrer — le rapport la fait repasser en
+<code>RUNTIME_CHECKED</code> —, soit, dans tous les cas, le contrôle à
+l’exécution, qui subsiste même pour les clauses PROVED, arrête le
+programme fautif par <code>TOM-RUN-011</code> dès qu’un appel la viole.
+Il n’existe donc pas d’état « prouvé une fois, faux pour toujours » :
+PROVED est un jugement sur le programme <em>tel qu’il est écrit</em>,
+recalculé à chaque <code>check</code>.</p>
+<p><strong>Exercice 6.</strong> (a) Dans l’IR optimisée,
+<code>2 * 30 + 1</code> n’apparaît plus comme deux opérations :
+<code>%t5 = const 61 : Int</code> alimente directement le
+<code>store</code> de <code>seuil</code> — le pliage de constantes a
+évalué l’expression à la compilation, ce qui était licite car ces
+opérations (ici sous formes natives
+<code>imuln</code>/<code>iaddn</code>, prouvées par le PGO) ne peuvent
+pas échouer. Avec <code>--no-opt</code>, les deux instructions
+subsistent. (b) Le bloc de jonction vide <code>bb3</code> (un simple
+<code>br -&gt; bb4</code>) disparaît : une fois le branchement abaissé,
+plus aucun bloc ne saute vers lui — bloc inaccessible, donc mort par
+construction ; sa suppression ne peut rien changer, pas même un piège,
+puisqu’il ne s’exécutait jamais. (c) Deux conservations typiques : le
+<code>check.contract</code> de <code>aire</code> — un contrôle de
+contrat n’est jamais éliminé, même quand son résultat semble certain
+(OD-069) — et l’appel <code>call @…aire(…)</code> lui-même : un appel
+peut avoir des effets, il est hors de la liste blanche de l’élimination.
+Plus généralement, toute opération entière <em>vérifiée</em> dont le
+résultat serait inutilisé resterait en place : elle peut lever
+TOM-RUN-001, et supprimer un piège serait changer le programme.</p>
+<h2 id="a.15-chapitre-15-les-zêtas">A.15 Chapitre 15 — Les zêtas</h2>
+<p><strong>Exercice 1.</strong></p>
+<pre class="tomrun"><code>import std.text
+
+zeta propre(s: String) -&gt; String:
+    return text.trim_ascii(s)
+
+zeta minuscules(s: String) -&gt; String:
+    return text.to_lower_ascii(s)
+
+zeta encadre(s: String) -&gt; String:
+    return concat(&quot;[&quot;, concat(s, &quot;]&quot;))
+
+chain nettoyage = zeta propre &gt;&gt; zeta minuscules &gt;&gt; zeta encadre
+
+def main() -&gt; Int:
+    let r = run(nettoyage, &quot;  TOM ZÊTA  &quot;)
+    let _a = stdout_write(concat(r, &quot;\n&quot;))
+    return 0</code></pre>
+<pre class="sortie"><code>[tom zÊta]</code></pre>
+<p>La prédiction demandait d’anticiper le piège du chapitre :
+<code>to_lower_ascii</code> ne convertit que l’ASCII — le
+<code>Ê</code>, caractère multi-octets, survit inchangé au milieu du mot
+en minuscules.</p>
+<p><strong>Exercice 2.</strong> La trace compte deux lignes par étape
+<em>exécutée</em> (début, fin). Chaîne de quatre étapes : succès complet
+= 8 lignes. Échec à la deuxième étape = 4 lignes (les deux étapes
+atteintes), et les étapes 3 et 4 n’y laissent <em>aucune</em> ligne —
+pas même un « début » : la trace prouve le court-circuit, elle ne le
+raconte pas. L’étape d’affichage ajoutée en quatrième position reste
+donc muette dans le cas d’échec, ce qui est exactement la démonstration
+demandée.</p>
+<p><strong>Exercice 3.</strong></p>
+<pre class="tomrun"><code>struct Config:
+    facteur: Int
+
+struct Seuil:
+    minimum: Int
+
+zeta scale(x: Int) -&gt; Int:
+    context cfg: Config
+    return x * cfg.facteur
+
+zeta amplifie(x: Int) -&gt; Int:
+    context cfg: Config
+    return x + cfg.facteur
+
+zeta borne(x: Int) -&gt; Int:
+    context seuil: Seuil
+    if x &lt; seuil.minimum:
+        return seuil.minimum
+    return x
+
+def main() -&gt; Int:
+    let r = run(zeta scale &gt;&gt; zeta amplifie &gt;&gt; zeta borne, 4, cfg = Config(3), seuil = Seuil(20))
+    let _a = stdout_write(concat(to_string(r), &quot;\n&quot;))
+    return 0</code></pre>
+<pre class="sortie"><code>20</code></pre>
+<p>La signature fusionnée est <code>{cfg: Config, seuil: Seuil}</code> :
+la ressource <code>cfg</code>, déclarée à l’identique par deux étapes,
+n’y figure qu’<em>une</em> fois — c’est le sens de la fusion. Changer le
+type de <code>cfg</code> dans une seule zêta (par exemple
+<code>context cfg: Seuil</code> dans <code>amplifie</code>) rend la
+fusion impossible : <code>TOM-TYPE-026</code>, conflit de contextes.</p>
+<p><strong>Exercice 4.</strong> Le diagnostic est
+<code>TOM-TYPE-013</code> : dans un <code>pure def</code>,
+<code>run</code> n’accepte qu’une chaîne d’effets <code>Pure</code> — la
+règle de pureté ordinaire s’applique à l’exécution de zêtas. Deux
+corrections : (1) retirer <code>pure</code> de la fonction — la fonction
+<em>déclare</em> alors, par l’absence du mot-clé, qu’elle peut avoir des
+effets, et ses propres appelants en sont informés ; (2) purifier la
+chaîne — retirer l’effet <code>IO</code> de la zêta (en sortant
+l’affichage de son corps) : la chaîne <em>déclare</em>
+<code>Pure</code>, et la fonction peut garder son <code>pure</code>. La
+première correction déplace l’impureté vers le haut, la seconde
+l’élimine à la source ; le compilateur ne choisit pas, il fait en sorte
+que le choix soit écrit.</p>
+<p><strong>Exercice 5.</strong> Le graphe donne, d’un coup d’œil, ce que
+la source disperse : l’inventaire complet des zêtas du programme (tous
+modules confondus), leurs types d’entrée/sortie, leurs contextes et
+leurs effets, et l’ordre des chaînes. Depuis la 1.1.2, il donne aussi
+les <em>opérateurs</em> : chaque étape porte l’opérateur qui la relie à
+la suivante (<code>"op": "&gt;&gt;"</code> ou <code>"&gt;&gt;?"</code>,
+<code>null</code> sur la dernière) et les arêtes DOT sont étiquetées —
+on sait donc quelle étape court-circuite sans relire la déclaration. Ce
+que la source seule donne encore : les corps des zêtas (le graphe ne
+décrit que les signatures et la composition) et les contrats. Note
+historique : en 1.1.1, ni le JSON (étapes listées par noms) ni le DOT
+(arêtes sans étiquette) ne distinguaient <code>&gt;&gt;</code> de
+<code>&gt;&gt;?</code> — c’était l’écart spec/implémentation signalé
+dans le chapitre, corrigé par la 1.1.2.</p>
+<p><strong>Exercice 6.</strong> La chaîne reste exécutable depuis le
+même <code>main</code>, à une condition : chaque site <code>run</code>
+doit fournir la ressource nouvelle. La signature fusionnée grandit d’une
+ressource ; oublier l’injection donne <code>TOM-TYPE-027</code>, dont le
+diagnostic <em>nomme</em> la ressource manquante. Aucune autre partie du
+programme n’est à toucher : ni les étapes existantes, ni leurs corps —
+c’est la propriété de composition que le chapitre annonçait, vérifiée
+par l’expérience.</p>
+<h2 id="a.16-chapitre-16-projet-final">A.16 Chapitre 16 — Projet
+final</h2>
+<p><strong>Exercice 1.</strong> Les champs supplémentaires se rangent
+dans <code>Position</code> (trait au coup : <code>String</code> ou
+<code>Bool</code> selon le niveau de fidélité choisi, droits de roque :
+quatre <code>Bool</code> ou une <code>String</code>, case en passant :
+<code>Option[Int]</code>, compteurs : deux <code>Int</code>). Le point
+de conception : l’étape d’analyse doit traiter l’absence des champs
+comme le cas de base (chaîne de placement seule) et leur présence comme
+des extensions — la FEN complète et la FEN réduite du projet partagent
+le même premier champ, lu en premier ; la suite est optionnelle, ce que
+le type de retour de l’analyseur doit refléter honnêtement.</p>
+<p><strong>Exercice 2.</strong> Les quatre contrôles se placent dans
+l’étape <code>analyser</code> (ou une étape de validation chaînée par
+<code>&gt;&gt;?</code>), chacun rendant son <code>Err</code> distinct :
+« deux rois blancs », « pion sur la rangée 8 », etc. La position du
+projet les satisfait tous (un roi par camp, aucun pion sur les rangées
+extrêmes, 8 pions et 16 pièces par camp au plus) — elle doit rester
+acceptée, et c’est le premier test à réécrire après l’ajout des
+contrôles.</p>
+<p><strong>Exercice 3.</strong> Dans la position du projet : les Blancs
+ont leurs deux fous (b5 et c1) → +30 ; les Noirs ont aussi les leurs (c8
+et f8) → +30 ; aucun pion doublé dans aucun camp (colonnes toutes
+distinctes de part et d’autre). Balance inchangée : 0 — c’est le test de
+non-régression. Pour faire la différence, une position où un camp a la
+paire de fous et des pions doublés, l’autre non : l’écart prédit à la
+main (bonus et malus signés) doit se retrouver au point près dans le
+rapport du programme.</p>
+<p><strong>Exercice 4.</strong> La position de départ donne le même
+rapport que celle du projet : 16 pièces et 3 900 points par camp,
+balance 0, « matériel égal » — les deux positions ont des effectifs
+complets et identiques, seul leur <em>placement</em> diffère, et notre
+évaluation, purement matérielle, est aveugle au placement (c’est sa
+limite documentée). Pour une position de partie célèbre, la prédiction
+se fait en comptant les pièces présentes sur le diagramme et en
+appliquant le barème du projet ; tout écart entre prédiction et rapport
+désigne une erreur de comptage — d’un côté ou de l’autre — et se tranche
+en recomptant.</p>
+<p><strong>Exercice 5.</strong> À rendre <code>pub</code> : les trois
+déclarations de zêtas et la déclaration <code>chain</code> (ainsi que
+les types <code>Position</code> et <code>Rapport</code> qu’elles
+mentionnent, faute de quoi la chaîne publique parlerait de types
+invisibles). Si la chaîne reste privée, le second programme est refusé à
+l’importation de son nom (<code>TOM-NAME-006</code>, nom non public d’un
+autre module) alors même que les zêtas seraient publiques : une chaîne
+est un nom comme un autre, et sa visibilité se déclare comme les
+autres.</p>
+<p><strong>Exercice 6.</strong> Esquisse attendue : une fonction de
+génération par pièce, recevant la <code>Position</code> et la case de
+départ, rendant un <code>Array[Int]</code> de cases d’arrivée (ou un
+<code>Result</code> si l’on veut distinguer les refus) ; les erreurs se
+rangent en deux familles — case de départ vide ou adverse : échec
+<em>prévisible</em> de l’appel, donc
+<code>Option</code>/<code>Result</code> ; case hors plateau produite par
+le calcul : contradiction interne, que les types (cases 0..63) et, si
+l’on veut, un contrat <code>requires</code> doivent rendre impossible.
+La comparaison avec SYBIL montre la même ossature — représentation,
+génération, évaluation séparées — à une tout autre échelle : c’est la
+marque que les constructions du livre portent au-delà du projet.</p>
+<h2
+id="a.17-chapitre-17-une-bibliothèque-de-confort-pour-tom-projet-conçu">A.17
+Chapitre 17 — Une bibliothèque de confort pour TOM (projet conçu)</h2>
+<p><strong>Exercice 1.</strong> Le comptage par <code>fold</code> :
+plier la liste doublée avec l’accumulateur <code>0</code> et la fonction
+<code>(acc, x) =&gt; acc + 1</code> quand <code>x &gt; 0</code>,
+<code>acc</code> sinon — en TOM, une lambda est une expression, donc on
+écrit le test dans l’expression rendue par la lambda du pli, ou plus
+simplement on compte les positifs avant doublement. La sortie est
+inchangée : <code>total=64</code>, <code>nombre=2</code>,
+<code>premier=24</code>. Le point de l’exercice : <code>count_if</code>
+n’est qu’un pli spécialisé, et c’est précisément ce genre de
+spécialisation que la bibliothèque de confort propose de nommer.</p>
+<p><strong>Exercice 2.</strong> Avec aucun score supérieur à 10 : le
+filtrage rend un tableau vide, la transformation d’un tableau vide est
+un tableau vide, le pli sur un tableau vide rend l’accumulateur initial
+(<code>total=0</code>), le comptage vaut 0, et <code>find</code> rend
+<code>None</code>, donc la troisième ligne est
+<code>premier=aucun</code>. Sortie prédite et vérifiée par exécution :
+<code>total=0</code>, <code>nombre=0</code>, <code>premier=aucun</code>.
+Aucune étape ne déclenche d’erreur fatale : le cas vide est un cas
+ordinaire, et c’est la propriété que <code>first</code> devra conserver
+en rendant <code>None</code>.</p>
+<p><strong>Exercice 3.</strong> Trois raisons, au moins : (1) TOM n’a
+pas de méthodes (décision D-02) — l’appel se fait par fonctions libres,
+jamais par point sur une valeur ; (2) tout appel générique exige ses
+crochets explicites (<code>TOM-TYPE-014</code>) — ni <code>where</code>
+ni <code>sort</code> ne peuvent deviner leurs paramètres de type dans
+cette écriture ; (3) un tri sans clé ni ordre déclaré contredit la
+discipline du langage — l’ordre utilisé doit être écrit (clé extraite ou
+trait d’ordre), pas hérité d’une convention invisible. On peut ajouter :
+la chaîne par points masque les valeurs intermédiaires, là où TOM
+compose par liaisons nommées ou par zêtas en
+<code>&gt;&gt;</code>/<code>&gt;&gt;?</code>.</p>
+<p><strong>Exercice 4.</strong> Éléments de réponse attendus, sur
+l’exemple du comptage des pièces : une signature du type
+<code>count_by[T, K](a: Array[T], cle: fn(T) -&gt; K)</code> rendant des
+groupes étiquetés par clé ; comportement sur l’entrée vide : aucun
+groupe, jamais d’erreur ; justification : le comptage par catégorie du
+chapitre 16 et les effectifs de SYBIL-TOM. La formulation exacte peut
+différer ; sont jugés la présence des génériques explicites, le
+traitement du cas vide en valeur
+(<code>Option</code>/<code>Result</code> ou collection vide selon le
+cas), et la justification par un usage réel plutôt que par goût.</p>
+</body>
+</html>

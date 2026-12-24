@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="" xml:lang="">
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <title>Les erreurs sans exceptions : `Option`, `Result` et la propagation — Apprendre TOM</title>
+  <style>
+    code{white-space: pre-wrap;}
+    span.smallcaps{font-variant: small-caps;}
+    div.columns{display: flex; gap: min(4vw, 1.5em);}
+    div.column{flex: auto; overflow-x: auto;}
+    div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+    /* The extra [class] is a hack that increases specificity enough to
+       override a similar rule in reveal.js */
+    ul.task-list[class]{list-style: none;}
+    ul.task-list li input[type="checkbox"] {
+      font-size: inherit;
+      width: 0.8em;
+      margin: 0 0.8em 0.2em -1.6em;
+      vertical-align: middle;
+    }
+    .display.math{display: block; text-align: center; margin: 0.5rem auto;}
+  </style>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+<header id="title-block-header">
+<h1 class="title">Les erreurs sans exceptions : `Option`, `Result` et la
+propagation — Apprendre TOM</h1>
+</header>
+<h1 id="les-erreurs-sans-exceptions-option-result-et-la-propagation">Les
+erreurs sans exceptions : <code>Option</code>, <code>Result</code> et la
+propagation</h1>
+<h2 id="le-problème-signaler-ce-qui-peut-manquer">8.1 Le problème :
+signaler ce qui peut manquer</h2>
+<p>Presque toutes les fonctions intéressantes peuvent <em>ne pas</em>
+rendre ce qu’on attend : une recherche qui ne trouve rien, un texte qui
+n’est pas un nombre, un fichier absent, un argument hors plage. Chaque
+langage doit choisir comment ces situations se signalent. Le chapitre
+<em>Exceptions</em> du cours de Yunès expose la réponse du C — codes de
+retour et variable globale <code>errno</code>, que le programmeur doit
+tester à la main, à chaque fois, sans que rien ne l’y oblige — puis
+celle du C++ : l’exception, un saut caché qui interrompt le cours normal
+et cherche un gestionnaire, parfois très loin du lieu de la faute. TOM
+refuse les deux héritages et en propose un troisième, déjà annoncé au
+chapitre 2 : <strong>l’échec prévisible est une valeur ordinaire, dont
+le type oblige à la regarder</strong>.</p>
+<h2 id="optiont-la-valeur-qui-peut-manquer">8.2 <code>Option[T]</code> :
+la valeur qui peut manquer</h2>
+<p><code>Option[T]</code> est un type à deux cas — c’est, le chapitre 6
+l’aura fait remarquer, un <code>enum</code> que le langage fournit tout
+fait :</p>
+<ul>
+<li><code>Some(v)</code> : la valeur <code>v</code>, de type
+<code>T</code>, est présente ;</li>
+<li><code>None</code> : il n’y a pas de valeur — et c’est un cas
+<em>normal</em>, prévu, documenté par le type lui-même.</li>
+</ul>
+<p>Le prélude rend des <code>Option</code> là où l’absence est banale :
+<code>arg(i)</code>, l’argument numéro <code>i</code> du programme, rend
+<code>None</code> si <code>i</code> est hors plage. Pour utiliser une
+<code>Option</code>, on la <em>décompose</em> par <code>match</code> —
+et l’exhaustivité vérifiée interdit d’oublier le cas <code>None</code>
+:</p>
+<pre class="tomrun"><code>def decrire_premier() -&gt; String:
+    let premier = arg(0)
+    let mut texte = &quot;&quot;
+    match premier:
+        Some(a):
+            texte = concat(&quot;premier argument : &quot;, a)
+        None:
+            texte = &quot;aucun argument&quot;
+    return texte
+
+def main() -&gt; Int:
+    let _r = stdout_write(concat(decrire_premier(), &quot;\n&quot;))
+    return 0</code></pre>
+<pre class="sortie"><code>aucun argument</code></pre>
+<p>(Exécuté sans argument, le programme affiche « aucun argument » ;
+relisez le code et prédisez ce qu’il afficherait lancé avec un argument
+— l’exercice 1 vous y invite.)</p>
+<p>Il n’existe en TOM ni valeur nulle ni « référence qui peut-être » :
+là où un langage à <code>null</code> laisse chaque valeur être suspecte,
+TOM concentre le soupçon dans le type <code>Option</code>, où le
+compilateur peut le surveiller. Un point de grammaire important :
+<code>None</code>, comme <code>Ok</code> et <code>Err</code>, exige un
+<strong>type attendu</strong> pour être construit — le compilateur doit
+savoir <code>Option</code> de <em>quoi</em>. Une annotation, un type de
+retour ou le contexte d’un <code>match</code> le lui fournissent ; à
+défaut, c’est le diagnostic <code>TOM-TYPE-009</code> :</p>
+<pre class="tomerr"><code>def main() -&gt; Int:
+    let x = None
+    return 0</code></pre>
+<pre class="diag"><code>TOM-TYPE-009</code></pre>
+<h2 id="resultt-e-réussir-ou-échouer-en-disant-pourquoi">8.3
+<code>Result[T, E]</code> : réussir, ou échouer en disant pourquoi</h2>
+<p>Quand l’échec mérite une explication, <code>Result[T, E]</code>
+remplace <code>Option</code> : <code>Ok(v)</code> en cas de succès,
+<code>Err(e)</code> en cas d’échec, où <code>e</code>, de type
+<code>E</code>, décrit la cause. Le prélude fournit deux types d’erreur
+opaques, <code>IoError</code> (entrées-sorties) et
+<code>ParseError</code> (analyses de texte), et vos propres types —
+souvent un <code>enum</code> ou une <code>String</code> — sont tout
+aussi légitimes. La fonction <code>parse_int</code>, qui convertit un
+texte en entier, est l’archétype :</p>
+<pre class="tomrun"><code>def decrire_nombre(s: String) -&gt; String:
+    let r = parse_int(s)
+    let mut texte = &quot;&quot;
+    match r:
+        Ok(n):
+            texte = concat(&quot;nombre : &quot;, to_string(n))
+        Err(e):
+            texte = &quot;pas un nombre&quot;
+    return texte
+
+def main() -&gt; Int:
+    let _a = stdout_write(concat(decrire_nombre(&quot;42&quot;), concat(&quot; / &quot;, decrire_nombre(&quot;quarante-deux&quot;))))
+    let _b = stdout_write(&quot;\n&quot;)
+    return 0</code></pre>
+<pre class="sortie"><code>nombre : 42 / pas un nombre</code></pre>
+<p>Notez le rôle du type de retour : qui lit la signature
+<code>parse_int(String) -&gt; Result[Int, ParseError]</code> sait
+<em>tout</em> de la politique d’erreur de la fonction — elle peut
+échouer, elle le dit, et l’échec est une <code>ParseError</code>. Aucune
+documentation externe, aucune exception surprise. Notez aussi que
+<code>Err(e)</code> lie la cause à <code>e</code> même si cet exemple ne
+l’exploite pas : un vrai programme la journaliserait ou la
+traduirait.</p>
+<p>:::idee Le type est la documentation des échecs En TOM, la question «
+cette fonction peut-elle échouer, et comment ? » se répond en lisant son
+type de retour : un type simple promet la réussite (ou l’arrêt fatal,
+jamais l’échec discret) ; <code>Option</code> promet de signaler
+l’absence ; <code>Result</code> promet de signaler l’échec <em>et sa
+cause</em>. C’est la forme la plus aboutie du principe d’explicite du
+chapitre 2. :::</p>
+<h2 id="le-result-ignoré-un-avertissement-qui-veille">8.4 Le
+<code>Result</code> ignoré : un avertissement qui veille</h2>
+<p>Que se passe-t-il si l’on appelle <code>parse_int</code> et que l’on
+jette son résultat ? Le programme compile, mais <code>tomc</code> émet
+l’<strong>avertissement</strong> <code>TOM-TYPE-007</code> : « valeur
+Result ignorée », avec l’aide « examiner le Result avec match ou le
+propager avec ? ». Un avertissement n’empêche pas la compilation — mais
+il signale un endroit où un échec peut passer en silence, c’est-à-dire
+exactement ce que le modèle d’erreur veut rendre visible. La plupart des
+fonctions du prélude qui rendent un <code>Result</code> étant des
+entrées-sorties (<code>stdout_write</code> !), vous avez déjà rencontré
+l’idiome qui apaise l’avertissement en connaissance de cause :
+<code>let _r = stdout_write(...)</code> — lier le résultat à un nom
+souligné, geste explicite qui dit « examiné, écarté en conscience ». Au
+chapitre 1, la capture de la [[fig:version]] ne le montrait pas, mais le
+tout premier <code>bonjour.tom</code> du kit, qui n’emploie pas cet
+idiome, déclenche précisément cet avertissement.</p>
+<h2 id="propager-lopérateur">8.5 Propager : l’opérateur
+<code>?</code></h2>
+<p>Traiter chaque <code>Result</code> par un <code>match</code> complet
+est sûr, mais verbeux lorsque les appels s’enchaînent. L’opérateur
+postfixe <code>?</code> factorise le cas commun : appliqué à une
+expression de type <code>Result[T, E]</code> (ou
+<code>Option[T]</code>), il en extrait la valeur si elle est présente —
+et, sinon, <strong>termine immédiatement la fonction courante</strong>
+en rendant <code>Err(e)</code> (ou <code>None</code>). La condition est
+typée : la fonction courante doit rendre un <code>Result</code> <em>de
+même type d’erreur</em> (ou un <code>Option</code>), faute de quoi
+<code>TOM-TYPE-010</code> refuse l’opération. La [[fig:propagation]]
+schématise ce comportement : un retour anticipé, pas un saut invisible —
+le <code>?</code> se lit à l’endroit exact où la propagation a lieu.</p>
+<p><span class="citation" data-cites="figure">@figure</span>:
+propagation | L’opérateur <code>?</code> : sur <code>Ok</code>, la
+valeur continue son chemin ; sur <code>Err</code>, la fonction rend
+l’erreur immédiatement.</p>
+<pre class="tomrun"><code>def somme_deux_nombres(a: String, b: String) -&gt; Result[Int, ParseError]:
+    let x = parse_int(a)?
+    let y = parse_int(b)?
+    return Ok(x + y)
+
+def main() -&gt; Int:
+    let r = somme_deux_nombres(&quot;20&quot;, &quot;22&quot;)
+    let mut texte = &quot;&quot;
+    match r:
+        Ok(n):
+            texte = to_string(n)
+        Err(e):
+            texte = &quot;échec d&#39;analyse&quot;
+    let s = somme_deux_nombres(&quot;20&quot;, &quot;vingt-deux&quot;)
+    match s:
+        Ok(n):
+            texte = concat(texte, concat(&quot; / &quot;, to_string(n)))
+        Err(e):
+            texte = concat(texte, &quot; / échec d&#39;analyse&quot;)
+    let _w = stdout_write(concat(texte, &quot;\n&quot;))
+    return 0</code></pre>
+<pre class="sortie"><code>42 / échec d&#39;analyse</code></pre>
+<p>Relisez ce programme : <code>somme_deux_nombres</code> contient deux
+<code>?</code>, et chacun vaut pour un <code>match</code> à deux
+branches. Si <code>a</code> n’est pas un nombre, la fonction rend
+<code>Err</code> sans jamais examiner <code>b</code>. La propagation est
+<em>locale, visible et typée</em> — tout ce que l’exception n’est pas.
+Son mésusage typique : l’employer dans une fonction qui ne rend ni
+<code>Option</code> ni <code>Result</code> compatible :</p>
+<pre class="tomerr"><code>def f(x: Int) -&gt; Int:
+    let y = parse_int(&quot;12&quot;)?
+    return y
+
+def main() -&gt; Int:
+    return 0</code></pre>
+<pre class="diag"><code>TOM-TYPE-010</code></pre>
+<h2 id="lire-une-ligne-convertir-un-nombre-lexemple-complet">8.6 Lire
+une ligne, convertir un nombre : l’exemple complet</h2>
+<p>Assemblons le chapitre dans le programme interactif minimal : lire
+une ligne sur l’entrée standard, la convertir en entier, afficher son
+double — ou un message si la conversion échoue.
+<code>stdin_read_line()</code> rend un
+<code>Result[String, IoError]</code> : la fin de fichier et les erreurs
+de lecture y sont des échecs prévisibles, comme il se doit.</p>
+<pre class="entree"><code>21</code></pre>
+<pre class="tomrun"><code>def lire_et_doubler() -&gt; String:
+    let ligne = stdin_read_line()
+    let mut texte = &quot;&quot;
+    match ligne:
+        Ok(s):
+            let n = parse_int(s)
+            match n:
+                Ok(v):
+                    texte = concat(&quot;double : &quot;, to_string(2 * v))
+                Err(e):
+                    texte = &quot;ce n&#39;est pas un nombre&quot;
+        Err(e):
+            texte = &quot;lecture impossible&quot;
+    return texte
+
+def main() -&gt; Int:
+    let _r = stdout_write(concat(lire_et_doubler(), &quot;\n&quot;))
+    return 0</code></pre>
+<pre class="sortie"><code>double : 42</code></pre>
+<p>Les <code>match</code> imbriqués sont corrects mais lourds ; c’est
+exactement la douleur que le chapitre 11 soulagera avec
+<code>flat_map_result</code> et ses lois, puis le chapitre 15 avec la
+composition <code>&gt;&gt;?</code> des zêtas. Retenez la progression :
+le modèle d’erreur est d’abord <em>sûr et explicite</em>, puis on
+apprend à l’écrire avec grâce — sans jamais sacrifier la sûreté.</p>
+<h2 id="lautre-famille-les-erreurs-fatales">8.7 L’autre famille : les
+erreurs fatales</h2>
+<p>Tout ce qui n’est pas prévisible-et-traitable est
+<strong>fatal</strong> : le programme s’arrête, un diagnostic part sur
+la sortie d’erreur, le code de sortie est 101, et <em>rien ne peut
+rattraper</em> cet arrêt — il n’existe ni gestionnaire ni reprise. Le
+catalogue complet vit dans la spécification du modèle d’erreur ; les cas
+rencontrés dans ce livre :</p>
+<ul>
+<li><code>TOM-RUN-001</code> dépassement entier ;
+<code>TOM-RUN-002</code> division par zéro ;</li>
+<li><code>TOM-RUN-003</code> <code>assert</code> faux ;
+<code>TOM-RUN-004</code> code de retour de <code>main</code> hors de
+0..255 ;</li>
+<li><code>TOM-RUN-006</code> <code>random_int(a, b)</code> avec
+<code>a &gt; b</code> ; <code>TOM-RUN-007</code> pile d’appels épuisée
+;</li>
+<li><code>TOM-RUN-008</code> indice de tableau hors bornes ;
+<code>TOM-RUN-009</code> conversion impossible
+(<code>float_to_int</code> sur NaN…) ;</li>
+<li><code>TOM-RUN-010</code> décalage de bits ≥ 64 ;
+<code>TOM-RUN-011</code> violation de contrat.</li>
+</ul>
+<p>La frontière entre les deux familles est un jugement de conception,
+et TOM donne la règle de tri : <em>si l’appelant peut raisonnablement
+réagir, c’est un <code>Result</code> ; si la situation signifie que le
+programme s’est contredit, c’est fatal.</em> Convertir un texte saisi
+par l’utilisateur : <code>Result</code>. Indexer un tableau avec un
+indice que le programme a lui-même calculé faux : fatal — le programme
+doit être corrigé, pas « géré ».</p>
+<p>:::parallele Exceptions, <code>errno</code>, <code>Maybe</code> : le
+paysage complet Le C signale par codes de retour et <code>errno</code> :
+souple, mais rien n’oblige à regarder — les oublis sont la norme
+historique. Le C++ et Python signalent par exceptions : le chemin
+d’erreur est invisible dans les types, le contrôle saute loin, et le
+lecteur ne sait pas, à la lecture d’un appel, ce qui peut en sortir.
+Haskell signale par valeurs (<code>Maybe</code>, <code>Either</code>)
+comme TOM — avec, en plus, toute une algèbre de composition que le
+chapitre 11 retrouvera. TOM est donc, sur ce point précis, un langage de
+la famille Haskell transplantée dans un corps impératif : des valeurs
+d’erreur, une propagation explicite par <code>?</code>, et des arrêts
+fatals pour ce qui n’aurait jamais dû arriver. :::</p>
+<h2 id="résumé">Résumé</h2>
+<ul>
+<li><code>Option[T]</code> (<code>Some</code>/<code>None</code>) pour
+l’absence normale ; <code>Result[T, E]</code>
+(<code>Ok</code>/<code>Err</code>) pour l’échec motivé. Pas de
+<code>null</code>, pas d’exceptions.</li>
+<li><code>None</code>/<code>Ok</code>/<code>Err</code> exigent un type
+attendu (<code>TOM-TYPE-009</code>).</li>
+<li>Un <code>Result</code> ignoré déclenche l’avertissement
+<code>TOM-TYPE-007</code> ; l’idiome <code>let _r = …</code> l’écarte en
+conscience.</li>
+<li><code>?</code> propage <code>None</code>/<code>Err</code> par un
+retour anticipé, sous condition de compatibilité des types
+(<code>TOM-TYPE-010</code>).</li>
+<li>Les erreurs fatales (famille <code>TOM-RUN-*</code>, code 101) sont
+irrattrapables par construction : prévisible → valeur ; contradiction
+interne → arrêt.</li>
+</ul>
+<h2 id="exercices">Exercices</h2>
+<h3 id="exercice-1-largument-invisible">Exercice 1 — L’argument
+invisible</h3>
+<p>Modifiez le programme de la section 8.2 pour qu’il soit lancé avec un
+argument (commande <code>tomc run prog.tom -- bonjour</code>) : prédisez
+l’affichage, puis vérifiez. Que vaut <code>arg(1)</code> dans ce cas ?
+<code>arg(-1)</code> ?</p>
+<h3 id="exercice-2-une-division-honnête">Exercice 2 — Une division
+honnête</h3>
+<p>Écrivez
+<code>division(a: Int, b: Int) -&gt; Result[Int, String]</code> qui rend
+<code>Err("division par zéro")</code> si <code>b == 0</code>. Affichez
+le résultat des appels <code>(100, 5)</code> et <code>(100, 0)</code>
+par des <code>match</code> complets, puis réécrivez l’affichage avec un
+seul <code>match</code>.</p>
+<h3 id="exercice-3-chaîner-les">Exercice 3 — Chaîner les
+<code>?</code></h3>
+<p>Écrivez
+<code>moyenne_deux(a: String, b: String) -&gt; Result[Int, ParseError]</code>
+qui convertit deux textes et rend leur moyenne entière, en utilisant
+deux <code>?</code>. Où le programme s’arrête-t-il si le premier texte
+est invalide ? Si le second l’est ? Vérifiez par des exécutions.</p>
+<h3 id="exercice-4-le-mauvais-réflexe">Exercice 4 — Le mauvais
+réflexe</h3>
+<p>Un camarade écrit une fonction qui rend <code>Int</code> et « signale
+» l’échec d’une conversion en rendant <code>-1</code>. Expliquez en
+quelques lignes ce que ce choix perd par rapport à
+<code>Result[Int, ParseError]</code> (pensez : que vaut la conversion
+légitime de <code>"-1"</code> ? qui est obligé de tester ? que dit la
+signature ?).</p>
+<h3 id="exercice-5-trier-le-catalogue">Exercice 5 — Trier le
+catalogue</h3>
+<p>Pour chaque situation, choisissez la famille et, si elle existe, le
+code : (a) <code>float_to_int(1.0e300)</code> ; (b)
+<code>parse_int("12a")</code> ; (c) <code>arg(99)</code> sans argument
+99 ; (d) <code>a[10]</code> sur un tableau de 4 éléments ; (e) un
+<code>requires</code> faux ; (f) une récursion sans cas de base.</p>
+</body>
+</html>

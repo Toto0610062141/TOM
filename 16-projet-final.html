@@ -1,0 +1,1007 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="" xml:lang="">
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <title>Projet final guidé : un analyseur de position d'échecs — Apprendre TOM</title>
+  <style>
+    code{white-space: pre-wrap;}
+    span.smallcaps{font-variant: small-caps;}
+    div.columns{display: flex; gap: min(4vw, 1.5em);}
+    div.column{flex: auto; overflow-x: auto;}
+    div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+    /* The extra [class] is a hack that increases specificity enough to
+       override a similar rule in reveal.js */
+    ul.task-list[class]{list-style: none;}
+    ul.task-list li input[type="checkbox"] {
+      font-size: inherit;
+      width: 0.8em;
+      margin: 0 0.8em 0.2em -1.6em;
+      vertical-align: middle;
+    }
+    .display.math{display: block; text-align: center; margin: 0.5rem auto;}
+  </style>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+<header id="title-block-header">
+<h1 class="title">Projet final guidé : un analyseur de position d'échecs
+— Apprendre TOM</h1>
+</header>
+<h1 id="projet-final-guidé-un-analyseur-de-position-déchecs">Projet
+final guidé : un analyseur de position d’échecs</h1>
+<h2 id="le-projet-et-sa-position-de-départ">16.1 Le projet et sa
+position de départ</h2>
+<p>Ce dernier chapitre assemble tout le livre dans un seul programme,
+construit <strong>par étapes</strong> : chaque étape est un programme
+complet, vérifié, qui étend le précédent. Le projet est un <em>analyseur
+de position d’échecs</em> : il reçoit la description d’une position, la
+décode, compte les pièces, évalue le matériel et affiche un rapport. À
+l’étape finale, l’analyse sera organisée en chaîne de zêtas (chapitre
+15).</p>
+<p>La position de départ est celle de la partie espagnole après
+<strong>1. e4 e5 2. Cf3 Cc6 3. Fb5 a6</strong> — la position de la
+[[fig:plateau]]. Aux échecs, une position se décrit par la notation
+<strong>FEN</strong> (<em>Forsyth-Edwards Notation</em>) ; nous n’en
+utilisons que le premier champ, la <em>chaîne de placement</em>, qui
+décrit les 8 rangées de l’échiquier, de la rangée 8 à la rangée 1,
+séparées par <code>/</code> :</p>
+<pre class="text"><code>r1bqkbnr/1ppp1ppp/p1n5/1B2p3/4P3/5N2/PPPP1PPP/RNBQK2R</code></pre>
+<p>Les règles de lecture sont simples : une lettre désigne une pièce
+(<code>P</code> pion, <code>N</code> cavalier, <code>B</code> fou,
+<code>R</code> tour, <code>Q</code> dame, <code>K</code> roi dans la
+notation anglaise de la FEN ; majuscule = blanc, minuscule = noir), un
+chiffre désigne un nombre de cases vides consécutives, et chaque rangée
+décrit exactement 8 cases. Vérifions la première rangée sur la
+[[fig:plateau]] : <code>r1bqkbnr</code> — tour noire, case vide, fou
+noir, dame noire, roi noir, fou noir, cavalier noir, tour noire. C’est
+bien la rangée 8 de la position espagnole.</p>
+<p><span class="citation" data-cites="figure">@figure</span>: plateau |
+La position du projet : partie espagnole après 1. e4 e5 2. Cf3 Cc6 3.
+Fb5 a6.</p>
+<p>:::idee Le programme en cinq étapes 1. Représenter les pièces et
+l’échiquier (§16.2). 2. Analyser la chaîne de placement, avec ses
+erreurs (§16.3). 3. Compter les pièces de chaque camp (§16.4). 4.
+Évaluer le matériel et afficher le rapport complet (§16.5). 5. Organiser
+l’analyse en chaîne de zêtas (§16.6).</p>
+<p>Chaque étape reprend le code de la précédente en l’étendant ; le
+programme final du §16.6 est l’assemblage complet. :::</p>
+<h2 id="étape-1-représenter-les-pièces">16.2 Étape 1 : représenter les
+pièces</h2>
+<p>Les pièces sont une énumération fermée de cas : c’est le travail d’un
+<code>enum</code>. Nous distinguons les six types de pièces dans les
+deux couleurs, plus le cas <code>Vide</code> pour une case inoccupée —
+treize variantes. L’échiquier est un <code>struct Position</code>
+portant un tableau de 64 cases ; la case d’indice
+<code>rangée * 8 + colonne</code>, où la rangée 0 est la rangée 8 de la
+notation (celle que la chaîne de placement décrit en premier) et la
+colonne 0 la colonne a. Ainsi e2 — rangée 2, colonne e — est à l’indice
+<code>6 * 8 + 4 = 52</code>, et e7 à l’indice
+<code>1 * 8 + 4 = 12</code>.</p>
+<pre class="tomrun"><code>import std.text
+
+# Analyseur de position d&#39;échecs : chaîne de placement FEN -&gt; rapport.
+enum Piece:
+    Vide
+    PionB
+    CavalierB
+    FouB
+    TourB
+    DameB
+    RoiB
+    PionN
+    CavalierN
+    FouN
+    TourN
+    DameN
+    RoiN
+
+struct Position:
+    cases: Array[Piece]
+
+struct Rapport:
+    effectifs: Array[Int]
+    materiel_blancs: Int
+    materiel_noirs: Int
+
+pure def pieces_toutes() -&gt; Array[Piece]:
+    return [PionB, CavalierB, FouB, TourB, DameB, RoiB, PionN, CavalierN, FouN, TourN, DameN, RoiN]
+
+pure def indice_piece(p: Piece) -&gt; Int:
+    let pieces = pieces_toutes()
+    let mut i = 0
+    while i &lt; 12:
+        if pieces[i] == p:
+            return i
+        i += 1
+    return -1
+
+pure def compter(pos: Position) -&gt; Array[Int]:
+    let mut eff = array_new[Int]()
+    let mut i = 0
+    while i &lt; 12:
+        eff = array_push[Int](eff, 0)
+        i += 1
+    let mut k = 0
+    while k &lt; 64:
+        let idx = indice_piece(pos.cases[k])
+        if idx &gt;= 0:
+            eff[idx] = eff[idx] + 1
+        k += 1
+    return eff
+
+
+pure def nom_piece(p: Piece) -&gt; String:
+    if p == Vide:
+        return &quot;.&quot;
+    let i = indice_piece(p)
+    return text.slice(&quot;PCFTDRpcftdr&quot;, i, 1)
+
+pure def position_vide() -&gt; Position:
+    let mut cases = array_new[Piece]()
+    let mut i = 0
+    while i &lt; 64:
+        cases = array_push[Piece](cases, Vide)
+        i += 1
+    return Position(cases)
+
+def main() -&gt; Int:
+    let mut pos = position_vide()
+    pos.cases[52] = PionB
+    pos.cases[12] = PionN
+    let _a = stdout_write(concat(&quot;cases : &quot;, concat(to_string(array_len[Piece](pos.cases)), &quot;\n&quot;)))
+    let _b = stdout_write(concat(&quot;e2 : &quot;, concat(nom_piece(pos.cases[52]), &quot;\n&quot;)))
+    let _c = stdout_write(concat(&quot;e7 : &quot;, concat(nom_piece(pos.cases[12]), &quot;\n&quot;)))
+    return 0</code></pre>
+<pre class="sortie"><code>cases : 64
+e2 : P
+e7 : p</code></pre>
+<p>Trois choix méritent un commentaire. D’abord, <code>Position</code> a
+une <em>sémantique de valeur</em> :
+<code>let mut pos = position_vide()</code> reçoit sa propre copie, et
+l’écriture <code>pos.cases[52] = PionB</code> détache le tableau avant
+de le modifier (copie à l’écriture) — aucun autre tableau ne sera
+affecté. Ensuite, le programme pose dès maintenant la <em>table de
+correspondance</em> du projet : <code>pieces_toutes()</code> énumère les
+douze pièces dans un ordre fixe (blancs puis noirs ; pion, cavalier,
+fou, tour, dame, roi), et <code>indice_piece</code> retrouve la position
+d’une pièce dans cette table par l’égalité structurelle des
+<code>enum</code> — ou rend <code>-1</code> pour <code>Vide</code>,
+absent de la table. Enfin, <code>nom_piece</code> combine cet indice
+avec la chaîne <code>"PCFTDRpcftdr"</code> : la lettre française d’une
+pièce est le caractère de même rang, extrait par
+<code>text.slice(chaîne, début, longueur)</code>. Les lettres FEN
+anglaises auront leur propre table à l’étape 2, alignée sur la même
+table de pièces.</p>
+<h2 id="étape-2-analyser-la-chaîne-de-placement">16.3 Étape 2 : analyser
+la chaîne de placement</h2>
+<p>Analyser (<em>parser</em>) la chaîne est un parcours caractère par
+caractère. TOM n’indexe pas les chaînes directement, mais le prélude
+offre <code>byte_at(s, i) -&gt; Int</code>, le code de l’octet à la
+position <code>i</code> — suffisant ici, car la chaîne de placement est
+purement ASCII : <code>/</code> vaut 47 et les chiffres <code>1</code> à
+<code>8</code> valent 49 à 56. Pour les lettres, plutôt que douze
+comparaisons de codes, <code>piece_depuis_code</code> cherche le code
+dans la table <code>"PNBRQKpnbrqk"</code> — les lettres FEN dans le même
+ordre que <code>pieces_toutes()</code> — et rend la pièce de même rang ;
+un code absent de la table est une lettre inconnue.</p>
+<p>La fonction <code>analyser</code> rend un
+<code>Result[Position, String]</code> : l’analyse peut échouer, et
+l’échec fait partie du contrat. Les erreurs détectées sont : une rangée
+incomplète au moment d’un <code>/</code>, une rangée de plus de 8 cases,
+plus de 8 rangées, une lettre inconnue (déléguée à
+<code>piece_depuis_code</code>, elle aussi en <code>Result</code>), et
+une chaîne qui ne décrit pas exactement 8 rangées de 8 cases à la fin du
+parcours. Le programme de l’étape ajoute <code>piece_depuis_code</code>,
+<code>analyser</code> et la fonction <code>nom_piece</code> de l’étape
+1, et son <code>main</code> éprouve l’analyseur sur la position du
+projet puis sur une chaîne tronquée :</p>
+<pre class="tomrun"><code>import std.text
+
+# Analyseur de position d&#39;échecs : chaîne de placement FEN -&gt; rapport.
+enum Piece:
+    Vide
+    PionB
+    CavalierB
+    FouB
+    TourB
+    DameB
+    RoiB
+    PionN
+    CavalierN
+    FouN
+    TourN
+    DameN
+    RoiN
+
+struct Position:
+    cases: Array[Piece]
+
+struct Rapport:
+    effectifs: Array[Int]
+    materiel_blancs: Int
+    materiel_noirs: Int
+
+pure def pieces_toutes() -&gt; Array[Piece]:
+    return [PionB, CavalierB, FouB, TourB, DameB, RoiB, PionN, CavalierN, FouN, TourN, DameN, RoiN]
+
+pure def piece_depuis_code(code: Int) -&gt; Result[Piece, String]:
+    let lettres = &quot;PNBRQKpnbrqk&quot;
+    let pieces = pieces_toutes()
+    let mut i = 0
+    while i &lt; 12:
+        if byte_at(lettres, i) == code:
+            return Ok(pieces[i])
+        i += 1
+    return Err(&quot;lettre inconnue&quot;)
+
+pure def analyser(placement: String) -&gt; Result[Position, String]:
+    let mut cases = array_new[Piece]()
+    let mut i = 0
+    while i &lt; 64:
+        cases = array_push[Piece](cases, Vide)
+        i += 1
+    let mut rangee = 0
+    let mut colonne = 0
+    let mut k = 0
+    let n = byte_len(placement)
+    while k &lt; n:
+        let code = byte_at(placement, k)
+        if code == 47:
+            if colonne != 8:
+                return Err(&quot;rangée incomplète avant /&quot;)
+            rangee += 1
+            colonne = 0
+            if rangee &gt; 7:
+                return Err(&quot;trop de rangées&quot;)
+        elif code &gt;= 49 and code &lt;= 56:
+            colonne += code - 48
+            if colonne &gt; 8:
+                return Err(&quot;rangée trop longue&quot;)
+        else:
+            if colonne &gt;= 8:
+                return Err(&quot;rangée trop longue&quot;)
+            match piece_depuis_code(code):
+                Ok(p):
+                    cases[rangee * 8 + colonne] = p
+                    colonne += 1
+                Err(e):
+                    return Err(e)
+        k += 1
+    if rangee != 7 or colonne != 8:
+        return Err(&quot;la chaîne ne décrit pas 8 rangées de 8 cases&quot;)
+    return Ok(Position(cases))
+
+
+pure def indice_piece(p: Piece) -&gt; Int:
+    let pieces = pieces_toutes()
+    let mut i = 0
+    while i &lt; 12:
+        if pieces[i] == p:
+            return i
+        i += 1
+    return -1
+
+pure def compter(pos: Position) -&gt; Array[Int]:
+    let mut eff = array_new[Int]()
+    let mut i = 0
+    while i &lt; 12:
+        eff = array_push[Int](eff, 0)
+        i += 1
+    let mut k = 0
+    while k &lt; 64:
+        let idx = indice_piece(pos.cases[k])
+        if idx &gt;= 0:
+            eff[idx] = eff[idx] + 1
+        k += 1
+    return eff
+
+
+pure def nom_piece(p: Piece) -&gt; String:
+    if p == Vide:
+        return &quot;.&quot;
+    let i = indice_piece(p)
+    return text.slice(&quot;PCFTDRpcftdr&quot;, i, 1)
+
+def main() -&gt; Int:
+    let fen = &quot;r1bqkbnr/1ppp1ppp/p1n5/1B2p3/4P3/5N2/PPPP1PPP/RNBQK2R&quot;
+    match analyser(fen):
+        Ok(pos):
+            let _a = stdout_write(concat(&quot;position acceptée : &quot;, concat(to_string(array_len[Piece](pos.cases)), &quot; cases\n&quot;)))
+            let _b = stdout_write(concat(&quot;b5 : &quot;, concat(nom_piece(pos.cases[25]), &quot;\n&quot;)))
+        Err(e):
+            let _a = stdout_write(concat(&quot;erreur : &quot;, concat(e, &quot;\n&quot;)))
+    match analyser(&quot;r1bq/8&quot;):
+        Ok(pos):
+            let _c = stdout_write(&quot;acceptée à tort\n&quot;)
+        Err(e):
+            let _c = stdout_write(concat(&quot;chaîne refusée : &quot;, concat(e, &quot;\n&quot;)))
+    return 0</code></pre>
+<pre class="sortie"><code>position acceptée : 64 cases
+b5 : F
+chaîne refusée : rangée incomplète avant /</code></pre>
+<p>La case b5 — rangée 5, colonne b, indice <code>3 * 8 + 1 = 25</code>
+— contient bien le fou blanc qui vient de jouer Fb5. Notez la discipline
+du parcours : <code>colonne</code> et <code>rangee</code> ne sont jamais
+utilisés comme indices avant d’avoir été validés, et l’écriture
+<code>cases[rangee * 8 + colonne] = p</code> n’a lieu que lorsque
+<code>colonne &lt; 8</code> est établi. L’accès hors bornes resterait de
+toute façon intercepté (<code>TOM-RUN-008</code>), mais un analyseur
+correct n’a pas à s’en remettre au garde-fou.</p>
+<p>:::piege Pourquoi pas un simple découpage par <code>/</code> ? Il
+serait tentant de découper la chaîne en rangées puis de traiter chaque
+rangée séparément. Mais les erreurs intéressantes sont précisément
+<em>entre</em> les rangées (une rangée de 7 cases suivie d’un
+<code>/</code> semble localement correcte si l’on ne compte pas) et
+<em>dans</em> les rangées (un chiffre qui déborde). Le parcours unique,
+avec ses deux compteurs et ses contrôles à chaque caractère, détecte
+chaque erreur au caractère qui la commet — et son message dit lequel.
+:::</p>
+<h2 id="étape-3-compter-les-pièces">16.4 Étape 3 : compter les
+pièces</h2>
+<p>Compter, c’est projeter chaque case sur l’indice de compteur que
+<code>indice_piece</code> a défini à l’étape 1 : les douze pièces sur
+<code>0..11</code> (0 à 5 : les blancs, 6 à 11 : les noirs) et
+<code>Vide</code> sur <code>-1</code>, donc ignorée.
+<code>compter</code> parcourt les 64 cases et incrémente le compteur
+correspondant :</p>
+<pre class="tomrun"><code>import std.text
+
+# Analyseur de position d&#39;échecs : chaîne de placement FEN -&gt; rapport.
+enum Piece:
+    Vide
+    PionB
+    CavalierB
+    FouB
+    TourB
+    DameB
+    RoiB
+    PionN
+    CavalierN
+    FouN
+    TourN
+    DameN
+    RoiN
+
+struct Position:
+    cases: Array[Piece]
+
+struct Rapport:
+    effectifs: Array[Int]
+    materiel_blancs: Int
+    materiel_noirs: Int
+
+pure def pieces_toutes() -&gt; Array[Piece]:
+    return [PionB, CavalierB, FouB, TourB, DameB, RoiB, PionN, CavalierN, FouN, TourN, DameN, RoiN]
+
+pure def piece_depuis_code(code: Int) -&gt; Result[Piece, String]:
+    let lettres = &quot;PNBRQKpnbrqk&quot;
+    let pieces = pieces_toutes()
+    let mut i = 0
+    while i &lt; 12:
+        if byte_at(lettres, i) == code:
+            return Ok(pieces[i])
+        i += 1
+    return Err(&quot;lettre inconnue&quot;)
+
+pure def analyser(placement: String) -&gt; Result[Position, String]:
+    let mut cases = array_new[Piece]()
+    let mut i = 0
+    while i &lt; 64:
+        cases = array_push[Piece](cases, Vide)
+        i += 1
+    let mut rangee = 0
+    let mut colonne = 0
+    let mut k = 0
+    let n = byte_len(placement)
+    while k &lt; n:
+        let code = byte_at(placement, k)
+        if code == 47:
+            if colonne != 8:
+                return Err(&quot;rangée incomplète avant /&quot;)
+            rangee += 1
+            colonne = 0
+            if rangee &gt; 7:
+                return Err(&quot;trop de rangées&quot;)
+        elif code &gt;= 49 and code &lt;= 56:
+            colonne += code - 48
+            if colonne &gt; 8:
+                return Err(&quot;rangée trop longue&quot;)
+        else:
+            if colonne &gt;= 8:
+                return Err(&quot;rangée trop longue&quot;)
+            match piece_depuis_code(code):
+                Ok(p):
+                    cases[rangee * 8 + colonne] = p
+                    colonne += 1
+                Err(e):
+                    return Err(e)
+        k += 1
+    if rangee != 7 or colonne != 8:
+        return Err(&quot;la chaîne ne décrit pas 8 rangées de 8 cases&quot;)
+    return Ok(Position(cases))
+
+
+pure def indice_piece(p: Piece) -&gt; Int:
+    let pieces = pieces_toutes()
+    let mut i = 0
+    while i &lt; 12:
+        if pieces[i] == p:
+            return i
+        i += 1
+    return -1
+
+pure def compter(pos: Position) -&gt; Array[Int]:
+    let mut eff = array_new[Int]()
+    let mut i = 0
+    while i &lt; 12:
+        eff = array_push[Int](eff, 0)
+        i += 1
+    let mut k = 0
+    while k &lt; 64:
+        let idx = indice_piece(pos.cases[k])
+        if idx &gt;= 0:
+            eff[idx] = eff[idx] + 1
+        k += 1
+    return eff
+
+def main() -&gt; Int:
+    let fen = &quot;r1bqkbnr/1ppp1ppp/p1n5/1B2p3/4P3/5N2/PPPP1PPP/RNBQK2R&quot;
+    match analyser(fen):
+        Ok(pos):
+            let eff = compter(pos)
+            let _a = stdout_write(concat(&quot;pions blancs : &quot;, concat(to_string(eff[0]), &quot;\n&quot;)))
+            let _b = stdout_write(concat(&quot;cavaliers noirs : &quot;, concat(to_string(eff[7]), &quot;\n&quot;)))
+            let _c = stdout_write(concat(&quot;dames : &quot;, concat(to_string(eff[4]), concat(&quot; / &quot;, concat(to_string(eff[10]), &quot;\n&quot;)))))
+        Err(e):
+            let _a = stdout_write(concat(&quot;erreur : &quot;, concat(e, &quot;\n&quot;)))
+    return 0</code></pre>
+<pre class="sortie"><code>pions blancs : 8
+cavaliers noirs : 2
+dames : 1 / 1</code></pre>
+<p>Le tableau d’effectifs <code>Array[Int]</code> de 12 compteurs est
+notre format d’échange pour la suite : simple, d’accès direct, et
+produit par une fonction <code>pure</code> — <code>compter</code> ne
+fait que lire la position. Faites le compte à la main sur la
+[[fig:plateau]] : les blancs ont perdu aucune pièce (8 pions, 2
+cavaliers, 2 fous, 2 tours, 1 dame, 1 roi = 16 pièces), et les noirs non
+plus — le pion a6 est le pion a7 avancé, pas une pièce
+supplémentaire.</p>
+<h2 id="étape-4-évaluer-le-matériel-et-afficher-le-rapport">16.5 Étape 4
+: évaluer le matériel et afficher le rapport</h2>
+<p>L’évaluation la plus ancienne des échecs est le <em>matériel</em> :
+chaque type de pièce vaut un nombre de points — pion 100, cavalier 300,
+fou 300, tour 500, dame 900, roi 0 (le roi ne se capture pas ; sa «
+valeur » matérielle est nulle par convention). La fonction
+<code>valeur_indice</code> donne la valeur d’un indice de compteur,
+<code>evaluer</code> produit un <code>struct Rapport</code> (les
+effectifs et les deux totaux), et <code>presenter</code> met le rapport
+en texte : lignes d’effectifs, nombre de pièces, matériels, balance
+signée (blancs moins noirs) et avantage en clair. Le <code>main</code>
+enchaîne les trois fonctions par un <code>match</code> sur le résultat
+de l’analyse :</p>
+<pre class="tomrun"><code>import std.text
+
+# Analyseur de position d&#39;échecs : chaîne de placement FEN -&gt; rapport.
+enum Piece:
+    Vide
+    PionB
+    CavalierB
+    FouB
+    TourB
+    DameB
+    RoiB
+    PionN
+    CavalierN
+    FouN
+    TourN
+    DameN
+    RoiN
+
+struct Position:
+    cases: Array[Piece]
+
+struct Rapport:
+    effectifs: Array[Int]
+    materiel_blancs: Int
+    materiel_noirs: Int
+
+pure def pieces_toutes() -&gt; Array[Piece]:
+    return [PionB, CavalierB, FouB, TourB, DameB, RoiB, PionN, CavalierN, FouN, TourN, DameN, RoiN]
+
+pure def piece_depuis_code(code: Int) -&gt; Result[Piece, String]:
+    let lettres = &quot;PNBRQKpnbrqk&quot;
+    let pieces = pieces_toutes()
+    let mut i = 0
+    while i &lt; 12:
+        if byte_at(lettres, i) == code:
+            return Ok(pieces[i])
+        i += 1
+    return Err(&quot;lettre inconnue&quot;)
+
+pure def analyser(placement: String) -&gt; Result[Position, String]:
+    let mut cases = array_new[Piece]()
+    let mut i = 0
+    while i &lt; 64:
+        cases = array_push[Piece](cases, Vide)
+        i += 1
+    let mut rangee = 0
+    let mut colonne = 0
+    let mut k = 0
+    let n = byte_len(placement)
+    while k &lt; n:
+        let code = byte_at(placement, k)
+        if code == 47:
+            if colonne != 8:
+                return Err(&quot;rangée incomplète avant /&quot;)
+            rangee += 1
+            colonne = 0
+            if rangee &gt; 7:
+                return Err(&quot;trop de rangées&quot;)
+        elif code &gt;= 49 and code &lt;= 56:
+            colonne += code - 48
+            if colonne &gt; 8:
+                return Err(&quot;rangée trop longue&quot;)
+        else:
+            if colonne &gt;= 8:
+                return Err(&quot;rangée trop longue&quot;)
+            match piece_depuis_code(code):
+                Ok(p):
+                    cases[rangee * 8 + colonne] = p
+                    colonne += 1
+                Err(e):
+                    return Err(e)
+        k += 1
+    if rangee != 7 or colonne != 8:
+        return Err(&quot;la chaîne ne décrit pas 8 rangées de 8 cases&quot;)
+    return Ok(Position(cases))
+
+
+pure def indice_piece(p: Piece) -&gt; Int:
+    let pieces = pieces_toutes()
+    let mut i = 0
+    while i &lt; 12:
+        if pieces[i] == p:
+            return i
+        i += 1
+    return -1
+
+pure def compter(pos: Position) -&gt; Array[Int]:
+    let mut eff = array_new[Int]()
+    let mut i = 0
+    while i &lt; 12:
+        eff = array_push[Int](eff, 0)
+        i += 1
+    let mut k = 0
+    while k &lt; 64:
+        let idx = indice_piece(pos.cases[k])
+        if idx &gt;= 0:
+            eff[idx] = eff[idx] + 1
+        k += 1
+    return eff
+
+pure def valeur_indice(idx: Int) -&gt; Int:
+    if idx == 0 or idx == 6:
+        return 100
+    if idx == 1 or idx == 2 or idx == 7 or idx == 8:
+        return 300
+    if idx == 3 or idx == 9:
+        return 500
+    if idx == 4 or idx == 10:
+        return 900
+    return 0
+
+pure def evaluer(pos: Position) -&gt; Rapport:
+    let eff = compter(pos)
+    let mut mb = 0
+    let mut mn = 0
+    let mut i = 0
+    while i &lt; 6:
+        mb += eff[i] * valeur_indice(i)
+        mn += eff[i + 6] * valeur_indice(i + 6)
+        i += 1
+    return Rapport(eff, mb, mn)
+
+pure def ligne_effectifs(titre: String, eff: Array[Int], base: Int) -&gt; String:
+    let noms = &quot;PCFTDR&quot;
+    let mut s = concat(titre, &quot;:&quot;)
+    let mut i = 0
+    while i &lt; 6:
+        s = concat(s, concat(&quot; &quot;, concat(text.slice(noms, i, 1), concat(&quot;=&quot;, to_string(eff[base + i])))))
+        i += 1
+    return s
+
+pure def presenter(r: Rapport) -&gt; String:
+    let balance = r.materiel_blancs - r.materiel_noirs
+    let mut avantage = &quot;matériel égal&quot;
+    if balance &gt; 0:
+        avantage = concat(&quot;avantage blancs : +&quot;, to_string(balance))
+    if balance &lt; 0:
+        avantage = concat(&quot;avantage noirs : &quot;, to_string(balance))
+    let mut total_b = 0
+    let mut total_n = 0
+    let mut i = 0
+    while i &lt; 6:
+        total_b += r.effectifs[i]
+        total_n += r.effectifs[i + 6]
+        i += 1
+    let mut s = ligne_effectifs(&quot;Blancs&quot;, r.effectifs, 0)
+    s = concat(s, concat(&quot;\n&quot;, ligne_effectifs(&quot;Noirs&quot;, r.effectifs, 6)))
+    s = concat(s, concat(&quot;\nPièces : &quot;, concat(to_string(total_b), concat(&quot; blancs, &quot;, concat(to_string(total_n), &quot; noirs&quot;)))))
+    s = concat(s, concat(&quot;\nMatériel blancs : &quot;, to_string(r.materiel_blancs)))
+    s = concat(s, concat(&quot;\nMatériel noirs : &quot;, to_string(r.materiel_noirs)))
+    s = concat(s, concat(&quot;\nBalance : &quot;, to_string(balance)))
+    s = concat(s, concat(&quot;\n&quot;, avantage))
+    return s
+
+
+def main() -&gt; Int:
+    let fen = &quot;r1bqkbnr/1ppp1ppp/p1n5/1B2p3/4P3/5N2/PPPP1PPP/RNBQK2R&quot;
+    match analyser(fen):
+        Ok(pos):
+            let _a = stdout_write(concat(presenter(evaluer(pos)), &quot;\n&quot;))
+        Err(e):
+            let _a = stdout_write(concat(&quot;erreur d&#39;analyse : &quot;, concat(e, &quot;\n&quot;)))
+    return 0</code></pre>
+<pre class="sortie"><code>Blancs: P=8 C=2 F=2 T=2 D=1 R=1
+Noirs: P=8 C=2 F=2 T=2 D=1 R=1
+Pièces : 16 blancs, 16 noirs
+Matériel blancs : 3900
+Matériel noirs : 3900
+Balance : 0
+matériel égal</code></pre>
+<p>Le rapport confirme le comptage manuel : 16 pièces de chaque côté,
+<code>8×100 + 2×300 + 2×300 + 2×500 + 900 = 3900</code> points partout,
+balance nulle — après 3…a6, le matériel est rigoureusement égal, ce que
+tout joueur d’espagnole sait, et que notre programme <em>démontre</em>
+désormais. La sortie est déterministe : même entrée, même rapport, octet
+pour octet. C’est la sortie de référence du projet ; l’étape 5 devra la
+reproduire à l’identique.</p>
+<p>:::remarque Ce que cette évaluation ne sait pas Le matériel n’est
+qu’une composante de l’évaluation d’une position : il ignore la
+structure de pions, la mobilité, la sécurité des rois, le contrôle du
+centre. Notre <code>evaluer</code> est volontairement le plus simple
+possible — c’est un projet de fin de livre de <em>langage</em>, pas un
+moteur d’échecs. Les exercices proposent des extensions dans cette
+direction. :::</p>
+<h2 id="étape-5-couronnement-lanalyse-en-chaîne-de-zêtas">16.6 Étape 5 :
+couronnement — l’analyse en chaîne de zêtas</h2>
+<p>Il reste à donner à l’analyse sa forme architecturale. Les trois
+temps du programme — analyser (peut échouer), évaluer (pur), présenter
+(pur) — sont trois zêtas :</p>
+<ul>
+<li><code>analyse : Zeta[String, Result[Position, String]]</code>, qui
+délègue à <code>analyser</code> ;</li>
+<li><code>evaluation : Zeta[Position, Rapport]</code>, qui délègue à
+<code>evaluer</code> ;</li>
+<li><code>presentation : Zeta[Rapport, String]</code>, qui délègue à
+<code>presenter</code>.</li>
+</ul>
+<p>La composition doit traverser le <code>Result</code> de la première
+étape : c’est un <code>&gt;&gt;?</code>. Mais attention au second
+opérateur — c’est le piège annoncé au chapitre 15 :</p>
+<p>:::piege <code>&gt;&gt;?</code> puis <code>&gt;&gt;</code> ne suffit
+pas On écrirait volontiers
+<code>analyse &gt;&gt;? evaluation &gt;&gt; presentation</code>. Le
+compilateur refuse, et il a raison : après
+<code>analyse &gt;&gt;? evaluation</code>, la sortie de la chaîne est
+<code>Result[Rapport, String]</code> — <code>evaluation</code> rend un
+<code>Rapport</code> nu, que le <code>&gt;&gt;?</code> a enveloppé.
+L’étape <code>presentation</code> attend un <code>Rapport</code>, pas un
+<code>Result[Rapport, String]</code> ; la composition simple
+<code>&gt;&gt;</code> exige l’égalité exacte et échoue :</p>
+<pre class="tomerr"><code>struct Position:
+    cases: Array[Piece]
+
+enum Piece:
+    Vide
+
+struct Rapport:
+    effectifs: Array[Int]
+
+zeta analyse(placement: String) -&gt; Result[Position, String]:
+    return Err(&quot;invalide&quot;)
+
+zeta evaluation(pos: Position) -&gt; Rapport:
+    return Rapport(array_new[Int]())
+
+zeta presentation(r: Rapport) -&gt; String:
+    return &quot;&quot;
+
+def main() -&gt; Int:
+    let r = run(zeta analyse &gt;&gt;? zeta evaluation &gt;&gt; zeta presentation, &quot;x&quot;)
+    return 0</code></pre>
+<pre class="diag"><code>TOM-TYPE-025</code></pre>
+<p>La correction est d’un caractère : le second opérateur est aussi un
+<code>&gt;&gt;?</code>, qui déballe le
+<code>Result[Rapport, String]</code>, transmet le <code>Rapport</code> à
+<code>presentation</code>, et ré-enveloppe son <code>String</code> en
+<code>Result[String, String]</code>. Règle pratique : tant qu’une chaîne
+est « dans » un <code>Result</code>, chaque étape suivante se branche
+par <code>&gt;&gt;?</code>. :::</p>
+<p>Voici donc le programme complet et final du projet — les étapes 1 à
+4, couronnées par les trois zêtas, la chaîne nommée
+<code>chaine_analyse</code> et son exécution par <code>run</code> :</p>
+<pre class="tomrun"><code>import std.text
+
+# Analyseur de position d&#39;échecs : chaîne de placement FEN -&gt; rapport.
+enum Piece:
+    Vide
+    PionB
+    CavalierB
+    FouB
+    TourB
+    DameB
+    RoiB
+    PionN
+    CavalierN
+    FouN
+    TourN
+    DameN
+    RoiN
+
+struct Position:
+    cases: Array[Piece]
+
+struct Rapport:
+    effectifs: Array[Int]
+    materiel_blancs: Int
+    materiel_noirs: Int
+
+pure def pieces_toutes() -&gt; Array[Piece]:
+    return [PionB, CavalierB, FouB, TourB, DameB, RoiB, PionN, CavalierN, FouN, TourN, DameN, RoiN]
+
+pure def piece_depuis_code(code: Int) -&gt; Result[Piece, String]:
+    let lettres = &quot;PNBRQKpnbrqk&quot;
+    let pieces = pieces_toutes()
+    let mut i = 0
+    while i &lt; 12:
+        if byte_at(lettres, i) == code:
+            return Ok(pieces[i])
+        i += 1
+    return Err(&quot;lettre inconnue&quot;)
+
+pure def analyser(placement: String) -&gt; Result[Position, String]:
+    let mut cases = array_new[Piece]()
+    let mut i = 0
+    while i &lt; 64:
+        cases = array_push[Piece](cases, Vide)
+        i += 1
+    let mut rangee = 0
+    let mut colonne = 0
+    let mut k = 0
+    let n = byte_len(placement)
+    while k &lt; n:
+        let code = byte_at(placement, k)
+        if code == 47:
+            if colonne != 8:
+                return Err(&quot;rangée incomplète avant /&quot;)
+            rangee += 1
+            colonne = 0
+            if rangee &gt; 7:
+                return Err(&quot;trop de rangées&quot;)
+        elif code &gt;= 49 and code &lt;= 56:
+            colonne += code - 48
+            if colonne &gt; 8:
+                return Err(&quot;rangée trop longue&quot;)
+        else:
+            if colonne &gt;= 8:
+                return Err(&quot;rangée trop longue&quot;)
+            match piece_depuis_code(code):
+                Ok(p):
+                    cases[rangee * 8 + colonne] = p
+                    colonne += 1
+                Err(e):
+                    return Err(e)
+        k += 1
+    if rangee != 7 or colonne != 8:
+        return Err(&quot;la chaîne ne décrit pas 8 rangées de 8 cases&quot;)
+    return Ok(Position(cases))
+
+
+pure def indice_piece(p: Piece) -&gt; Int:
+    let pieces = pieces_toutes()
+    let mut i = 0
+    while i &lt; 12:
+        if pieces[i] == p:
+            return i
+        i += 1
+    return -1
+
+pure def compter(pos: Position) -&gt; Array[Int]:
+    let mut eff = array_new[Int]()
+    let mut i = 0
+    while i &lt; 12:
+        eff = array_push[Int](eff, 0)
+        i += 1
+    let mut k = 0
+    while k &lt; 64:
+        let idx = indice_piece(pos.cases[k])
+        if idx &gt;= 0:
+            eff[idx] = eff[idx] + 1
+        k += 1
+    return eff
+
+pure def valeur_indice(idx: Int) -&gt; Int:
+    if idx == 0 or idx == 6:
+        return 100
+    if idx == 1 or idx == 2 or idx == 7 or idx == 8:
+        return 300
+    if idx == 3 or idx == 9:
+        return 500
+    if idx == 4 or idx == 10:
+        return 900
+    return 0
+
+pure def evaluer(pos: Position) -&gt; Rapport:
+    let eff = compter(pos)
+    let mut mb = 0
+    let mut mn = 0
+    let mut i = 0
+    while i &lt; 6:
+        mb += eff[i] * valeur_indice(i)
+        mn += eff[i + 6] * valeur_indice(i + 6)
+        i += 1
+    return Rapport(eff, mb, mn)
+
+pure def ligne_effectifs(titre: String, eff: Array[Int], base: Int) -&gt; String:
+    let noms = &quot;PCFTDR&quot;
+    let mut s = concat(titre, &quot;:&quot;)
+    let mut i = 0
+    while i &lt; 6:
+        s = concat(s, concat(&quot; &quot;, concat(text.slice(noms, i, 1), concat(&quot;=&quot;, to_string(eff[base + i])))))
+        i += 1
+    return s
+
+pure def presenter(r: Rapport) -&gt; String:
+    let balance = r.materiel_blancs - r.materiel_noirs
+    let mut avantage = &quot;matériel égal&quot;
+    if balance &gt; 0:
+        avantage = concat(&quot;avantage blancs : +&quot;, to_string(balance))
+    if balance &lt; 0:
+        avantage = concat(&quot;avantage noirs : &quot;, to_string(balance))
+    let mut total_b = 0
+    let mut total_n = 0
+    let mut i = 0
+    while i &lt; 6:
+        total_b += r.effectifs[i]
+        total_n += r.effectifs[i + 6]
+        i += 1
+    let mut s = ligne_effectifs(&quot;Blancs&quot;, r.effectifs, 0)
+    s = concat(s, concat(&quot;\n&quot;, ligne_effectifs(&quot;Noirs&quot;, r.effectifs, 6)))
+    s = concat(s, concat(&quot;\nPièces : &quot;, concat(to_string(total_b), concat(&quot; blancs, &quot;, concat(to_string(total_n), &quot; noirs&quot;)))))
+    s = concat(s, concat(&quot;\nMatériel blancs : &quot;, to_string(r.materiel_blancs)))
+    s = concat(s, concat(&quot;\nMatériel noirs : &quot;, to_string(r.materiel_noirs)))
+    s = concat(s, concat(&quot;\nBalance : &quot;, to_string(balance)))
+    s = concat(s, concat(&quot;\n&quot;, avantage))
+    return s
+
+zeta analyse(placement: String) -&gt; Result[Position, String]:
+    return analyser(placement)
+
+zeta evaluation(pos: Position) -&gt; Rapport:
+    return evaluer(pos)
+
+zeta presentation(r: Rapport) -&gt; String:
+    return presenter(r)
+
+chain chaine_analyse = zeta analyse &gt;&gt;? zeta evaluation &gt;&gt;? zeta presentation
+
+def main() -&gt; Int:
+    let fen = &quot;r1bqkbnr/1ppp1ppp/p1n5/1B2p3/4P3/5N2/PPPP1PPP/RNBQK2R&quot;
+    let r = run(chaine_analyse, fen)
+    match r:
+        Ok(s):
+            let _r = stdout_write(concat(s, &quot;\n&quot;))
+        Err(e):
+            let _r = stdout_write(concat(&quot;erreur d&#39;analyse : &quot;, concat(e, &quot;\n&quot;)))
+    return 0</code></pre>
+<pre class="sortie"><code>Blancs: P=8 C=2 F=2 T=2 D=1 R=1
+Noirs: P=8 C=2 F=2 T=2 D=1 R=1
+Pièces : 16 blancs, 16 noirs
+Matériel blancs : 3900
+Matériel noirs : 3900
+Balance : 0
+matériel égal</code></pre>
+<p>La sortie est <strong>identique</strong>, ligne pour ligne, à celle
+de l’étape 4 : la réorganisation en zêtas n’a rien changé au calcul,
+seulement à son architecture. Et cette architecture se laisse observer :
+<code>tomc run --zeta-trace</code> montrerait les trois étapes
+s’exécuter dans l’ordre (<code>analyse</code>, <code>evaluation</code>,
+<code>presentation</code>), et sur une chaîne invalide, la trace
+s’arrêterait après <code>analyse</code> — le court-circuit du
+<code>&gt;&gt;?</code>, visible. Le programme, compilé par le backend
+C11 ou par le backend LLVM, produit le même rapport sur les deux
+chemins.</p>
+<p>:::idee Ce que le projet a mobilisé Relisez le programme final comme
+une table des matières du livre : un <code>enum</code> et un
+<code>struct</code> à sémantique de valeur, un tableau à copie à
+l’écriture, des fonctions <code>pure</code> annoncées et vérifiées, un
+<code>Result</code> qui porte les erreurs d’analyse sans exception, des
+<code>match</code> exhaustifs, une évaluation par des fonctions
+composées à la main — puis, au-dessus, des zêtas qui nomment
+l’enchaînement, le typent et le rendent observable. Chaque couche a été
+introduite pour résoudre le problème de la couche précédente ; aucune
+n’est décorative. :::</p>
+<p>:::parallele Et en Python ? Et en Haskell ? Le même programme en
+Python tiendrait en quelques lignes de compréhension de listes et un
+dictionnaire de valeurs — plus bref, mais l’analyse y accepterait
+silencieusement une rangée de 9 cases jusqu’à ce qu’un accès explose, et
+rien n’y distinguerait les fonctions pures des autres. En Haskell, on
+écrirait naturellement <code>analyser</code> en
+<code>Either String Position</code> et la chaîne finale en composition
+de Kleisli (<code>&gt;=&gt;</code>), l’analogue exact de nos
+<code>&gt;&gt;?</code> — au prix des types d’ordre supérieur que TOM a
+refusés. La version TOM est la plus longue des trois ; c’est aussi la
+seule où chaque erreur du projet — chaîne invalide, composition
+incompatible, étape court-circuitée — est soit un type, soit un
+diagnostic, soit une trace. :::</p>
+<h2 id="résumé">Résumé</h2>
+<ul>
+<li>Le projet analyse la chaîne de placement FEN de la position
+espagnole (1. e4 e5 2. Cf3 Cc6 3. Fb5 a6) en cinq étapes, chacune étant
+un programme complet qui étend le précédent.</li>
+<li>Représentation : <code>enum Piece</code> à 13 variantes,
+<code>struct Position</code> portant 64 cases, indice
+<code>rangée * 8 + colonne</code> avec la rangée 0 en haut de
+l’échiquier.</li>
+<li>Analyse : parcours par <code>byte_at</code>, compteurs de rangée et
+de colonne contrôlés à chaque caractère, erreurs rendues par
+<code>Result[Position, String]</code> — jamais par un plantage.</li>
+<li>Comptage et évaluation : effectifs projetés sur 12 compteurs,
+valeurs matérielles 100/300/300/500/900/0, rapport déterministe — 16
+pièces et 3 900 points de chaque côté, balance 0, « matériel égal
+».</li>
+<li>Couronnement : la chaîne
+<code>analyse &gt;&gt;? evaluation &gt;&gt;? presentation</code>,
+exécutée par <code>run</code>, reproduit la sortie de l’étape
+fonctionnelle à l’identique ; le second <code>&gt;&gt;?</code> est
+imposé par le typage (<code>TOM-TYPE-025</code> sinon), parce que la
+sortie reste un <code>Result</code> après la première propagation.</li>
+</ul>
+<h2 id="exercices">Exercices</h2>
+<h3 id="exercice-1-la-chaîne-complète-fen">Exercice 1 — La chaîne
+complète FEN</h3>
+<p>Étendez l’analyseur pour accepter les champs suivants d’une FEN
+complète (trait, droits de roque, case de prise en passant, demi-coups
+et numéro de coup), en les rangeant dans des champs supplémentaires de
+<code>Position</code>. La chaîne du projet, qui ne contient que le
+placement, doit rester acceptée.</p>
+<h3 id="exercice-2-positions-invalides-de-tournoi">Exercice 2 —
+Positions invalides de tournoi</h3>
+<p>Ajoutez à <code>analyser</code> des contrôles positionnels :
+exactement un roi par camp, aucun pion sur les rangées 1 et 8, au plus 8
+pions et 16 pièces par camp. Chaque contrôle violé doit produire un
+message d’erreur distinct, et la position du projet doit toujours être
+acceptée.</p>
+<h3 id="exercice-3-une-évaluation-moins-aveugle">Exercice 3 — Une
+évaluation moins aveugle</h3>
+<p>Enrichissez <code>evaluer</code> d’un bonus de 30 points par fou de
+la <em>paire de fous</em> (un camp qui a ses deux fous) et d’un malus de
+50 points par pion doublé (deux pions d’un même camp sur une même
+colonne). La position du projet doit rester à balance 0 ; construisez
+une position où les deux règles font la différence et vérifiez le
+rapport à la main.</p>
+<h3 id="exercice-4-dautres-positions">Exercice 4 — D’autres
+positions</h3>
+<p>Faites analyser par le programme final la position de départ complète
+(<code>rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR</code>) et une
+position de votre choix tirée d’une partie célèbre. Prédisez chaque
+rapport avant exécution, puis comparez.</p>
+<h3 id="exercice-5-la-chaîne-devient-bibliothèque">Exercice 5 — La
+chaîne devient bibliothèque</h3>
+<p>Extrayez les zêtas et la chaîne dans un module <code>pub</code>, et
+écrivez un second programme qui importe la chaîne et l’exécute sur une
+position lue par <code>arg</code>. Que faut-il rendre <code>pub</code>
+exactement, et que se passe-t-il si la chaîne reste privée ?</p>
+<h3 id="exercice-6-vers-un-vrai-moteur">Exercice 6 — Vers un vrai
+moteur</h3>
+<p>Esquissez, sans l’implémenter entièrement, la génération des coups
+pseudo-légaux du cavalier et du fou à partir de notre
+<code>Position</code> : quelles fonctions, quels types de retour, et où
+les erreurs (case de départ vide, pièce adverse) se signalent-elles ?
+Comparez votre esquisse à l’architecture du moteur SYBIL écrit en TOM,
+dont les sources accompagnent le kit.</p>
+</body>
+</html>

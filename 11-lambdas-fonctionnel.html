@@ -1,0 +1,638 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="" xml:lang="">
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <title>Lambdas et style fonctionnel — Apprendre TOM</title>
+  <style>
+    code{white-space: pre-wrap;}
+    span.smallcaps{font-variant: small-caps;}
+    div.columns{display: flex; gap: min(4vw, 1.5em);}
+    div.column{flex: auto; overflow-x: auto;}
+    div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+    /* The extra [class] is a hack that increases specificity enough to
+       override a similar rule in reveal.js */
+    ul.task-list[class]{list-style: none;}
+    ul.task-list li input[type="checkbox"] {
+      font-size: inherit;
+      width: 0.8em;
+      margin: 0 0.8em 0.2em -1.6em;
+      vertical-align: middle;
+    }
+    .display.math{display: block; text-align: center; margin: 0.5rem auto;}
+  </style>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+<header id="title-block-header">
+<h1 class="title">Lambdas et style fonctionnel — Apprendre TOM</h1>
+</header>
+<h1 id="lambdas-et-style-fonctionnel">Lambdas et style fonctionnel</h1>
+<h2 id="les-fonctions-comme-valeurs">11.1 Les fonctions comme
+valeurs</h2>
+<h3 id="un-changement-de-statut">11.1.1 Un changement de statut</h3>
+<p>Jusqu’ici, les fonctions étaient des déclarations : on les nommait,
+on les appelait, mais on ne les manipulait pas. Ce chapitre leur donne
+le statut de <strong>valeurs</strong> : une fonction peut être</p>
+<ul>
+<li><strong>stockée</strong> dans une variable ;</li>
+<li><strong>passée en argument</strong> à une autre fonction ;</li>
+<li><strong>rendue</strong> comme résultat.</li>
+</ul>
+<p>Une fonction qui reçoit ou rend des fonctions est dite
+<strong>d’ordre supérieur</strong>. C’est le socle du style fonctionnel
+: au lieu d’écrire une boucle pour chaque traitement d’un tableau, on
+écrit le traitement une fois — parcourir — et on paramètre ce qui change
+— quoi faire de chaque élément.</p>
+<p>En TOM, une valeur fonction peut provenir de deux sources :</p>
+<ol type="1">
+<li>une <strong>fonction nommée</strong>, référencée par son seul nom,
+sans appel : écrire <code>double</code> là où une fonction est attendue
+désigne la fonction <code>double</code> elle-même ;</li>
+<li>une <strong>lambda</strong> : une fonction anonyme écrite sur place,
+dont le corps est une expression (section 11.3).</li>
+</ol>
+<h3 id="le-type-des-fonctions-fnp---r">11.1.2 Le type des fonctions :
+<code>fn(P) -&gt; R</code></h3>
+<p>Le type d’une valeur fonction s’écrit avec le mot-clé
+<code>fn</code>, suivi des types des paramètres entre parenthèses, d’une
+flèche et du type de retour :</p>
+<ul>
+<li><code>fn(Int) -&gt; Int</code> : les fonctions qui prennent un
+<code>Int</code> et rendent un <code>Int</code> ;</li>
+<li><code>fn(Int, Int) -&gt; Int</code> : deux paramètres ;</li>
+<li><code>fn() -&gt; String</code> : aucun paramètre.</li>
+</ul>
+<p><code>fn</code> n’est un mot-clé qu’en <strong>position de
+type</strong> : dans une annotation, un paramètre, un type de retour.
+L’arité et les types sont vérifiés statiquement à chaque appel : appeler
+une valeur <code>fn(Int) -&gt; Int</code> avec une chaîne est une erreur
+de type ordinaire.</p>
+<pre class="tomrun"><code>def double(x: Int) -&gt; Int:
+    return x * 2
+
+def applique(f: fn(Int) -&gt; Int, x: Int) -&gt; Int:
+    return f(x)
+
+def main() -&gt; Int:
+    let _r1 = stdout_write(concat(to_string(applique(double, 21)), &quot;\n&quot;))
+    let prefere: fn(Int) -&gt; Int = double
+    let _r2 = stdout_write(concat(to_string(prefere(5)), &quot;\n&quot;))
+    return 0</code></pre>
+<pre class="sortie"><code>42
+10</code></pre>
+<p>L’appel d’une valeur fonction se fait par la syntaxe d’appel
+ordinaire, sur la valeur : <code>f(x)</code>, <code>prefere(5)</code>.
+Il n’y a pas de syntaxe spéciale.</p>
+<p>:::idee Une fonction est une fermeture En toute généralité, une
+valeur de type fonction est une <strong>fermeture</strong>
+(<em>closure</em>) : un code, plus un environnement de valeurs capturées
+(section 11.3.2). Une fonction nommée référencée comme valeur est le cas
+dégénéré : son environnement est vide. Pour le programmeur, les deux se
+manipulent de la même façon, avec le même type
+<code>fn(…) -&gt; …</code>. En revanche, les valeurs fonction ne sont
+<strong>pas comparables</strong> : <code>==</code> sur un type fonction
+est refusé (TOM-TYPE-001) — il n’y a pas d’égalité raisonnable entre
+deux codes. :::</p>
+<h3 id="une-limite-référencer-une-fonction-générique">11.1.3 Une limite
+: référencer une fonction générique</h3>
+<p>Une fonction générique ne peut pas être référencée comme valeur « en
+bloc » : <code>identite[Int]</code> écrit en position de valeur n’est
+pas admis — le compilateur s’y perd d’ailleurs de façon caractéristique
+:</p>
+<pre class="tomerr"><code>def identite[T](x: T) -&gt; T:
+    return x
+
+def applique(f: fn(Int) -&gt; Int, x: Int) -&gt; Int:
+    return f(x)
+
+def main() -&gt; Int:
+    return applique(identite[Int], 3)</code></pre>
+<pre class="diag"><code>TOM-NAME-001</code></pre>
+<p>Le contournement officiel est l’<strong>êta-expansion</strong> :
+emballer l’appel spécialisé dans une lambda,
+<code>x =&gt; identite[Int](x)</code>. La lambda, elle, a un type
+fonction concret, et tout rentre dans l’ordre. Nous verrons que ce motif
+revient souvent avec les opérations du prélude.</p>
+<h2 id="écrire-une-fonction-dordre-supérieur">11.2 Écrire une fonction
+d’ordre supérieur</h2>
+<p>Avant d’utiliser celles du prélude, écrivons la nôtre. Voici
+<code>applique_a_tous</code>, qui transforme un tableau élément par
+élément — à la main, avec une boucle, pour bien voir ce que le prélude
+nous épargnera :</p>
+<pre class="tomrun"><code>def applique_a_tous(a: Array[Int], f: fn(Int) -&gt; Int) -&gt; Array[Int]:
+    let mut r = array_new[Int]()
+    for x in a:
+        r = array_push[Int](r, f(x))
+    return r
+
+def main() -&gt; Int:
+    let nombres = [1, 2, 3]
+    let carres = applique_a_tous(nombres, x =&gt; x * x)
+    let _r1 = stdout_write(concat(to_string(carres[0]), &quot;\n&quot;))
+    let _r2 = stdout_write(concat(to_string(carres[2]), &quot;\n&quot;))
+    let _r3 = stdout_write(concat(to_string(array_len[Int](nombres)), &quot;\n&quot;))
+    return 0</code></pre>
+<pre class="sortie"><code>1
+9
+3</code></pre>
+<p>Le tableau d’entrée n’est pas modifié : <code>array_push</code> rend
+un nouveau tableau, conformément à la sémantique de valeur des
+<code>Array</code>. La fonction appelée, <code>f</code>, est invoquée
+une fois par élément, dans l’ordre.</p>
+<h2 id="les-lambdas">11.3 Les lambdas</h2>
+<h3 id="formes-syntaxiques">11.3.1 Formes syntaxiques</h3>
+<p>Une <strong>lambda</strong> est une expression qui crée une fonction
+anonyme. Son corps est <strong>une expression unique</strong> — pas un
+bloc d’instructions. Les formes admises :</p>
+<ul>
+<li><code>x =&gt; expr</code> : un paramètre, type inféré du contexte
+;</li>
+<li><code>(x, y) =&gt; expr</code> : plusieurs paramètres ;</li>
+<li><code>() =&gt; expr</code> : aucun paramètre ;</li>
+<li><code>(x: Int) =&gt; expr</code> : paramètres
+<strong>annotés</strong>, types explicites.</li>
+</ul>
+<pre class="tomrun"><code>def main() -&gt; Int:
+    let nombres = [3, 1, 2]
+    let sommes = map_array[Int, Int](nombres, x =&gt; x + 100)
+    let _r1 = stdout_write(concat(to_string(sommes[1]), &quot;\n&quot;))
+    let constante: fn() -&gt; Int = () =&gt; 7
+    let _r2 = stdout_write(concat(to_string(constante()), &quot;\n&quot;))
+    let addition: fn(Int, Int) -&gt; Int = (a, b) =&gt; a + b
+    let _r3 = stdout_write(concat(to_string(addition(20, 22)), &quot;\n&quot;))
+    return 0</code></pre>
+<pre class="sortie"><code>101
+7
+42</code></pre>
+<h3 id="les-captures-des-valeurs-figées">11.3.2 Les captures : des
+valeurs figées</h3>
+<p>Une lambda peut mentionner les noms définis <strong>autour</strong>
+d’elle, dans la portée lexicale englobante : on dit qu’elle les
+<strong>capture</strong>. La capture obéit à trois règles strictes :</p>
+<ol type="1">
+<li><strong>Par valeur</strong> : c’est la <em>valeur</em> du nom au
+moment de la création de la lambda qui est capturée, pas la variable
+elle-même.</li>
+<li><strong>Figée</strong> : si la variable capturée est un
+<code>let mut</code> et qu’elle change ensuite, la lambda continue de
+voir l’ancienne valeur.</li>
+<li><strong>Immuable dans la lambda</strong> : un nom capturé ne peut
+pas être affecté depuis la lambda (TOM-MUT-001) ; et comme le corps est
+une expression, il n’y a de toute façon pas d’affectation possible.</li>
+</ol>
+<p>:::piege La capture ne suit pas les mutations Ce programme est le
+piège classique des fermetures. Que vaut <code>f()</code> ?</p>
+<pre class="tomrun"><code>def main() -&gt; Int:
+    let mut compteur = 10
+    let f = () =&gt; compteur
+    compteur = 99
+    let _r1 = stdout_write(concat(to_string(f()), &quot;\n&quot;))
+    let g = () =&gt; compteur
+    let _r2 = stdout_write(concat(to_string(g()), &quot;\n&quot;))
+    return 0</code></pre>
+<pre class="sortie"><code>10
+99</code></pre>
+<p><code>f</code> répond <strong>10</strong> : elle a figé la valeur de
+<code>compteur</code> au moment de sa création. <code>g</code>, créée
+après la mutation, fige <strong>99</strong>. Une lambda TOM n’est pas
+une vue sur la variable ; c’est un paquet « code + valeurs
+photographiées ». C’est un choix délibéré : une lambda peut être
+stockée, rendue, appelée bien plus tard et ailleurs — si elle dépendait
+de l’état ultérieur d’une variable locale, son comportement serait
+impossible à prévoir à la lecture de sa définition. :::</p>
+<p>Précision : capturer un <code>Array</code> ou un <code>String</code>
+retient la valeur (compteur de références incrémenté), conformément à
+leur sémantique de valeur ; la lambda voit donc le tableau tel qu’il
+était à la création, et les mutations ultérieures par copie à l’écriture
+ne la concernent pas.</p>
+<h3 id="inférence-des-paramètres-et-tom-type-020">11.3.3 Inférence des
+paramètres, et TOM-TYPE-020</h3>
+<p>Dans <code>map_array[Int, Int](nombres, x =&gt; x + 100)</code>, le
+type de <code>x</code> n’est écrit nulle part : il est <strong>inféré du
+type fonction attendu</strong> — ici, le paramètre
+<code>fn(Int) -&gt; Int</code> de <code>map_array</code>. Les contextes
+qui fournissent un type attendu sont :</p>
+<ul>
+<li>un paramètre de type fonction de la fonction appelée ;</li>
+<li>l’annotation d’un <code>let</code>
+(<code>let f: fn(Int) -&gt; Int = x =&gt; …</code>) ;</li>
+<li>le type de retour de la fonction englobante.</li>
+</ul>
+<p>Sans aucun de ces contextes, la lambda est indéterminée et refusée
+:</p>
+<p>:::piege Lambda sans type attendu : TOM-TYPE-020</p>
+<pre class="tomerr"><code>def main() -&gt; Int:
+    let f = x =&gt; x + 1
+    return f(1)</code></pre>
+<pre class="diag"><code>TOM-TYPE-020</code></pre>
+<p>« Type de la lambda non inférable : aucun type attendu. » Deux
+corrections possibles : annoter le <code>let</code>
+(<code>let f: fn(Int) -&gt; Int = x =&gt; x + 1</code>), ou annoter les
+paramètres de la lambda (<code>let f = (x: Int) =&gt; x + 1</code>), ce
+qui fixe son type sans contexte. Quand un type attendu existe, le type
+de retour de la lambda — celui de son expression — est confronté à ce
+type : une discordance est une erreur de type ordinaire. :::</p>
+<h2 id="les-opérations-fonctionnelles-du-prélude">11.4 Les opérations
+fonctionnelles du prélude</h2>
+<h3 id="le-vocabulaire-map-flat_map-filter-unwrap_or">11.4.1 Le
+vocabulaire : <code>map</code>, <code>flat_map</code>,
+<code>filter</code>, <code>unwrap_or</code></h3>
+<p>Le prélude fournit, sans import, onze opérations génériques sur les
+trois types qui « contiennent » des valeurs : <code>Option</code>,
+<code>Result</code> et <code>Array</code>. Comme TOM n’a ni surcharge ni
+méthodes, chaque opération porte un nom suffixé par son type :
+<code>map_option</code>, <code>map_result</code>,
+<code>map_array</code>… L’appel exige <strong>tous les
+crochets</strong>, avec tous les arguments de type, dans l’ordre de la
+signature (TOM-TYPE-014 sinon).</p>
+<table>
+<colgroup>
+<col style="width: 33%" />
+<col style="width: 33%" />
+<col style="width: 33%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>Opération</th>
+<th>Signature (abrégée)</th>
+<th>Sens</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>map_option[T, U]</code></td>
+<td><code>Option[T], fn(T) -&gt; U -&gt; Option[U]</code></td>
+<td>transforme la valeur si elle est là</td>
+</tr>
+<tr class="even">
+<td><code>flat_map_option[T, U]</code></td>
+<td><code>Option[T], fn(T) -&gt; Option[U] -&gt; Option[U]</code></td>
+<td>enchaîne un calcul optionnel</td>
+</tr>
+<tr class="odd">
+<td><code>filter_option[T]</code></td>
+<td><code>Option[T], fn(T) -&gt; Bool -&gt; Option[T]</code></td>
+<td>garde ou jette</td>
+</tr>
+<tr class="even">
+<td><code>unwrap_or_option[T]</code></td>
+<td><code>Option[T], T -&gt; T</code></td>
+<td>valeur ou défaut</td>
+</tr>
+<tr class="odd">
+<td><code>map_result[T, U, E]</code></td>
+<td><code>Result[T, E], fn(T) -&gt; U -&gt; Result[U, E]</code></td>
+<td>transforme le succès</td>
+</tr>
+<tr class="even">
+<td><code>flat_map_result[T, U, E]</code></td>
+<td><code>Result[T, E], fn(T) -&gt; Result[U, E] -&gt; Result[U, E]</code></td>
+<td>enchaîne un calcul faillible</td>
+</tr>
+<tr class="odd">
+<td><code>map_error_result[T, E, F]</code></td>
+<td><code>Result[T, E], fn(E) -&gt; F -&gt; Result[T, F]</code></td>
+<td>transforme l’erreur</td>
+</tr>
+<tr class="even">
+<td><code>unwrap_or_result[T, E]</code></td>
+<td><code>Result[T, E], T -&gt; T</code></td>
+<td>valeur ou défaut</td>
+</tr>
+<tr class="odd">
+<td><code>map_array[T, U]</code></td>
+<td><code>Array[T], fn(T) -&gt; U -&gt; Array[U]</code></td>
+<td>transforme chaque élément</td>
+</tr>
+<tr class="even">
+<td><code>flat_map_array[T, U]</code></td>
+<td><code>Array[T], fn(T) -&gt; Array[U] -&gt; Array[U]</code></td>
+<td>transforme puis aplatit</td>
+</tr>
+<tr class="odd">
+<td><code>filter_array[T]</code></td>
+<td><code>Array[T], fn(T) -&gt; Bool -&gt; Array[T]</code></td>
+<td>garde les éléments qui satisfont</td>
+</tr>
+</tbody>
+</table>
+<p>(Les flèches du tableau abrègent les types de retour : lisez
+<code>Option[T], fn(T) -&gt; U -&gt; Option[U]</code> comme « prend un
+<code>Option[T]</code> et une fonction <code>fn(T) -&gt; U</code>, rend
+un <code>Option[U]</code> ».)</p>
+<p>Le principe commun des variantes
+<code>map</code>/<code>flat_map</code> sur <code>Option</code> et
+<code>Result</code> : <strong>le cas vide court-circuite</strong>. Sur
+<code>None</code> (resp. <code>Err(e)</code>), la fonction n’est
+<strong>pas appelée</strong> et le résultat est <code>None</code> (resp.
+<code>Err(e)</code> inchangé). C’est ce qui rend l’enchaînement sûr : on
+décrit le chemin heureux, la propagation du cas vide est automatique —
+la même propriété que l’opérateur <code>?</code>, sous forme de
+fonctions.</p>
+<h3 id="exemple-un-pipeline-sur-option-et-result">11.4.2 Exemple : un
+pipeline sur <code>Option</code> et <code>Result</code></h3>
+<pre class="tomrun"><code>def main() -&gt; Int:
+    let o = filter_option[Int](Some(7), x =&gt; x &gt; 10)
+    let _r1 = stdout_write(concat(to_string(unwrap_or_option[Int](o, -1)), &quot;\n&quot;))
+    let r = map_result[Int, String, String](Ok(5), x =&gt; to_string(x))
+    match r:
+        Ok(s):
+            let _r2 = stdout_write(concat(s, &quot;\n&quot;))
+        Err(e):
+            let _r3 = stdout_write(e)
+    let r2 = map_error_result[Int, String, String](Err(&quot;code&quot;), e =&gt; concat(e, &quot;!&quot;))
+    let _r4 = stdout_write(concat(to_string(unwrap_or_result[Int, String](r2, 0)), &quot;\n&quot;))
+    let absent = map_option[Int, Int](None, x =&gt; x + 1)
+    let _r5 = stdout_write(concat(to_string(unwrap_or_option[Int](absent, 0)), &quot;\n&quot;))
+    return 0</code></pre>
+<pre class="sortie"><code>-1
+5
+0
+0</code></pre>
+<p>Lisez chaque ligne en suivant le court-circuit :
+<code>filter_option</code> jette le <code>7</code> (le prédicat est
+faux), d’où le défaut <code>-1</code> ; <code>map_error_result</code>
+transforme l’erreur <code>"code"</code> en <code>"code!"</code>, mais le
+<code>Result</code> reste un <code>Err</code>, d’où le défaut
+<code>0</code> d’<code>unwrap_or_result</code> ; <code>map_option</code>
+sur <code>None</code> n’appelle jamais sa lambda.</p>
+<h3 id="exemple-les-tableaux">11.4.3 Exemple : les tableaux</h3>
+<pre class="tomrun"><code>def main() -&gt; Int:
+    let nombres = [1, 2, 3, 4]
+    let doubles = map_array[Int, Int](nombres, x =&gt; x * 2)
+    let _r1 = stdout_write(concat(to_string(doubles[3]), &quot;\n&quot;))
+    let pairs = filter_array[Int](nombres, x =&gt; x % 2 == 0)
+    let _r2 = stdout_write(concat(to_string(array_len[Int](pairs)), &quot;\n&quot;))
+    let plats = flat_map_array[Int, Int]([1, 2], x =&gt; [x, x * 10])
+    let _r3 = stdout_write(concat(to_string(plats[1]), &quot;\n&quot;))
+    let _r4 = stdout_write(concat(to_string(plats[3]), &quot;\n&quot;))
+    let _r5 = stdout_write(concat(to_string(array_len[Int](nombres)), &quot;\n&quot;))
+    return 0</code></pre>
+<pre class="sortie"><code>8
+2
+10
+20
+4</code></pre>
+<p><code>flat_map_array</code> mérite une lecture attentive : la
+fonction rend un <strong>tableau</strong> par élément, et les tableaux
+obtenus sont concaténés dans l’ordre — <code>[1, 2]</code> devient
+<code>[1, 10, 2, 20]</code>. Le tableau d’entrée, comme toujours, n’est
+pas modifié (dernière ligne : longueur toujours 4).</p>
+<h3 id="pureté-les-opérations-qui-appellent-sont-impures">11.4.4 Pureté
+: les opérations qui appellent sont impures</h3>
+<p>Point de discipline, hérité du chapitre sur les contrats et la pureté
+: les opérations qui <strong>prennent une valeur fonction
+l’appellent</strong>, et la pureté de cette valeur est inconnue. Elles
+sont donc <strong>impures</strong> au sens de DR-01 :
+<code>map_option</code>, <code>flat_map_array</code>, etc. ne peuvent
+pas être appelées dans une <code>pure def</code>. Seules
+<code>unwrap_or_option</code> et <code>unwrap_or_result</code>, qui ne
+prennent pas de fonction, sont pures.</p>
+<p>Le même principe frappe directement les fonctions d’ordre supérieur
+déclarées <code>pure</code> :</p>
+<p>:::piege Appeler une valeur fonction dans une <code>pure def</code> :
+TOM-TYPE-013</p>
+<pre class="tomerr"><code>pure def calcule(f: fn(Int) -&gt; Int, x: Int) -&gt; Int:
+    return f(x)
+
+def main() -&gt; Int:
+    return calcule(x =&gt; x + 1, 3)</code></pre>
+<pre class="diag"><code>TOM-TYPE-013</code></pre>
+<p>« La fonction pure <code>calcule</code> appelle une valeur fonction :
+la pureté d’une valeur fonction reçue est inconnue. » Deux exceptions,
+logiques : dans une <code>pure def</code>, on peut appeler une
+<strong>lambda littérale</strong> écrite sur place (son corps est
+vérifié là, donc sa pureté est connue) et une <strong>fonction nommée
+pure</strong> référencée comme valeur. Mais un paramètre de type
+fonction, lui, reste opaque : la fonction qui le reçoit ne peut pas se
+déclarer pure. :::</p>
+<h2 id="les-lois-des-monades">11.5 Les lois des monades</h2>
+<h3 id="énoncé">11.5.1 Énoncé</h3>
+<p><code>Option</code>, <code>Result</code> (à type d’erreur fixé) et
+<code>Array</code> partagent une structure que les mathématiciens
+appellent une <strong>monade</strong> : un constructeur « pur » qui
+emballe une valeur (<code>Some</code>, <code>Ok</code>, le tableau
+singleton <code>[x]</code>) et une opération d’enchaînement, ici
+<code>flat_map</code>, qui applique une fonction « emballante » à une
+valeur déjà emballée. TOM n’impose pas le mot, mais il <strong>teste les
+lois</strong> : pour chaque type <code>M</code>, son constructeur pur
+<code>pur</code> et son <code>flat_map</code>, on doit avoir, pour
+toutes valeurs et fonctions convenables :</p>
+<ol type="1">
+<li><strong>Identité à gauche</strong> :
+<code>flat_map(pur(x), f) == f(x)</code>. Emballer puis enchaîner
+revient à appliquer directement.</li>
+<li><strong>Identité à droite</strong> :
+<code>flat_map(m, pur) == m</code>. Enchaîner l’emballage ne change
+rien.</li>
+<li><strong>Associativité</strong> :
+<code>flat_map(flat_map(m, f), g) == flat_map(m, x =&gt; flat_map(f(x), g))</code>.
+Deux enchaînements peuvent se regrouper d’un côté ou de l’autre.</li>
+</ol>
+<p>Ces lois ne sont pas une coquetterie : ce sont elles qui autorisent à
+<strong>réorganiser</strong> un pipeline — fusionner deux étapes, en
+déplacer une — sans changer le résultat. Un <code>flat_map</code> qui
+violerait l’associativité rendra les refactorisations dangereuses.
+L’égalité employée est l’<strong>égalité structurelle</strong> de TOM
+(<code>==</code> sur <code>Option</code>, <code>Result</code>,
+<code>Array</code>), ce qui rend les lois testables par de simples
+programmes.</p>
+<h3 id="démonstration-exécutée-sur-option">11.5.2 Démonstration exécutée
+sur <code>Option</code></h3>
+<p>Voici les trois lois, vérifiées par l’exécution sur un exemple où le
+court-circuit joue (la fonction <code>g</code> rend <code>None</code>
+au-delà de 10) :</p>
+<pre class="tomrun"><code>def pur(x: Int) -&gt; Option[Int]:
+    return Some(x)
+
+def f(x: Int) -&gt; Option[Int]:
+    return Some(x * 2)
+
+def g(x: Int) -&gt; Option[Int]:
+    if x &gt; 10:
+        return None
+    return Some(x + 3)
+
+def verifie(nom: String, a: Option[Int], b: Option[Int]):
+    if a == b:
+        let _r1 = stdout_write(concat(nom, &quot; : ok\n&quot;))
+    else:
+        let _r2 = stdout_write(concat(nom, &quot; : ECHEC\n&quot;))
+
+def main() -&gt; Int:
+    let m = Some(4)
+    verifie(&quot;identite-gauche&quot;, flat_map_option[Int, Int](pur(4), f), f(4))
+    verifie(&quot;identite-droite&quot;, flat_map_option[Int, Int](m, x =&gt; pur(x)), m)
+    let gauche = flat_map_option[Int, Int](flat_map_option[Int, Int](m, f), g)
+    let droite = flat_map_option[Int, Int](m, x =&gt; flat_map_option[Int, Int](f(x), g))
+    verifie(&quot;associativite&quot;, gauche, droite)
+    return 0</code></pre>
+<pre class="sortie"><code>identite-gauche : ok
+identite-droite : ok
+associativite : ok</code></pre>
+<p>Le calcul, à la main : <code>m = Some(4)</code> ;
+<code>f(4) = Some(8)</code> ; <code>g(8) = Some(11)</code> — le côté
+gauche de l’associativité vaut <code>Some(11)</code>. Le côté droit
+enchaîne <code>f</code> puis <code>g</code> dans la lambda : même
+<code>Some(11)</code>. Et si l’on remplace <code>4</code> par
+<code>6</code>, <code>f(6) = Some(12)</code>, <code>g(12) = None</code>
+: les deux côtés valent <code>None</code>, par des chemins différents
+mais au même moment logique — c’est précisément ce que la loi
+garantit.</p>
+<p>Le même programme, mutatis mutandis, vaut pour <code>Result</code>
+avec <code>flat_map_result</code> et pour <code>Array</code> avec
+<code>flat_map_array</code> : exercez-le en exercice.</p>
+<h2 id="style-fonctionnel-contre-boucles">11.6 Style fonctionnel contre
+boucles</h2>
+<p>Les deux styles coexistent en TOM, et il ne s’agit pas de déclarer un
+vainqueur. Comparons sur un traitement complet : doubler les nombres
+pairs d’un tableau et sommer le résultat.</p>
+<p>Version impérative, explicite et pas à pas :</p>
+<pre class="tomrun"><code>def main() -&gt; Int:
+    let nombres = [1, 2, 3, 4, 5, 6]
+    let mut total = 0
+    for x in nombres:
+        if x % 2 == 0:
+            total += x * 2
+    let _r = stdout_write(concat(to_string(total), &quot;\n&quot;))
+    return 0</code></pre>
+<pre class="sortie"><code>24</code></pre>
+<p>Version fonctionnelle, par composition d’opérations du prélude et de
+<code>std.collections</code> (le <code>fold</code> du chapitre 12) :</p>
+<pre class="tomrun"><code>import std.collections
+
+def main() -&gt; Int:
+    let nombres = [1, 2, 3, 4, 5, 6]
+    let pairs = filter_array[Int](nombres, x =&gt; x % 2 == 0)
+    let doubles = map_array[Int, Int](pairs, x =&gt; x * 2)
+    let total = collections.fold[Int, Int](doubles, 0, (acc, x) =&gt; acc + x)
+    let _r = stdout_write(concat(to_string(total), &quot;\n&quot;))
+    return 0</code></pre>
+<pre class="sortie"><code>24</code></pre>
+<p>Quelques repères pour choisir :</p>
+<ul>
+<li>La version fonctionnelle <strong>nomme les étapes</strong> (filtrer,
+transformer, réduire) et rend chacune testable séparément ; elle
+construit des tableaux intermédiaires.</li>
+<li>La version impérative <strong>fusionne les étapes</strong> en un
+seul parcours, sans allocation intermédiaire ; son état
+(<code>total</code>) évolue au fil de la boucle et demande plus
+d’attention à la lecture.</li>
+<li>Les lambdas étant des expressions, les traitements
+multi-instructions restent du domaine de la boucle ou d’une fonction
+nommée passée en valeur : n’écrivez pas une lambda contorsionnée pour
+éviter une boucle claire.</li>
+<li>Dans les deux styles, la sémantique de valeur des tableaux garantit
+que le tableau d’entrée n’est jamais modifié par surprise.</li>
+</ul>
+<p>:::parallele Haskell : Maybe, Either et <code>&gt;&gt;=</code>
+Haskell est la patrie de ce vocabulaire : <code>Option</code> y est
+<code>Maybe</code>, <code>Result</code> y est <code>Either</code>,
+<code>flat_map</code> y est l’opérateur <code>&gt;&gt;=</code> (lu
+<em>bind</em>), et les trois lois de la section 11.5 y sont <strong>les
+lois des monades</strong>, exigées de toute instance de la classe
+<code>Monad</code>. Haskell va plus loin : la notation <code>do</code>
+sucre les enchaînements, et les lois y sont une affaire de convention
+entre programmeurs — le compilateur ne les vérifie pas. TOM reprend les
+opérations et les lois (qu’il teste dans sa propre suite), mais refuse
+la généralité : pas de classe <code>Monad</code> abstraite, pas de
+<code>&gt;&gt;=</code> générique ; chaque type a ses opérations nommées,
+<code>flat_map_option</code>, <code>flat_map_result</code>,
+<code>flat_map_array</code>, parce que TOM n’a pas de types d’ordre
+supérieur. :::</p>
+<p>:::parallele Python : lambda, map/filter et compréhensions Python
+offre <code>lambda x: x * 2</code>, <code>map</code>,
+<code>filter</code> et surtout les compréhensions
+(<code>[x * 2 for x in nombres if x % 2 == 0]</code>), qui couvrent
+élégamment le cas des tableaux. Trois différences avec TOM : les lambdas
+Python capturent les variables <strong>par référence</strong> — le piège
+de la section 11.3.2 y donne l’effet inverse, la lambda voit les
+mutations ultérieures ; <code>map</code> y est paresseux (un itérateur),
+là où <code>map_array</code> construit immédiatement un nouveau tableau
+; et ni <code>map</code> ni les compréhensions n’ont d’équivalent pour
+le court-circuit d’<code>Option</code> / <code>Result</code> — on y
+retombe sur des <code>if</code> explicites ou des exceptions, exactement
+ce que <code>flat_map_option</code> évite. :::</p>
+<h2 id="résumé">Résumé</h2>
+<ul>
+<li>Une fonction est une <strong>valeur</strong> : stockable,
+transmissible, rendable. Son type s’écrit
+<strong><code>fn(P1, P2) -&gt; R</code></strong> ; l’appel se fait par
+la syntaxe ordinaire. Les valeurs fonction sont des fermetures et ne
+sont pas comparables.</li>
+<li>Une fonction générique ne se référence pas comme valeur :
+<code>x =&gt; f[T](x)</code> (êta-expansion) est le contournement.</li>
+<li>Une <strong>lambda</strong> est une expression :
+<code>x =&gt; e</code>, <code>(x, y) =&gt; e</code>,
+<code>() =&gt; e</code>, paramètres annotables. Elle <strong>capture par
+valeur, de façon figée et immuable</strong> les noms de sa portée : les
+mutations ultérieures des variables capturées ne la concernent pas.</li>
+<li>Sans type fonction attendu, les paramètres d’une lambda doivent être
+annotés, sinon <strong>TOM-TYPE-020</strong>.</li>
+<li>Le prélude fournit <code>map</code>, <code>flat_map</code>,
+<code>filter</code>, <code>unwrap_or</code> pour <code>Option</code> et
+<code>Result</code>, et <code>map</code>, <code>flat_map</code>,
+<code>filter</code> pour <code>Array</code> — noms suffixés, crochets
+complets obligatoires. Le cas vide <strong>court-circuite</strong> : la
+fonction n’est pas appelée.</li>
+<li>Ces opérations (sauf les <code>unwrap_or</code>) sont
+<strong>impures</strong> car elles appellent une valeur fonction de
+pureté inconnue ; appeler une valeur fonction dans une
+<code>pure def</code> est refusé (<strong>TOM-TYPE-013</strong>), hors
+lambda littérale et fonction nommée pure.</li>
+<li><code>flat_map</code> et le constructeur pur de chaque type
+obéissent aux <strong>trois lois des monades</strong> (identité à
+gauche, identité à droite, associativité), testables grâce à l’égalité
+structurelle.</li>
+</ul>
+<h2 id="exercices">Exercices</h2>
+<h3 id="exercice-1-dordre-supérieur-à-la-main">Exercice 1 — D’ordre
+supérieur à la main</h3>
+<p>Écrivez une fonction
+<code>compte_si(a: Array[Int], p: fn(Int) -&gt; Bool) -&gt; Int</code>
+qui compte les éléments satisfaisant le prédicat <code>p</code>, sans
+utiliser les opérations du prélude. Testez-la avec une fonction nommée,
+puis avec une lambda.</p>
+<h3 id="exercice-2-captures">Exercice 2 — Captures</h3>
+<p>Prédisez, avant de l’exécuter, la sortie du programme suivant, puis
+vérifiez : un <code>let mut seuil = 10</code>, une lambda
+<code>x =&gt; x &gt; seuil</code> passée à <code>filter_array</code>,
+puis <code>seuil = 100</code>, puis un second appel avec une lambda
+fraîche. Expliquez chaque ligne de la sortie à l’aide des trois règles
+de la section 11.3.2.</p>
+<h3 id="exercice-3-pipeline-complet">Exercice 3 — Pipeline complet</h3>
+<p>En utilisant uniquement les opérations du prélude, écrivez un
+programme qui, partant de <code>parse_int("21")</code>, double le nombre
+obtenu, le convertit en chaîne, et affiche le résultat ; puis le même
+programme avec <code>parse_int("abc")</code>. Vous utiliserez
+<code>flat_map_result</code> ou <code>map_result</code> et traiterez le
+cas <code>Err</code> par un <code>match</code> final. Quels sont les
+types <code>T</code>, <code>U</code>, <code>E</code> à chaque étape
+?</p>
+<h3 id="exercice-4-les-lois-sur-result">Exercice 4 — Les lois sur
+<code>Result</code></h3>
+<p>Adaptez le programme de la section 11.5.2 à
+<code>Result[Int, String]</code> : définissez <code>pur</code>,
+<code>f</code>, <code>g</code> (avec un <code>g</code> qui échoue pour
+certaines valeurs) et vérifiez les trois lois avec
+<code>flat_map_result</code>. L’égalité structurelle sur
+<code>Result</code> rend la comparaison directe ; expliquez pourquoi
+c’est indispensable ici.</p>
+<h3 id="exercice-5-refactorisation">Exercice 5 — Refactorisation</h3>
+<p>Réécrivez le programme impératif suivant en style fonctionnel
+(<code>map_array</code>, <code>filter_array</code>, <code>fold</code>) :
+il parcourt <code>[5, 12, 7, 20, 3]</code>, garde les nombres supérieurs
+à 6, leur ajoute 1, et affiche la somme des résultats. Puis réécrivez
+votre version fonctionnelle en style impératif. Quelle version
+préfèrez-vous, et pour quelle raison concrète ?</p>
+<h3 id="exercice-6-pureté">Exercice 6 — Pureté</h3>
+<p>Un collègue déclare
+<code>pure def trie(a: Array[Int], cmp: fn(Int, Int) -&gt; Bool) -&gt; Array[Int]</code>.
+Pourquoi le compilateur refusera-t-il les appels à <code>cmp</code> dans
+le corps ? Proposez deux remaniement du code qui conservent l’esprit (un
+tri paramétré par une comparaison) dans les règles de TOM, en précisant
+ce que chacun perd ou gagne.</p>
+</body>
+</html>

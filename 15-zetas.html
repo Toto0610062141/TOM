@@ -1,0 +1,747 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="" xml:lang="">
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <title>Les zêtas — Apprendre TOM</title>
+  <style>
+    code{white-space: pre-wrap;}
+    span.smallcaps{font-variant: small-caps;}
+    div.columns{display: flex; gap: min(4vw, 1.5em);}
+    div.column{flex: auto; overflow-x: auto;}
+    div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+    /* The extra [class] is a hack that increases specificity enough to
+       override a similar rule in reveal.js */
+    ul.task-list[class]{list-style: none;}
+    ul.task-list li input[type="checkbox"] {
+      font-size: inherit;
+      width: 0.8em;
+      margin: 0 0.8em 0.2em -1.6em;
+      vertical-align: middle;
+    }
+    .display.math{display: block; text-align: center; margin: 0.5rem auto;}
+  </style>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+<header id="title-block-header">
+<h1 class="title">Les zêtas — Apprendre TOM</h1>
+</header>
+<h1 id="les-zêtas">Les zêtas</h1>
+<h2 id="le-problème-des-calculs-métier-enchaînés">15.1 Le problème : des
+calculs métier enchaînés</h2>
+<p>Considérez un traitement métier ordinaire — inscrire un utilisateur.
+Le code s’écrit naturellement comme un enchaînement : <em>nettoyer</em>
+les données reçues, <em>valider</em> le résultat (ce qui peut échouer),
+puis <em>présenter</em> l’utilisateur validé. Écrit avec des fonctions
+ordinaires, cet enchaînement a trois défauts que les chapitres
+précédents ne traitent pas.</p>
+<ol type="1">
+<li><strong>Les dépendances sont implicites.</strong> Si
+<code>valide</code> a besoin d’une configuration, d’un seuil, d’une base
+de données, cette ressource arrive par un paramètre noyé parmi d’autres,
+une variable capturée, ou pire, un état global. En lisant l’appel, on ne
+voit pas ce que le calcul <em>requiert</em>.</li>
+<li><strong>Les erreurs se propagent à la main.</strong> Chaque étape
+qui rend un <code>Result</code> impose un <code>match</code> ou un
+<code>?</code> au point d’appel ; la logique d’enchaînement — «
+continuer seulement si tout va bien » — est réécrite à chaque site, et
+peut diverger d’un site à l’autre.</li>
+<li><strong>L’enchaînement n’a pas de nom.</strong> La suite d’appels
+vit dans le corps d’une fonction, anonyme : on ne peut ni la réutiliser
+comme un tout, ni la décrire (graphe, trace), ni raisonner sur ses
+effets d’un seul coup d’œil.</li>
+</ol>
+<p><strong>Définition.</strong> Une <em>zêta</em> est un <strong>calcul
+nommé, typé, à un paramètre d’entrée</strong>, déclaré pour être
+<strong>composé</strong> avec d’autres zêtas en chaînes vérifiées à la
+compilation, et <strong>exécuté</strong> explicitement. Le système ZÊTA,
+livré avec tomc 1.1.0, fait des zêtas les unités de <em>composition
+architecturale</em> du programme : les fonctions restent les unités de
+transformation, les traits les unités d’abstraction, les monades les
+outils de composition fonctionnelle — les zêtas décrivent comment les
+calculs s’assemblent.</p>
+<p>:::idee Ce qu’une zêta n’est pas Une zêta n’est ni une fonction (elle
+ne s’appelle pas), ni un objet (pas de méthodes, pas d’état caché), ni
+un nœud d’un moteur d’orchestration (il n’y a <strong>aucun runtime
+d’orchestration</strong> : après compilation, il ne reste que des appels
+de fonctions). C’est une valeur de <em>compilation</em>, de type
+<code>Zeta[In, Out]</code>, éliminée par l’abaissement statique. :::</p>
+<h2 id="déclarer-une-zêta">15.2 Déclarer une zêta</h2>
+<p>La déclaration ressemble à celle d’une fonction, avec le mot-clé
+<code>zeta</code>, et le retour se fait par <code>return</code>, comme
+partout en TOM :</p>
+<pre class="tomrun"><code>zeta double(x: Int) -&gt; Int:
+    return x * 2
+
+zeta plus_un(x: Int) -&gt; Int:
+    return x + 1
+
+def main() -&gt; Int:
+    let r = run(zeta double &gt;&gt; zeta plus_un, 20)
+    let _r = stdout_write(concat(to_string(r), &quot;\n&quot;))
+    return 0</code></pre>
+<pre class="sortie"><code>41</code></pre>
+<p>Lisez ce programme en entier, il contient déjà tout le vocabulaire
+:</p>
+<ul>
+<li><code>zeta double</code> et <code>zeta plus_un</code>
+<strong>déclarent</strong> deux calculs ; rien ne s’exécute à la
+déclaration ;</li>
+<li>l’expression <code>zeta double</code> est une
+<strong>référence</strong> à la zêta : elle la désigne sans l’exécuter,
+et son type est <code>Zeta[Int, Int]</code> ;</li>
+<li><code>&gt;&gt;</code> <strong>compose</strong> les deux références
+en une chaîne <code>Zeta[Int, Int]</code> ;</li>
+<li><code>run(chaîne, entrée)</code> <strong>exécute</strong> la chaîne
+sur la valeur <code>20</code> : <code>double</code> donne 40,
+<code>plus_un</code> donne 41.</li>
+</ul>
+<p>En v1, une zêta a <strong>exactement un paramètre</strong> : son
+entrée, que la composition transmet de valeur en valeur. Un calcul à
+plusieurs entrées les regroupe dans un <code>struct</code>. Il n’y a
+<strong>pas de zêtas génériques</strong> en v1. Les deux restrictions
+portent le même diagnostic :</p>
+<pre class="tomerr"><code>zeta somme(a: Int, b: Int) -&gt; Int:
+    return a + b
+
+def main() -&gt; Int:
+    return 0</code></pre>
+<pre class="diag"><code>TOM-TYPE-028</code></pre>
+<pre class="tomerr"><code>zeta identite[T](x: T) -&gt; T:
+    return x
+
+def main() -&gt; Int:
+    return 0</code></pre>
+<pre class="diag"><code>TOM-TYPE-028</code></pre>
+<p>Le diagnostic de la première précise la parade : « regrouper les
+entrées dans un « struct », ou n’en garder qu’une ».</p>
+<p>:::piege Une zêta ne s’appelle pas L’erreur la plus naturelle en
+arrivant des fonctions :</p>
+<pre class="tomerr"><code>zeta double(x: Int) -&gt; Int:
+    return x * 2
+
+def main() -&gt; Int:
+    return double(3)</code></pre>
+<pre class="diag"><code>TOM-TYPE-028</code></pre>
+<p>« La zêta « double » ne s’appelle pas directement », répond le
+compilateur, qui suggère la forme <code>run(...)</code>. Symétriquement,
+une référence <code>zeta &lt;nom&gt;</code> qui ne désigne pas une
+déclaration de zêta est <code>TOM-NAME-012</code>, et une valeur
+<code>Zeta</code> n’est légale qu’en quatre endroits : opérande d’une
+composition, premier argument de <code>run</code>, valeur d’un
+<code>let</code> immuable local ensuite ainsi utilisé, membre droit
+d’une déclaration <code>chain</code>. Ni paramètre de fonction, ni champ
+de <code>struct</code>, ni élément de tableau : la composition est
+statique, et <code>TOM-TYPE-028</code> garde la frontière. :::</p>
+<h2 id="composition-simple">15.3 Composition simple :
+<code>&gt;&gt;</code></h2>
+<p><strong>Règle de typage.</strong> Si <code>a : Zeta[I1, O1]</code> et
+<code>b : Zeta[I2, O2]</code>, alors <code>a &gt;&gt; b</code> exige
+<code>O1 == I2</code> — égalité <strong>exacte</strong> des types, sans
+aucune conversion implicite — et produit <code>Zeta[I1, O2]</code>, dont
+le contexte est la fusion des contextes (§15.6) et les effets l’union
+des effets (§15.7). L’opérateur a la précédence 25 et est associatif à
+gauche : <code>a &gt;&gt; b &gt;&gt; c</code> se lit
+<code>(a &gt;&gt; b) &gt;&gt; c</code>.</p>
+<pre class="tomerr"><code>zeta double(x: Int) -&gt; Int:
+    return x * 2
+
+zeta texte(x: String) -&gt; String:
+    return x
+
+def main() -&gt; Int:
+    let r = run(zeta double &gt;&gt; zeta texte, 3)
+    return 0</code></pre>
+<pre class="diag"><code>TOM-TYPE-025</code></pre>
+<p>Le message réel dit tout : « composition incompatible : l’étape de
+gauche produit Int, celle de droite attend String en entrée », et l’aide
+ajoute la parade — aligner exactement les types, ou insérer une zêta de
+conversion <em>explicite</em>. C’est le réflexe TOM, déjà rencontré pour
+les conversions numériques : ce qui change de type se voit dans le
+source.</p>
+<h2 id="composition-avec-propagation">15.4 Composition avec propagation
+: <code>&gt;&gt;?</code></h2>
+<p>La composition <code>&gt;&gt;</code> transmet une valeur ordinaire.
+Mais les étapes métier échouent : elles rendent <code>Option[T]</code>
+ou <code>Result[T, E]</code>. La composition <code>&gt;&gt;?</code> est
+faite pour elles.</p>
+<p><strong>Règle de typage.</strong> <code>a &gt;&gt;? b</code> exige
+que la sortie de <code>a</code> soit <code>Option[T]</code> ou
+<code>Result[T, E]</code>, et que l’entrée de <code>b</code> soit
+exactement <code>T</code>. Le type du résultat suit la règle du
+<code>flat_map</code> des opérations fonctionnelles (chapitre des
+monades concrètes) : si <code>b</code> rend déjà la même monade — un
+<code>Option[U]</code>, ou un <code>Result[U, E]</code> de <strong>même
+erreur</strong> <code>E</code> — le résultat est le type de sortie de
+<code>b</code> tel quel ; sinon, la sortie de <code>b</code> est
+enveloppée une fois dans <code>Option</code> ou <code>Result</code>. Les
+validations s’enchaînent donc <strong>sans imbrication</strong> : pas de
+<code>Result[Result[...]]</code>.</p>
+<p><strong>Sémantique.</strong> <code>&gt;&gt;?</code> <em>est</em> le
+<code>flat_map</code> : si <code>a</code> produit <code>None</code> ou
+<code>Err(e)</code>, <code>b</code> n’est <strong>pas exécutée</strong>,
+et la valeur d’arrêt devient le résultat de la chaîne. Sinon, la charge
+est transmise à <code>b</code>. Les deux opérateurs se mélangent
+librement ; chacun est vérifié avec sa propre règle.</p>
+<pre class="tomrun"><code>zeta non_vide(s: String) -&gt; Result[String, String]:
+    if byte_len(s) == 0:
+        return Err(&quot;vide&quot;)
+    return Ok(s)
+
+zeta assez_long(s: String) -&gt; Result[String, String]:
+    if byte_len(s) &lt; 3:
+        return Err(&quot;trop court&quot;)
+    return Ok(s)
+
+zeta normalise(s: String) -&gt; String:
+    return concat(&quot;[&quot;, concat(s, &quot;]&quot;))
+
+def main() -&gt; Int:
+    let a = run(zeta non_vide &gt;&gt;? zeta assez_long &gt;&gt;? zeta normalise, &quot;tom&quot;)
+    match a:
+        Ok(v):
+            let _r = stdout_write(concat(v, &quot;\n&quot;))
+        Err(e):
+            let _r = stdout_write(concat(&quot;erreur: &quot;, concat(e, &quot;\n&quot;)))
+    let b = run(zeta non_vide &gt;&gt;? zeta assez_long &gt;&gt;? zeta normalise, &quot;go&quot;)
+    match b:
+        Ok(v):
+            let _s = stdout_write(concat(v, &quot;\n&quot;))
+        Err(e):
+            let _s = stdout_write(concat(&quot;erreur: &quot;, concat(e, &quot;\n&quot;)))
+    return 0</code></pre>
+<pre class="sortie"><code>[tom]
+erreur: trop court</code></pre>
+<p>Sur <code>"tom"</code>, les trois étapes s’exécutent. Sur
+<code>"go"</code>, <code>non_vide</code> réussit,
+<code>assez_long</code> échoue : <code>normalise</code> n’est jamais
+appelée — nous le <em>prouverons</em> par la trace au §15.10, au lieu de
+le croire.</p>
+<p>Notez le second <code>&gt;&gt;?</code> : <code>assez_long</code> rend
+un <code>Result[String, String]</code> et <code>normalise</code> attend
+un <code>String</code> nu. Le <code>&gt;&gt;?</code> déballe, transmet,
+et ré-enveloppe le <code>String</code> final en
+<code>Result[String, String]</code> puisque <code>normalise</code> ne
+rend pas elle-même un <code>Result</code>. Retenez ce point, il
+resservira au chapitre 16 : après un <code>&gt;&gt;?</code>, la sortie
+de la chaîne reste un <code>Option</code>/<code>Result</code> tant que
+la dernière étape ne l’a pas « refermée » elle-même.</p>
+<p>:::piege <code>&gt;&gt;?</code> avec une entrée qui n’est pas la
+charge</p>
+<pre class="tomerr"><code>zeta divise(x: Int) -&gt; Result[Int, String]:
+    return Ok(x)
+
+zeta texte(s: String) -&gt; String:
+    return s
+
+def main() -&gt; Int:
+    let r = run(zeta divise &gt;&gt;? zeta texte, 3)
+    return 0</code></pre>
+<pre class="diag"><code>TOM-TYPE-025</code></pre>
+<p>« L’entrée de l’étape de droite doit être le type porté par l’Option
+ou le Result de gauche » : ici la charge est <code>Int</code>, et
+<code>texte</code> attend <code>String</code>. Même code
+<code>TOM-TYPE-025</code> que pour <code>&gt;&gt;</code> : les deux
+règles de composition partagent le diagnostic. :::</p>
+<h2 id="nommer-une-chaîne-chain">15.5 Nommer une chaîne :
+<code>chain</code></h2>
+<p>Une composition utilisée telle quelle dans <code>run</code> est
+anonyme. La déclaration <strong><code>chain</code></strong>, au niveau
+fichier, lui donne un nom :</p>
+<pre class="tomrun"><code>zeta plus_un(x: Int) -&gt; Int:
+    return x + 1
+
+zeta double(x: Int) -&gt; Int:
+    return x * 2
+
+zeta carre(x: Int) -&gt; Int:
+    return x * x
+
+chain calcul = zeta plus_un &gt;&gt; zeta double &gt;&gt; zeta carre
+
+def main() -&gt; Int:
+    let r = run(calcul, 3)
+    let _r = stdout_write(concat(to_string(r), &quot;\n&quot;))
+    return 0</code></pre>
+<pre class="sortie"><code>64</code></pre>
+<p>Une chaîne nommée s’utilise partout où une valeur <code>Zeta</code>
+est légale, y compris <strong>dans une autre chaîne</strong> — c’est
+ainsi qu’on factorise les tronçons communs : avec
+<code>chain base = zeta double &gt;&gt; zeta plus_un</code>, on peut
+déclarer <code>chain etendue = base &gt;&gt; zeta double</code> et
+<code>chain autre = base &gt;&gt; zeta plus_un</code>, qui prolongent le
+même tronçon de deux façons. Une chaîne qui se référence elle-même,
+directement ou par un cycle de chaînes, est rejetée
+(<code>TOM-TYPE-025</code>). Et une chaîne déclarée n’exécute rien :
+seul <code>run</code> exécute.</p>
+<p>Le graphe de cette chaîne <code>calcul</code> servira d’exemple au
+§15.10 ; retenez dès maintenant sa forme JSON, produite par
+<code>tomc check --zeta-graph json</code> sur le programme ci-dessus
+:</p>
+<p><code>cli tomc check --zeta-graph json {f}</code></p>
+<pre class="sortie"><code>{&quot;version&quot;: 1, &quot;zetas&quot;: [{&quot;name&quot;: &quot;plus_un&quot;, &quot;module&quot;: &quot;main&quot;, &quot;input&quot;: &quot;Int&quot;, &quot;output&quot;: &quot;Int&quot;, &quot;context&quot;: [], &quot;effects&quot;: [&quot;Pure&quot;]}, {&quot;name&quot;: &quot;double&quot;, &quot;module&quot;: &quot;main&quot;, &quot;input&quot;: &quot;Int&quot;, &quot;output&quot;: &quot;Int&quot;, &quot;context&quot;: [], &quot;effects&quot;: [&quot;Pure&quot;]}, {&quot;name&quot;: &quot;carre&quot;, &quot;module&quot;: &quot;main&quot;, &quot;input&quot;: &quot;Int&quot;, &quot;output&quot;: &quot;Int&quot;, &quot;context&quot;: [], &quot;effects&quot;: [&quot;Pure&quot;]}], &quot;chains&quot;: [{&quot;name&quot;: &quot;calcul&quot;, &quot;module&quot;: &quot;main&quot;, &quot;steps&quot;: [{&quot;zeta&quot;: &quot;plus_un&quot;, &quot;op&quot;: &quot;&gt;&gt;&quot;}, {&quot;zeta&quot;: &quot;double&quot;, &quot;op&quot;: &quot;&gt;&gt;&quot;}, {&quot;zeta&quot;: &quot;carre&quot;, &quot;op&quot;: null}]}]}</code></pre>
+<h2 id="le-contexte-des-ressources-nommées-et-injectées">15.6 Le
+contexte : des ressources nommées et injectées</h2>
+<p>Revenons au premier défaut du §15.1 : les dépendances implicites.
+ZÊTA les rend explicites par la clause
+<strong><code>context</code></strong>, placée en tête du corps de la
+zêta, avant toute instruction — comme <code>requires</code> et
+<code>ensures</code>, avec lesquels elle cohabite librement.</p>
+<p><strong>Définition.</strong> Une <em>ressource de contexte</em> est
+un paramètre immuable supplémentaire de la zêta, déclaré par
+<code>context nom: Type</code> (plusieurs ressources peuvent être
+séparées par des virgules, et plusieurs clauses sont admises). Dans le
+corps, la ressource est un nom en portée, au même titre que le paramètre
+d’entrée. Ce n’est <strong>jamais</strong> une variable globale : c’est
+une dépendance déclarée.</p>
+<pre class="tomrun"><code>struct Config:
+    facteur: Int
+
+struct Seuil:
+    minimum: Int
+
+zeta scale(x: Int) -&gt; Int:
+    context cfg: Config
+    return x * cfg.facteur
+
+zeta borne(x: Int) -&gt; Int:
+    context seuil: Seuil
+    if x &lt; seuil.minimum:
+        return seuil.minimum
+    return x
+
+def main() -&gt; Int:
+    let r = run(zeta scale &gt;&gt; zeta borne, 4, cfg = Config(3), seuil = Seuil(20))
+    let _r = stdout_write(concat(to_string(r), &quot;\n&quot;))
+    return 0</code></pre>
+<pre class="sortie"><code>20</code></pre>
+<p>Lisez l’exécution : <code>4 × 3 = 12</code>, puis <code>12</code>
+relevé au seuil <code>20</code>. À la composition, les contextes des
+étapes sont <strong>fusionnés</strong> par nom : la chaîne
+<code>scale &gt;&gt; borne</code> requiert exactement
+<code>{cfg: Config, seuil: Seuil}</code>. Sa <em>signature de
+contexte</em> est l’ensemble des ressources, rangé en forme normale
+triée par nom. Deux règles gardent la fusion :</p>
+<ul>
+<li>même nom, même type : une seule ressource, partagée par les étapes
+qui la déclarent ;</li>
+<li>même nom, types différents : <strong>conflit</strong>,
+<code>TOM-TYPE-026</code>.</li>
+</ul>
+<pre class="tomerr"><code>struct A:
+    v: Int
+
+struct B:
+    v: Int
+
+zeta f(x: Int) -&gt; Int:
+    context cfg: A
+    return x + cfg.v
+
+zeta g(x: Int) -&gt; Int:
+    context cfg: B
+    return x + cfg.v
+
+def main() -&gt; Int:
+    return run(zeta f &gt;&gt; zeta g, 1, cfg = A(1))</code></pre>
+<pre class="diag"><code>TOM-TYPE-026</code></pre>
+<p>Le conflit n’attend pas l’exécution : il est détecté à la
+composition, car fusionner deux exigences incompatibles sous un même nom
+rendrait l’injection (§15.8) indécidable.</p>
+<p>:::piege Une clause <code>context</code> mal placée Comme les
+contrats, les clauses de tête de corps n’ont qu’une place légale. Dans
+une fonction ordinaire, ou après une première instruction, la clause est
+refusée dès l’analyse :</p>
+<pre class="tomerr"><code>def f(x: Int) -&gt; Int:
+    context cfg: Int
+    return x
+
+def main() -&gt; Int:
+    return 0</code></pre>
+<pre class="diag"><code>TOM-PARSE-012</code></pre>
+<p>:::</p>
+<p>Deux avertissements de lint, consultatifs, complètent le tableau :
+<code>TOM-LINT-006</code> signale une zêta privée jamais référencée, et
+<code>TOM-LINT-007</code> une ressource de contexte déclarée et jamais
+lue.</p>
+<h2 id="les-effets-déclarés">15.7 Les effets déclarés</h2>
+<p>Une zêta déclare ses effets par la clause
+<strong><code>effects</code></strong>, elle aussi en tête de corps.
+L’ensemble des catégories est <strong>fermé</strong> :
+<code>Pure</code>, <code>IO</code>, <code>State</code>,
+<code>Database</code>, <code>Network</code>, <code>Unsafe</code>.</p>
+<p><strong>Règles.</strong> Sans clause <code>effects</code>, une zêta
+est <code>Pure</code> — le défaut le plus strict. Le compilateur calcule
+les effets <em>réellement utilisés</em> par le corps : un appel à une
+fonction impure produit <code>IO</code>, la présence d’un bloc
+<code>unsafe:</code> produit <code>Unsafe</code>, un <code>run</code>
+interne produit les effets de la chaîne exécutée. Les effets utilisés
+doivent être <strong>inclus</strong> dans les effets déclarés, sinon
+<code>TOM-TYPE-024</code>. Un effet déclaré n’a pas à être utilisé.</p>
+<p>Ainsi la zêta <code>affiche</code> qui écrit sur la sortie standard
+doit déclarer <code>effects IO</code> en tête de corps pour que son
+<code>stdout_write</code> soit admis. Sans la clause, le même corps est
+rejeté :</p>
+<pre class="tomerr"><code>zeta affiche(x: Int) -&gt; Int:
+    let _r = stdout_write(to_string(x))
+    return x
+
+def main() -&gt; Int:
+    return run(zeta affiche, 1)</code></pre>
+<pre class="diag"><code>TOM-TYPE-024</code></pre>
+<p>« La zêta « affiche » utilise l’effet IO sans le déclarer. » Les
+effets d’une composition sont l’<strong>union</strong> des effets des
+étapes : un effet <code>Unsafe</code> ne disparaît jamais par
+composition. <code>Pure</code> signifie « aucun effet » et ne se combine
+à rien ; une catégorie inconnue ou <code>Pure</code> combiné sont
+<code>TOM-TYPE-029</code> :</p>
+<pre class="tomerr"><code>zeta f(x: Int) -&gt; Int:
+    effects Pure, IO
+    return x
+
+def main() -&gt; Int:
+    return 0</code></pre>
+<pre class="diag"><code>TOM-TYPE-029</code></pre>
+<p>:::remarque Honnêteté de la v1 : trois catégories déclaratives En v1,
+aucune construction du langage ne <em>produit</em> les effets
+<code>State</code>, <code>Database</code> et <code>Network</code> : il
+n’existe ni état global, ni bibliothèque standard de base de données ou
+de réseau. Ces catégories sont <strong>déclaratives</strong> : elles se
+déclarent, se propagent par composition (l’union les conserve), figurent
+dans le graphe (§15.10), et documentent l’intention — par exemple une
+zêta qui interroge une « base » simulée par une ressource de contexte
+déclarera <code>effects Database</code>. Mais le compilateur ne les
+exige jamais d’un corps, puisqu’aucun corps ne peut les utiliser. Les
+seuls effets <em>vérifiés par usage</em> en v1 sont <code>IO</code> et
+<code>Unsafe</code>, plus la propagation des effets des chaînes
+exécutées par <code>run</code>. :::</p>
+<p>Dernier chaînon : dans un <code>pure def</code>, <code>run</code>
+n’accepte qu’une chaîne d’effets <code>Pure</code> — c’est la règle de
+pureté ordinaire, <code>TOM-TYPE-013</code>, qui s’applique à
+l’exécution de chaînes comme aux appels.</p>
+<h2 id="exécuter-run-et-les-injections-nommées">15.8 Exécuter :
+<code>run</code> et les injections nommées</h2>
+<p>La forme
+<strong><code>run(chaîne, entrée, nom = valeur, ...)</code></strong> est
+le seul point d’exécution d’une zêta. Ce n’est pas une fonction du
+prélude mais une forme du langage. Ses règles :</p>
+<ul>
+<li>le premier argument doit être de type <code>Zeta</code> (référence,
+chaîne nommée ou composition) ;</li>
+<li>le second doit avoir <strong>exactement</strong> le type d’entrée de
+la chaîne ;</li>
+<li>si le contexte fusionné est non vide, chaque ressource est fournie
+par un argument nommé, et l’ensemble des noms fournis doit être
+<strong>exactement</strong> la signature fusionnée : ni plus, ni moins
+;</li>
+<li>le type du résultat est le type de sortie de la chaîne, déterminé
+statiquement.</li>
+</ul>
+<p>Toute violation est <code>TOM-TYPE-027</code>, et le diagnostic nomme
+la ressource fautive :</p>
+<pre class="tomerr"><code>struct A:
+    v: Int
+
+zeta f(x: Int) -&gt; Int:
+    context cfg: A
+    return x + cfg.v
+
+def main() -&gt; Int:
+    return run(zeta f, 1)</code></pre>
+<pre class="diag"><code>TOM-TYPE-027</code></pre>
+<p>« Contexte incomplet pour « run » : la ressource « cfg » (A) n’est
+pas injectée. » Le programme symétrique — injecter <code>cfg = 3</code>
+dans une chaîne sans contexte — donne le même code : « injection « cfg »
+inconnue ». Il n’existe ni valeur par défaut, ni injection implicite, ni
+ressource optionnelle : ce qui n’est pas déclaré n’existe pas, et ce qui
+est déclaré doit être fourni, nommément.</p>
+<p>L’exécution est <strong>abaissée statiquement</strong> (chapitre 14)
+: chaque zêta devient une fonction du backend — paramètre d’entrée, puis
+ressources de contexte triées par nom — et chaque <code>run</code>
+devient une suite d’appels directs, avec court-circuit sur
+<code>None</code>/<code>Err</code> aux étapes <code>&gt;&gt;?</code>.
+Aucun interpréteur de graphe, aucun dispatch dynamique : après
+compilation, il ne reste que des appels.</p>
+<h2 id="fil-rouge-linscription-dun-utilisateur">15.9 Fil rouge :
+l’inscription d’un utilisateur</h2>
+<p>Assemblons tout sur l’exemple d’ouverture, en deux temps. Premier
+temps : un nettoyage pur, <code>nettoie</code>, qui enlève les espaces
+de bord du nom et rend un <code>Utilisateur</code> — même type en entrée
+et en sortie — suivi de la validation, qui peut échouer et rend donc un
+<code>Result</code> :</p>
+<pre class="tomrun"><code>import std.text
+
+struct Utilisateur:
+    nom: String
+    age: Int
+
+zeta nettoie(u: Utilisateur) -&gt; Utilisateur:
+    return Utilisateur(text.trim_ascii(u.nom), u.age)
+
+zeta valide(u: Utilisateur) -&gt; Result[Utilisateur, String]:
+    if byte_len(u.nom) == 0:
+        return Err(&quot;nom vide&quot;)
+    if u.age &lt; 0:
+        return Err(&quot;âge négatif&quot;)
+    return Ok(u)
+
+def main() -&gt; Int:
+    let r = run(zeta nettoie &gt;&gt; zeta valide, Utilisateur(&quot;  Ada  &quot;, 36))
+    match r:
+        Ok(u):
+            let _r = stdout_write(concat(u.nom, &quot;\n&quot;))
+        Err(e):
+            let _r = stdout_write(concat(&quot;erreur: &quot;, concat(e, &quot;\n&quot;)))
+    return 0</code></pre>
+<pre class="sortie"><code>Ada</code></pre>
+<p>Notez le premier opérateur : <code>nettoie &gt;&gt; valide</code>, et
+non <code>&gt;&gt;?</code>. <code>nettoie</code> rend un
+<code>Utilisateur</code> ordinaire ; c’est <code>valide</code> qui
+introduit le <code>Result</code>. La chaîne est donc de type
+<code>Zeta[Utilisateur, Result[Utilisateur, String]]</code>, et le
+<code>match</code> du <code>main</code> traite le résultat global.</p>
+<p>Troisième étape, la présentation — qui ne doit travailler que sur un
+utilisateur <em>validé</em>, donc derrière un <code>&gt;&gt;?</code>
+:</p>
+<pre class="tomrun"><code>import std.text
+
+struct Utilisateur:
+    nom: String
+    age: Int
+
+zeta nettoie(u: Utilisateur) -&gt; Utilisateur:
+    return Utilisateur(text.trim_ascii(u.nom), u.age)
+
+zeta valide(u: Utilisateur) -&gt; Result[Utilisateur, String]:
+    if byte_len(u.nom) == 0:
+        return Err(&quot;nom vide&quot;)
+    if u.age &lt; 0:
+        return Err(&quot;âge négatif&quot;)
+    return Ok(u)
+
+zeta presente(u: Utilisateur) -&gt; String:
+    return concat(u.nom, concat(&quot; (&quot;, concat(to_string(u.age), &quot; ans)&quot;)))
+
+chain inscription = zeta nettoie &gt;&gt; zeta valide &gt;&gt;? zeta presente
+
+def main() -&gt; Int:
+    let r = run(inscription, Utilisateur(&quot;  Ada  &quot;, 36))
+    match r:
+        Ok(s):
+            let _r = stdout_write(concat(s, &quot;\n&quot;))
+        Err(e):
+            let _r = stdout_write(concat(&quot;erreur: &quot;, concat(e, &quot;\n&quot;)))
+    return 0</code></pre>
+<pre class="sortie"><code>Ada (36 ans)</code></pre>
+<p>La chaîne complète,
+<code>nettoie &gt;&gt; valide &gt;&gt;? presente</code>, est de type
+<code>Zeta[Utilisateur, Result[String, String]]</code> :
+<code>presente</code> rend un <code>String</code> nu, que le
+<code>&gt;&gt;?</code> ré-enveloppe en <code>Result</code> (règle du
+§15.4). Si le nom nettoyé était vide, <code>valide</code> rendrait
+<code>Err("nom vide")</code> et <code>presente</code> ne serait jamais
+exécutée : c’est exactement la promesse du court-circuit. La chaîne est
+ici nommée <code>inscription</code> : elle devient réutilisable,
+descriptible par le graphe du §15.10, et c’est sous cette forme qu’elle
+apparaît à la [[fig:zeta-graphe]].</p>
+<p><strong>Contrats.</strong> Les clauses
+<code>requires</code>/<code>ensures</code> s’appliquent aux zêtas sans
+changement : mêmes obligations, même prouveur, même contrôle à
+l’exécution (<code>TOM-RUN-011</code>), et le rapport
+<code>tomc check --contracts</code> les liste sous le nom de la zêta
+:</p>
+<pre class="tom"><code>zeta double(x: Int) -&gt; Int:
+    requires x &gt;= 0
+    ensures result &gt;= x
+    return x * 2
+
+def main() -&gt; Int:
+    return run(zeta double, 3)</code></pre>
+<p><code>cli tomc check --contracts {f}</code></p>
+<pre class="sortie"><code>double requires &quot;x &gt;= 0&quot; main.tom:2:5 RUNTIME_CHECKED P2 []
+double ensures &quot;result &gt;= x&quot; main.tom:3:5 RUNTIME_CHECKED P3 []</code></pre>
+<h2 id="observer-trace-et-graphe">15.10 Observer : trace et graphe</h2>
+<p>Deux outils rendent les chaînes observables, tous deux <strong>à la
+demande</strong> : sans leurs drapeaux, ils ne coûtent rien.</p>
+<p><strong>La trace.</strong> <code>tomc run --zeta-trace</code>
+(backend C11) instrumente, à la compilation, chaque étape exécutée.
+Pendant le <code>run</code>, chaque étape produit sur
+<strong>stderr</strong> deux lignes — début, puis fin avec statut et
+durée mesurée par l’horloge monotone — sans jamais tracer aucune valeur
+du programme :</p>
+<pre class="text"><code>zeta-trace: début propre
+zeta-trace: fin propre statut=ok duree_ns=3425</code></pre>
+<p>La [[fig:zeta-trace]] montre la trace réelle de l’exemple « pipeline
+» du kit (trois étapes de texte : <code>propre</code>,
+<code>minuscules</code>, <code>souligne</code>). Deux lectures comptent
+: une étape court-circuitée par <code>&gt;&gt;?</code> ne produit
+<strong>aucune</strong> ligne — c’est la preuve observable du §15.4 — et
+une étape dont le contrat est violé produit sa ligne de début, puis le
+diagnostic <code>TOM-RUN-011</code> et l’arrêt du programme, sans ligne
+de fin.</p>
+<p><span class="citation" data-cites="figure">@figure</span>: zeta-trace
+| Trace d’exécution d’une chaîne : début et fin de chaque étape, sur
+stderr.</p>
+<p><strong>Le graphe.</strong>
+<code>tomc check --zeta-graph dot|json</code> imprime, après une
+compilation réussie, le graphe des zêtas et des chaînes du programme —
+unité d’entrée et modules importés. Le JSON est versionné et
+déterministe : nous l’avons produit au §15.5 sur la chaîne
+<code>calcul</code>. Chaque zêta y est décrite par son nom, son module,
+ses types d’entrée et de sortie, son contexte et ses effets ; chaque
+chaîne déclarée, par son nom, son module et la liste de ses étapes —
+chacune portant l’opérateur qui la relie à la suivante. Le format DOT,
+produit par la même commande en variante <code>dot</code> sur le même
+programme, est un <code>digraph zeta</code> équivalent — nœuds pour les
+zêtas et les chaînes, arêtes de la chaîne vers sa première étape puis
+d’étape en étape :</p>
+<pre class="text"><code>digraph zeta {
+  &quot;plus_un&quot; [shape=box];
+  &quot;double&quot; [shape=box];
+  &quot;carre&quot; [shape=box];
+  &quot;chain:calcul&quot; [shape=ellipse];
+  &quot;chain:calcul&quot; -&gt; &quot;plus_un&quot;;
+  &quot;plus_un&quot; -&gt; &quot;double&quot; [label=&quot;&gt;&gt;&quot;];
+  &quot;double&quot; -&gt; &quot;carre&quot; [label=&quot;&gt;&gt;&quot;];
+}</code></pre>
+<p>La [[fig:zeta-graphe]] visualise, à partir du JSON réellement émis,
+la chaîne <code>inscription</code> du fil rouge : trois boîtes —
+<code>nettoie</code>, <code>valide</code>, <code>presente</code> —
+reliées dans l’ordre de la composition déclarée
+<code>nettoie &gt;&gt; valide &gt;&gt;? presente</code>.</p>
+<p><span class="citation" data-cites="figure">@figure</span>:
+zeta-graphe | Le graphe de la chaîne « inscription », construit à partir
+du JSON de <code>tomc check --zeta-graph</code>.</p>
+<p>:::remarque Un écart entre la spec et l’outil, corrigé par la 1.1.2
+Vérification faite sur tomc 1.1.1 : le JSON listait alors les étapes
+d’une chaîne par leurs <strong>noms seuls</strong>
+(<code>"steps": ["plus_un", "double", "carre"]</code>), les arêtes DOT
+ne portaient <strong>aucune étiquette</strong> d’opérateur, et le champ
+<code>module</code> prévu par la spec n’était pas émis. La spécification
+(<code>spec/zeta.md</code>, §10.2) attendait davantage : des étapes
+décrites par des objets <code>{"zeta": ..., "op": "&gt;&gt;"}</code> et
+des arêtes DOT « étiquetées par l’opérateur ». À partir du graphe 1.1.1
+seul, on ne pouvait donc pas distinguer un <code>&gt;&gt;</code> d’un
+<code>&gt;&gt;?</code> — il fallait relire la déclaration de la chaîne.
+<strong>La version 1.1.2 a mis l’implémentation en conformité</strong> :
+c’est le format conforme à §10.2 que montrent les exemples de ce
+chapitre (étapes en objets, opérateur sortant porté par chaque étape et
+<code>null</code> sur la dernière, champ <code>module</code>, arêtes DOT
+étiquetées). Nous conservons la mention de l’écart d’origine : vérifier
+un outil par la commande plutôt que par sa documentation reste le
+réflexe que ce livre essaie de transmettre — et c’est un audit de ce
+type qui a fait corriger l’écart. :::</p>
+<h2 id="facultativité">15.11 Facultativité</h2>
+<p>ZÊTA est entièrement facultative. Un programme qui ne déclare ni
+n’utilise aucune zêta compile exactement comme avant : le C émis ne
+contient <strong>aucun</strong> symbole <code>tom_zeta</code> ni
+auxiliaire d’exécution de chaîne — propriété vérifiée par la suite de
+tests du compilateur, qui émet le C d’un programme classique et y
+recherche ces symboles. Réciproquement, un programme à zêtas n’a besoin
+d’aucune dépendance supplémentaire. Deux limites d’outillage à connaître
+: la trace n’existe que sur le backend C11, et le compilateur
+auto-hébergé tomc-sh ne connaît pas ZÊTA (hors sous-ensemble TOM-SH) :
+il rejette les programmes à zêtas par un diagnostic propre, et le
+bootstrap C reste le compilateur de référence pour ce chapitre. Le
+graphe, lui, n’est pas limité à l’unité d’entrée : il inclut aussi les
+zêtas importées des modules du programme, émises dans l’ordre des
+modules puis dans l’ordre du source.</p>
+<p>:::parallele Haskell : monades et <code>ReaderT</code> Le
+<code>&gt;&gt;?</code> de TOM est le <code>&gt;&gt;=</code> (bind) des
+monades, restreint à <code>Option</code> et <code>Result</code> et
+appliqué à des étapes nommées ; le contexte injecté évoque la monade
+<code>Reader</code> (ou le transformateur <code>ReaderT</code>), où un
+environnement en lecture seule est transmis à tout le calcul. Les
+différences sont les choix de TOM : pas de types d’ordre supérieur
+(<em>higher-kinded types</em>, HKT) — <code>Zeta[In, Out]</code> est une
+sorte dédiée, pas un paramètre de monade —, pas de loi de monade à
+prouver par l’utilisateur, et une composition <strong>statique</strong>
+: là où Haskell manipule des valeurs de calcul à l’exécution, une valeur
+<code>Zeta</code> TOM n’existe qu’à la compilation. :::</p>
+<p>:::parallele Python : pipelines et orchestrateurs En Python, on
+enchaîne volontiers des fonctions par composition manuelle, ou l’on
+confie l’ordonnancement à un framework d’orchestration (files de tâches,
+graphes de dépendances exécutés par un moteur). TOM refuse précisément
+ce second modèle : <strong>pas de runtime d’orchestration</strong>, pas
+d’exécution parallèle automatique, pas de cache automatique, pas
+d’interpréteur permanent de graphes. La chaîne est vérifiée à la
+compilation — types, contexte, effets — puis abaissée en appels directs.
+Ce qu’on perd en dynamisme, on le gagne en prévisibilité : le graphe du
+§15.10 est un <em>rapport</em>, pas le plan d’un moteur. :::</p>
+<h2 id="résumé">Résumé</h2>
+<ul>
+<li>Une zêta est un calcul nommé à <strong>un</strong> paramètre,
+déclaré par <code>zeta</code>, référencé par
+<code>zeta &lt;nom&gt;</code> (type <code>Zeta[In, Out]</code>, valeur
+de compilation), jamais appelé directement (<code>TOM-TYPE-028</code>),
+sans génériques en v1.</li>
+<li><code>&gt;&gt;</code> compose des valeurs ordinaires à types
+exactement égaux ; <code>&gt;&gt;?</code> compose à travers
+<code>Option</code>/<code>Result</code> avec la sémantique du
+<code>flat_map</code> : court-circuit, pas d’imbrication (violations :
+<code>TOM-TYPE-025</code>). <code>chain</code> nomme une composition au
+niveau fichier.</li>
+<li><code>context</code> déclare des ressources immuables, fusionnées
+par nom à la composition (conflit : <code>TOM-TYPE-026</code>) et
+injectées nommément, exactement, à l’exécution (défaut ou excès :
+<code>TOM-TYPE-027</code>).</li>
+<li><code>effects</code> déclare les effets dans un ensemble fermé ;
+défaut <code>Pure</code> ; effet utilisé non déclaré :
+<code>TOM-TYPE-024</code>. En v1, <code>State</code>,
+<code>Database</code>, <code>Network</code> sont déclaratifs ; seuls
+<code>IO</code> et <code>Unsafe</code> sont vérifiés par l’usage.</li>
+<li><code>run</code> est le seul point d’exécution ; l’abaissement est
+statique, sans runtime d’orchestration. Les contrats s’appliquent aux
+zêtas.</li>
+<li><code>--zeta-trace</code> et <code>--zeta-graph</code> observent
+sans coût par défaut ; le graphe, vérifié par la commande, décrit chaque
+étape par un objet <code>{"zeta", "op"}</code> et étiquette les arêtes
+DOT par l’opérateur, conformément à la spec §10.2 (conforme depuis la
+1.1.2 ; la 1.1.1 listait les étapes par noms, sans étiquettes).</li>
+</ul>
+<h2 id="exercices">Exercices</h2>
+<h3 id="exercice-1-une-chaîne-de-texte">Exercice 1 — Une chaîne de
+texte</h3>
+<p>En vous inspirant de l’exemple « pipeline » du kit, écrivez trois
+zêtas de transformation de <code>String</code> (nettoyer, mettre en
+minuscules, encadrer) et une chaîne nommée. Exécutez-la sur
+<code>"  TOM ZÊTA  "</code> et prédisez la sortie avant de lancer le
+programme.</p>
+<h3 id="exercice-2-prouver-un-court-circuit">Exercice 2 — Prouver un
+court-circuit</h3>
+<p>Reprenez la chaîne de validation du §15.4 et ajoutez une quatrième
+étape qui affiche un message. À l’aide de <code>--zeta-trace</code>,
+montrez qu’elle n’est pas exécutée quand la deuxième étape échoue, et
+comptez les lignes de trace dans chaque cas.</p>
+<h3 id="exercice-3-un-contexte-partagé">Exercice 3 — Un contexte
+partagé</h3>
+<p>Écrivez deux zêtas qui déclarent la <strong>même</strong> ressource
+(même nom, même type) et une troisième qui en déclare une autre.
+Composez les trois, déterminez la signature fusionnée, et exécutez avec
+les injections exactes. Puis changez le type de la ressource dans une
+seule zêta et relevez le diagnostic.</p>
+<h3 id="exercice-4-effets-et-pureté">Exercice 4 — Effets et pureté</h3>
+<p>Écrivez une zêta d’effet <code>IO</code> et une fonction
+<code>pure def</code> qui tente de l’exécuter par <code>run</code>.
+Relevez le diagnostic, puis rendez le programme correct de deux manières
+différentes et comparez ce que chaque correction <em>déclare</em>.</p>
+<h3 id="exercice-5-lire-un-graphe">Exercice 5 — Lire un graphe</h3>
+<p>Sur la chaîne de l’exercice 1, produisez
+<code>--zeta-graph json</code> et <code>--zeta-graph dot</code>. Quelles
+informations le graphe donne-t-il que la source ne donne pas d’un coup
+d’œil ? Quelle information la source donne-t-elle que le graphe ne donne
+pas ? (Si vous disposez encore d’un tomc 1.1.1, comparez : son graphe ne
+distinguait pas <code>&gt;&gt;</code> de <code>&gt;&gt;?</code> ; la
+1.1.2 a mis le graphe en conformité avec la spec §10.2.)</p>
+<h3 id="exercice-6-refactoriser-le-fil-rouge">Exercice 6 — Refactoriser
+le fil rouge</h3>
+<p>Reprenez l’inscription du §15.9 et ajoutez une étape d’enrichissement
+qui requiert une ressource de contexte (par exemple un domaine de
+messagerie par défaut, dans un <code>struct</code>). La chaîne
+reste-t-elle exécutable depuis le même <code>main</code> ? Quelles
+injections faut-il ajouter, et que dit le compilateur si vous les
+oubliez ?</p>
+</body>
+</html>

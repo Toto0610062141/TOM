@@ -1,0 +1,675 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="" xml:lang="">
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <title>Comment TOM compile — Apprendre TOM</title>
+  <style>
+    code{white-space: pre-wrap;}
+    span.smallcaps{font-variant: small-caps;}
+    div.columns{display: flex; gap: min(4vw, 1.5em);}
+    div.column{flex: auto; overflow-x: auto;}
+    div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+    /* The extra [class] is a hack that increases specificity enough to
+       override a similar rule in reveal.js */
+    ul.task-list[class]{list-style: none;}
+    ul.task-list li input[type="checkbox"] {
+      font-size: inherit;
+      width: 0.8em;
+      margin: 0 0.8em 0.2em -1.6em;
+      vertical-align: middle;
+    }
+    .display.math{display: block; text-align: center; margin: 0.5rem auto;}
+  </style>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+<header id="title-block-header">
+<h1 class="title">Comment TOM compile — Apprendre TOM</h1>
+</header>
+<h1 id="comment-tom-compile">Comment TOM compile</h1>
+<h2 id="vue-densemble-un-compilateur-en-six-passes">14.1 Vue d’ensemble
+: un compilateur en six passes</h2>
+<p>Un compilateur n’est pas un bloc monolithique qui transformerait du
+texte en binaire d’un seul geste. <code>tomc</code> est organisé en
+<strong>six passes</strong> successives : chacune consomme le résultat
+de la précédente, produit une représentation un peu plus élaborée du
+programme, et peut rejeter le programme par une famille de diagnostics
+qui lui est propre. La [[fig:passes]] résume cette architecture.</p>
+<p><span class="citation" data-cites="figure">@figure</span>: passes |
+Les six passes de tomc, puis la bifurcation vers les backends.</p>
+<p><strong>Définition.</strong> Une <em>passe</em> est une étape
+complète de traitement qui parcourt la représentation du programme
+produite par la passe précédente et produit la représentation suivante.
+Règle d’or de tomc : <strong>une passe ne s’exécute que si les
+précédentes n’ont produit aucune erreur</strong>. Si le lexer échoue, le
+parser ne voit jamais le fichier ; si le typage échoue, aucun code n’est
+produit. Les passes 3 et 4 ne modifient jamais l’arbre de syntaxe :
+elles construisent des <em>tables</em> annexes, indexées par identifiant
+de nœud, où elles rangent résolutions et types. L’AST reste la propriété
+du parser.</p>
+<p>Le schéma de la [[fig:passes]] montre les six étapes — lexer, parser,
+résolution, typage, vérification, génération — puis la bifurcation : le
+backend C11 descend depuis l’AST, les backends LLVM et natif depuis la
+TOM-IR, et tous aboutissent à un binaire natif de même sémantique
+d’exécution. Le reste du chapitre suit ce schéma de gauche à droite,
+puis redescend vers les deux sujets que le schéma ne montre pas :
+l’optimisation (ou son absence) et l’auto-hébergement.</p>
+<h2 id="passe-1-le-lexer-du-texte-aux-jetons">14.2 Passe 1 : le lexer —
+du texte aux jetons</h2>
+<p><strong>Rôle.</strong> Le <em>lexer</em> (analyseur lexical) lit le
+fichier source comme un flot de caractères UTF-8 et le découpe en
+<strong>jetons</strong> : mots-clés, identifiants, littéraux,
+opérateurs, et les jetons structurants de l’indentation significative de
+TOM (<code>NEWLINE</code>, <code>INDENT</code>, <code>DEDENT</code>).
+C’est lui qui reconnaît les littéraux (<code>1_000</code>,
+<code>0xFF</code>, <code>1.0e-9</code>), qui élimine les commentaires,
+et qui rattache à chaque jeton sa position — fichier, ligne, colonne —
+que tous les diagnostics ultérieurs réutiliseront.</p>
+<p><strong>Entrée / sortie.</strong> Entrée : le texte source. Sortie :
+le flot de jetons, ou des erreurs de la famille
+<code>TOM-LEX-*</code>.</p>
+<p>:::piege Une chaîne non terminée La faute la plus élémentaire est
+détectée dès cette passe, avant toute analyse de structure :</p>
+<pre class="tomerr"><code>def main() -&gt; Int:
+    let s = &quot;abc
+    return 0</code></pre>
+<pre class="diag"><code>TOM-LEX-004</code></pre>
+<p>Le message réel — « chaîne non terminée » — et son aide (« fermer la
+chaîne par <code>"</code> sur la même ligne ») montrent la grammaire du
+diagnostic TOM : position précise, code stable, explication, aide.
+:::</p>
+<p>Le lexer de tomc est aussi l’outil autonome <code>tomlex</code>
+construit par le kit ; la commande <code>tomc</code> complète l’enchaîne
+avec les passes suivantes sans matérialiser le flot de jetons sur
+disque.</p>
+<h2 id="passe-2-le-parser-des-jetons-à-last">14.3 Passe 2 : le parser —
+des jetons à l’AST</h2>
+<p><strong>Rôle.</strong> Le <em>parser</em> (analyseur syntaxique)
+consomme les jetons et construit l’<strong>arbre de syntaxe
+abstraite</strong> (AST) du programme : un arbre de nœuds —
+déclarations, instructions, expressions — chacun porteur de la position
+de son premier jeton. C’est lui qui tranche les questions de forme :
+précédences des opérateurs, structure des blocs indentés, place des
+clauses (<code>requires</code>/<code>ensures</code> en tête de corps,
+<code>context</code>/<code>effects</code> en tête de corps de zêta,
+ligne <code>unsafe module</code> en première ligne significative).</p>
+<p><strong>Entrée / sortie.</strong> Entrée : les jetons. Sortie :
+l’AST, ou des erreurs <code>TOM-PARSE-*</code> — nous en avons rencontré
+plusieurs : <code>TOM-PARSE-009</code> (clause de contrat mal placée),
+<code>TOM-PARSE-011</code> (ligne <code>unsafe module</code> mal placée,
+chapitre 13), <code>TOM-PARSE-012</code> (clause de zêta mal placée,
+chapitre 15).</p>
+<p>Un programme syntaxiquement correct n’est pas encore un programme
+correct : à ce stade, <code>inconnu(1)</code> est un appel parfaitement
+formé. C’est l’affaire de la passe suivante.</p>
+<h2 id="passe-3-la-résolution-des-noms">14.4 Passe 3 : la résolution des
+noms</h2>
+<p><strong>Rôle.</strong> Le <em>resolver</em> parcourt l’AST et décide,
+pour chaque nom rencontré, <strong>à quelle déclaration il se
+réfère</strong>. Il construit les portées, gère le masquage (un
+<code>let</code> peut cacher un nom extérieur), autorise les références
+anticipées (une fonction peut appeler une fonction déclarée plus bas,
+une déclaration de type est visible dans tout le fichier), charge les
+modules importés et leurs noms <code>pub</code>, et rattache le prélude
+— les fonctions disponibles sans import. C’est aussi lui qui vérifie
+l’existence et la forme du <code>main</code>.</p>
+<p><strong>Entrée / sortie.</strong> Entrée : l’AST. Sortie : l’AST
+inchangée, plus une table associant à chaque nœud-nom la déclaration
+qu’il désigne ; ou des erreurs <code>TOM-NAME-*</code>.</p>
+<pre class="tomerr"><code>def main() -&gt; Int:
+    return inconnu(1)</code></pre>
+<pre class="diag"><code>TOM-NAME-001</code></pre>
+<p>Le diagnostic « nom inconnu « inconnu » » est émis par cette passe :
+le parser avait accepté l’appel, le resolver constate qu’aucune
+déclaration ne porte ce nom. D’autres codes de la famille couvrent la
+visibilité (<code>TOM-NAME-006</code>, nom non <code>pub</code> d’un
+autre module), les cycles d’imports (<code>TOM-NAME-008</code>), ou,
+pour les zêtas, <code>TOM-NAME-012</code> (<code>zeta &lt;nom&gt;</code>
+ne désigne pas une zêta).</p>
+<h2 id="passe-4-le-vérificateur-de-types">14.5 Passe 4 : le vérificateur
+de types</h2>
+<p><strong>Rôle.</strong> Le <em>type checker</em> attribue un type à
+chaque expression et vérifie toutes les règles qui en découlent :
+compatibilité des opérandes et des affectations, arité des appels,
+arguments explicites des appels génériques, exhaustivité des
+<code>match</code>, chemins de retour, pureté des <code>pure def</code>,
+et la mutabilité — qui a sa propre famille de diagnostics,
+<code>TOM-MUT-*</code>. Les types sont <em>internés</em> : deux types
+égaux sont représentés par le même objet interne, et leur égalité se
+teste par identité. Les passes 3 et 4 travaillent sur l’ensemble des
+modules chargés : déclarations de toutes les unités d’abord, corps
+ensuite.</p>
+<p><strong>Entrée / sortie.</strong> Entrée : l’AST et les tables du
+resolver. Sortie : les tables de types, ou des erreurs
+<code>TOM-TYPE-*</code> et <code>TOM-MUT-*</code> — la famille la plus
+fournie du compilateur.</p>
+<pre class="tomerr"><code>def main() -&gt; Int:
+    let x: Int = &quot;bonjour&quot;
+    return 0</code></pre>
+<pre class="diag"><code>TOM-TYPE-001</code></pre>
+<pre class="tomerr"><code>def main() -&gt; Int:
+    let x = 1
+    x = 2
+    return x</code></pre>
+<pre class="diag"><code>TOM-MUT-001</code></pre>
+<p>Le premier programme est rejeté pour incompatibilité de types («
+attendu Int, obtenu String », comme le montre la capture d’erreur-type
+des chapitres précédents) ; le second, bien typé, est rejeté parce que
+<code>x</code> est une liaison immuable : la mutabilité est une
+propriété de la liaison, vérifiée dans la même passe.</p>
+<p>C’est également la passe 4 qui vérifie les constructions des
+chapitres 13 et 15 : types admis des signatures <code>extern</code>
+(<code>TOM-TYPE-023</code>, matrice des modes
+<code>TOM-TYPE-031</code>), appels confinés aux blocs
+<code>unsafe:</code> (<code>TOM-TYPE-021</code>), compositions de zêtas
+(<code>TOM-TYPE-025</code>), effets déclarés
+(<code>TOM-TYPE-024</code>), injections de <code>run</code>
+(<code>TOM-TYPE-027</code>).</p>
+<h2 id="passe-5-contrats-puis-production-de-lir">14.6 Passe 5 :
+contrats, puis production de l’IR</h2>
+<p>La passe 5 a deux volets, exécutés dans cet ordre.</p>
+<p><strong>Le vérificateur de contrats.</strong> Pour chaque clause
+<code>requires</code>/<code>ensures</code> de chaque fonction et de
+chaque zêta, il crée une <em>obligation</em> et tente de la prouver par
+le prouveur sûr (règles R1 constantes, R2 intervalles linéaires sur
+<code>Int</code>, R3 conditions d’un <code>if</code> englobant, et
+depuis la 1.2 R4 intervalles compositionnels). Les statuts possibles
+sont <code>PROVED</code>, <code>RUNTIME_CHECKED</code> et
+<code>FAILED</code> ; la règle invariante, déjà rencontrée au chapitre
+des contrats, est qu’un statut incertain n’est jamais présenté comme
+<code>PROVED</code>. Un <code>FAILED</code> n’est pas bloquant : c’est
+un avertissement <code>TOM-VERIFY-002</code>, et <code>tomc</code>
+termine avec le code 0 si le reste compile. Surtout, même
+<code>PROVED</code> ne supprime pas le contrôle à l’exécution émis par
+la passe 6.</p>
+<pre class="tom"><code>def racine_carree(x: Int) -&gt; Int:
+    requires x &gt;= 0
+    ensures result &gt;= 0
+    let mut r = 0
+    while (r + 1) * (r + 1) &lt;= x:
+        r += 1
+    return r
+
+def main() -&gt; Int:
+    return racine_carree(17)</code></pre>
+<p><code>cli tomc check --contracts {f}</code></p>
+<pre class="sortie"><code>racine_carree requires &quot;x &gt;= 0&quot; main.tom:2:5 RUNTIME_CHECKED P2 []
+racine_carree ensures &quot;result &gt;= 0&quot; main.tom:3:5 RUNTIME_CHECKED P3 []</code></pre>
+<p>Les deux obligations restent <code>RUNTIME_CHECKED</code> : la boucle
+échappe aux règles R1–R3, et le prouveur, honnête, s’abstient.</p>
+<p><strong>La production de l’IR.</strong> Depuis le jalon 0.6, la fin
+de la passe 5 émet en outre la <strong>TOM-IR</strong> du programme
+entier (§14.8) : tous les modules chargés, avec les spécialisations
+génériques <em>monomorphisées</em> — chaque fonction générique
+effectivement utilisée est dupliquée en autant de versions concrètes que
+de combinaisons de types rencontrées, avec un plafond de 1024
+spécialisations par programme. Ce n’est pas une septième passe : c’est
+le second produit de la passe 5, et seuls les backends LLVM et natif le
+consomment.</p>
+<h2 id="passe-6-la-génération-de-code">14.7 Passe 6 : la génération de
+code</h2>
+<p><strong>Rôle.</strong> La passe 6 abaisse le programme vérifié en
+code machine, par l’intermédiaire d’un langage cible : C11 pour le
+backend par défaut, LLVM IR pour le backend LLVM, assembleur x86-64 pour
+le backend natif (§14.9). Le code produit s’appuie sur un petit
+<em>runtime</em> C (<code>tom_runtime.h</code>) qui fournit les chaînes
+à compteur de références, les tableaux à copie à l’écriture,
+l’arithmétique vérifiée et les diagnostics d’exécution
+<code>TOM-RUN-*</code>.</p>
+<p>Le backend C11 travaille directement depuis l’AST typée. Son
+abaissement évalue les opérandes dans des temporaires, de gauche à
+droite, sans exception : l’ordre d’évaluation de TOM est donc garanti
+par construction. Les contrôles qui font la sûreté du langage sont
+<em>émis</em> ici : débordement d’entier (<code>TOM-RUN-001</code>),
+division par zéro (<code>TOM-RUN-002</code>), bornes de tableau
+(<code>TOM-RUN-008</code>), clauses de contrats
+(<code>TOM-RUN-011</code>).</p>
+<p>Si le compilateur C échoue sur le code produit, <code>tomc</code>
+rapporte <code>TOM-BUILD-001</code> et termine avec le code 3. Les codes
+de sortie de <code>tomc</code> lui-même forment un petit contrat, utile
+aux scripts :</p>
+<ul>
+<li><code>0</code> : succès (les avertissements n’empêchent pas la
+compilation) ;</li>
+<li><code>1</code> : erreurs de compilation ;</li>
+<li><code>2</code> : usage incorrect ou fichier illisible ;</li>
+<li><code>3</code> : échec du compilateur C, de l’outillage LLVM ou de
+l’assemblage du backend natif ;</li>
+<li>sous <code>tomc run</code>, le code du programme exécuté
+(<code>101</code> pour une erreur d’exécution TOM).</li>
+</ul>
+<h2 id="la-tom-ir-une-forme-textuelle-ssa-sans-phi">14.8 La TOM-IR : une
+forme textuelle SSA sans phi</h2>
+<p><strong>Définition.</strong> La <em>TOM-IR</em> est la représentation
+intermédiaire textuelle de TOM, produite en fin de passe 5 et consommée
+par les backends LLVM et natif. Son format est <strong>stable</strong> :
+même programme, même IR, octet pour octet — propriété vérifiée par des
+instantanés dans la suite de tests. On l’obtient par la commande
+<code>tomc ir</code>.</p>
+<p>Sa forme combine deux disciplines :</p>
+<ul>
+<li>les <strong>variables locales vivent dans des emplacements</strong>
+: chaque liaison source reçoit un <code>%sN = alloc : T</code> dans le
+bloc d’entrée, et toutes les lectures/écritures passent par
+<code>load</code> et <code>store</code> ;</li>
+<li>les <strong>expressions sont en SSA</strong> (<em>single static
+assignment</em>) : chaque sous-expression produit une valeur temporaire
+<code>%tN</code> nouvelle, jamais réaffectée.</li>
+</ul>
+<p>Conséquence directe : l’IR n’a <strong>aucun nœud phi</strong>. Dans
+les IR SSA classiques, un phi fusionne, à la jonction de deux branches,
+les valeurs qu’une même variable peut y prendre ; ici, la variable est
+un emplacement mémoire, les deux branches y écrivent par
+<code>store</code>, et la jonction lit par <code>load</code>. Le prix
+est quelques accès mémoire que le backend LLVM élimine ; le gain est un
+émetteur et un format nettement plus simples.</p>
+<p>Le programme le plus petit qui soit suffit à voir la structure —
+en-tête, point d’entrée, un bloc, une constante, un retour :</p>
+<pre class="tom"><code>def main() -&gt; Int:
+    return 0</code></pre>
+<p><code>cli tomc ir {f}</code></p>
+<pre class="sortie"><code>; TOM-IR 0.6
+; source : main.tom
+
+entry @tom_f_main
+
+def @tom_f_main() -&gt; Int:
+entry:
+    %t1 = const 0 : Int
+    ret %t1</code></pre>
+<p>La [[fig:ir]] montre la même commande sur un programme moins trivial
+— une factorielle sous contrat : on y lit les appels
+(<code>call @tom_u0_tom_f_factorielle(...)</code>), les appels au
+prélude (<code>call @builtin.to_string</code>,
+<code>call @builtin.stdout_write</code>), les emplacements des résultats
+de <code>stdout_write</code> et les positions source
+(<code>@8:37</code>) portées par les instructions qui peuvent
+échouer.</p>
+<p><span class="citation" data-cites="figure">@figure</span>: ir | La
+TOM-IR d’une factorielle : emplacements, temporaires SSA et positions
+source.</p>
+<p>Le vocabulaire complet de l’IR tient en quelques familles, décrites
+par <code>spec/ir.md</code> : constantes et copies d’emplacements
+(<code>const</code>, <code>alloc</code>, <code>load</code>,
+<code>store</code>), propriété (<code>retain</code>,
+<code>release</code>, émis exactement aux endroits où le backend C11
+retient et libère), arithmétique vérifiée (<code>iadd</code>,
+<code>isub</code>, <code>imul</code>, <code>idiv</code>,
+<code>imod</code> et leurs cousines <code>UInt</code> et
+<code>Float</code>, avec la position source en suffixe — depuis la 1.2,
+les formes suffixées <code>n</code>, comme <code>iaddn</code>, sont les
+variantes <em>natives</em> émises par le Proof-Guided Optimization pour
+les opérations prouvées sans débordement, voir le chapitre 7), appels
+directs et appels de fermetures, constructions et projections
+(<code>make.struct</code>, <code>make.variant</code>,
+<code>get.tag</code>, <code>get.field</code>, <code>get.index</code>,
+<code>set.field</code>, <code>set.index</code>, <code>detach</code> pour
+la copie à l’écriture), contrats (<code>check.contract</code>) et
+contrôle (<code>br</code>, <code>cbr</code>, <code>ret</code>,
+<code>unreachable</code>). Deux détails méritent l’attention :</p>
+<ul>
+<li>les noms sont <em>manglés</em> comme dans le backend C11 et préfixés
+de <code>@</code> ; les fonctions TOM portent le préfixe
+<code>tom_f_</code> pour ne jamais entrer en collision avec les symboles
+du runtime ;</li>
+<li>les blocs <code>unsafe:</code> sont <strong>transparents</strong>
+dans l’IR : un appel <code>extern</code> y est un <code>call</code>
+ordinaire vers une déclaration <code>extern</code> de l’en-tête. La
+frontière du chapitre 13 est une affaire de typage, pas de
+représentation intermédiaire. De même, l’IR ne connaît aucun nœud « zêta
+» : les <code>run</code> y sont déjà abaissés en appels (chapitre
+15).</li>
+</ul>
+<p>:::idee Pourquoi une IR textuelle ? Parce qu’elle se lit, se compare
+et se teste. Le format textuel permet les instantanés octet pour octet,
+les revues de code du code <em>produit</em>, et un débogage où l’on voit
+exactement ce que les backends LLVM et natif recevront. Une IR binaire
+serait plus compacte et totalement opaque : pour un compilateur qui se
+veut auditable, le texte est un choix, pas un défaut. :::</p>
+<h2 id="trois-backends-une-sémantique">14.9 Trois backends, une
+sémantique</h2>
+<p>Le backend <strong>C11</strong> (défaut) consomme l’AST typée ; le
+backend <strong>LLVM</strong> (<code>--backend llvm</code>) consomme la
+TOM-IR, la traduit en LLVM IR, compile le runtime C en bitcode, lie
+l’ensemble par <code>llvm-link-18</code> et produit le binaire par
+<code>clang-18 -O2</code>. Un échec de cet outillage est rapporté
+<code>TOM-BUILD-004</code>, code de sortie 3. Depuis tomc 2.0.0, un
+troisième backend, le backend <strong>natif</strong>
+(<code>--backend native</code>), consomme lui aussi la TOM-IR et la
+traduit directement en assembleur x86-64 : c’est l’objet de la section
+suivante.</p>
+<p>Que plusieurs chemins de génération coexistent est un risque
+classique : ils peuvent diverger. La parade de TOM est la <strong>parité
+comportementale</strong>, testée par un différentiel : un corpus de
+programmes est compilé par les trois backends et leurs sorties — stdout,
+stderr, code de sortie — sont comparées octet pour octet. La
+[[fig:parite]] en montre le principe sur la factorielle : les trois
+binaires affichent le même <code>3628800</code>.</p>
+<p><span class="citation" data-cites="figure">@figure</span>: parite |
+Parité des backends : la même factorielle, compilée en C11, en LLVM et
+en natif, produit le même résultat.</p>
+<p>:::remarque Une divergence assumée, et son correctif Le fait que le
+backend C11 descende de l’AST pendant que le backend LLVM descend de
+l’IR est une divergence d’architecture assumée (décision OD-077),
+maintenue au jalon 1.0 : la parité étant prouvée par le différentiel,
+réécrire le backend C11 sur l’IR n’apporterait aucun gain vérifiable.
+Elle a néanmoins eu un coût réel : le correctif 1.1.1 a réparé trois
+défauts du <em>chemin d’écriture</em> de l’émetteur IR — projection de
+champ manquante avant rangement, détachements absents avant les
+projections d’index intermédiaires, libération prématurée de l’ancienne
+valeur — que le backend C11, qui descend la lvalue directement, n’avait
+pas. Chacun est couvert par un test de parité dédié. Leçon du chapitre :
+les backends ne sont égaux que là où un différentiel les compare.
+:::</p>
+<h3 id="le-backend-natif-tomc-2.0.0">14.9.1 Le backend natif (tomc
+2.0.0)</h3>
+<p><strong>Ce qu’il est.</strong> Le backend natif est la nouveauté de
+tomc 2.0.0 (décembre 2026) — une version majeure du
+<em>compilateur</em>, sans aucun changement du langage : TOM reste en
+1.6, aucune règle, aucune sémantique, aucun diagnostic existant n’est
+modifié. Là où les deux autres backends délèguent la fin du travail à un
+compilateur extérieur (le compilateur C du système, ou la chaîne LLVM),
+le backend natif traduit lui-même la TOM-IR en <strong>assembleur
+x86-64</strong> (syntaxe GAS) ; l’assembleur et l’éditeur de liens du
+système n’ont plus qu’à transformer cet assembleur en exécutable ELF. Il
+ne vise que Linux x86-64.</p>
+<p><strong>L’utiliser.</strong> L’option est
+<code>--backend native</code>, pour <code>build</code> comme pour
+<code>run</code> :</p>
+<pre class="shell"><code>tomc build fact.tom --backend native -o fact_nat</code></pre>
+<p>Et comme chaque backend a son option pour <em>lire</em> ce qu’il
+produit — <code>--emit-c</code> pour C11, <code>--emit-llvm</code> pour
+LLVM —, le natif a la sienne : <code>--emit-asm fichier.s</code> écrit
+l’assembleur x86-64 émis depuis la TOM-IR, sans produire d’exécutable.
+C’est le même réflexe d’auditabilité que la TOM-IR textuelle : le code
+machine final a un texte source, signé par tomc, que l’on peut lire.</p>
+<p><strong>Le refus explicite.</strong> Si une forme de la TOM-IR sort
+du périmètre du backend natif, ou si l’assemblage ou l’édition de liens
+échoue, la compilation s’arrête sur le diagnostic
+<code>TOM-BUILD-006</code> — jamais sur un binaire silencieusement faux.
+Sa fiche, comme celle de tous les codes, se lit par
+<code>tomc explain</code> :</p>
+<pre class="tom"><code>def main() -&gt; Int:
+    return 0</code></pre>
+<p><code>cli tomc explain TOM-BUILD-006</code></p>
+<p><strong>Sa preuve.</strong> Le backend natif est soumis au même
+différentiel que les autres : sur le corpus de référence du kit (186
+programmes couvrant tout le langage), ses sorties sont identiques, octet
+pour octet, à celles des backends C11 et LLVM. Il passe aussi l’épreuve
+de la section 14.12, à sa manière : un <code>tomc</code> compilé par le
+backend natif recompile le compilateur et régénère un texte C
+<strong>identique</strong> à celui de la voie historique (stageN2.c ≡
+stageN3.c ≡ stage2.c). La génération est déterministe : même programme,
+même assembleur, à l’octet près.</p>
+<p>:::remarque Un défaut trouvé en chemin, et corrigé deux fois Le
+chantier du backend natif a mis au jour un défaut que les programmes
+courts ne montraient pas : dans les backends qui consomment la TOM-IR,
+la traduction des constructions (<code>make.struct</code>,
+<code>make.variant</code>, <code>make.array</code>) omettait de libérer
+les opérandes — une référence orpheline par construction, invisible sur
+un exemple, mais qui a fait échouer par manque de mémoire
+l’auto-compilation du compilateur par la voie native. Le défaut était
+présent à l’identique dans le backend LLVM ; la version 2.0.0 le corrige
+dans les deux backends (sur la sonde du kit, la mémoire du backend LLVM
+passe de 1 252 Mio à 11 Mio, sortie inchangée). Leçon, encore : c’est le
+différentiel — et ici l’auto-compilation, le plus gros programme TOM
+disponible — qui a rendu le défaut visible. :::</p>
+<h2 id="optimisation-ce-que-tomc-fait-et-ne-fait-pas">14.10 Optimisation
+: ce que tomc fait, et ne fait pas</h2>
+<p>Soyons factuels, en ne retenant que ce que la documentation du
+compilateur établit.</p>
+<p><strong>Ce que tomc fait.</strong> La monomorphisation supprime le
+coût des génériques : il ne reste au niveau du code produit que des
+fonctions concrètes et des appels directs. Les chaînes de zêtas sont
+abaissées statiquement en appels directs (chapitre 15). Depuis la 1.2,
+le prouveur de la passe 5 alimente en outre le <strong>PGO</strong>
+(<em>proof-guided optimization</em>, décision OD-096) : quand l’absence
+de débordement d’une opération entière précise est <em>formellement
+démontrée</em>, le backend émet l’opération native plutôt que l’aide
+vérifiée — les contrôles de contrats, eux, restent toujours exécutés, et
+<code>--no-pgo</code> désactive l’allègement. Depuis la 1.5, une couche
+nommée <strong>TOM Optimizer</strong> (décision OD-099,
+<code>spec/optimizer.md</code>) formalise l’architecture TOM-IR → TOM
+Optimizer → backends et ajoute deux passes sur l’IR : un <strong>pliage
+de constantes gardé</strong> — une opération entière vérifiée n’est
+pliée que si elle ne peut pas échouer ;
+<code>9223372036854775807 + 1</code> n’est <em>pas</em> plié,
+l’instruction reste et lèvera TOM-RUN-001 à l’exécution — et une
+<strong>élimination de code mort à liste blanche</strong> : blocs
+inaccessibles, et instructions inutilisées seulement si elles sont non
+fautives et sans effet de bord (jamais une opération vérifiée, jamais un
+appel, jamais un <code>check.contract</code>). <code>--no-opt</code>
+désactive la couche et rend une IR strictement identique à celle de la
+1.4.0. Enfin, tomc délègue : le C produit est compilé par le compilateur
+C du système avec <code>-std=c11 -O2 -lm</code> (variable
+<code>TOM_CC</code>, <code>cc</code> par défaut), et le chemin LLVM lie
+avec <code>clang-18 -O2</code> ; les optimisations de bas niveau —
+registres, en ligne — restent celles, éprouvées, des compilateurs C et
+LLVM en aval.</p>
+<p><strong>Ce que tomc ne fait pas.</strong> Pas d’inlineur TOM, pas de
+propagation de constantes à travers les emplacements, pas d’élimination
+de <code>store</code> mort, pas de réordonnancement. Et surtout, la
+règle permanente du projet : <strong>aucune optimisation ne sacrifie
+silencieusement une garantie du langage</strong>. Un contrôle ne
+disparaît que sous preuve formelle (PGO) ou parce qu’il est devenu
+inatteignable (code mort), jamais par heuristique ; tout ce que
+l’Optimizer transforme est validé différentiellement — mêmes sorties,
+mêmes codes d’erreur, sur les deux backends, optimiseur actif ou non
+(corpus <code>tests/optimizer/</code>).</p>
+<h2 id="lire-un-diagnostic-tomc-explain">14.11 Lire un diagnostic :
+<code>tomc explain</code></h2>
+<p>Chaque code de diagnostic est stable et documenté. La commande
+<code>tomc explain</code> en donne la fiche, sans avoir à ouvrir la
+spécification :</p>
+<pre class="tom"><code>def main() -&gt; Int:
+    return 0</code></pre>
+<p><code>cli tomc explain TOM-TYPE-001</code></p>
+<pre class="sortie"><code>TOM-TYPE-001
+  sévérité : erreur
+  description : Types incompatibles
+  statut : enregistré</code></pre>
+<p>La fiche donne la sévérité, une description et le statut du code.
+Pour les codes riches, elle ajoute l’aide que le diagnostic affiche
+aussi au point d’erreur : essayez <code>tomc explain TOM-TYPE-021</code>
+ou <code>tomc explain TOM-TYPE-025</code>, dont les aides résument la
+règle violée et la correction attendue. Réflexe à acquérir : devant un
+code inconnu, <code>explain</code> d’abord, recherche ensuite.</p>
+<p>Les familles de codes racontent, à elles seules, l’architecture du
+chapitre : <code>LEX</code> et <code>PARSE</code> pour les passes 1 et
+2, <code>NAME</code> pour la passe 3, <code>TYPE</code> et
+<code>MUT</code> pour la passe 4, <code>VERIFY</code> pour la passe 5,
+<code>BUILD</code> pour la passe 6 et ses outils, <code>RUN</code> pour
+les erreurs d’exécution détectées par le code produit, <code>LINT</code>
+pour les avertissements consultatifs de la commande
+<code>tomc lint</code>, qui n’influencent ni <code>check</code>, ni
+<code>build</code>, ni <code>run</code>.</p>
+<h2 id="lauto-hébergement-le-compilateur-écrit-en-tom">14.12
+L’auto-hébergement : le compilateur écrit en TOM</h2>
+<p>Reste la question la plus vertigineuse du kit : tomc peut-il se
+compiler lui-même ? La réponse du jalon 1.0 est oui, avec un périmètre
+dit honnêtement.</p>
+<p><strong>Le bootstrap C.</strong> Le compilateur de référence, dit
+<em>bootstrap</em>, est écrit en C11 dans <code>compiler/</code>. C’est
+lui que <code>make</code> construit (<code>build/tomc</code>), lui qui
+couvre tout le langage, et le seul artefact dont la chaîne d’amorçage
+suppose l’existence au départ. Il se reconstruit entièrement depuis ses
+sources C.</p>
+<p><strong>tomc-sh.</strong> Le second compilateur,
+<code>tomc-sh</code>, est le même compilateur réécrit en TOM dans
+<code>selfhost/</code> (8 449 lignes : un module par passe, un module
+<code>ast.tom</code> pour les représentations partagées, un module
+<code>main.tom</code> pour le pilote). Il ne couvre pas tout le langage,
+mais un sous-ensemble défini par <code>spec/selfhost.md</code> et nommé
+<strong>TOM-SH 1.0</strong> : modules relatifs,
+<code>struct</code>/<code>enum</code> non génériques, <code>match</code>
+complet, opérateur <code>?</code>, contrats vérifiés à l’exécution, le
+prélude des jalons 0.1 à 0.5. En sont exclus — et refusés explicitement
+par le diagnostic <code>TOM-BUILD-005</code>, jamais par un comportement
+silencieux — les génériques utilisateur, les traits, les lambdas, la
+FFI, les imports <code>std.*</code>, les zêtas, et le backend LLVM :
+tomc-sh n’a qu’un backend, C11, et pas de prouveur de contrats (toute
+obligation y reçoit le statut <code>RUNTIME_CHECKED</code>, jamais
+<code>PROVED</code>).</p>
+<p><strong>La chaîne d’amorçage.</strong> Le script
+<code>scripts/bootstrap_selfhost.sh</code> enchaîne trois compilations
+des mêmes sources <code>selfhost/*.tom</code> :</p>
+<ol type="1">
+<li><strong>stage0 → stage1</strong> : le bootstrap C compile tomc-sh et
+produit le binaire <code>stage1</code> — tomc-sh compilé par le C ;</li>
+<li><strong>stage1 → stage2.c</strong> : <code>stage1</code> compile
+tomc-sh et produit <code>stage2.c</code>, compilé en binaire
+<code>stage2</code> — tomc-sh compilé par lui-même, à une génération
+;</li>
+<li><strong>stage2 → stage3.c</strong> : <code>stage2</code> compile
+tomc-sh et produit <code>stage3.c</code>.</li>
+</ol>
+<p><strong>Le point fixe.</strong> La preuve d’auto-hébergement est la
+comparaison finale : <code>stage2.c</code> et <code>stage3.c</code> sont
+<strong>identiques octet pour octet</strong> (empreintes SHA-256 égales,
+publiées au rapport du jalon). Le compilateur compilé par lui-même
+régénère exactement le même code C que le compilateur produit par
+l’intermédiaire de stage1 : la fonction « compiler tomc-sh » est un
+point fixe. Deux preuves complètent le tableau : stage1 et stage2
+produisent le même <code>stage2.c</code>, et un corpus de 32 programmes
+TOM-SH est compilé et exécuté par stage2 en parité complète avec le
+bootstrap (stdout, stderr, code de sortie).</p>
+<p>:::piege Ce que le point fixe ne prouve pas Le point fixe ne prouve
+ni que tomc-sh couvre tout TOM (il couvre TOM-SH, et le dit), ni que les
+<em>binaires</em> stage1 et stage2 sont identiques : stage1.c, produit
+par le bootstrap, et stage2.c, produit par tomc-sh, sont deux textes C
+différents — deux compilateurs distincts n’émettent pas le même C — donc
+leurs binaires diffèrent. Le critère retenu (décision OD-080) est
+l’identité des <em>sorties</em> et le point fixe stage2.c ≡ stage3.c :
+c’est la propriété vérifiable, et c’est elle qui est testée à chaque
+<code>make test</code>. Notez aussi un piège de méthode signalé par le
+guide d’amorçage : le C généré embarque le chemin de la source tel qu’il
+est passé en argument ; comparer deux C produits avec des formes de
+chemin différentes donne une fausse divergence sur cette seule ligne. La
+chaîne invoque donc toutes ses étapes avec le même chemin relatif,
+<code>selfhost/main.tom</code>. :::</p>
+<p>:::parallele Python et Haskell, côté compilateurs CPython est écrit
+en C et ne se compile pas lui-même ; l’analogue Python de tomc-sh serait
+PyPy, un interpréteur Python écrit en Python (restreint), traduit par
+une chaîne d’amorçage. GHC, le compilateur Haskell, est écrit en Haskell
+et amorcé par une version antérieure de lui-même : c’est le schéma
+stage0/stage1 classique, dont TOM reprend la discipline — un bootstrap
+de référence, des étapes nommées, et un critère d’identité publié plutôt
+qu’une promesse. :::</p>
+<h2
+id="la-conformité-la-spec-contre-le-compilateur-règle-par-règle">14.13
+La conformité : la spec contre le compilateur, règle par règle</h2>
+<p>Un compilateur ne vaut que par l’écart — mesuré — entre ce que sa
+spécification promet et ce qu’il fait. TOM entretient cet écart sous
+surveillance permanente. La commande <code>make conformance</code>
+relance la suite complète et des contrôles croisés entre artefacts
+(grammaire, spec, livre, backends) : graphe zêta confronté à son schéma,
+FFI exercée contre la vraie bibliothèque zlib du système, exemples de ce
+livre ré-exécutés par le compilateur courant, corpus différentiels du
+PGO et de l’Optimizer.</p>
+<p>Depuis la 1.5, la couverture des deux piliers du langage — contrats
+et zêtas — est en outre mesurée <strong>règle par règle</strong> : la
+matrice de conformité du kit inventorie 174 règles normatives extraites
+de la spécification (chaque règle du prouveur, chaque diagnostic, chaque
+décision de conception des zêtas) et attribue à chacune un statut et les
+cas qui la couvrent : 148 couvertes, 20 partielles, 6 trous — nommés,
+avec leur raison (bilan après le correctif 1.5.1, voir ci-dessous). Un
+contrôle mécanique échoue si un cas référencé disparaît : la couverture
+ne peut pas régresser en silence. La même honnêteté vaut pour les écarts
+découverts en chemin : la campagne 1.5 en a consigné trois entre la spec
+et le compilateur (dont une règle du prouveur qui ne tenait pas encore
+sa promesse sur la division), laissés ouverts et documentés plutôt que
+corrigés en douce ou maquillés par un test complaisant. Le correctif
+<strong>1.5.1</strong> les a refermés un à un, le compilateur rejoignant
+la spec dans les trois cas : la division et le modulo du prouveur
+tiennent désormais leur promesse, le diagnostic des valeurs Zeta
+interdites est celui que la spec prescrit, et le plus délicat des trois
+— un cas limite où le prouveur démontrait une clause en simplifiant une
+expression qui pouvait déborder — a été tranché par un arbitrage
+explicite : la spec gagne, le prouveur renonce à cette simplification.
+C’est la même discipline que celle des statuts <code>PROVED</code> : ne
+jamais présenter comme établi ce qui ne l’est pas.</p>
+<h2 id="résumé">Résumé</h2>
+<ul>
+<li>tomc compile en six passes enchaînées, chacune conditionnée au
+succès des précédentes : lexer (<code>TOM-LEX-*</code>), parser
+(<code>TOM-PARSE-*</code>), résolution (<code>TOM-NAME-*</code>), typage
+(<code>TOM-TYPE-*</code>, <code>TOM-MUT-*</code>), vérification des
+contrats puis émission de l’IR (<code>TOM-VERIFY-*</code>), génération
+(<code>TOM-BUILD-*</code>). L’AST n’est jamais modifiée par les passes 3
+et 4, qui écrivent dans des tables.</li>
+<li>La TOM-IR, produite en fin de passe 5, est un format textuel stable
+: emplacements pour les variables, SSA pour les expressions, aucun nœud
+phi. <code>tomc ir</code> la montre.</li>
+<li>Trois backends partagent une sémantique : C11 depuis l’AST (défaut),
+LLVM et natif depuis l’IR — le natif (2.0.0) émettant directement
+l’assembleur x86-64. Leur égalité est comportementale et prouvée par un
+différentiel, pas par construction.</li>
+<li>L’optimisation propre à TOM est étroite et prouvée : PGO sous preuve
+formelle (1.2), pliage gardé et code mort à liste blanche dans la couche
+TOM Optimizer (1.5), le tout désactivable et validé différentiellement ;
+le reste est délégué à <code>cc -O2</code> ou
+<code>clang -O2</code>.</li>
+<li><code>tomc explain &lt;code&gt;</code> donne la fiche de tout
+diagnostic.</li>
+<li>L’auto-hébergement est prouvé par une chaîne stage0 → stage1 →
+stage2 → stage3 et le point fixe stage2.c ≡ stage3.c, sur le
+sous-ensemble TOM-SH 1.0 ; le bootstrap C reste le compilateur de
+référence du langage complet.</li>
+</ul>
+<h2 id="exercices">Exercices</h2>
+<h3 id="exercice-1-ranger-les-diagnostics">Exercice 1 — Ranger les
+diagnostics</h3>
+<p>Pour chacun des programmes fautifs des chapitres précédents dont vous
+disposez encore, relevez le code du diagnostic et la passe qui l’émet.
+Trouvez un programme qui échoue en passe 1 et un qui n’échoue qu’en
+passe 4, et expliquez pourquoi le second ne pouvait pas être rejeté plus
+tôt.</p>
+<h3 id="exercice-2-lire-une-ir">Exercice 2 — Lire une IR</h3>
+<p>Choisissez un programme de cinq à dix lignes utilisant un
+<code>while</code> et un <code>match</code>. Produisez son IR par
+<code>tomc ir</code>, repérez les emplacements <code>%sN</code>, les
+temporaires <code>%tN</code>, et l’abaissement du <code>match</code> en
+<code>get.tag</code> et sauts conditionnels. Où sont les positions
+source, et sur quelles instructions ?</p>
+<h3 id="exercice-3-parité-expérimentale">Exercice 3 — Parité
+expérimentale</h3>
+<p>Compilez trois programmes des chapitres précédents avec les trois
+backends et comparez stdout, stderr et code de sortie. Incluez un
+programme qui échoue à l’exécution (code 101) : le message
+<code>TOM-RUN-*</code> est-il identique sur les trois binaires ?</p>
+<h3 id="exercice-4-le-contrat-des-codes-de-sortie">Exercice 4 — Le
+contrat des codes de sortie</h3>
+<p>Écrivez un script shell qui distingue, pour une même commande
+<code>tomc</code>, les cas 0, 1, 2 et 3, et qui, sous
+<code>tomc run</code>, distingue un code 101 d’un code rendu par le
+programme. Quels programmes d’exemple produisent chaque cas ?</p>
+<h3 id="exercice-5-ce-que-proved-ne-dit-pas">Exercice 5 — Ce que PROVED
+ne dit pas</h3>
+<p>Construisez une fonction dont une clause est <code>PROVED</code> par
+<code>tomc check --contracts</code> et une dont la clause reste
+<code>RUNTIME_CHECKED</code>. Pour la première, montrez
+expérimentalement que le contrôle à l’exécution subsiste : que se
+passe-t-il si vous modifiez le corps pour violer la clause sans changer
+la clause ?</p>
+<h3 id="exercice-6-lire-loptimizer-au-travail">Exercice 6 — Lire
+l’Optimizer au travail</h3>
+<p>Sur le programme ci-dessous, produisez l’IR deux fois :
+<code>tomc ir</code> puis <code>tomc ir --no-opt</code>. Relevez (a) le
+pliage effectué sur <code>2 * 30 + 1</code>, (b) le bloc qui disparaît
+et pourquoi il était mort, (c) deux instructions que l’Optimizer n’a
+<em>pas</em> éliminées alors que leurs résultats semblent inutiles, et
+la raison de chaque conservation.</p>
+<pre class="tom"><code>def aire(l: Int, h: Int) -&gt; Int:
+    requires l &gt;= 0 and h &gt;= 0
+    return l * h
+
+def main() -&gt; Int:
+    let seuil = 2 * 30 + 1
+    let double = seuil + seuil
+    if double &gt; 100:
+        return aire(3, 4)
+    return 0</code></pre>
+</body>
+</html>

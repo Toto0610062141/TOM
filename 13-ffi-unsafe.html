@@ -1,0 +1,1123 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="" xml:lang="">
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <title>FFI et unsafe : sortir du monde sûr — Apprendre TOM</title>
+  <style>
+    code{white-space: pre-wrap;}
+    span.smallcaps{font-variant: small-caps;}
+    div.columns{display: flex; gap: min(4vw, 1.5em);}
+    div.column{flex: auto; overflow-x: auto;}
+    div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+    /* The extra [class] is a hack that increases specificity enough to
+       override a similar rule in reveal.js */
+    ul.task-list[class]{list-style: none;}
+    ul.task-list li input[type="checkbox"] {
+      font-size: inherit;
+      width: 0.8em;
+      margin: 0 0.8em 0.2em -1.6em;
+      vertical-align: middle;
+    }
+    .display.math{display: block; text-align: center; margin: 0.5rem auto;}
+    /* CSS for syntax highlighting */
+    pre > code.sourceCode { white-space: pre; position: relative; }
+    pre > code.sourceCode > span { line-height: 1.25; }
+    pre > code.sourceCode > span:empty { height: 1.2em; }
+    .sourceCode { overflow: visible; }
+    code.sourceCode > span { color: inherit; text-decoration: inherit; }
+    div.sourceCode { margin: 1em 0; }
+    pre.sourceCode { margin: 0; }
+    @media screen {
+    div.sourceCode { overflow: auto; }
+    }
+    @media print {
+    pre > code.sourceCode { white-space: pre-wrap; }
+    pre > code.sourceCode > span { text-indent: -5em; padding-left: 5em; }
+    }
+    pre.numberSource code
+      { counter-reset: source-line 0; }
+    pre.numberSource code > span
+      { position: relative; left: -4em; counter-increment: source-line; }
+    pre.numberSource code > span > a:first-child::before
+      { content: counter(source-line);
+        position: relative; left: -1em; text-align: right; vertical-align: baseline;
+        border: none; display: inline-block;
+        -webkit-touch-callout: none; -webkit-user-select: none;
+        -khtml-user-select: none; -moz-user-select: none;
+        -ms-user-select: none; user-select: none;
+        padding: 0 4px; width: 4em;
+        color: #aaaaaa;
+      }
+    pre.numberSource { margin-left: 3em; border-left: 1px solid #aaaaaa;  padding-left: 4px; }
+    div.sourceCode
+      {   }
+    @media screen {
+    pre > code.sourceCode > span > a:first-child::before { text-decoration: underline; }
+    }
+    code span.al { color: #ff0000; font-weight: bold; } /* Alert */
+    code span.an { color: #60a0b0; font-weight: bold; font-style: italic; } /* Annotation */
+    code span.at { color: #7d9029; } /* Attribute */
+    code span.bn { color: #40a070; } /* BaseN */
+    code span.bu { color: #008000; } /* BuiltIn */
+    code span.cf { color: #007020; font-weight: bold; } /* ControlFlow */
+    code span.ch { color: #4070a0; } /* Char */
+    code span.cn { color: #880000; } /* Constant */
+    code span.co { color: #60a0b0; font-style: italic; } /* Comment */
+    code span.cv { color: #60a0b0; font-weight: bold; font-style: italic; } /* CommentVar */
+    code span.do { color: #ba2121; font-style: italic; } /* Documentation */
+    code span.dt { color: #902000; } /* DataType */
+    code span.dv { color: #40a070; } /* DecVal */
+    code span.er { color: #ff0000; font-weight: bold; } /* Error */
+    code span.ex { } /* Extension */
+    code span.fl { color: #40a070; } /* Float */
+    code span.fu { color: #06287e; } /* Function */
+    code span.im { color: #008000; font-weight: bold; } /* Import */
+    code span.in { color: #60a0b0; font-weight: bold; font-style: italic; } /* Information */
+    code span.kw { color: #007020; font-weight: bold; } /* Keyword */
+    code span.op { color: #666666; } /* Operator */
+    code span.ot { color: #007020; } /* Other */
+    code span.pp { color: #bc7a00; } /* Preprocessor */
+    code span.sc { color: #4070a0; } /* SpecialChar */
+    code span.ss { color: #bb6688; } /* SpecialString */
+    code span.st { color: #4070a0; } /* String */
+    code span.va { color: #19177c; } /* Variable */
+    code span.vs { color: #4070a0; } /* VerbatimString */
+    code span.wa { color: #60a0b0; font-weight: bold; font-style: italic; } /* Warning */
+  </style>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+<header id="title-block-header">
+<h1 class="title">FFI et unsafe : sortir du monde sûr — Apprendre
+TOM</h1>
+</header>
+<h1 id="ffi-et-unsafe-sortir-du-monde-sûr">FFI et unsafe : sortir du
+monde sûr</h1>
+<h2 id="pourquoi-sortir-du-monde-sûr">13.1 Pourquoi sortir du monde
+sûr</h2>
+<p>Tout ce que nous avons écrit jusqu’ici vit dans le monde sûr de TOM :
+chaque valeur a un type vérifié, chaque accès à un tableau est borné,
+chaque erreur d’exécution est détectée et signalée par un diagnostic
+<code>TOM-RUN-*</code> avec le code de sortie 101. Ce monde a un prix :
+il ne contient que ce que le langage et sa bibliothèque standard savent
+faire. Or un programme réel finit toujours par rencontrer l’extérieur
+:</p>
+<ul>
+<li>une bibliothèque C existante (mathématiques, compression, accès
+système) qu’il serait absurde de réécrire ;</li>
+<li>une fonction du système d’exploitation sans équivalent dans le
+prélude ni dans <code>std.*</code> ;</li>
+<li>un matériel ou un format dont le pilote est écrit en C.</li>
+</ul>
+<p>La <strong>FFI</strong> (<em>foreign function interface</em>,
+interface de fonctions étrangères) est le mécanisme par lequel un
+programme TOM appelle du code C — et, depuis la 1.3, par lequel du code
+C appelle du code TOM. Son histoire en deux temps dit son design. Le
+jalon 0.6 (décision OD-079) a livré un <strong>socle scalaire</strong>
+volontairement étroit : seuls les scalaires traversaient la frontière.
+Le chantier 1.3 (décision OD-097, texte normatif
+<code>spec/ffi.md</code> du kit) l’a élargie en trois niveaux, sans
+jamais déplacer la frontière hors du monde <code>unsafe</code> :</p>
+<ul>
+<li><strong>niveau A</strong> : le type <code>Byte</code>, les types
+opaques, les structures <code>extern struct</code>, les tableaux et les
+chaînes en paramètres, le type <code>CString</code> ;</li>
+<li><strong>niveau B</strong> : les <strong>modes de propriété</strong>
+des paramètres — emprunt (défaut), <code>mut</code>, <code>owned</code>,
+<code>out</code> — vérifiés statiquement par une matrice mode × type
+;</li>
+<li><strong>niveau C</strong> : les <strong>callbacks</strong> (des
+fonctions TOM appelables depuis C), les <strong>exports</strong>
+(<code>export def</code>), l’en-tête C généré (<code>--header</code>) et
+les bibliothèques partagées (<code>--shared</code>).</li>
+</ul>
+<p>L’ensemble forme une <strong>ABI versionnée</strong> : la version
+majeure 1, qu’expose le runtime par <code>tom_ffi_abi_version()</code>
+et que l’en-tête généré fige par la macro
+<code>TOM_FFI_ABI_VERSION</code>. La plateforme de référence de cette
+ABI est Linux x86-64 (System V) ; ailleurs, un programme FFI peut
+compiler, mais aucun comportement n’est promis. La validation de la 1.3
+n’est pas restée théorique : un programme TOM de la suite du kit pilote
+la vraie bibliothèque <strong>zlib</strong> du système
+(<code>zlibVersion</code>, <code>crc32</code>, aller-retour gzip
+complet) par des déclarations <code>extern</code> directes, sans aucune
+fonction C d’appoint écrite pour l’occasion.</p>
+<p>:::idee Le principe directeur La FFI de TOM n’ouvre pas une brèche
+silencieuse dans le langage : elle concentre tout ce qui est non sûr
+dans des endroits <strong>déclarés, localisés et visibles</strong> — un
+module marqué <code>unsafe module</code>, des déclarations
+<code>extern</code>, et des appels confinés dans des blocs
+<code>unsafe:</code>. La 1.3 élargit ce qui peut traverser la frontière
+et dans quel sens, mais pas <em>où</em> la frontière se déclare : tout
+le reste du programme continue de bénéficier des vérifications
+ordinaires, et chaque franchissement laisse une trace dans le source.
+:::</p>
+<h2 id="déclarer-un-module-non-sûr-unsafe-module">13.2 Déclarer un
+module non sûr : <code>unsafe module</code></h2>
+<p><strong>Définition.</strong> Un <em>module non sûr</em> est un
+fichier TOM dont la première ligne significative est exactement :</p>
+<pre class="tom"><code>unsafe module</code></pre>
+<p>Cette ligne est la condition préalable à toute déclaration FFI dans
+le fichier : <code>extern def</code>, mais aussi, depuis la 1.3,
+<code>extern type</code> et <code>extern struct</code> (§13.7 et §13.8).
+Elle se place <strong>en première ligne significative</strong> —
+commentaires et lignes vides peuvent la précéder —, avant les imports,
+et elle est unique. Le compilateur la vérifie dès l’analyse syntaxique :
+mal placée, elle produit le diagnostic <code>TOM-PARSE-011</code>.</p>
+<p>:::piege <code>unsafe module</code> après un import Le programme
+suivant place la déclaration après un <code>import</code> : c’est trop
+tard, la passe d’analyse la refuse.</p>
+<pre class="tomerr"><code>import std.text
+unsafe module
+
+def main() -&gt; Int:
+    return 0</code></pre>
+<pre class="diag"><code>TOM-PARSE-011</code></pre>
+<p>Le message réel précise la règle : la déclaration « n’est admise
+qu’en première ligne significative du fichier, avant les imports, et au
+plus une fois ». Retenez la conséquence pratique : la décision de rendre
+un module non sûr se prend <strong>avant</strong> d’écrire la moindre
+ligne de code, et elle saute aux yeux de quiconque ouvre le fichier.
+:::</p>
+<p>Symétriquement, déclarer un <code>extern</code> dans un module qui
+n’a pas été déclaré non sûr est une erreur de typage,
+<code>TOM-TYPE-022</code> :</p>
+<pre class="tomerr"><code>extern def c_double(x: Int) -&gt; Int
+
+def main() -&gt; Int:
+    return 0</code></pre>
+<pre class="diag"><code>TOM-TYPE-022</code></pre>
+<p>L’aide associée au diagnostic propose les deux issues : ajouter la
+ligne <code>unsafe module</code> en première ligne significative, ou
+retirer la déclaration externe. Il n’existe pas de troisième voie : pas
+d’<code>extern</code> discret, pas d’annotation par fonction. Le
+caractère non sûr est une propriété du <strong>module entier</strong>,
+affichée en première ligne significative.</p>
+<div class="remarque">
+<p>Un module non sûr reste un module TOM ordinaire pour tout le reste :
+il peut importer des modules, exporter des noms <code>pub</code>,
+contenir des fonctions pures. La marque <code>unsafe module</code> ne
+change ni la syntaxe ni la sémantique du langage dans le fichier ; elle
+autorise seulement les constructions FFI, <code>extern def</code>,
+<code>extern type</code>, <code>extern struct</code> et les blocs
+<code>unsafe:</code>, que nous décrivons maintenant. (Les exports du
+§13.12 font exception à la règle d’appartenance : un
+<code>export def</code> n’exige pas un module non sûr — exporter
+n’expose le programme à aucun code C entrant.)</p>
+</div>
+<h2 id="déclarer-une-fonction-c-extern-def">13.3 Déclarer une fonction C
+: <code>extern def</code></h2>
+<p><strong>Définition.</strong> Une <em>déclaration externe</em> déclare
+la signature d’une fonction C que le programme pourra appeler. Sa forme
+est celle d’un <code>def</code> <strong>sans corps et sans deux-points
+final</strong> :</p>
+<pre class="tom"><code>unsafe module
+
+extern def c_double(x: Int) -&gt; Int
+extern def c_racine(x: Float) -&gt; Float
+extern def c_hasard(graine: UInt) -&gt; UInt
+extern def c_actif() -&gt; Bool
+extern def c_efface(x: Int) -&gt; Unit</code></pre>
+<p>Trois règles gouvernent ces déclarations.</p>
+<ol type="1">
+<li><strong>Le symbole C est le nom TOM, exactement.</strong> La
+fonction déclarée <code>c_double</code> sera recherchée à l’édition de
+liens sous le symbole <code>c_double</code>. Il n’existe ni attribut de
+renommage ni convention d’appel réglable : pour appeler une fonction C
+nommée <code>sqrt</code>, on déclare
+<code>extern def sqrt(x: Float) -&gt; Float</code> — ou, plus
+prudemment, on écrit en C une petite fonction enveloppe portant le nom
+que l’on veut déclarer.</li>
+<li><strong>Le socle est scalaire</strong> : <code>Int</code>,
+<code>UInt</code>, <code>Float</code>, <code>Bool</code> et
+<code>Unit</code>, en paramètres comme en résultat. Ce sont les types
+TOM qui ont une représentation C directe et évidente
+(<code>int64_t</code>, <code>uint64_t</code>, <code>double</code>, un
+booléen, <code>void</code>). Les sections §13.6 à §13.12 élargissent cet
+ensemble — <code>Byte</code>, opaques, structures, tableaux, chaînes,
+callbacks — mais chaque élargissement vient avec sa convention de
+représentation et de propriété, jamais avec une conversion
+silencieuse.</li>
+<li><strong>La déclaration n’a pas de corps.</strong> Le corps est le
+code C, fourni séparément et lié à la compilation (§13.5).</li>
+</ol>
+<p>:::piege Un type ordinaire dans une signature <code>extern</code>
+Tous les types ne traversent pas la frontière, même en 1.3. Un
+<code>struct</code> TOM ordinaire, par exemple, reste refusé :</p>
+<pre class="tomerr"><code>unsafe module
+
+struct Point:
+    x: Int
+    y: Int
+
+extern def c_norme(p: Point) -&gt; Float
+
+def main() -&gt; Int:
+    return 0</code></pre>
+<pre class="diag"><code>TOM-TYPE-023</code></pre>
+<p>Le diagnostic <code>TOM-TYPE-023</code> couvre tout type non admis
+dans une signature <code>extern</code> ; son aide liste l’ensemble admis
+1.3. Pourquoi le <code>struct</code> TOM est-il refusé alors que §13.8
+admet des structures ? Parce qu’un <code>struct</code> TOM a la
+sémantique de valeur du langage et une disposition propre au runtime :
+le faire traverser exigerait de choisir à votre place qui possède la
+mémoire et qui la libère. La 1.3 propose à la place un type distinct,
+<code>extern struct</code>, dont la disposition est celle du C et la
+propriété celle d’une boîte — le choix est écrit dans le source, pas
+deviné par le compilateur. :::</p>
+<p>Ajouter un corps à un <code>extern def</code> est une erreur
+d’analyse : le parseur attend une fin de ligne après la signature, et le
+deux-points ouvrant un corps déclenche <code>TOM-PARSE-001</code>.</p>
+<h2 id="appeler-les-blocs-unsafe">13.4 Appeler : les blocs
+<code>unsafe:</code></h2>
+<p>Déclarer ne suffit pas : encore faut-il pouvoir appeler. Les appels
+aux fonctions <code>extern</code> ne sont admis qu’à l’intérieur de
+<strong>blocs <code>unsafe:</code></strong>, et seulement dans le module
+qui déclare l’<code>extern</code>. La 1.3 étend la règle à tout ce qui
+touche la frontière : l’accès aux champs d’un <code>extern struct</code>
+(§13.8) et les fonctions FFI du prélude (§13.9, conversions
+<code>CString</code>) obéissent au même régime.</p>
+<p><strong>Définition.</strong> Un <em>bloc <code>unsafe:</code></em>
+est un bloc indenté introduit par le mot-clé <code>unsafe:</code> suivi
+de deux-points, au même titre qu’un bloc <code>if</code> ou
+<code>while</code>. À l’intérieur, et seulement là, les fonctions
+<code>extern</code> du module sont appelables comme des fonctions
+ordinaires.</p>
+<pre class="tom"><code>unsafe module
+
+extern def c_double(x: Int) -&gt; Int
+
+def double_via_c(x: Int) -&gt; Int:
+    let mut r = 0
+    unsafe:
+        r = c_double(x)
+    return r</code></pre>
+<p>Notez la forme de l’appel : une fonction <code>extern</code> rend sa
+valeur comme une fonction TOM, mais le bloc <code>unsafe:</code> est une
+<em>instruction</em>, pas une expression. L’idiome consiste donc à
+déclarer une variable mutable avant le bloc, à y affecter le résultat de
+l’appel dans le bloc, puis à poursuivre le calcul — sûr, lui — après le
+bloc. Toute la partie non sûre de la fonction <code>double_via_c</code>
+tient en une ligne, visuellement isolée.</p>
+<p>:::piege Appeler un <code>extern</code> hors d’un bloc
+<code>unsafe:</code> L’appel direct, dans le corps ordinaire d’une
+fonction, est refusé :</p>
+<pre class="tomerr"><code>unsafe module
+
+extern def c_double(x: Int) -&gt; Int
+
+def main() -&gt; Int:
+    let r = c_double(21)
+    return r</code></pre>
+<pre class="diag"><code>TOM-TYPE-021</code></pre>
+<p>Le diagnostic est sans ambiguïté : « appel de la fonction « extern »
+« c_double » hors d’un bloc « unsafe: » ». La règle vaut partout dans le
+module, y compris dans <code>main</code>. Il n’existe pas d’exception
+pour les appels « évidents » ou « triviaux » : la frontière est
+syntaxique, donc vérifiable mécaniquement, donc fiable. :::</p>
+<p>La seconde moitié de la règle est la localisation au module déclarant
+: un <code>extern</code> n’est appelable que dans le module qui le
+déclare (<code>TOM-TYPE-022</code> couvre aussi ce versant). Un autre
+module ne peut ni appeler la fonction C, ni même la re-déclarer à votre
+place sans devenir lui-même un module non sûr. En pratique, on écrit
+donc <strong>un</strong> module non sûr par bibliothèque C utilisée, qui
+expose au reste du programme des fonctions TOM ordinaires — sûres,
+typées, éventuellement pures en apparence d’interface mais jamais
+déclarées telles si elles ne le sont pas (§13.14) — et qui concentre
+tous les blocs <code>unsafe:</code> du projet.</p>
+<p>:::idee Ce que le bloc <code>unsafe:</code> ne fait pas Un bloc
+<code>unsafe:</code> ne désactive <strong>aucune</strong> vérification
+TOM. À l’intérieur du bloc, les types sont toujours contrôlés, les accès
+aux tableaux toujours bornés, l’arithmétique toujours vérifiée. Le bloc
+change une seule chose : il autorise l’appel des fonctions
+<code>extern</code> du module. Le caractère « unsafe » ne vient pas du
+bloc lui-même, mais de ce que le compilateur ne peut pas vérifier le
+code C appelé : ses effets de bord, sa correction, sa terminaison sont
+hors de portée de l’analyse. Le bloc est un panneau « ici, la parole est
+au C », pas un mode sans échec. :::</p>
+<h2 id="lexemple-complet-c_double">13.5 L’exemple complet :
+<code>c_double</code></h2>
+<p>Reprenons l’exemple de référence de la suite de tests du compilateur
+(<code>tests/ffi/scalaire/</code> du kit). Côté C, une fonction scalaire
+élémentaire, qui double son argument :</p>
+<p>```tom fichier=helper.c #include &lt;stdint.h&gt;</p>
+<p>/* Fonction C scalaire : double son argument. <em>/ int64_t
+c_double(int64_t x) { return 2 </em> x; }</p>
+<pre><code>
+Le type C `int64_t` correspond au type TOM `Int` (entier signé
+64 bits) : c&#39;est la correspondance qu&#39;exige la règle des scalaires.
+Côté TOM, le programme déclare l&#39;`extern`, l&#39;appelle dans un bloc
+`unsafe:`, et affiche le résultat :
+
+```tom
+unsafe module
+
+extern def c_double(x: Int) -&gt; Int
+
+def main() -&gt; Int:
+    let mut r = 0
+    unsafe:
+        r = c_double(21)
+    let _a = stdout_write(to_string(r))
+    let _b = stdout_write(&quot;\n&quot;)
+    return 0</code></pre>
+<p>Il reste à <strong>lier</strong> le code C au programme. C’est le
+rôle de l’option <code>--link</code> de <code>tomc build</code> —
+acceptée aussi par <code>tomc run</code> —, répétable, qui ajoute des
+fichiers sources C à l’édition de liens :</p>
+<p><code>cli tomc build main.tom --link helper.c -o appelc</code></p>
+<pre class="sortie"><code></code></pre>
+<p>La compilation réussit sans aucun message : la déclaration TOM et la
+définition C se correspondent. L’exécution de ce programme — construit
+exactement ainsi — est reproduite à la [[fig:ffi]] : le binaire
+<code>appelc</code> affiche <code>42</code>, c’est-à-dire le double de
+21 calculé par le code C.</p>
+<p><span class="citation" data-cites="figure">@figure</span>: ffi |
+Appel d’une fonction C depuis TOM : construction avec
+<code>--link</code> et exécution du binaire produit.</p>
+<p>Trois remarques sur cette chaîne de construction.</p>
+<ul>
+<li>Sans <code>--link helper.c</code>, la compilation échoue à l’édition
+de liens : le symbole <code>c_double</code> est introuvable et
+<code>tomc</code> rapporte <code>TOM-BUILD-001</code> (échec du
+compilateur C, code de sortie 3 de <code>tomc</code>). La déclaration
+<code>extern</code> est une <em>promesse</em> ; <code>--link</code> est
+ce qui la tient.</li>
+<li>L’option <code>--link</code> est répétable :
+<code>--link a.c --link b.c</code> lie plusieurs fichiers C. Elle sert
+les trois backends, C11, LLVM et natif.</li>
+<li><code>tomc run</code> accepte <code>--link</code> comme
+<code>tomc build</code>, et l’option y est répétable aussi : on peut
+donc exécuter directement un programme FFI, par exemple
+<code>tomc run main.tom --link helper.c</code>. La construction
+préalable avec <code>tomc build</code> reste nécessaire pour obtenir un
+binaire autonome — exactement ce que montre la [[fig:ffi]].</li>
+</ul>
+<h2 id="le-type-byte-des-octets-pas-des-nombres">13.6 Le type
+<code>Byte</code> : des octets, pas des nombres</h2>
+<p>Les tampons que le C manipule sont des suites d’octets, pas des
+suites d’entiers 64 bits. La 1.3 introduit donc un scalaire dédié,
+<code>Byte</code> : un entier <strong>non signé de 8 bits</strong> (0 à
+255), qui correspond au <code>uint8_t</code> du C (type LLVM
+<code>i8</code>). C’est une infrastructure FFI, mais un type du langage
+à part entière : variables, champs de <code>struct</code>, éléments de
+<code>Array[Byte]</code> — dont chaque élément occupe alors exactement
+<strong>un octet</strong>, ce qui rend le tableau directement prêtable
+au C (§13.9).</p>
+<p><code>Byte</code> n’a <strong>aucun littéral propre</strong> : un
+littéral entier ne devient jamais un <code>Byte</code> par le contexte.
+Les valeurs naissent des deux conversions du prélude — des fonctions
+ordinaires, pures, appelables partout, qui ne sont <em>pas</em> des
+fonctions FFI :</p>
+<pre class="tom"><code>def main() -&gt; Int:
+    let b = int_to_byte(65)
+    let _a = stdout_write(to_string(byte_to_int(b)))
+    let _b = stdout_write(&quot;\n&quot;)
+    return 0</code></pre>
+<pre class="sortie"><code>65</code></pre>
+<p><code>byte_to_int</code> est totale. <code>int_to_byte</code> est
+<strong>vérifiée</strong> : hors de [0, 255], elle lève l’erreur
+d’exécution <code>TOM-RUN-012</code>, régime ordinaire (code de sortie
+101) :</p>
+<pre class="tomrunerr"><code>def main() -&gt; Int:
+    let b = int_to_byte(300)
+    return byte_to_int(b)</code></pre>
+<pre class="diag"><code>TOM-RUN-012</code></pre>
+<p>Enfin, <code>Byte</code> n’est pas un petit entier : il admet
+l’égalité et les comparaisons d’ordre, le passage en argument et le
+retour, mais <strong>aucune arithmétique</strong>. Additionner deux
+octets est refusé par le régime ordinaire des opérations non définies,
+<code>TOM-TYPE-001</code> :</p>
+<pre class="tomerr"><code>def main() -&gt; Int:
+    let b = int_to_byte(65)
+    let c = b + b
+    return byte_to_int(c)</code></pre>
+<pre class="diag"><code>TOM-TYPE-001</code></pre>
+<p>Le message réel le dit sans détour : « <code>+</code> non défini pour
+<code>Byte</code> ». Pour calculer sur des octets, on convertit en
+<code>Int</code>, on calcule, on reconvertit — chaque conversion est
+visible, et la reconversion est vérifiée. Aucune conversion implicite
+n’existe entre <code>Byte</code> et un autre type.</p>
+<h2 id="les-types-opaques-des-poignées-que-tom-ne-regarde-pas">13.7 Les
+types opaques : des poignées que TOM ne regarde pas</h2>
+<p>La plupart des bibliothèques C travaillent par
+<strong>poignées</strong> : un pointeur vers une structure que seul le C
+connaît (<code>sqlite3 *</code>, <code>gzFile</code>, un descripteur de
+contexte…). La déclaration <code>extern type Nom</code> introduit un tel
+type dans TOM :</p>
+<pre class="tom"><code>unsafe module
+
+extern type Handle
+extern def make_handle(x: Int) -&gt; Handle
+extern def handle_value(h: Handle) -&gt; Int
+extern def free_handle(h: Handle)
+
+def main() -&gt; Int:
+    let mut v = 0
+    unsafe:
+        let h = make_handle(41)
+        v = handle_value(h)
+        free_handle(h)
+    return v</code></pre>
+<p>Côté C, le type est un pointeur vers une structure incomplète,
+distincte par type opaque — deux poignées de types différents sont
+incompatibles, y compris pour le compilateur C du code produit :</p>
+<div class="sourceCode" id="cb21"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb21-1"><a href="#cb21-1" aria-hidden="true" tabindex="-1"></a><span class="kw">struct</span> tom_opaque_Handle <span class="op">*</span>make_handle<span class="op">(</span><span class="dt">int64_t</span> x<span class="op">)</span> <span class="op">{</span> <span class="co">/* … */</span> <span class="op">}</span></span></code></pre></div>
+<p>Les règles sont strictes, et c’est leur intérêt :</p>
+<ul>
+<li>une valeur opaque <strong>ne naît que d’un appel
+<code>extern</code></strong> — valeur de retour, ou paramètre
+<code>out</code> (§13.10). Aucun littéral, aucun constructeur TOM ;</li>
+<li>TOM ne connaît ni sa taille, ni sa disposition, ni son contenu, et
+<strong>ne le déréférence jamais</strong> ; la seule opération admise
+est l’égalité <code>==</code> / <code>!=</code>, définie comme la
+comparaison des pointeurs (toute autre opération :
+<code>TOM-TYPE-001</code>) ;</li>
+<li>TOM ne gère <strong>aucune durée de vie</strong> : ni création, ni
+destruction, ni comptage de références. Qui ouvre doit fermer, selon les
+règles de la bibliothèque C — la signature le documente, le compilateur
+ne le vérifie pas (§13.13).</li>
+</ul>
+<p><strong><code>Option[opaque]</code> et le pointeur nul.</strong> Le
+patron C « NULL en cas d’échec » a son équivalent exact :
+<code>Option[Nom]</code> est admis en signature <code>extern</code> pour
+un type opaque <code>Nom</code>, avec la correspondance
+<code>NULL</code> ↔︎ <code>None</code> et pointeur non nul ↔︎
+<code>Some(valeur)</code>, dans les deux sens, en paramètre comme en
+retour :</p>
+<pre class="tom"><code>unsafe module
+
+extern type Handle
+extern def maybe(flag: Int) -&gt; Option[Handle]
+extern def is_null(h: Option[Handle]) -&gt; Int
+
+def main() -&gt; Int:
+    let mut r = 0
+    unsafe:
+        r = is_null(None)
+    return r</code></pre>
+<p>Le programme peut donc traiter l’absence de poignée par le
+<code>match</code> ordinaire, sans jamais manipuler un pointeur nul
+comme valeur.</p>
+<h2 id="les-extern-struct-des-boîtes-à-disposition-c">13.8 Les
+<code>extern struct</code> : des boîtes à disposition C</h2>
+<p>Quand la structure échangée est <em>connue</em> des deux côtés — un
+point, un en-tête de format, une configuration —, la déclarer champ par
+champ est plus honnête qu’une poignée opaque. C’est
+<code>extern struct</code> :</p>
+<pre class="tom"><code>unsafe module
+
+extern struct PointC:
+    x: Float
+    y: Float
+
+extern def check_point(p: PointC) -&gt; Int
+
+def main() -&gt; Int:
+    let p = PointC(1.5, 2.5)
+    let mut r = 0
+    unsafe:
+        r = check_point(p)
+    return r</code></pre>
+<p>Quatre propriétés définissent le type, et chacune se lit dans
+l’exemple :</p>
+<ol type="1">
+<li><strong>Disposition C.</strong> Les champs sont rangés selon les
+règles de la plateforme (ordre de déclaration, alignement naturel,
+remplissage) ; le C reçoit la même structure. Types de champs admis :
+<code>Int</code>, <code>UInt</code>, <code>Float</code>,
+<code>Bool</code>, <code>Byte</code>, un type opaque, un
+<code>extern struct</code> (imbrication par valeur). Tout autre champ
+est refusé par <code>TOM-TYPE-030</code> — par exemple un champ
+<code>String</code> :</li>
+</ol>
+<pre class="tomerr"><code>unsafe module
+
+extern struct Mauvais:
+    nom: String
+
+def main() -&gt; Int:
+    return 0</code></pre>
+<pre class="diag"><code>TOM-TYPE-030</code></pre>
+<ol start="2" type="1">
+<li><strong>Une boîte sur le tas.</strong> La valeur TOM est une boîte
+allouée par le runtime (aides publiques <code>tom_ffi_alloc</code> /
+<code>tom_ffi_free</code>), à compteur de références. Affecter ou passer
+un <code>extern struct</code> <strong>partage le stockage</strong> : les
+deux noms désignent la même boîte, et une écriture par l’un est visible
+par l’autre. C’est un écart documenté avec la sémantique de valeur des
+<code>struct</code> TOM, confiné au monde <code>unsafe</code>.</li>
+<li><strong>Construction positionnelle</strong>, comme les
+<code>struct</code> TOM : <code>PointC(1.5, 2.5)</code> fournit tous les
+champs dans l’ordre ; <code>PointC()</code> alloue une boîte
+<strong>zéro</strong>. La construction est une expression ordinaire du
+module non sûr ; elle n’exige pas de bloc <code>unsafe:</code> — aucun
+accès C n’a encore lieu.</li>
+<li><strong>Accès aux champs en <code>unsafe:</code> seulement.</strong>
+Lire <code>p.x</code> ou écrire <code>p.x = …</code> hors d’un bloc
+<code>unsafe:</code> est <code>TOM-TYPE-021</code>, comme un appel
+<code>extern</code>. En signature, le type passe <strong>par
+pointeur</strong> : le C reçoit un <code>PointC *</code>. Le retour par
+valeur est interdit (§13.9) ; pour faire fabriquer une structure par le
+C, on utilise un paramètre <code>out</code> (§13.10), ou un paramètre
+<code>mut</code> que le C remplit — patron de l’exemple suivant, où
+l’accès aux champs après l’appel se fait, lui aussi, dans le bloc :</li>
+</ol>
+<pre class="tom"><code>unsafe module
+
+extern struct PointC:
+    x: Float
+    y: Float
+
+extern def fill_point(mut p: PointC)
+
+def main() -&gt; Int:
+    let p = PointC()
+    unsafe:
+        fill_point(p)
+        stdout_write(float_to_string(p.x))
+        stdout_write(&quot;\n&quot;)
+    return 0</code></pre>
+<p>Les champs de bits et les structures <code>packed</code> sont
+<strong>exclus</strong> : aucune syntaxe ne les exprime, et une
+structure C réelle qui en dépend ne correspond pas à la déclaration TOM
+— la faire correspondre est une obligation du programmeur (§13.13).</p>
+<h2 id="tableaux-chaînes-cstring-les-prototypes-dérivés">13.9 Tableaux,
+chaînes, <code>CString</code> : les prototypes dérivés</h2>
+<p>La signature C d’un <code>extern</code> n’est jamais écrite à la main
+: elle se <strong>déduit mécaniquement</strong> de la signature TOM, par
+des règles qui font partie de l’ABI. Pour les tableaux et les chaînes en
+paramètres, la règle est <em>pointeur + longueur</em>, sans copie :</p>
+<pre class="tom"><code>unsafe module
+
+extern def sum_ints(xs: Array[Int]) -&gt; Int
+extern def c_byte_len(s: String) -&gt; Int
+
+def main() -&gt; Int:
+    let mut r = 0
+    unsafe:
+        r = sum_ints([10, 20, 12]) + c_byte_len(&quot;ABC&quot;)
+    return r</code></pre>
+<p>Le C reçoit, à la place du paramètre TOM, <strong>deux</strong>
+paramètres : pour <code>Array[T]</code> (avec <code>T</code> scalaire
+admis ou <code>Byte</code>), un <code>const T *xs</code> sur les données
+contiguës du tableau puis un <code>int64_t xs_len</code> ; pour
+<code>String</code>, un <code>const char *s</code> sur les octets UTF-8
+puis un <code>int64_t s_len</code> — la longueur <strong>en
+octets</strong>. Un tableau vide donne une longueur 0 et un pointeur
+valide mais non déréférençable. Pour une <code>String</code>, le runtime
+garantit un octet NUL après le dernier octet, mais des NUL
+<strong>internes</strong> sont possibles : le code C doit utiliser la
+longueur transmise, jamais la seule terminaison — c’est une obligation
+du programmeur (§13.13).</p>
+<p><strong><code>CString</code>, la chaîne du C.</strong> Quand la
+bibliothèque attend ou rend une chaîne terminée par NUL à la mode C, le
+type <code>CString</code> la désigne : un seul
+<code>const char *</code>, admis uniquement en signature
+<code>extern</code> / <code>export</code> et dans les conversions du
+prélude FFI — qui sont des <em>fonctions FFI</em>, appelables dans un
+bloc <code>unsafe:</code> seulement (<code>TOM-TYPE-021</code> hors
+bloc) :</p>
+<pre class="tom"><code>unsafe module
+
+extern def version() -&gt; CString
+extern def c_strlen(s: CString) -&gt; Int
+
+def main() -&gt; Int:
+    let mut n = 0
+    unsafe:
+        let v = cstr_to_string(version())
+        n = c_strlen(str_as_cstr(v))
+    return n</code></pre>
+<ul>
+<li><code>cstr_to_string</code> <strong>copie</strong> les octets
+jusqu’au premier NUL dans une <code>String</code> TOM ordinaire, à durée
+de vie propre. Un <code>CString</code> rendu par un <code>extern</code>
+(ici <code>version</code>) est <strong>emprunté</strong> au C : TOM ne
+le libère jamais et ne le copie pas implicitement ; le convertir
+immédiatement est le patron recommandé dès que la valeur doit survivre à
+l’appel.</li>
+<li><code>str_as_cstr</code> rend un pointeur <strong>emprunté</strong>
+sur les octets de la chaîne TOM, valide tant qu’elle vit et n’est pas
+modifiée. Des NUL internes y deviennent une terminaison anticipée : le C
+ne verra que le préfixe.</li>
+</ul>
+<p><strong>Les retours interdits.</strong> Trois formes de retour
+restent refusées, par <code>TOM-TYPE-023</code> en signature
+<code>extern</code> : <code>String</code>, <code>Array[T]</code>, et un
+<code>extern struct</code> <strong>par valeur</strong> :</p>
+<pre class="tomerr"><code>unsafe module
+
+extern def c_texte() -&gt; String
+
+def main() -&gt; Int:
+    return 0</code></pre>
+<pre class="diag"><code>TOM-TYPE-023</code></pre>
+<p>Ce ne sont pas des oublis : rendre une chaîne ou un tableau exigerait
+de trancher qui possède le tampon rendu et qui le libère, et la 1.3
+refuse de le trancher implicitement. Les voies licites sont explicites :
+<code>CString</code> si la durée de vie le permet, un tampon prêté en
+mode <code>mut</code> que le C remplit, ou un paramètre <code>out</code>
+pour une structure (§13.10).</p>
+<p>:::remarque Le cas du <code>int</code> C 32 bits TOM n’a pas de type
+entier 32 bits, et la 1.3 n’en introduit pas. Pour appeler une fonction
+C dont le prototype réel attend un <code>int</code>, on déclare
+<code>Int</code> côté TOM : la valeur transite dans le registre 64 bits
+de l’ABI, dont l’appelé lit la partie basse. Garantir que la valeur
+tient dans un <code>int</code> C est une obligation du programmeur.
+Symétriquement, un retour C <code>int</code> lu comme <code>Int</code>
+est, sur la plateforme de référence, <strong>étendu à zéro</strong> : un
+code d’erreur négatif (−1, −5…) y apparaît comme un grand positif — le
+signe d’un tel retour n’est pas observable côté TOM. Le programme de
+validation zlib du kit ne teste donc que les chemins de succès de ces
+retours ; détecter une erreur négative exige une fonction qui rend un
+type 64 bits, ou un paramètre <code>out</code>. :::</p>
+<h2
+id="les-modes-de-propriété-emprunter-muter-transférer-recevoir">13.10
+Les modes de propriété : emprunter, muter, transférer, recevoir</h2>
+<p>Savoir <em>ce qui</em> traverse ne suffit pas : il faut dire <em>à
+quelles conditions</em>. Les <strong>modes</strong> sont des préfixes de
+paramètre, écrits dans les déclarations <code>extern</code> et
+<code>export</code> seulement :</p>
+<pre class="tom"><code>unsafe module
+
+extern type Handle
+extern def traite(mut buf: Array[Byte], owned h: Handle,
+                  out n: Int) -&gt; Int</code></pre>
+<p>Sans mode, le défaut est l’<strong>emprunt en lecture</strong>, pour
+la durée de l’appel : le pointeur C est <code>const</code> pour
+<code>Array[T]</code>, <code>String</code> et <code>extern struct</code>
+; aucune copie ; C ne doit ni écrire par ce pointeur, ni le conserver
+après le retour, ni le libérer.</p>
+<ul>
+<li><strong><code>mut</code> — emprunt mutable.</strong> Même durée,
+mais le pointeur n’est pas <code>const</code> : le C peut écrire dans
+les données prêtées. Admis sur <code>Array[T]</code>,
+<code>String</code> et <code>extern struct</code>. Sur un tableau, le
+code produit détache d’abord le tampon s’il est partagé (copie à
+l’écriture) : l’autre référence TOM ne voit pas la mutation. Écrire dans
+les octets d’une <code>String</code> prêtée en <code>mut</code> peut y
+introduire des octets non UTF-8 : leur validité après l’appel reste une
+obligation du programmeur.</li>
+<li><strong><code>owned</code> — transfert de propriété au C.</strong>
+Admis sur les types opaques et les <code>extern struct</code>. Sur un
+opaque, c’est une annotation sans effet de code : la durée de vie était
+déjà à la charge du programmeur, <code>owned</code> la documente — après
+l’appel, TOM ne doit plus utiliser la valeur. Sur un
+<code>extern struct</code>, le code produit ne relâche pas la boîte : le
+C en devient propriétaire et la libère par <code>tom_ffi_free</code>, ou
+la rend à TOM plus tard.</li>
+<li><strong><code>out</code> — paramètre écrit par le C.</strong> Le C
+reçoit un pointeur vers l’emplacement à écrire : <code>T *</code> pour
+un scalaire, un pointeur vers le pointeur pour un opaque (le patron
+<code>sqlite3_open</code>), <code>Nom **</code> pour un
+<code>extern struct</code>, dont une boîte fraîche zéro-initialisée est
+allouée avant l’appel. Admis sur les scalaires, les opaques,
+<code>Option[opaque]</code> et les <code>extern struct</code>.</li>
+</ul>
+<p>La matrice complète est vérifiée statiquement ; un mode incompatible
+avec le type est refusé par <code>TOM-TYPE-031</code> :</p>
+<pre class="text"><code>type du paramètre        (défaut)   mut   owned   out
+Int, UInt, Float,         oui       non   non     oui
+  Bool, Byte
+type opaque               oui       non   oui     oui
+Option[opaque]            oui       non   non     oui
+extern struct             oui       oui   oui     oui
+Array[T]                  oui       oui   non     non
+String                    oui       oui   non     non
+CString                   oui       non   non     non
+callback fn(...) -&gt; ...   oui       non   non     non</code></pre>
+<p>En particulier, <code>owned</code> est <strong>interdit sur
+<code>Array</code> et <code>String</code></strong> : leur tampon vit
+dans une allocation TOM à en-tête (compteur, longueur, capacité) que le
+C ne saurait pas libérer correctement.</p>
+<pre class="tomerr"><code>unsafe module
+
+extern def c_prend(owned a: Array[Int]) -&gt; Int
+
+def main() -&gt; Int:
+    return 0</code></pre>
+<pre class="diag"><code>TOM-TYPE-031</code></pre>
+<p>À l’appel, l’argument d’un paramètre <code>out</code> doit être
+<strong>le nom d’une variable locale <code>let mut</code></strong> — ni
+un littéral, ni une expression, ni une variable immuable
+(<code>TOM-TYPE-032</code>) :</p>
+<pre class="tomerr"><code>unsafe module
+
+extern def remplit(out n: Int) -&gt; Int
+
+def main() -&gt; Int:
+    let n = 0
+    let mut r = 0
+    unsafe:
+        r = remplit(n)
+    return r</code></pre>
+<pre class="diag"><code>TOM-TYPE-032</code></pre>
+<p>Le patron complet d’ouverture par <code>out</code>, sur une poignée
+opaque :</p>
+<pre class="tom"><code>unsafe module
+
+extern type Handle
+extern def null_handle() -&gt; Handle
+extern def open_handle(out h: Handle) -&gt; Int
+extern def handle_value(h: Handle) -&gt; Int
+extern def close_handle(h: Handle)
+
+def main() -&gt; Int:
+    let mut v = 0
+    unsafe:
+        let mut h = null_handle()
+        let r = open_handle(h)
+        v = handle_value(h)
+        close_handle(h)
+    return v</code></pre>
+<p>:::idee Ce que les modes ne prouvent pas Les modes sont
+<strong>déclaratifs</strong> : ils disent ce que TOM attend et font
+dériver le prototype en conséquence ; ils ne peuvent pas empêcher le C
+de mentir. Un pointeur prêté reste valide pour la durée de l’appel — le
+runtime ne déplace jamais les allocations, l’adresse est stable —, mais
+le conserver après le retour, écrire par un pointeur d’emprunt lecture,
+ou libérer deux fois une boîte reçue en <code>owned</code> sont des
+comportements indéfinis du programme entier, sans diagnostic exigible.
+La matrice, elle, est vérifiée : elle élimine les erreurs de
+<em>déclaration</em>, qui sont celles qu’un compilateur peut éliminer.
+:::</p>
+<h2 id="les-callbacks-quand-le-c-rappelle-tom">13.11 Les callbacks :
+quand le C rappelle TOM</h2>
+<p>Jusqu’ici, la frontière ne se traversait que de TOM vers C. Le niveau
+C ajoute le sens inverse, borné : un paramètre <code>extern</code> de
+type fonction est un <strong>pointeur de fonction C</strong> :</p>
+<pre class="tom"><code>unsafe module
+
+extern def somme_callbacks(n: Int, f: fn(Int) -&gt; Int) -&gt; Int
+
+def double(x: Int) -&gt; Int:
+    return x * 2
+
+def main() -&gt; Int:
+    let mut r = 0
+    unsafe:
+        r = somme_callbacks(5, double)
+    return r</code></pre>
+<p>À l’appel, l’argument doit être le <strong>nom d’une <code>def</code>
+de niveau fichier</strong> de signature correspondante, ou une
+<strong>lambda sans capture</strong> :</p>
+<pre class="tom"><code>unsafe module
+
+extern def somme_callbacks(n: Int, f: fn(Int) -&gt; Int) -&gt; Int
+
+def main() -&gt; Int:
+    let mut r = 0
+    unsafe:
+        r = somme_callbacks(4, (x: Int) =&gt; x + 10)
+    return r</code></pre>
+<p>Une lambda <strong>avec captures</strong> est refusée, par
+<code>TOM-TYPE-033</code> : un pointeur de fonction C ne peut pas porter
+l’environnement d’une fermeture TOM.</p>
+<pre class="tomerr"><code>unsafe module
+
+extern def somme_callbacks(n: Int, f: fn(Int) -&gt; Int) -&gt; Int
+
+def main() -&gt; Int:
+    let k = 10
+    let mut r = 0
+    unsafe:
+        r = somme_callbacks(4, (x: Int) =&gt; x + k)
+    return r</code></pre>
+<pre class="diag"><code>TOM-TYPE-033</code></pre>
+<p>Les types qui traversent un callback sont les scalaires,
+<code>Byte</code> et les types opaques — rien d’autre
+(<code>TOM-TYPE-030</code>) : pas de tableau, pas de chaîne, pas de
+structure. Le patron d’usage réaliste combine callback et poignée opaque
+: le C enregistre la fonction et un contexte opaque, puis invoque le
+callback plus tard en repassant le contexte, que le callback repasse à
+son tour à un <code>extern</code> pour en lire le contenu — c’est ainsi
+qu’un « état » traverse un pointeur de fonction qui n’en porte pas.</p>
+<p>Trois limites, à connaître avant de s’en servir :</p>
+<ul>
+<li><strong>Durée d’invocation.</strong> Le callback peut être invoqué
+pendant l’appel qui l’enregistre, ou plus tard, <strong>tant que le
+programme TOM vit</strong> ; jamais après la fin de <code>main</code>.
+Le code C qui conserverait le pointeur au-delà viole une obligation, pas
+une vérification.</li>
+<li><strong>Fils d’exécution.</strong> Le runtime TOM n’est pas sûr face
+à des rappels depuis des fils créés par le C sans synchronisation
+externe (les compteurs de références ne sont pas atomiques) : invoquer
+un callback TOM depuis un fil étranger est une obligation du
+programmeur, jamais une garantie.</li>
+<li><strong>Erreurs.</strong> Une erreur d’exécution levée dans un
+callback appelé depuis C <strong>arrête le processus</strong> avec le
+régime ordinaire (message, code 101) : les erreurs TOM ne traversent pas
+la frontière, aucun <code>Result</code> n’est fabriqué pour le C.</li>
+</ul>
+<h2 id="les-exports-livrer-du-tom-au-c">13.12 Les exports : livrer du
+TOM au C</h2>
+<p>Le sens inverse complet est l’<strong>export</strong> : une fonction
+TOM que le programme expose au C, sous un symbole de nom exact :</p>
+<pre class="tom"><code>export def carre(x: Int) -&gt; Int:
+    return x * x
+
+def main() -&gt; Int:
+    return carre(7)</code></pre>
+<p>La signature d’un <code>export def</code> suit <strong>les mêmes
+règles FFI</strong> que celle d’un <code>extern</code> : mêmes types
+admis, mêmes prototypes dérivés, mêmes modes. La fonction reste
+appelable depuis TOM, comme une <code>def</code> ordinaire. Deux
+différences avec <code>extern</code> : le corps est du TOM, et la
+déclaration n’est admise que dans le <strong>module principal</strong>
+du programme construit. Un export non conforme — ici un retour
+<code>String</code>, interdit comme en <code>extern</code> — relève de
+<code>TOM-TYPE-034</code> :</p>
+<pre class="tomerr"><code>export def texte() -&gt; String:
+    return &quot;abc&quot;
+
+def main() -&gt; Int:
+    return 0</code></pre>
+<pre class="diag"><code>TOM-TYPE-034</code></pre>
+<p>Et la forme elle-même est gardée : <code>export</code> non suivi de
+<code>def</code> est une erreur d’analyse dédiée,
+<code>TOM-PARSE-013</code> — le même code couvre les autres formes
+fautives des déclarations 1.3 (<code>extern type</code> sans nom,
+<code>extern struct</code> sans champ, mode écrit hors d’un paramètre
+FFI).</p>
+<p><strong>L’en-tête généré.</strong>
+<code>tomc build --header &lt;chemin&gt;</code> écrit, en plus du
+produit ordinaire, un en-tête C autonome des exports : garde
+d’inclusion, macro <code>TOM_FFI_ABI_VERSION 1</code> et garde contre le
+mélange de versions majeures, typedefs des opaques et miroirs des
+<code>extern struct</code>, prototypes dérivés de chaque export, et les
+aides publiques (<code>tom_ffi_abi_version</code>,
+<code>tom_ffi_alloc</code>, <code>tom_ffi_free</code>,
+<code>tom_ffi_retain</code>). Extrait réel d’un en-tête généré (les
+paramètres y sont nommés <code>p0</code>, <code>p1</code>, … par le
+générateur) :</p>
+<div class="sourceCode" id="cb45"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb45-1"><a href="#cb45-1" aria-hidden="true" tabindex="-1"></a><span class="pp">#define TOM_FFI_ABI_VERSION </span><span class="dv">1</span></span>
+<span id="cb45-2"><a href="#cb45-2" aria-hidden="true" tabindex="-1"></a><span class="dt">int64_t</span> tom_ffi_abi_version<span class="op">(</span><span class="dt">void</span><span class="op">);</span></span>
+<span id="cb45-3"><a href="#cb45-3" aria-hidden="true" tabindex="-1"></a><span class="dt">int64_t</span> carre<span class="op">(</span><span class="dt">int64_t</span> p0<span class="op">);</span></span>
+<span id="cb45-4"><a href="#cb45-4" aria-hidden="true" tabindex="-1"></a><span class="dt">int64_t</span> somme<span class="op">(</span><span class="dt">const</span> <span class="dt">int64_t</span> <span class="op">*</span>p0<span class="op">,</span> <span class="dt">int64_t</span> p0_len<span class="op">,</span></span>
+<span id="cb45-5"><a href="#cb45-5" aria-hidden="true" tabindex="-1"></a>              tom_mirror_user__lib__pointc <span class="op">**</span>p1<span class="op">);</span></span></code></pre></div>
+<p>On y lit la dérivation du §13.9 à l’œuvre : le tableau devient
+pointeur constant + longueur, et le paramètre <code>out</code> sur
+<code>extern struct</code> devient un pointeur vers le pointeur de la
+boîte. Le code C hôte vérifie la version en début d’exécution, avant
+tout autre appel :
+<code>tom_ffi_abi_version() != TOM_FFI_ABI_VERSION</code> doit le faire
+refuser de continuer — c’est la « négociation » de l’ABI, un patron
+d’exécution, pas un protocole.</p>
+<p><strong>Les bibliothèques partagées.</strong>
+<code>tomc build --shared</code> produit une bibliothèque partagée
+(<code>.so</code> sur la plateforme de référence) au lieu d’un
+exécutable : sans <code>main</code> — sa présence n’est pas exigée dans
+ce mode —, runtime inclus, seuls les symboles des exports et les aides
+<code>tom_ffi_*</code> visibles. Le patron recommandé combine les deux
+options : livrer la bibliothèque <em>et</em> son en-tête.</p>
+<pre class="text"><code>tomc build lib.tom --shared --header lib.h -o libtom.so</code></pre>
+<p><code>--header</code> et <code>--shared</code> sont acceptés par
+<code>build</code> seulement ; avec toute autre commande, c’est un refus
+d’usage (code de sortie 2).</p>
+<h2 id="ce-que-la-ffi-ne-fait-toujours-pas">13.13 Ce que la FFI ne fait
+toujours pas</h2>
+<p>La frontière 1.3 est plus large que le socle 0.6, mais elle reste
+énumérable — et ses limites sont écrites, pas subies :</p>
+<ul>
+<li><strong>les retours</strong> <code>String</code>,
+<code>Array[T]</code> et <code>extern struct</code> par valeur (§13.9) :
+la propriété d’un tampon rendu n’est jamais implicite ;</li>
+<li><strong>le passage d’<code>extern struct</code> par valeur</strong>
+: en signature, le type passe toujours par pointeur ; l’imbrication par
+valeur n’existe qu’entre champs d’<code>extern struct</code> ;</li>
+<li><strong>les callbacks avec captures</strong> (§13.11), et les
+rappels depuis des fils étrangers sans synchronisation ;</li>
+<li><strong><code>owned</code> sur <code>Array</code> et
+<code>String</code></strong> (§13.10) ;</li>
+<li><strong>le type 32 bits</strong> : pas de <code>Int32</code> ; la
+convention du §13.9 couvre les paramètres C <code>int</code>, avec ses
+angles morts documentés (retours négatifs invisibles ; et une structure
+C à champs 32 bits suivis de champs plus larges n’est pas reflétable
+champ pour champ — la validation zlib a contourné le point en appelant
+la variante <code>crc32_z</code>, à longueur <code>size_t</code>, plutôt
+que <code>crc32</code>) ;</li>
+<li><strong>hors périmètre dès la spécification</strong> : variables
+globales C, unions, champs de bits et <code>packed</code>, fonctions C
+variadiques, FFI depuis un module sûr, et toute plateforme autre que
+Linux x86-64 comme plateforme <em>garantie</em> ;</li>
+<li><strong>hors TOM-SH</strong> : l’auto-hébergement refuse toute la
+FFI, <code>Byte</code> compris (<code>TOM-BUILD-005</code>), comme il
+refuse les exports.</li>
+</ul>
+<p>:::idee Une frontière énumérable est une frontière auditable Ces
+limites ne sont pas des oublis : ce sont elles qui rendent la revue de
+code possible. Quand un projet TOM utilise la FFI, on peut énumérer
+<em>tout</em> ce qui traverse la frontière — valeurs, modes, durées — en
+lisant les seules déclarations des modules <code>unsafe module</code> et
+les exports du module principal. Ce que la déclaration ne dit pas, le
+compilateur le refuse ; ce qu’elle ne peut pas prouver, elle le dit
+aussi (§13.10) : c’est la différence entre une frontière étroite et une
+frontière honnête. :::</p>
+<p>Deux horizons nommés par la spécification consomment exactement ce
+socle, sans en faire partie : la liaison des tables de finales
+<strong>Syzygy via Fathom</strong> pour le moteur SYBIL-TOM — le socle
+qui la bloquait (opaques, tampons prêtés, callbacks) est levé, le
+binding restant un travail côté SYBIL — et le <strong>pont Rust de TOM
+UI</strong>, dont le moteur graphique sera appelé depuis TOM par cette
+FFI (poignées opaques pour les handles, callbacks pour les
+événements).</p>
+<h2 id="la-pureté-nest-pas-blanchie">13.14 La pureté n’est pas
+blanchie</h2>
+<p>Une fonction déclarée <code>pure def</code> ne peut appeler que des
+fonctions pures (règle DR-01, diagnostic <code>TOM-TYPE-013</code>). Une
+fonction <code>extern</code> n’est <strong>pas</strong> pure : le
+compilateur ne sait rien de son corps C, il ne peut donc pas la
+certifier sans effet. Et le bloc <code>unsafe:</code> ne change rien à
+cette classification.</p>
+<p>:::piege <code>unsafe:</code> ne rend pas un appel pur Le programme
+suivant tente de faire passer un appel C pour un calcul pur, en le
+cachant dans un bloc <code>unsafe:</code> :</p>
+<pre class="tomerr"><code>unsafe module
+
+extern def c_double(x: Int) -&gt; Int
+
+pure def calcule(x: Int) -&gt; Int:
+    let mut r = 0
+    unsafe:
+        r = c_double(x)
+    return r
+
+def main() -&gt; Int:
+    return 0</code></pre>
+<pre class="diag"><code>TOM-TYPE-013</code></pre>
+<p>Le diagnostic nomme la fonction pure et la fonction impure appelée.
+C’est un point d’honnêteté central du design : <code>unsafe</code>
+marque ce que le compilateur ne peut pas vérifier, il ne
+<em>blanchit</em> pas ce qu’il ne peut pas vérifier en propriété
+démontrée. Si le code C est effectivement sans effet de bord, c’est au
+programmeur de l’assumer en n’appelant l’enveloppe que depuis des
+fonctions non déclarées pures — la responsabilité est explicite et
+localisée, jamais déguisée en garantie du langage. :::</p>
+<h2 id="parallèles">13.15 Parallèles</h2>
+<p>:::parallele Python : <code>ctypes</code> En Python, le module
+<code>ctypes</code> charge une bibliothèque partagée et déclare les
+signatures <em>à l’exécution</em>, en Python même :</p>
+<div class="sourceCode" id="cb49"><pre
+class="sourceCode python"><code class="sourceCode python"><span id="cb49-1"><a href="#cb49-1" aria-hidden="true" tabindex="-1"></a><span class="im">import</span> ctypes</span>
+<span id="cb49-2"><a href="#cb49-2" aria-hidden="true" tabindex="-1"></a>lib <span class="op">=</span> ctypes.CDLL(<span class="st">&quot;libdouble.so&quot;</span>)</span>
+<span id="cb49-3"><a href="#cb49-3" aria-hidden="true" tabindex="-1"></a>lib.c_double.restype <span class="op">=</span> ctypes.c_int64</span>
+<span id="cb49-4"><a href="#cb49-4" aria-hidden="true" tabindex="-1"></a>lib.c_double.argtypes <span class="op">=</span> [ctypes.c_int64]</span>
+<span id="cb49-5"><a href="#cb49-5" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(lib.c_double(<span class="dv">21</span>))</span></code></pre></div>
+<p>L’esprit est proche (des scalaires, un symbole cherché par son nom),
+mais tout est dynamique : une signature oubliée ou fausse n’est détectée
+qu’à l’appel, parfois par un plantage du processus. TOM déplace la
+déclaration dans le source vérifié : la signature est contrôlée à la
+compilation, et l’appel hors bloc <code>unsafe:</code> est une erreur de
+typage, pas une surprise d’exécution. :::</p>
+<p>:::parallele Haskell : <code>foreign import</code> et
+<code>foreign export</code> En Haskell, la FFI est déclarative comme en
+TOM :</p>
+<div class="sourceCode" id="cb50"><pre
+class="sourceCode haskell"><code class="sourceCode haskell"><span id="cb50-1"><a href="#cb50-1" aria-hidden="true" tabindex="-1"></a>foreign <span class="kw">import</span> ccall &quot;c_double&quot; cDouble :: <span class="dt">CLong</span> -&gt; <span class="dt">CLong</span></span>
+<span id="cb50-2"><a href="#cb50-2" aria-hidden="true" tabindex="-1"></a>foreign export ccall<span class="ot"> carre ::</span> <span class="dt">CLong</span> <span class="ot">-&gt;</span> <span class="dt">CLong</span></span></code></pre></div>
+<p>La signature est vérifiée par le compilateur, et le type de retour
+vit souvent dans la monade <code>IO</code>, qui joue le rôle de marqueur
+d’impureté — l’analogue de notre refus de blanchir la pureté. Haskell
+admet en plus une forme <code>unsafe</code> de l’import (à ne pas
+confondre avec nos blocs <code>unsafe:</code>) qui optimise l’appel en
+promettant qu’il est bref et sans rappel vers Haskell : les deux
+langages paient le même tribut au C — ce qui n’est pas vérifiable doit
+être déclaré. :::</p>
+<h2 id="résumé">Résumé</h2>
+<ul>
+<li>Sortir du monde sûr passe par trois déclarations explicites : la
+ligne <code>unsafe module</code> en première ligne significative du
+fichier (<code>TOM-PARSE-011</code> si elle est mal placée), des
+déclarations <code>extern</code> sans corps, et des appels confinés dans
+des blocs <code>unsafe:</code> (<code>TOM-TYPE-021</code> hors bloc,
+<code>TOM-TYPE-022</code> hors module déclaré non sûr). Les exports
+(§13.12) sont l’exception : ils n’exigent pas de module non sûr.</li>
+<li>Le socle reste scalaire (<code>Int</code>, <code>UInt</code>,
+<code>Float</code>, <code>Bool</code>, <code>Unit</code>,
+<code>TOM-TYPE-023</code> pour tout type non admis) ; le symbole C
+cherché à l’édition de liens est exactement le nom TOM, et la liaison se
+fait par <code>tomc build --link fichier.c</code> (répétable, les trois
+backends).</li>
+<li><code>Byte</code> (1.3) est le scalaire des octets : aucun littéral,
+aucune arithmétique, conversions <code>int_to_byte</code> (vérifiée,
+<code>TOM-RUN-012</code>) et <code>byte_to_int</code> ;
+<code>Array[Byte]</code> prête ses octets directement au C.</li>
+<li>Les types opaques (<code>extern type</code>) portent les poignées C,
+sans durée de vie gérée ; <code>Option[opaque]</code> code
+<code>NULL</code> ↔︎ <code>None</code>. Les <code>extern struct</code>
+sont des boîtes à disposition C, construites positionnellement, champs
+accessibles en <code>unsafe:</code> seulement, passage par
+pointeur.</li>
+<li>Tableaux et chaînes traversent en paramètres par prototypes dérivés
+(pointeur + longueur, sans copie) ; <code>CString</code> et ses
+conversions couvrent les chaînes terminées par NUL. Retours
+<code>String</code>, <code>Array</code> et <code>extern struct</code>
+par valeur : interdits.</li>
+<li>Les modes <code>mut</code>, <code>owned</code>, <code>out</code> (et
+l’emprunt par défaut) déclarent la propriété de chaque paramètre ; la
+matrice mode × type est vérifiée (<code>TOM-TYPE-031</code>), l’argument
+<code>out</code> doit être un <code>let mut</code>
+(<code>TOM-TYPE-032</code>). Le reste — durées, écritures du C — est
+obligation documentée du programmeur.</li>
+<li>Les callbacks sont des <code>def</code> nommées ou des lambdas sans
+capture (<code>TOM-TYPE-033</code>) ; les exports
+(<code>export def</code>, module principal, <code>TOM-TYPE-034</code>)
+livrent du TOM au C, avec <code>--header</code> (en-tête et ABI v1) et
+<code>--shared</code> (bibliothèque partagée).</li>
+<li>Un bloc <code>unsafe:</code> ne désactive aucune vérification TOM et
+ne blanchit pas la pureté : un <code>extern</code> appelé depuis un
+<code>pure def</code> reste <code>TOM-TYPE-013</code>.</li>
+</ul>
+<h2 id="exercices">Exercices</h2>
+<h3 id="exercice-1-une-seconde-fonction-c">Exercice 1 — Une seconde
+fonction C</h3>
+<p>Ajoutez à <code>helper.c</code> une fonction
+<code>int64_t c_carre(int64_t x)</code> et déclarez-la dans le programme
+du §13.5. Affichez le carré de 7, calculé par le C, en gardant un seul
+bloc <code>unsafe:</code> dans tout le programme.</p>
+<h3 id="exercice-2-diagnostiquer-trois-fautes">Exercice 2 —
+Diagnostiquer trois fautes</h3>
+<p>Écrivez trois programmes minimaux qui déclenchent respectivement
+<code>TOM-PARSE-011</code>, <code>TOM-TYPE-022</code> et
+<code>TOM-TYPE-021</code>, puis corrigez-les sans changer leur
+intention. Pour chaque programme corrigé, dites quelle ligne porte la
+correction.</p>
+<h3 id="exercice-3-un-extern-flottant">Exercice 3 — Un extern
+flottant</h3>
+<p>Déclarez <code>extern def c_racine(x: Float) -&gt; Float</code>,
+écrivez l’enveloppe C qui appelle <code>sqrt</code> de
+<code>&lt;math.h&gt;</code>, et affichez la racine de 2. Pourquoi une
+enveloppe est-elle nécessaire si l’on ne veut pas déclarer directement
+le nom <code>sqrt</code> ?</p>
+<h3 id="exercice-4-le-module-enveloppe">Exercice 4 — Le module
+enveloppe</h3>
+<p>Structurez un mini-projet en deux fichiers : un module
+<code>unsafe module</code> qui déclare deux <code>extern</code> et
+expose deux fonctions TOM ordinaires <code>pub</code>, et un programme
+principal qui les utilise sans contenir ni <code>extern</code> ni bloc
+<code>unsafe:</code>. Vérifiez que le programme principal compile sans
+la ligne <code>unsafe module</code>.</p>
+<h3 id="exercice-5-frontière-et-retours">Exercice 5 — Frontière et
+retours</h3>
+<p>Un camarade propose de déclarer
+<code>extern def c_texte() -&gt; String</code> pour récupérer le nom
+d’une bibliothèque C. Expliquez pourquoi le compilateur refuse
+(<code>TOM-TYPE-023</code>), puis proposez deux voies licites pour
+récupérer ce nom : l’une par <code>CString</code> et ses conversions,
+l’autre par un tampon prêté en mode <code>mut</code>. Pour chacune,
+dites qui possède la mémoire du texte, et combien de temps elle vit.</p>
+<h3 id="exercice-6-choisir-les-modes">Exercice 6 — Choisir les
+modes</h3>
+<p>Une bibliothèque C de compression expose, en C : une ouverture qui
+fabrique une poignée et la rend par un pointeur de sortie ; une fonction
+qui remplit un tampon fourni par l’appelant et écrit sa longueur utile
+dans un entier de sortie ; une fermeture qui détruit la poignée. Écrivez
+les trois déclarations <code>extern</code> TOM correspondantes, en
+choisissant le mode de chaque paramètre, et justifiez chaque choix par
+la matrice du §13.10. Quel paramètre ne peut pas recevoir le mode
+<code>owned</code>, et pourquoi ?</p>
+</body>
+</html>

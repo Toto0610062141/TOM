@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="" xml:lang="">
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <title>Valeurs, types et expressions — Apprendre TOM</title>
+  <style>
+    code{white-space: pre-wrap;}
+    span.smallcaps{font-variant: small-caps;}
+    div.columns{display: flex; gap: min(4vw, 1.5em);}
+    div.column{flex: auto; overflow-x: auto;}
+    div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+    /* The extra [class] is a hack that increases specificity enough to
+       override a similar rule in reveal.js */
+    ul.task-list[class]{list-style: none;}
+    ul.task-list li input[type="checkbox"] {
+      font-size: inherit;
+      width: 0.8em;
+      margin: 0 0.8em 0.2em -1.6em;
+      vertical-align: middle;
+    }
+    .display.math{display: block; text-align: center; margin: 0.5rem auto;}
+  </style>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+<header id="title-block-header">
+<h1 class="title">Valeurs, types et expressions — Apprendre TOM</h1>
+</header>
+<h1 id="valeurs-types-et-expressions">Valeurs, types et expressions</h1>
+<h2 id="le-type-un-contrat-sur-les-valeurs">3.1 Le type : un contrat sur
+les valeurs</h2>
+<p>Une <strong>valeur</strong> est une donnée : <code>42</code>,
+<code>"bonjour"</code>, <code>true</code>, <code>[1, 2, 3]</code>. Un
+<strong>type</strong> est l’ensemble des valeurs qu’une expression peut
+produire, assorti des opérations permises sur ces valeurs. Dire «
+<code>n</code> est de type <code>Int</code> », c’est promettre deux
+choses : <code>n</code> vaudra toujours un entier (jamais un texte), et
+les opérations entières (<code>+</code>, <code>%</code>, comparaisons…)
+s’appliqueront à lui. TOM est un langage à <strong>typage
+statique</strong> : ces promesses sont vérifiées par le compilateur,
+avant toute exécution, pour <em>tous</em> les chemins du programme — pas
+seulement ceux que vos tests ont empruntés.</p>
+<p>Quand la promesse est rompue dans le texte, <code>tomc</code> refuse
+le programme. Voici la faute la plus simple du monde :</p>
+<pre class="tomerr"><code>def main() -&gt; Int:
+    let x: Int = &quot;bonjour&quot;
+    return 0</code></pre>
+<pre class="diag"><code>TOM-TYPE-001</code></pre>
+<p>La [[fig:erreur-type]] montre la session réelle correspondante : le
+diagnostic complet est
+<code>types.tom:2:18: erreur[TOM-TYPE-001]: types incompatibles : attendu Int, obtenu String</code>,
+et le code de sortie de <code>tomc</code> est 1 — le compilateur a
+refusé, rien n’a été exécuté.</p>
+<p><span class="citation" data-cites="figure">@figure</span>:
+erreur-type | Un refus de compilation : le diagnostic localise la faute
+(ligne 2, colonne 18), la nomme (<code>TOM-TYPE-001</code>) et la décrit
+; le code de sortie de <code>tomc</code> est 1.</p>
+<p>:::idee Une erreur de type n’est pas une punition Le typage statique
+déplace les erreurs dans le temps : au lieu de découvrir à l’exécution,
+sur une donnée malencontreuse, qu’un texte a été traité comme un nombre,
+vous l’apprenez à la compilation, sur le texte du programme, avec la
+position exacte. C’est le bénéfice central du typage statique — et la
+raison pour laquelle TOM demande des annotations : elles sont la matière
+première de cette vérification. :::</p>
+<h2 id="les-types-primitifs">3.2 Les types primitifs</h2>
+<p>TOM possède cinq types primitifs, qu’il faut connaître exactement
+:</p>
+<ul>
+<li><strong><code>Int</code></strong> : les entiers signés sur 64 bits,
+de -9 223 372 036 854 775 808 à 9 223 372 036 854 775 807. Leur
+arithmétique est <em>vérifiée</em> (voir §3.5).</li>
+<li><strong><code>UInt</code></strong> : les entiers non signés sur 64
+bits, de 0 à 18 446 744 073 709 551 615, pour les grandeurs
+naturellement positives et les manipulations de bits (chapitre 5 et
+prélude <code>bit_and</code>, <code>shl</code>…).</li>
+<li><strong><code>Float</code></strong> : les nombres à virgule
+flottante au format IEEE-754 double précision (64 bits) — le format de
+presque tous les langages. Ils approchent les réels ; ils ne les égalent
+pas (§3.6).</li>
+<li><strong><code>Bool</code></strong> : les deux valeurs
+<code>true</code> et <code>false</code>, résultats des comparaisons et
+matière des conditions.</li>
+<li><strong><code>String</code></strong> : les chaînes de caractères,
+encodées en UTF-8, <strong>immuables</strong>. Leur longueur en
+<em>octets</em> est donnée par <code>byte_len</code> — attention, octets
+et caractères ne coïncident que pour l’ASCII (§3.7).</li>
+<li><strong><code>Unit</code></strong> : le type à une seule valeur, qui
+signifie « pas de valeur utile ». C’est le type de retour par défaut
+d’une fonction qui ne déclare pas de <code>-&gt; Type</code> : une telle
+fonction rend <code>Unit</code>, comme <code>stdout_write</code> rend en
+réalité un <code>Result[Unit, IoError]</code> — le <code>Unit</code> y
+dit « le succès ne transporte rien ».</li>
+</ul>
+<p>À ces primitifs s’ajoutent les types composés que nous rencontrerons
+: <code>Option[T]</code> et <code>Result[T, E]</code> (chapitre 8),
+<code>Array[T]</code> (chapitre 5), les types que vous déclarerez
+(chapitre 6) et les types fonction (chapitre 11). Le crochet est la
+notation uniforme des paramètres de type : <code>Array[Int]</code> se
+lit « tableau d’entiers ».</p>
+<h2 id="les-littéraux-écrire-une-valeur">3.3 Les littéraux : écrire une
+valeur</h2>
+<p>Un <strong>littéral</strong> est une valeur écrite directement dans
+le texte du programme. TOM reconnaît :</p>
+<ul>
+<li>les entiers décimaux, avec des soulignements de lisibilité :
+<code>1_000_000</code> vaut un million ; les hexadécimaux
+<code>0xFF</code> (255) et les binaires <code>0b1010</code> (10) ;</li>
+<li>les flottants, qui exigent une partie fractionnaire :
+<code>1.5</code>, <code>0.25</code>, <code>1.0e9</code> — mais pas
+<code>1e9</code>, refusé par le diagnostic <code>TOM-LEX-006</code>, qui
+suggère d’écrire <code>1.0e9</code> ;</li>
+<li>les booléens <code>true</code> et <code>false</code> ;</li>
+<li>les chaînes entre guillemets doubles, sur une seule ligne, avec les
+échappements <code>\\</code>, <code>\"</code>, <code>\n</code>,
+<code>\r</code>, <code>\t</code> — et <em>sans interpolation</em> : un
+<code>"total : {x}"</code> ne remplacera jamais <code>x</code> par sa
+valeur, il faut convertir et concaténer explicitement.</li>
+</ul>
+<pre class="tomrun"><code>def main() -&gt; Int:
+    let million = 1_000_000
+    let hexa = 0xFF
+    let binaire = 0b1010
+    let pi_approx = 3.14159
+    let _a = stdout_write(concat(to_string(million), concat(&quot; &quot;, concat(to_string(hexa), concat(&quot; &quot;, to_string(binaire))))))
+    let _b = stdout_write(concat(&quot;\n&quot;, concat(float_to_string(pi_approx), &quot;\n&quot;)))
+    return 0</code></pre>
+<pre class="sortie"><code>1000000 255 10
+3.14159</code></pre>
+<p>Remarquez <code>to_string</code> et <code>float_to_string</code> :
+convertir une valeur en texte est une <em>opération</em>, jamais un
+automatisme. C’est la première application du principe d’explicite
+(chapitre 2) — et la première habitude à prendre.</p>
+<h2 id="liaisons-portées-et-annotations">3.4 Liaisons, portées et
+annotations</h2>
+<p><code>let nom = expression</code> évalue l’expression et lie son
+résultat à <code>nom</code>. Le type de la liaison est
+<strong>inféré</strong> : déduit de l’expression par le compilateur. On
+peut aussi l’<strong>annoter</strong> :
+<code>let nom: Type = expression</code> ; l’annotation est alors
+vérifiée contre l’expression — c’est elle qui a produit le diagnostic de
+la section 3.1. Les annotations sont obligatoires dans les signatures de
+fonctions (paramètres et retour) : TOM n’infère que les liaisons
+locales, car une signature est un contrat public qui doit se lire.</p>
+<p>Une liaison vit dans sa <strong>portée</strong> : le bloc où elle est
+déclarée, à partir de sa déclaration. Redéclarer le même nom dans la
+même portée est une erreur (<code>TOM-NAME-002</code>) ; les fonctions,
+elles, sont visibles dans tout le fichier, ce qui autorise la récursion
+mutuelle (chapitre 4).</p>
+<pre class="tomerr"><code>def main() -&gt; Int:
+    let x = 1
+    let x = 2
+    return x</code></pre>
+<pre class="diag"><code>TOM-NAME-002</code></pre>
+<h2 id="larithmétique-entière-exacte-ou-fatale">3.5 L’arithmétique
+entière : exacte ou fatale</h2>
+<p>Les opérateurs arithmétiques sont <code>+</code>, <code>-</code>,
+<code>*</code>, <code>/</code>, <code>%</code> (reste), avec la priorité
+habituelle (<code>*</code> avant <code>+</code>, parenthèses pour
+décider) et une évaluation de gauche à droite. Sur <code>Int</code> et
+<code>UInt</code>, la division tronque vers zéro et le reste prend le
+signe du dividende : <code>-7 / 2</code> vaut <code>-3</code>,
+<code>-7 % 2</code> vaut <code>-1</code>. Deux disciplines distinguent
+TOM de la plupart des langages :</p>
+<ul>
+<li><strong>La division par zéro est une erreur d’exécution
+fatale</strong>, <code>TOM-RUN-002</code>, code de sortie 101. Elle
+n’est pas détectée à la compilation même lorsque le zéro est écrit en
+toutes lettres : le compilateur vérifie les types, pas les valeurs —
+sauf dans le cadre limité des contrats (chapitre 7).</li>
+<li><strong>Le dépassement est une erreur d’exécution fatale</strong>,
+<code>TOM-RUN-001</code>. En C, <code>INT_MAX + 1</code> produit
+silencieusement un nombre négatif ; en TOM, le programme s’arrête net,
+avec un diagnostic qui montre l’opération fautive. La
+[[fig:depassement]] est la capture réelle de ce comportement : on y lit
+<code>dépassement de Int dans 9223372036854775807 + 1</code>, puis le
+code de sortie 101.</li>
+</ul>
+<pre class="tomrunerr"><code>def main() -&gt; Int:
+    let grand = 9223372036854775807
+    let trop = grand + 1
+    let _r = stdout_write(to_string(trop))
+    return 0</code></pre>
+<pre class="diag"><code>TOM-RUN-001</code></pre>
+<p><span class="citation" data-cites="figure">@figure</span>:
+depassement | Le dépassement entier, capturé en direct : TOM préfère
+arrêter le programme plutôt que rendre un résultat faux.</p>
+<p>:::idee Ni conversion ni débordement silencieux Les deux disciplines
+de cette section sont les deux faces d’une même médaille : en TOM, un
+nombre ne change jamais de nature ou de valeur « tout seul ». Mélanger
+<code>Int</code> et <code>UInt</code> dans une opération est refusé à la
+compilation (il faut convertir, et certaines conversions peuvent échouer
+— chapitre 8) ; dépasser la capacité d’un type arrête le programme. Le
+résultat faux silencieux, source classique de bogues catastrophiques,
+est rendu impossible par construction. :::</p>
+<h2 id="les-flottants-lapproximation-assumée">3.6 Les flottants :
+l’approximation assumée</h2>
+<p><code>Float</code> suit la norme IEEE-754, comme presque partout :
+<code>0.1 + 0.2</code> ne vaut pas exactement <code>0.3</code>, les
+valeurs spéciales <code>inf</code> et <code>nan</code> existent
+(résultats de <code>sqrt(-1.0)</code>, <code>1.0 / 0.0</code>…), et les
+comparaisons suivent les règles de la norme — en particulier
+<code>nan</code> n’est égal à rien, pas même à lui-même. TOM n’invente
+rien ici, et c’est un choix : les flottants sont l’outil des grandeurs
+continues, où l’approximation est la nature du problème. Les fonctions
+du prélude <code>sqrt</code>, <code>sin</code>, <code>cos</code>,
+<code>log</code>, <code>pow</code> opèrent sur <code>Float</code>. En
+revanche, convertir un <code>Float</code> en <code>Int</code>
+(<code>float_to_int</code>) est une opération <em>surveillée</em> : NaN,
+infini ou valeur hors capacité provoquent l’erreur fatale
+<code>TOM-RUN-009</code> — là où un langage permissif produirait un
+entier absurde en silence.</p>
+<p>:::parallele Python et Haskell devant les nombres Python possède des
+entiers de précision arbitraire : <code>10**100</code> y est exact, et
+le dépassement n’existe pas — au prix d’une représentation et de
+performances variables, et d’une divergence silencieuse d’avec le
+matériel. Haskell distingue finement <code>Int</code> (borné, rapide),
+<code>Integer</code> (arbitraire) et <code>Double</code>. TOM fait le
+choix du matériel et de la prévisibilité : des entiers de 64 bits
+partout, rapides et de taille fixe, mais un dépassement <em>détecté</em>
+plutôt que masqué. C’est, là encore, le même pari : ce que le langage ne
+peut pas garantir, il le signale — bruyamment. :::</p>
+<h2 id="les-chaînes-des-octets-utf-8-immuables">3.7 Les chaînes : des
+octets UTF-8 immuables</h2>
+<p>Une <code>String</code> TOM est une suite d’octets encodés en UTF-8,
+immuable : on ne modifie pas une chaîne, on en construit une nouvelle,
+typiquement par <code>concat</code> (deux chaînes à la fois) ou par les
+fonctions de <code>std.text</code> (chapitre 12 : <code>repeat</code>,
+<code>slice</code>, <code>trim_ascii</code>…). Conséquence à graver dès
+maintenant : <code>byte_len("été")</code> vaut <strong>5</strong>, non 3
+— chaque <code>é</code> occupe deux octets en UTF-8. Les indices et
+longueurs de chaînes en TOM sont des indices d’<em>octets</em> ; couper
+une chaîne au milieu d’un caractère est traité de façon sûre par la
+bibliothèque (les octets orphelins sont omis), jamais par une corruption
+silencieuse.</p>
+<pre class="tomrun"><code>def main() -&gt; Int:
+    let mot = &quot;été&quot;
+    let _a = stdout_write(concat(&quot;octets : &quot;, to_string(byte_len(mot))))
+    let _b = stdout_write(concat(&quot;\nconcaténée : &quot;, concat(mot, &quot; indien&quot;)))
+    let _c = stdout_write(&quot;\n&quot;)
+    return 0</code></pre>
+<pre class="sortie"><code>octets : 5
+concaténée : été indien</code></pre>
+<h2 id="expressions-et-opérateurs-la-table-des-priorités">3.8
+Expressions et opérateurs : la table des priorités</h2>
+<p>Une <strong>expression</strong> vaut une valeur ; une
+<strong>instruction</strong> agit. <code>2 + 3 * 4</code> est une
+expression (elle vaut 14 : <code>*</code> lie plus fort que
+<code>+</code>) ; <code>let x = …</code> est une instruction. La
+priorité des opérateurs de TOM, de la plus faible à la plus forte, est
+la suivante — elle servira de référence pour tout le livre :</p>
+<ul>
+<li><code>or</code> (niveau 10), puis <code>and</code> (niveau 20) —
+avec <em>court-circuit</em> : le membre de droite n’est évalué que si
+nécessaire ;</li>
+<li><code>&gt;&gt;</code> et <code>&gt;&gt;?</code>, la composition des
+zêtas (niveau 25, chapitre 15) ;</li>
+<li>les comparaisons <code>==</code>, <code>!=</code>,
+<code>&lt;</code>, <code>&lt;=</code>, <code>&gt;</code>,
+<code>&gt;=</code> (niveau 30) — <strong>non associatives</strong> :
+<code>a &lt; b &lt; c</code> est refusé (<code>TOM-PARSE-003</code>), il
+faut écrire <code>(a &lt; b) and (b &lt; c)</code> ;</li>
+<li><code>+</code>, <code>-</code> (niveau 40) ; <code>*</code>,
+<code>/</code>, <code>%</code> (niveau 50) ;</li>
+<li><code>not</code>, <code>-</code> unaire (niveau 60) — le
+<code>-</code> unaire est refusé sur <code>UInt</code>
+(<code>TOM-TYPE-006</code>) ;</li>
+<li>les postfixes <code>.</code>, <code>[]</code>, <code>()</code>,
+<code>?</code> (niveau 70).</li>
+</ul>
+<p>Les comparaisons <code>==</code> et <code>!=</code> portent sur
+<code>Int</code>, <code>UInt</code>, <code>Float</code>,
+<code>Bool</code>, <code>String</code>, et — depuis la version 0.5 du
+langage — par égalité <em>structurelle</em> sur les types composés
+(chapitre 6). Les opérateurs logiques <code>and</code>, <code>or</code>,
+<code>not</code> portent sur <code>Bool</code> uniquement : il n’y a pas
+de « vérité » des nombres ou des chaînes comme en Python.
+<code>1 and true</code> est une erreur de type, et c’est très bien
+ainsi.</p>
+<h2 id="résumé">Résumé</h2>
+<ul>
+<li>Le typage statique vérifie, avant l’exécution, que chaque valeur est
+utilisée selon son type ; la violation typique est
+<code>TOM-TYPE-001</code>.</li>
+<li>Primitifs : <code>Int</code> et <code>UInt</code> (64 bits),
+<code>Float</code> (IEEE-754), <code>Bool</code>, <code>String</code>
+(UTF-8 immuable, longueurs en octets), <code>Unit</code>.</li>
+<li>Littéraux : <code>1_000</code>, <code>0xFF</code>,
+<code>0b1010</code>, flottants à partie fractionnaire obligatoire,
+chaînes sans interpolation.</li>
+<li>Arithmétique entière exacte ou fatale : division par zéro
+<code>TOM-RUN-002</code>, dépassement <code>TOM-RUN-001</code>, code de
+sortie 101.</li>
+<li><code>let</code> infère le type ; les annotations sont vérifiées ;
+une portée n’admet qu’une déclaration par nom.</li>
+<li>Priorités : <code>or</code> &lt; <code>and</code> &lt; composition
+&lt; comparaisons (non associatives) &lt; <code>+ -</code> &lt;
+<code>* / %</code> &lt; unaires &lt; postfixes.</li>
+</ul>
+<h2 id="exercices">Exercices</h2>
+<h3 id="exercice-1-prévoir-les-types">Exercice 1 — Prévoir les
+types</h3>
+<p>Pour chaque expression, donnez son type et sa valeur, puis vérifiez
+en l’affichant dans un programme : (a) <code>7 / 2</code> ; (b)
+<code>7 % 2</code> ; (c) <code>-7 / 2</code> ; (d)
+<code>7.0 / 2.0</code> ; (e) <code>0x10 + 0b10</code> ; (f)
+<code>byte_len("TOM")</code> ; (g) <code>byte_len("ζ")</code>.</p>
+<h3 id="exercice-2-le-million-et-un">Exercice 2 — Le million et un</h3>
+<p>Écrivez un programme qui calcule <code>9223372036854775807 + 1</code>
+<em>sans</em> l’écrire en littéraux (par exemple en partant de
+<code>4611686018427387904 * 2</code>). Le dépassement est-il toujours
+détecté ? Pourquoi le compilateur ne peut-il pas le refuser dès la
+compilation ?</p>
+<h3 id="exercice-3-chaînes-honnêtes">Exercice 3 — Chaînes honnêtes</h3>
+<p>Écrivez un programme qui affiche, pour le mot « zêta », son nombre
+d’octets, puis le mot répété trois fois en utilisant <code>concat</code>
+(sans <code>std.text</code> pour l’instant). Combien d’appels à
+<code>concat</code> sont nécessaires ?</p>
+<h3 id="exercice-4-chasse-aux-erreurs">Exercice 4 — Chasse aux
+erreurs</h3>
+<p>Le programme suivant contient trois erreurs de trois familles
+différentes. Trouvez-les à la lecture, puis confirmez avec
+<code>tomc</code> une par une : <code>def main() -&gt; Int:</code> /
+<code>let f = 2e3</code> / <code>let x: String = 42</code> /
+<code>x = "ok"</code> / <code>return 0</code> (chaque ligne indentée
+comme il se doit sous le <code>def</code>).</p>
+<h3 id="exercice-5-priorités">Exercice 5 — Priorités</h3>
+<p>Sans parenthèses ajoutées, que valent <code>2 + 3 * 4 % 5</code>,
+<code>not true == false</code>, <code>1 + 2 == 3 and 4 &lt; 5</code> ?
+Vérifiez par programme, puis expliquez chaque résultat par la table des
+priorités.</p>
+</body>
+</html>

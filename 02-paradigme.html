@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="" xml:lang="">
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <title>Le paradigme : programmer sans se mentir — Apprendre TOM</title>
+  <style>
+    code{white-space: pre-wrap;}
+    span.smallcaps{font-variant: small-caps;}
+    div.columns{display: flex; gap: min(4vw, 1.5em);}
+    div.column{flex: auto; overflow-x: auto;}
+    div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+    /* The extra [class] is a hack that increases specificity enough to
+       override a similar rule in reveal.js */
+    ul.task-list[class]{list-style: none;}
+    ul.task-list li input[type="checkbox"] {
+      font-size: inherit;
+      width: 0.8em;
+      margin: 0 0.8em 0.2em -1.6em;
+      vertical-align: middle;
+    }
+    .display.math{display: block; text-align: center; margin: 0.5rem auto;}
+  </style>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+<header id="title-block-header">
+<h1 class="title">Le paradigme : programmer sans se mentir — Apprendre
+TOM</h1>
+</header>
+<h1 id="le-paradigme-programmer-sans-se-mentir">Le paradigme :
+programmer sans se mentir</h1>
+<h2 id="paradigme-un-mot-à-définir">2.1 Paradigme : un mot à
+définir</h2>
+<p>Le cours de C++ de Jean-Baptiste Yunès consacre un chapitre entier au
+<em>paradigme objet</em> — et il commence, à juste titre, par la
+philosophie : qu’est-ce qu’un objet ? Nous suivrons sa discipline :
+avant de parler du paradigme de TOM, définissons le mot. Un
+<strong>paradigme</strong> de programmation est un ensemble cohérent de
+réponses à trois questions : <em>de quoi un programme est-il fait ?</em>
+(des objets ? des fonctions ? des transformations ?), <em>qu’est-ce qui
+peut changer pendant l’exécution ?</em> (tout ? rien ? seulement ce qui
+est déclaré ?), et <em>comment les erreurs sont-elles signalées ?</em>
+(par des valeurs spéciales ? des exceptions ? des codes ?). Un langage
+n’est jamais neutre sur ces questions : il rend certaines architectures
+naturelles et d’autres pénibles.</p>
+<p>Le paradigme objet classique répond : le programme est fait
+d’<strong>objets</strong> qui encapsulent un état mutable et échangent
+des messages ; l’état change partout, tout le temps ; les erreurs sont
+des exceptions. Le paradigme fonctionnel pur répond : le programme est
+fait de <strong>fonctions</strong> au sens mathématique ; rien ne change
+jamais ; les erreurs sont des valeurs comme les autres. TOM fait un
+troisième choix, qu’il faut énoncer précisément, car tout le livre en
+découle.</p>
+<p>:::idee Le paradigme de TOM, en une phrase TOM est un langage
+<strong>impératif discipliné</strong> : les programmes décrivent des
+calculs pas à pas (boucles, affectations, appels), mais l’état mutable
+est l’exception déclarée plutôt que la règle, la pureté des fonctions
+est vérifiable par la machine, et les erreurs sont soit des valeurs
+explicites, soit des arrêts nets — jamais des surprises. :::</p>
+<h2 id="première-discipline-limmuabilité-par-défaut">2.2 Première
+discipline : l’immuabilité par défaut</h2>
+<p>En TOM, une liaison créée par <code>let</code> est
+<strong>immuable</strong> : la valeur associée au nom ne peut pas
+changer. Pour obtenir une variable modifiable, il faut l’écrire :
+<code>let mut</code>. Ce n’est pas un détail de syntaxe, c’est le cœur
+du paradigme. Dans la plupart des langages impératifs, <em>tout</em>
+peut changer et le lecteur doit découvrir, en lisant tout le code, ce
+qui change effectivement. En TOM, la règle est inversée : ce qui ne
+porte pas la mention <code>mut</code> ne changera pas, et le compilateur
+le garantit.</p>
+<pre class="tomrun"><code>def main() -&gt; Int:
+    let prix = 42
+    let mut compteur = 0
+    compteur += 1
+    compteur += 1
+    let _r = stdout_write(concat(&quot;prix = &quot;, concat(to_string(prix), concat(&quot;, compteur = &quot;, to_string(compteur)))))
+    let _s = stdout_write(&quot;\n&quot;)
+    return 0</code></pre>
+<pre class="sortie"><code>prix = 42, compteur = 2</code></pre>
+<p>Et voici la même tentative, sans <code>mut</code> :</p>
+<pre class="tomerr"><code>def main() -&gt; Int:
+    let compteur = 0
+    compteur += 1
+    return compteur</code></pre>
+<pre class="diag"><code>TOM-MUT-001</code></pre>
+<p>Le diagnostic est <code>TOM-MUT-001</code> : « réaffectation
+impossible : “compteur” est une liaison immuable », avec l’aide «
+déclarer avec “let mut” ». Notez la qualité de ce dialogue : le
+compilateur ne se contente pas de refuser, il propose la correction qui
+correspond à votre intention probable. Toute la question est là :
+vouliez-vous vraiment une variable ? Alors dites-le. L’immuabilité par
+défaut a trois bénéfices concrets, que nous retrouverons partout :</p>
+<ul>
+<li><strong>Lire devient facile.</strong> Devant
+<code>let prix = 42</code>, le lecteur sait que <code>prix</code> vaudra
+42 à la fin du programme comme au début. Les seuls noms à surveiller
+sont les <code>let mut</code> — ils se repèrent à l’œil.</li>
+<li><strong>Raisonner devient possible.</strong> Une fonction qui reçoit
+une valeur immuable ne peut pas la modifier « dans le dos » de
+l’appelant. En TOM, c’est vrai même pour les tableaux et les structures
+: leur sémantique est <em>par valeur</em> (chapitre 6).</li>
+<li><strong>Le compilateur peut prouver des choses.</strong> Les
+contrats du chapitre 7 et les effets du chapitre 15 reposent sur le fait
+que ce qui n’est pas déclaré mutable ne bouge pas.</li>
+</ul>
+<p>:::piege « Immuable » ne veut pas dire « inutilisable » Un débutant
+croit parfois qu’une valeur immuable est une valeur figée dont on ne
+peut rien tirer. C’est l’inverse : on peut la lire, la passer, la
+transformer — chaque transformation produit une <em>nouvelle</em>
+valeur, liée par un nouveau <code>let</code>. Ce qui est interdit, c’est
+de modifier la valeur <em>sous le même nom</em>. Et lorsqu’un nom doit
+vraiment évoluer au fil d’une boucle ou d’un calcul,
+<code>let mut</code> est là — à condition de l’assumer par écrit.
+:::</p>
+<h2 id="deuxième-discipline-la-pureté-explicite">2.3 Deuxième discipline
+: la pureté explicite</h2>
+<p>Une fonction est <strong>pure</strong> si, à arguments égaux, elle
+rend toujours le même résultat et ne produit aucun effet observable sur
+le monde : pas d’affichage, pas de lecture de fichier, pas de hasard,
+pas de modification d’état extérieur. Les mathématiques ne connaissent
+que des fonctions pures ; les programmes réels en ont besoin d’impures —
+afficher est impur ! TOM ne tranche pas entre les deux mondes : il
+demande que la pureté soit <strong>déclarée</strong> par le mot-clé
+<code>pure</code> et il la <strong>vérifie</strong> (diagnostic
+<code>TOM-TYPE-013</code> si une fonction déclarée pure appelle une
+fonction impure). Le chapitre 4 est consacré à cette mécanique ; retenez
+dès ici l’idée : <em>la pureté n’est pas une propriété que le lecteur
+devine, c’est un engagement que la machine contrôle</em>.</p>
+<p>Pourquoi tant d’insistance ? Parce qu’une fonction pure est testable
+trivialement (on compare ses sorties à ses entrées), composable sans
+surprise, et utilisable dans les contrats et les zêtas avec des
+garanties renforcées. Le paradigme de TOM consiste à rendre la frontière
+pur/impur <em>visible dans le texte</em>.</p>
+<h2
+id="troisième-discipline-deux-familles-derreurs-et-pas-dexceptions">2.4
+Troisième discipline : deux familles d’erreurs, et pas d’exceptions</h2>
+<p>Le chapitre des <em>Exceptions</em> du cours de C++ de Yunès montre,
+par l’exemple, ce qui se passe lorsque le mécanisme d’exceptions
+n’existe pas : des codes de retour testés à la main, des
+<code>errno</code> oubliés, des nettoyages manuels qui se perdent dès
+que le programme grandit. TOM a lu cette leçon et en tire une conclusion
+différente de celle du C++ : plutôt qu’un mécanisme de saut caché
+(l’exception), il impose que <strong>tout échec prévisible soit une
+valeur</strong> — <code>Option</code> pour l’absence,
+<code>Result</code> pour l’échec motivé — et que <strong>tout échec
+imprévisible arrête le programme</strong> proprement, avec un diagnostic
+et le code de sortie 101. Il n’existe en TOM ni <code>throw</code>, ni
+<code>catch</code> : ces mots sont réservés, et leur usage est refusé à
+la compilation. Le chapitre 8 développe ce modèle ; l’essentiel à
+retenir dès maintenant est la règle de tri :</p>
+<ul>
+<li>si l’échec fait partie du contrat normal de la fonction (un texte
+qui ne se convertit pas en nombre, un fichier absent), c’est un
+<code>Result</code>, et l’appelant doit le traiter ;</li>
+<li>si l’échec révèle que le programme s’est menti à lui-même (diviser
+par zéro, sortir d’un tableau, violer un contrat), c’est une erreur
+fatale, et aucun code ne peut la « rattraper » pour continuer comme si
+de rien n’était.</li>
+</ul>
+<p>:::parallele Où se situe TOM ? Python à gauche, Haskell à droite
+Python est impératif et permissif : tout est mutable par défaut (les
+constantes sont une convention en majuscules), les erreurs sont des
+exceptions, les types sont dynamiques. Haskell est fonctionnel et strict
+dans sa discipline : rien n’est mutable, les effets sont typés, les
+erreurs pures sont des valeurs (<code>Maybe</code>,
+<code>Either</code>). TOM se place délibérément entre les deux : il
+garde de Python la boucle, l’affectation et la lisibilité impérative —
+un programme TOM se lit comme une recette —, et il emprunte à Haskell
+l’immuabilité par défaut, les types
+<code>Option</code>/<code>Result</code> et l’idée que les effets se
+déclarent. Ce qu’il refuse des deux côtés : à Python, la permissivité
+(rien n’y est garanti) ; à Haskell, la pureté totale (TOM laisse
+afficher et boucler sans en faire une théorie). C’est un compromis, et
+ce livre le traitera comme tel : avec ses bénéfices et son prix. :::</p>
+<h2 id="quatrième-discipline-lexplicite-contre-limplicite">2.5 Quatrième
+discipline : l’explicite contre l’implicite</h2>
+<p>Un dernier principe traverse tout le langage, moins spectaculaire
+mais tout aussi constant : <strong>ce qui compte est écrit</strong>. Les
+conversions de types sont explicites (<code>to_string</code>,
+<code>int_to_float</code>), jamais automatiques. Les arguments de type
+des génériques s’écrivent entre crochets à chaque appel (chapitre 9).
+Les effets d’un calcul composé se déclarent (chapitre 15). Même
+l’indentation est un choix de cette famille : la structure du programme
+est <em>visible</em> dans le texte, pas cachée derrière des accolades
+que l’œil survole. Le prix est une certaine verbosité ; le bénéfice est
+qu’un programme TOM lu à voix haute dit à peu près tout ce qu’il fait.
+Pour un langage qui veut être lu par des débutants et vérifié par une
+machine, c’est un échange raisonnable.</p>
+<h2 id="le-vocabulaire-du-livre">2.6 Le vocabulaire du livre</h2>
+<p>Fixons dès maintenant les mots que nous emploierons sans relâche,
+avec leur sens exact dans ce livre :</p>
+<ul>
+<li><strong>Valeur</strong> : une donnée manipulée par le programme (un
+nombre, un texte, un tableau…).</li>
+<li><strong>Type</strong> : la catégorie d’une valeur (<code>Int</code>,
+<code>String</code>, <code>Array[Int]</code>…), connue et vérifiée à la
+compilation.</li>
+<li><strong>Expression</strong> : un fragment de programme qui
+<em>vaut</em> quelque chose (<code>2 + 3</code>,
+<code>somme(4)</code>).</li>
+<li><strong>Instruction</strong> : un fragment qui <em>fait</em> quelque
+chose (<code>let</code>, <code>while</code>, <code>return</code>…).</li>
+<li><strong>Liaison</strong> : l’association d’un nom à une valeur par
+<code>let</code>.</li>
+<li><strong>Effet</strong> : tout ce qu’un calcul fait au monde au-delà
+de rendre sa valeur (afficher, lire, écrire…).</li>
+<li><strong>Diagnostic</strong> : le message structuré par lequel
+<code>tomc</code> refuse ou signale quelque chose.</li>
+<li><strong>Contrat</strong> : une condition
+<code>requires</code>/<code>ensures</code> attachée à une fonction et
+vérifiée (chapitre 7).</li>
+</ul>
+<h2 id="résumé">Résumé</h2>
+<ul>
+<li>Un paradigme est un ensemble de réponses : de quoi le programme est
+fait, ce qui peut changer, comment les erreurs sont signalées.</li>
+<li>TOM est impératif discipliné : immuabilité par défaut
+(<code>let mut</code> pour muter, <code>TOM-MUT-001</code> sinon),
+pureté déclarée et vérifiée, erreurs en valeurs ou arrêts nets — jamais
+d’exceptions.</li>
+<li>Ce qui compte est écrit : conversions, génériques, effets. La
+lisibilité Python et la discipline Haskell sont les deux références
+permanentes du langage.</li>
+</ul>
+<h2 id="exercices">Exercices</h2>
+<h3 id="exercice-1-repérer-les-mutations">Exercice 1 — Repérer les
+mutations</h3>
+<p>Dans le programme de la somme des carrés de l’exercice 3 du chapitre
+1, identifiez chaque liaison : lesquelles doivent être <code>mut</code>,
+et pourquoi les autres ne le doivent pas ? Réécrivez le programme en ne
+déclarant <code>mut</code> que le strict nécessaire.</p>
+<h3 id="exercice-2-provoquer-le-garde-fou">Exercice 2 — Provoquer le
+garde-fou</h3>
+<p>Écrivez un programme qui déclare <code>let x = 10</code> puis tente
+<code>x += 5</code>. Lisez le diagnostic complet, y compris la ligne
+d’aide. Que propose <code>tomc explain</code> pour ce code ?</p>
+<h3 id="exercice-3-trier-des-échecs">Exercice 3 — Trier des échecs</h3>
+<p>Pour chacun de ces événements, dites s’il doit être, selon le
+paradigme TOM, une valeur (<code>Result</code>/<code>Option</code>) ou
+une erreur fatale, et justifiez en une phrase : (a) l’utilisateur saisit
+« abc » là où un nombre est attendu ; (b) un programme demande l’élément
+d’indice 12 d’un tableau de 3 éléments ; (c) un fichier de configuration
+n’existe pas ; (d) un compteur dépasse la capacité du type
+<code>Int</code>.</p>
+<h3 id="exercice-4-le-paradigme-en-une-page">Exercice 4 — Le paradigme
+en une page</h3>
+<p>Sans regarder le chapitre, rédigez en dix lignes maximum le paradigme
+de TOM à destination d’un camarade qui programme en Python. Comparez
+ensuite avec la section 2.4 : quels refus avez-vous oubliés ?</p>
+</body>
+</html>
