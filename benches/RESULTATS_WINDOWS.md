@@ -433,3 +433,99 @@ structurelles du début de branche.
 Correction : corpus natif 151 PASS / 3 échecs préexistants (X025,
 X110, M005) ; suite compilateur 20 PASS / 317 FAIL = baseline
 Windows ; sorties des 9 benches identiques avant/après.
+
+### 12. Inlining des fonctions feuilles mono-bloc, v1 (commit « Backend natif : inlining des fonctions feuilles mono-bloc (v1) »)
+
+Passe `inline_leaf_pass` dans `tom_nativegen` (avant la boucle de
+traduction) : une fonction feuille mono-bloc de 3 à 24 instructions,
+1 à 4 paramètres/retour scalaires Int/UInt, sans appel ni
+branchement, allocations scalaires uniquement, sans store sur
+paramètre, opérande de `ret` non paramètre, non exportée ni point
+d'entrée, et **un seul site d'appel dans tout le module** — son
+corps est splicé au site d'appel (temporaires renommés `%x<site>_`,
+paramètres remplacés par les arguments, opérande de `ret` remplacé
+par le lhs, instruction `ret` supprimée, positions `@ligne:col`
+préservées). La fonction appelée reste émise (code mort).
+
+Vérification : `call tom_u0_tom_f_feuille` = 0 occurrence dans
+l'asm de e_appels, sortie correcte (1495000000/317811), seul
+e_appels affecté parmi les 9 benches (153 lignes de diff asm).
+
+**Gain mesuré : ~1,00× (3 passes : 1,007 / 1,018 / 0,983 ;
+témoin d_struct 1,001) — pas de gain.** Raison honnête : le coût
+par itération de e_appels est dominé par la chaîne de dépendances
+sérielle (idivq → imul → iadd → iadd) et le trafic de slots, pas
+par le surcoût d'appel ; le prédicteur de branchement gérait déjà
+bien l'appel direct. Commit engagé comme **étape structurelle** :
+l'inlining est le prérequis de la piste « forwarding d'opérandes »
+(éliminer les copies de paramètres et les store/reload des
+temporaires inlinés, visibles dans l'asm : chaîne
+`movq %rdx,-120 ; movq -120,%r10 ; movq %r10,-128 ; movq -128,%rax`).
+
+Correction (au moment du commit) : corpus natif 151 PASS / 3
+échecs préexistants ; suite compilateur 20 PASS / 317 FAIL =
+baseline Windows.
+
+### 13. Division/modulo par constante positive — essayée, validée, **rejetée sur mesure** (non commitée)
+
+Piste tentée sur la branche : remplacer `idivq`/`divq` par la
+méthode magique prouvée pour un diviseur constant C > 0
+(`magic_u64` : m = ceil(2^(64+s)/d), condition suffisante prouvée
+e = m·d − 2^(64+s) < 2^s ; variante directe q = high64(m·x) >> s
+et variante « add » q = (hi + ((x−hi)>>1)) >> (s−1) avec
+hi = high64(m'·x) ; signé réduit à non signé sur |x| avec
+correction de signe ; puissances de 2 par andq/shrq et biais
+signé ; repli idivq sinon). Interception dans `emit_native_arith`
+(formes n) et `emit_checked`.
+
+**Validation différentielle complète réussie** (harnais
+`magic_check.py`, dividende toujours en variable mut car le
+frontend constant-fold le littéral/littéral, comptes d'ops IR
+vérifiés anti-folding) : 586 asserts de cas limites signés +
+586 UInt (INT64_MIN/MAX, multiples extrêmes, constantes : puissances
+de 2 / directes / variante add / grandes avec garde imm32 /
+≥ 2^63 avec repli), 6 boucles checksum vs sémantique C calculée
+en Python (plages denses, grande plage signée [−2^62, 2^62],
+frontière 2^63 UInt, pleine plage UInt) — **TOUS OK**. Corpus
+151/3, suite 20/317, sorties des 9 benches identiques A/B.
+
+**Mesure A/B (6 passes × 15 paires entrelacées, médiane) :**
+
+| Bench | ratio A/B (A = sans, B = avec) | verdict |
+|---|---|---|
+| e_appels | **0,830×** (0/6 passes positives, 0,778–0,959) | régression ~17 % |
+| g_dense | **0,923×** (0/6, 0,834–0,966) | régression ~8 % |
+| d_struct (témoin, sans div) | 1,016× (0,827–1,170) | bruit |
+| c2_concat_long (témoin) | 0,998× (0,865–1,099) | bruit |
+
+**Cause :** sur cette machine (i3-1110G4, Tiger Lake), `idivq`
+64 bits est rapide et la boucle est **liée à la bande passante
+d'émission** (trafic de slots du codegen) plutôt qu'à la latence :
+la séquence magique ajoute +18 uops par itération (corps de boucle
+~35 → ~53 instructions) pour une latence sérielle (~22 cycles)
+comparable à celle d'`idivq`. Gain de latence nul, coût d'émission
+réel.
+
+**Décision : rollback immédiat** (`git checkout`, non commité),
+conformément à la règle « rollback en cas de régression ». Leçon
+pour la suite : sur une boucle liée à l'émission, seules les
+transformations **neutres ou réductrices en uops** paient ;
+la division magique pourra être réexaminée sur une cible à idiv
+lent ou après réduction du trafic de slots (piste forwarding).
+
+### 14. Bug préexistant découvert : segfault sur les très grosses fonctions
+
+En écrivant le harnais de validation, découverte d'un bug du
+backend natif **indépendant de la division** : le programme
+généré **segfaulte à l'exécution** (0xC0000005) pour une fonction
+mono-bloc d'environ 4000+ instructions (seuil entre 360 et 440
+asserts dans le reproductible ; cadre ~21–27 Ko). Reproduit avec
+le binaire 0e9fe37 (sans division magique) et avec un programme
+**sans aucune division** (300 × `assert(xv + 1 == 8)` /
+`assert(xv * 2 == 14)` — reproductibles dans %TEMP% :
+`repro_nodiv.tom`, `repro_size.tom`). Le compilateur est en outre
+superlinéairement lent sur ces fonctions (build d'une fonction de
+~6000 instructions : > 10 min). Origine exacte (antérieure ou
+introduite par les optimisations de la PR #1) non déterminée ;
+tous les programmes du corpus passent sous le seuil. **Piste
+corrective prioritaire** (bug de correction, pas de perf).
