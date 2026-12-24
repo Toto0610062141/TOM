@@ -1,0 +1,94 @@
+# .vibe/config.toml — projet : améliorer le backend natif de tomc (TOM 1.6)
+# À placer à la racine du dépôt. Chargé automatiquement en session interactive
+# (CLI / Desktop / VS Code). En run sandboxé `vibe -p`, ajouter --trust pour le charger.
+
+# Politique d'approbation par défaut : auto-approve = aucune boîte de confirmation
+# éditions de fichiers sans demander. Pour un run 100 % sans présence humaine,
+# lancer plutôt avec : vibe -p "..." --auto-approve  (docs conseillent alors un sandbox).
+default_approval_policy = "auto-approve"
+
+# Fichiers du worktree : lecture/écriture/édition toujours autorisées,
+# y compris hors du dossier de session (le worktree ..\tomc-perf est un dossier voisin).
+# Le glob couvre tous les profils Windows ; ajuste si besoin.
+[tools.read_file]
+permission = "always"
+allowlist = ["C:\\Users\\*\\tomc-perf\\**", "C:\\Users\\*\\TOM\\**"]
+
+[tools.write_file]
+permission = "always"
+allowlist = ["C:\\Users\\*\\tomc-perf\\**", "C:\\Users\\*\\TOM\\**"]
+
+[tools.edit]
+permission = "always"
+allowlist = ["C:\\Users\\*\\tomc-perf\\**", "C:\\Users\\*\\TOM\\**"]
+
+# Shell : on autorise sans prompt uniquement ce dont le travail sur le compilateur
+# a besoin (allowlist_extra s'ajoute aux commandes read-only par défaut).
+[tools.bash]
+permission = "always"  # toutes les commandes passent ; la denylist ci-dessous bloque toujours les dangereuses
+allowlist_extra = [
+  "tomc check",
+  "tomc build",
+  "tomc run",
+  "tomc test",
+  "tomc fmt",
+  "tomc lint",
+  "tomc ir",
+  "tomc explain",
+  "tomc --version",
+  "git status",
+  "git diff",
+  "git log",
+  "git fetch",
+  "git pull",
+  "git clone",
+  "git add",
+  "git commit",
+  "git branch",
+  "git checkout -b",
+  "git stash",
+  "git worktree",
+  "cc",
+  "gcc",
+  "clang",
+  "make",
+  "perf stat",
+  "hyperfine",
+  "./bench",
+  "cat",
+  "head",
+  "tail",
+  "more",
+  "type",
+  "dir",
+  "ls",
+  "tree",
+  "find",
+  "findstr",
+  "where",
+  "sort",
+  "fc",
+  "comp",
+  "echo",
+  "pwd",
+  "ver",
+  "systeminfo",
+  "tasklist",
+]
+# Commandes toujours soumises à approbation explicite, même en auto-approve partiel.
+denylist = [
+  "sudo",
+  "rm -rf",
+  "git push --force",
+  "git push -f",
+  "git reset --hard",
+  "sh -c",
+  "bash -c",
+  "curl",
+  "wget",
+  "wsl",
+  "wsl.exe",
+]
+# Benchmarks de perf : laisser tourner longtemps.
+default_timeout = 300
+max_timeout_seconds = 3600

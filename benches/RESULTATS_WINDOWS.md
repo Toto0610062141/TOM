@@ -1,0 +1,435 @@
+# Benchmarks TOM — backend natif sous Windows (baseline du portage Win64)
+
+Machine : PC Windows 11 x86-64 (session Vibe Desktop). Compilateur :
+tomc 2.0.0 reconstruit depuis `perf/backend-natif` après le portage
+Win64 du backend natif (`compiler/backend_native/nativegen.c`,
+branche `#ifdef TOM_NATWIN` — directives COFF + convention d'appel
+Windows x64, règles vérifiées empiriquement contre `zig cc -S`).
+Chaîne d'outils : `zig cc` (wrapper `build/bin/cc.exe`). Protocole :
+`tomc build <bench>.tom --backend <b> -o <exe>`, 5 exécutions,
+médiane du temps mur (processus complet, `time.monotonic`).
+
+## Micro-benchmarks (médiane de 5, secondes)
+
+| Bench | Charge | natif | C11 | natif/C11 | Sortie vérifiée |
+|---|---|---|---|---|---|
+| a_push | 1 000 000 × array_push owned (Array[Int]) | 0,047 | 0,047 | 1,00× | identique |
+| b_cow | 10 000 × (copie tableau 1 000 + mutation) | 0,016 | 0,016 | 1,00× | identique |
+| c1_concat_court | 100 000 × concat("abc","defgh") | 0,032 | 0,031 | 1,03× | identique |
+| c2_concat_long | 10 000 concaténations croissantes | 0,125 | 0,032 | **3,91×** | identique |
+| d_struct | 1 000 000 copies de struct 8 champs | 0,032 | 0,016 | 2,00× | identique |
+| e_appels | 10 000 000 appels feuille + fib(28) | 0,187 | 0,031 | **6,03×** | identique |
+| f_zeta | 200 000 × chaîne de 4 zêtas | 0,391 | 0,219 | 1,79× | identique |
+| g_dense | 20 000 passes × 256 produits-accumulations | 0,187 | 0,047 | **3,98×** | identique |
+| detach_repro | détachements de tableaux | 0,016 | 0,016 | 1,00× | identique |
+
+Lecture : le backend natif est fonctionnel sous Windows (sorties
+identiques au C11 sur tout le corpus) mais **1× à 6× plus lent**.
+Cause structurelle, visible dans l'assembleur produit
+(`tomc build --backend native --emit-asm`) : chaque valeur de l'IR
+vit dans un slot de pile et chaque opération recharge/stocke par
+`%rbp` — **aucune allocation de registres**, calqué sur le modèle
+`alloca` du backend LLVM. C'est le chantier d'optimisation prioritaire
+(e_appels et g_dense, boucles chaudes, sont les plus pénalisés).
+
+## Corpus de correction (backend natif, Windows)
+
+- `tests/compiler` : 146/146 cas RUN applicables PASS (sorties,
+  stderr et codes de sortie identiques aux `.expected`).
+- Exceptions préexistantes, **identiques avec le backend C11 sous
+  Windows** (donc hors portage) :
+  - X110 : chemin `/tmp/...` codé en dur dans le test (inexistant
+    sous Windows) ;
+  - X025 : le garde-pile du runtime est POSIX-only
+    (`__unix__ || __APPLE__` dans `runtime/tom_runtime.h`) — les
+    deux backends meurent en 0xC00000FD au lieu de TOM-RUN-007.
+- Suite `run_compiler_tests.sh` : 20 PASS / 317 FAIL **avant et après**
+  le portage (A/B par stash) — les échecs sont environnementaux
+  (fichiers `.expected` en CRLF à la checkout Windows vs sortie LF
+  de tomc ; `clang-18` absent pour les configurations LLVM ;
+  `select()` de `joueur_allumettes.py` incompatible Windows).
+
+## Pistes d'optimisation (par ordre de gain attendu)
+
+1. **Allocation de registres** dans le codegen natif (les valeurs
+   chaudes des boucles resteraient en registres au lieu de slots
+   pile) — le plus gros gisement (e_appels 6×, g_dense 4×).
+2. Formes natives PGO déjà pliées en instructions directes :
+   étendre aux comparaisons de boucle et incrémentations.
+3. Réduire les allers-retours pile des temporaires de calcul
+   (fusion des séquences `movq slot→reg, op, reg→slot`).
+
+## Optimisations réalisées
+
+### 1. Arithmétique vérifiée inlinée (commit « Backend natif : inline de l'arithmétique vérifiée »)
+
+`emit_checked` (nativegen.c) émettait un `call` vers les helpers
+runtime (`tom_add_i64`, `tom_sub_i64`, `tom_mul_i64`, `tom_div_i64`,
+`tom_mod_i64`, `tom_neg_i64` et variantes UInt) pour **chaque**
+opération arithmétique — alors que le backend C11 obtient le même
+inlining gratuitement via `static inline` + `-O2`. Désormais le
+chemin chaud est émis en ligne (drapeau matériel de débordement :
+`jo` signé / `jc` non signé, `idivq`/`divq` avec gardes explicites
+b==0 et INT64_MIN/-1) et la **branche froide** renvoie vers le
+helper runtime, atteint uniquement en cas de débordement réel :
+le diagnostic (TOM-RUN-001/002, message, position) est strictement
+identique.
+
+Mesure A/B entrelacée (ancien/nouveau compilateur alternés, médiane
+de 5 runs, 3 répétitions, même session machine) :
+
+| Bench | avant | après | gain |
+|---|---|---|---|
+| e_appels | 0,120–0,128 s | 0,087–0,099 s | **1,3–1,5×** |
+| d_struct | 0,026 s | 0,022 s | 1,2× |
+| g_dense | 0,097–0,101 s | 0,091–0,099 s | 1,03–1,10× |
+| b_cow | 0,012 s | 0,010 s | 1,16× |
+| autres (a_push, c1, c2, f_zeta, detach) | — | — | neutres (± bruit) |
+
+Correction : corpus natif A/B identique avant/après (151 PASS,
+3 échecs environnementaux préexistants : X025, X110, M005 — ce
+dernier code `/tmp/tom_m005.txt` en dur, échec identique en C11) ;
+suite `run_compiler_tests.sh` : 20 PASS / 317 FAIL, baseline
+préexistant inchangé ; 9/9 benches, sorties identiques au C11.
+
+### 2. retain/release/at des tableaux et chaînes inlinés (commit « Backend natif : inline des helpers de comptage de références et d'accès tableau »)
+
+Chaque lecture `a[i]` coûtait trois appels runtime (`tom_arr_retain`,
+`tom_arr_at`, `tom_arr_release`) et chaque retain/release de String ou
+Array un appel — alors que le backend C11 inline ces helpers
+(`static inline` + -O2). Désormais :
+
+- `emit_inline_retain` : null ou compteur immortel → rien, sinon
+  `ref++` en ligne (champ `ref` à l'offset 0 des deux en-têtes) ;
+- `emit_inline_release` : null/immortel → rien, `ref > 1` → `ref--`
+  en ligne, `ref == 1` → appel au vrai helper (qui libère) ;
+- `emit_inline_arr_at` (`get.index`/`set.index`) : gardes identiques
+  (a nul, i < 0, i >= len → branche froide vers le vrai helper qui
+  porte TOM-RUN-008), chemin chaud = `data + i*elem_size` dans %rax.
+
+Sémantique identique par construction (mêmes opérations, même ordre,
+mêmes conditions) ; seuls les coûts d'appel disparaissent du chemin
+chaud. Mesure A/B ciblée (binaires alternés, 15 paires, médiane,
+2 répétitions) :
+
+| Bench | avant | après | gain |
+|---|---|---|---|
+| g_dense | 0,093–0,103 s | 0,069–0,073 s | **1,34–1,42×** |
+| f_zeta | 0,307–0,310 s | 0,253–0,257 s | **1,20–1,22×** |
+| a_push, b_cow, c2, d_struct, e_appels | — | — | neutres (± 1,5 %) |
+
+Correction : corpus natif 151 PASS / 3 échecs préexistants
+identiques ; suite compiler 20/317 inchangée ; sorties des benches
+identiques.
+
+### 3. Élimination des copies load/store par redirection de slot (commit « Backend natif : suppression des copies load/store redondantes »)
+
+L'IR est une machine load/store : chaque accès à une variable `%sN`
+passe par une copie slot→slot (`%t = load %s` puis `store %s, %t`).
+La pré-passe `scan_copy_patterns` (nativegen.c, même indexation
+globale que les patrons accumulateur/constructeur) supprime ces
+copies par **redirection de slot** (le `Val` du temporaire partage le
+`disp` de la variable), avec deux règles de sûreté :
+
+- **Règle A (aliasing de load)** : `%t = load %s` est supprimé quand
+  tous les usages de %t sont dans le même bloc, après le load, sans
+  `store %s` entre les deux, et %t n'est jamais cible de store.
+  Entre le point de load et un usage l'exécution est linéaire dans
+  le bloc (terminateurs en fin de bloc) : le slot n'y est pas modifié.
+- **Règle B (fusion def + store)** : `%t = <définisseur>` immédiatement
+  suivi de `store %s1, %t`, %t sans autre usage : le définisseur écrit
+  son résultat directement dans le slot cible, le store est supprimé
+  (tout définisseur sauf `alloc` et `make.*`).
+
+Toute instruction déjà marquée par les patrons accumulateur ou
+constructeur dans la fenêtre de sûreté fait échouer la candidate.
+Mesure A/B ciblée (binaires alternés, 15 paires, médiane, 2 passes) :
+
+| Bench | avant | après | gain |
+|---|---|---|---|
+| d_struct | 0,040 s | 0,022 s | **1,75–1,82×** |
+| e_appels | 0,117–0,256 s | 0,085–0,171 s | **1,38–1,50×** |
+| g_dense | 0,086–0,109 s | 0,072–0,088 s | **1,20–1,25×** |
+| b_cow | 0,023 s | 0,020 s | 1,17× |
+| autres | — | — | neutres (± 2 %) |
+
+Correction : corpus natif 151 PASS / 3 échecs préexistants
+identiques ; suite compiler 20/317 inchangée ; sorties identiques.
+
+### État cumulé (natif/C11, médiane de 5, après les 3 optimisations)
+
+a_push 1,23× · b_cow 1,18× · c1 1,59× · c2_concat_long **4,13×** ·
+d_struct 1,45× · e_appels 2,67× · f_zeta 1,44× · g_dense 2,31× ·
+detach 1,26× (baseline du portage : 1,00 / 1,00 / 1,03 / 3,91 /
+2,00 / 6,03 / 1,79 / 3,98 / 1,00). Reste à attaquer :
+c2_concat_long (concaténations de chaînes — appels runtime non
+inlinés type `tom_b_concat`), puis les constantes matérialisées en
+slot dans les boucles (`movabsq` + store à chaque itération).
+
+### 4. Littéraux String en objets statiques immortels (commit « Backend natif : littéraux String en objets statiques immortels (rodata) »)
+
+L'ancien code évaluait chaque littéral par `tom_str_lit` (malloc +
+memcpy à chaque évaluation, y compris en boucle) avec un compteur
+immortel jamais libéré : **fuite non bornée** (330 Ko/exécution sur
+c2). `rodata_str_obj` émet l'objet complet en .rodata (en-tête
+ref = -1/len, octets, nul terminal — le contrat de la macro TOM_STR
+du C11) et le cas `const` String se réduit à `leaq` + store.
+
+- c1_concat_court : **+77 %** (0,041 → 0,023 s, A/B apparié stable) ;
+- c2_concat_long : **parité avec C11** (0,125 vs 0,126 s en entrelacé,
+  ratio 0,993) — l'ancien code mesurait parfois 4× plus vite que C11
+  après échauffement : investigation par comptage de défauts de page
+  (GetProcessMemoryInfo) a montré que cet écart venait de la fuite
+  (réchauffement de la réutilisation de pages Windows aux runs
+  suivants) ; à froid ancien et nouveau code sont à parité ;
+- correction de la fuite : mémoire constante quel que soit le nombre
+  d'évaluations du littéral, comme C11.
+
+⚠️ **Leçon de mesure (Windows)** : les défauts de page de ces binaires
+sont bimodaux (~1,2K vs ~54K selon l'état de la liste standby), avec
+des temps 0,03 s vs 0,13 s qui dérivent entre sessions. Tout ratio
+« stable » dans une session peut être un artefact d'état système :
+toujours comparer en A/B entrelacé run par run, jamais entre sessions.
+
+### État cumulé final (natif/C11, médiane de 5, machine au repos, 2 passes)
+
+| Bench | baseline portage | après 4 optimisations |
+|---|---|---|
+| a_push | 1,00× | 1,10–1,24× |
+| b_cow | 1,00× | 0,97–1,05× |
+| c1_concat_court | 1,03× | 0,97–1,02× |
+| c2_concat_long | **3,91×** | **1,00–1,04× (parité)** |
+| d_struct | 2,00× | 1,40–1,65× |
+| e_appels | **6,03×** | 1,38–2,72× |
+| f_zeta | 1,79× | 1,42–1,52× |
+| g_dense | **3,98×** | 1,84–2,14× |
+| detach_repro | 1,00× | 0,98–1,03× |
+
+Les fourchettes reflètent le caractère bimodal des défauts de page
+Windows (voir leçon ci-dessus) ; les sorties restent identiques au C11
+sur les 9 benches, corpus natif 151 PASS / 3 échecs préexistants,
+suite compiler 20 PASS / 317 FAIL (baseline inchangé).
+
+### 5. Élimination des couples retain/release autour des lectures pures (commit « Backend natif : élimination des retain/release autour des lectures get.index »)
+
+Le IR encadre chaque lecture `a[i]` d'un couple `retain %t` /
+`release %t` qui maintient le tableau vivant pendant l'accès. Quand
+rien entre les deux ne peut libérer l'objet, ce couple est un **no-op
+net** (le compteur est incrémenté puis décrémenté, jamais libéré).
+La pré-passe `scan_read_patterns` élimine ces couples sous un motif
+strict : `retain %t`, puis uniquement des `load` et des `get.index`
+dont %t est l'opérande tableau (pas d'appel, pas de store, pas
+d'autre opération de comptage), puis `release %t`. Les marques des
+patrons accumulateur/constructeur dans la fenêtre font échouer la
+candidate ; celles des copies pures (sans effet sémantique) sont
+tolérées (tableau `copy_marks` distinct).
+
+Mesure A/B appariée (15–21 paires alternées, 4–5 passes congruentes) :
+
+| Bench | avant | après | gain |
+|---|---|---|---|
+| g_dense | 0,051–0,053 s | 0,022–0,025 s | **2,1–2,3×** |
+| f_zeta | 0,211–0,219 s | 0,188–0,189 s | 1,13–1,16× |
+| autres | — | — | neutres (asm d'e_appels byte-identique, vérifié par diff) |
+
+Le corps de la boucle chaude de g_dense (bb8) passe de 110 à 72
+lignes d'assembleur (−35 %). Correction : corpus natif 151 PASS /
+3 échecs préexistants ; sorties identiques.
+
+### 6. Propagation des constantes scalaires en immediates (commit « Backend natif : propagation des constantes en immediates »)
+
+Les constantes scalaires (Int/UInt) étaient matérialisées dans un slot
+(`movabsq` + store) **à chaque évaluation, y compris dans les boucles**,
+puis rechargées par chaque opération. La pré-passe `scan_const_props`
+supprime la matérialisation quand **tous** les usages de la constante
+sont des opérations arithmétiques ou des comparaisons (les seuls
+émetteurs capables de prendre un immediate) : la valeur est enregistrée
+dans le `Val` (`is_const`/`cval`) et les émetteurs `emit_checked`,
+`emit_native_arith` et `emit_cmp` émettent « $N » au lieu de recharger
+le slot (`load_val_rax`, `load_val_reg`, `out_src_operand`).
+
+Gardes : valeur tenant dans un imm32 signé (limite x86) ; pas de
+fusion règle B (store immédiat après la définition) ; tout usage hors
+de l'ensemble capable (store, appel, retain/release, ret, cbr…) fait
+échouer la candidate — sinon le slot serait lu sans jamais être écrit ;
+marques des patrons accumulateur/constructeur rédhibitoires. **Le
+chemin froid de `emit_checked` passe les opérandes propagés en
+immediate (`src_imm`)** — sans cela le diagnostic runtime rechargerait
+un slot jamais écrit (bug attrapé par le corpus : X006/X011/X012).
+
+Mesure A/B appariée (15–21 paires, passes congruentes) :
+
+| Bench | gain |
+|---|---|
+| e_appels | **1,15–1,26×** (la boucle ne matérialise plus `10000000`, `100`, `1` à chaque tour : `cmpq $10000000`, `movq $100,%rcx`, `addq $1`) |
+| g_dense | 1,07–1,19× |
+| autres | neutres (c2 et detach dans le bruit bimodal) |
+
+Correction : corpus natif 151 PASS / 3 échecs préexistants (dont
+X006/X011/X012, diagnostics d'overflow exacts) ; sorties identiques.
+
+### 7. Fusion alloc + store de paramètre (règle C des copies, commit « Backend natif : fusion des copies de paramètres (alloc + store) »)
+
+Le frontal copie chaque paramètre dans une variable locale
+(`%d = alloc` puis `store %d, %param`) — 2 instructions par appel.
+La règle C de `scan_copy_patterns` aliasé le slot de la source %s vers
+celui de %d et supprime le store : le spill du paramètre (désormais
+émis **après** les pré-passes, qui n'émettent rien) écrit directement
+dans le slot de %d. Ce sens de redirection préserve les alias de la
+règle A (qui pointent vers le slot de %d). Gardes : %s n'apparaît
+nulle part ailleurs dans la fonction (sinon une mutation de %d serait
+visible au travers de %s, ou deux variables partageraient le slot) ;
+%d pas déjà redirigé ; type scalaire (paramètres agrégats passés par
+référence) ; aucune marque de patron sur les deux instructions.
+
+Mesure A/B appariée (15–21 paires, 4 passes) : e_appels **1,05–1,20×**
+(médiane ~1,1× ; la copie disparaît dans feuille et fib, vérifié par
+diff d'asm — seul changement) ; autres benches neutres (g_dense n'a
+pas de paramètres : variation = bruit).
+
+Correction : corpus natif 151 PASS / 3 échecs préexistants ; sorties
+identiques.
+
+### 8. Élision de copie pour source immuable (règle D des copies, commit « Backend natif : élision des copies d'agrégats immuables (règle D) »)
+
+Pour un couple fusionné par la règle B (`%t = load %src` ;
+`store %dst, %t`) où ni %src ni %dst n'est écrit après le couple, la
+copie est redondante : la règle D redirige **tout le groupe d'alias**
+de %src (tous les `Val` partageant son déplacement) vers le slot de
+%dst et supprime load et store. Les écritures d'initialisation de
+%src écrivent alors directement dans le slot de %dst.
+
+Deux pièges de correction rencontrés et corrigés pendant le
+développement (corpus natif comme filet) :
+
+- **Redirection du groupe entier** : les règles A/B/C capturent le
+  déplacement par valeur dans d'autres `Val` (ex. temporaire fusionné
+  par la règle B dont la cible de store était %src). Rediriger seul
+  le `Val` de %src orphelinait ces alias — leurs écritures allaient
+  dans l'ancien slot, jamais relu (crash X135 : segfault sur
+  `match` de `Result`). La redirection balaie donc tous les `Val`
+  dont le déplacement est égal à l'ancien celui de %src.
+- **Garde d'écriture élargie** : le recensement des sites d'écriture
+  pour la règle D couvre `store`, `set.field` et `set.index` (qui
+  mutent le slot cible directement) — une mutation après le point de
+  copie rendrait visible à travers l'autre nom ce que la copie
+  figeait comme instantané. Les règles A/B/C gardent leur vue
+  « store » stricte (comportement inchangé).
+
+Mesure A/B appariée (15–31 paires, 3 passes) : d_struct **1,09–1,18×**
+(corps de boucle 46 → 30 instructions, −35 % : la copie de structure
+de 16 instructions par itération disparaît, vérifié par diff d'asm) ;
+les 8 autres benches ont un asm **strictement identique** (règle D ne
+s'y déclenche pas — leurs variations A/B sont du bruit, contrôle
+e_appels à 1,01× sur asm identique).
+
+Correction : corpus natif 151 PASS / 3 échecs préexistants (X025,
+X110, M005) ; sorties des 9 benches identiques avant/après et
+identiques au backend C11 (d_struct : 9000000).
+
+### 9. Zone tampon du cadre réduite au besoin réel (commit « Backend natif : zone tampon du cadre réduite au besoin réel »)
+
+Chaque fonction réservait forfaitairement 1024 octets de zone tampon
+(SCRATCH_MIN) dès qu'aucun appel n'en fixait la borne, et
+256 + 16*nargs pour **tout** appel — y compris les appels TOM
+directs, qui n'y écrivent jamais (`do_call` n'utilise pas la zone
+tampon ; seuls les appels `extern` l'utilisent, avec contrôle de
+débordement par `scratch_limit`).
+
+- nouveau drapeau `Ctx.no_scratch`, posé par `translate_func` seul
+  quand la pré-passe n'a détecté aucun usage : zone tampon de 0 octet
+  au lieu de 1024 (les contextes synthétisés gardent la réserve
+  forfaitaire) ;
+- la borne 256 + 16*nargs n'est réservée que pour les appels extern
+  (cible inconnue des fermetures : conservateur) ;
+- les instructions dont le type résultat est une struct extern
+  réservent 8 octets : `get.field` sur champ extern imbriqué est la
+  seule écriture tampon non bornée du chemin `translate_func`.
+
+Gains chiffrés (tailles de cadre, diff d'asm) : feuille **1136 → 112
+octets (×10)**, fib 784 → 512, main de e_appels 928 → 640, dive 768 →
+496. Profondeur de récursion maximale avant débordement de pile
+(sonde `dive`, codes de sortie réels via subprocess Python) :
+**~21 000 → ~32 500 appels (+55 %)**. Temps des 9 benches : dans le
+bruit de mesure (0,97–1,03×, A/B appariée 15–31 paires, 2 passes) —
+la zone réservée n'était jamais écrite, donc jamais touchée ; ce
+chantier est un gain de robustesse (récursion profonde : X026,
+moteur d'échecs) et d'empreinte pile, pas de vitesse sur les benches
+courants. Piste suivante de même famille : la zone sortante
+(256 octets forfaitaires par appel) domine désormais les cadres des
+fonctions qui appellent.
+
+Correction : corpus natif 151 PASS / 3 échecs préexistants (X025,
+X110, M005) ; suite compilateur 20 PASS / 317 FAIL = baseline
+Windows ; sorties des 9 benches identiques avant/après.
+
+### 10. Ret fusionné — résultat laissé dans %rax (commit « Backend natif : ret fusionné — résultat laissé dans %rax »)
+
+Nouvelle pré-passe `scan_ret_fusion` : quand un définisseur qui laisse
+son résultat dans %rax est immédiatement suivi de `ret %t` (même bloc,
+%t sans aucune autre occurrence), le couple store du résultat +
+rechargement au ret est mort — le résultat vit dans %rax du
+définisseur jusqu'au ret, chemin chaud comme chemin froid.
+
+- `ret_skip[gi+1]` : `emit_return` saute le rechargement
+  (`movq D(%rbp), %rax`, scalaire Int/UInt 8 octets non sret) ;
+- `ret_fuse_def[gi]` : la boucle d'émission pose `Ctx.suppress_store`
+  pendant le définisseur, et `emit_checked` (5 sites),
+  `emit_native_arith` (3 sites) et `fetch_result` (Win64 + System V)
+  sautent le store mort — y compris sur le chemin froid (appel
+  helper). Garde fail-safe : un site oublié laisse un store mort
+  inoffensif.
+- Définisseurs certifiés (miroir exact de l'aiguillage de
+  `translate_instr`) : arithmétique vérifiée add/sub/mul/div et ineg
+  (pas mod : résultat dans %rdx), formes « n » natives hors mod,
+  appels directs vers une fonction TOM rendant un Int/UInt 8 octets.
+  Exclus : loads (règle A déjà optimale), constantes, flottants,
+  sret, builtins, externs, fermetures, cmp, get.*.
+
+Gain chiffré (diff d'asm, e_appels) : **6 instructions supprimées** —
+feuille et fib perdent chacune le store chaud, le store froid et le
+rechargement de leur ret (3 par appel, fonctions appelées des
+millions de fois ; vérifié : `addq $1,%rax; jo; jmp` puis `leave; ret`,
+résultat pur %rax). Temps : dans le bruit de mesure (A/B appariée
+31 paires, 3 passes : 0,98–1,07×, médiane ~1,03 ; contrôle d_struct
+à asm identique 0,996) — l'ordonnancement hors ordre masque ces
+instructions isolées ; le gain est structurel et se cumulera sur des
+charges réelles (moteur d'échecs).
+
+Correction : corpus natif 151 PASS / 3 échecs préexistants (X025,
+X110, M005) ; suite compilateur 20 PASS / 317 FAIL = baseline
+Windows ; sorties des 9 benches identiques avant/après.
+
+### 11. cbr fusionné — saut direct sur les drapeaux du cmp (commit « Backend natif : cbr fusionné — saut direct sur les drapeaux du cmp »)
+
+Nouvelle pré-passe `scan_cbr_fusion` : quand une comparaison (`cmp lt`,
+`eq`…) dont le résultat Bool n'a pour seule occurrence le `cbr` qui
+suit immédiatement, la matérialisation du booléen (setcc, movzbq,
+store) puis son test (`cmpb $0`) sont mortes — les drapeaux du `cmpq`
+suffisent, le `cbr` émet un saut conditionnel direct.
+
+- `cbr_cond[gi+1]` code le saut (jl/jle/jg/jge signés, jb/jbe/ja/jae
+  non signés, je pour eq) ; `cbr_fuse_def[gi]` pose `Ctx.defer_cmp`
+  pendant le définisseur : `emit_cmp` (branche Int/UInt) et `emit_eq`
+  (branche scalaire) sautent setcc/movzbq/store. Les deux instructions
+  sont adjacentes dans le même bloc : rien ne touche les drapeaux
+  entre le `cmpq` et le saut.
+- Définisseurs certifiés (miroir de l'aiguillage) : `cmp` cop
+  lt/le/gt/ge avec type opérande Int/UInt ; `eq` Int/UInt. Type
+  résultat lu dans l'annotation `-> Bool` (`result_type_of` a un cas
+  spécial « cmp » qui rend Int — ne pas l'utiliser). Exclus :
+  flottants, Byte/Bool/IOERR, String, types utilisateur (helpers).
+- Recensement factorisé dans `census_name`, partagé avec
+  `scan_ret_fusion`.
+
+Gain mesuré (A/B appariée entrelacée, 21–31 paires, 6 passes) :
+**e_appels 1,04–1,13× (6/6 passes positives, médiane ~1,07)** — la
+tête de boucle passe de 7 à 4 instructions ; **g_dense ~1,08–1,12×
+(5/6 passes, médiane ~1,10)** ; f_zeta et a_push positifs mais dans le
+bruit. La fusion déclenche sur les 9 benches (jusqu'à 6 sites sur
+f_zeta). Premier gain nettement mesurable depuis les optimisations
+structurelles du début de branche.
+
+Correction : corpus natif 151 PASS / 3 échecs préexistants (X025,
+X110, M005) ; suite compilateur 20 PASS / 317 FAIL = baseline
+Windows ; sorties des 9 benches identiques avant/après.
