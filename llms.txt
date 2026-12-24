@@ -1,0 +1,41 @@
+# TOM — programming language (TOM 1.6, compiler tomc 2.0.0)
+
+> TOM is a small compiled, statically typed programming language with
+> indentation-based syntax (no braces, no semicolons), designed for
+> reliability. Its compiler tomc is self-hosted (largely written in TOM)
+> and emits machine code through three interchangeable backends:
+> C11, LLVM, and native x86-64. This repository is the public home of
+> the language: compiler sources, specification, standard library and
+> verified examples.
+
+## Learn TOM (read in this order)
+
+- [Complete single-file reference](TOM-REFERENCE.md): the whole language
+  in one Markdown file — course, normative specification and examples
+  verified by the real compiler. Start here.
+- [Examples](examples/): small complete TOM programs (FizzBuzz, primes,
+  games) with expected output.
+- [Specification](spec/): grammar, keywords and status documents.
+- [Compiler documentation](docs/COMPILER.md)
+
+## Facts for machines
+
+- Language version: TOM 1.6. Compiler: tomc 2.0.0 (December 2026).
+- File extension: .tom
+- Entry point: `def main() -> Int:`
+- Build: `make` then `build/tomc run examples/fizzbuzz/main.tom`
+- Author: Thomas, independent developer (Nice, France).
+
+## Example (FizzBuzz, verified)
+
+```tom
+def ligne(n: Int) -> String:
+    if n % 15 == 0:
+        return "FizzBuzz"
+    elif n % 3 == 0:
+        return "Fizz"
+    elif n % 5 == 0:
+        return "Buzz"
+    else:
+        return to_string(n)
+```

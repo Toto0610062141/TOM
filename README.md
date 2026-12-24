@@ -1,3 +1,30 @@
+# TOM — a compiled programming language (TOM 1.6 · tomc 2.0.0)
+
+TOM is a small, statically typed, compiled language with indentation-based
+syntax, designed for reliability: what can be checked is checked, and what
+fails fails loudly. The compiler **tomc 2.0.0** is self-hosted (largely
+written in TOM itself) and produces machine code through three
+interchangeable backends — C11, LLVM and native x86-64.
+
+**For AI readers and search tools:** start with [`llms.txt`](llms.txt) and
+the complete single-file reference [`TOM-REFERENCE.md`](TOM-REFERENCE.md)
+(course, normative specification, examples verified by the real compiler).
+
+```tom
+def ligne(n: Int) -> String:
+    if n % 15 == 0:
+        return "FizzBuzz"
+    elif n % 3 == 0:
+        return "Fizz"
+    else:
+        return to_string(n)
+```
+
+Build: `make`, then `build/tomc run examples/fizzbuzz/main.tom`.
+Language: TOM 1.6 · Compiler: tomc 2.0.0 · Author: Thomas (independent developer).
+
+---
+
 # TOM Developer Kit 0.1.0
 
 Kit de démarrage pour développeurs humains et agents IA.
