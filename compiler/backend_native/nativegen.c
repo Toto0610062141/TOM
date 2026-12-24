@@ -1879,11 +1879,47 @@ static void do_call(Ctx *c, TType *ret, TType **argtys, Src *srcs, int nargs,
 /* ------------------------------------------------------------------ */
 /* Prologue, réception des paramètres, retour                          */
 
-/* Émet le prologue standard une fois la taille du cadre connue. */
+static void ctx_label(Ctx *c, char *buf, size_t cap); /* définie plus bas */
+
+/* Émet le prologue standard une fois la taille du cadre connue.
+ *
+ * Sondage de pile : au-delà de 4088 octets de cadre (une page de 4096
+ * moins les 8 octets de l'adresse de retour que tout « call » empile à
+ * [rsp-8], SOUS le bas du cadre), le prologue sonde chaque page en
+ * descendant. Sans cela, le « subq $cadre, %rsp » puis le premier
+ * « call » peuvent sauter par-dessus la page de garde de la pile
+ * (Windows n'engage au départ qu'une page, cf. SizeOfStackCommit de
+ * l'en-tête PE) → violation d'accès 0xC0000005 à l'exécution, dont
+ * l'occurrence dépend de l'alignement de pile (ASLR) : crash
+ * INTERMITTENT, d'autant plus probable que le cadre est grand.
+ * Constaté sur des fonctions mono-bloc de ~4000+ instructions
+ * (reproductible : %TEMP%/repro_nodiv.tom).
+ *
+ * Le sondage touche les pages une par une en descendant (jamais plus
+ * d'une page à la fois : la page de garde ne peut pas être sautée) sur
+ * une distance de cadre+8 octets, puis replace %rsp à RBP-cadre :
+ * équivalent en ligne de __chkstk, sans dépendance externe. %rax est
+ * libre au prologue (aucune valeur vivante ; la réception des
+ * paramètres n'utilise pas %rax et le corps recharge tout
+ * explicitement). Sans effet pour les cadres ≤ 4088 octets. */
 static void ctx_prologue(Ctx *c) {
     outl(c, "\tpushq %%rbp");
     outl(c, "\tmovq %%rsp, %%rbp");
-    if (c->framesize > 0) outf(c, "subq $%ld, %%rsp", c->framesize);
+    if (c->framesize <= 0) return;
+    if (c->framesize <= 4088) {
+        outf(c, "subq $%ld, %%rsp", c->framesize);
+        return;
+    }
+    char lprobe[32];
+    ctx_label(c, lprobe, sizeof lprobe);
+    outf(c, "movq $%ld, %%rax", c->framesize + 8);
+    outl(c, "%s:", lprobe);
+    outf(c, "subq $4096, %%rsp");
+    outf(c, "testq %%rsp, (%%rsp)");
+    outf(c, "subq $4096, %%rax");
+    outf(c, "jge %s", lprobe);
+    outf(c, "subq %%rax, %%rsp");
+    outf(c, "addq $8, %%rsp");
 }
 
 /* Finalise la taille du cadre après l'enregistrement des valeurs :

@@ -529,3 +529,42 @@ superlinéairement lent sur ces fonctions (build d'une fonction de
 introduite par les optimisations de la PR #1) non déterminée ;
 tous les programmes du corpus passent sous le seuil. **Piste
 corrective prioritaire** (bug de correction, pas de perf).
+
+### 15. Correctif : sondage de pile dans le prologue (commit « Backend natif : sondage de pile pour les grands cadres (fix crash intermittent) »)
+
+**Cause racine** (établie par mini-débogueur ctypes
+`WaitForDebugEvent` sur le reproductible) : le prologue émettait
+`subq $cadre, %rsp` **sans sonder la pile**. Or Windows n'engage
+qu'une page de pile au départ (SizeOfStackCommit = 4096 dans
+l'en-tête PE) et la page de garde ne croît que quand on la touche.
+Le bas du cadre (ombre d'appel de 32 octets) n'est jamais touché
+par l'appelant, et tout `call` empile l'adresse de retour à
+`[rsp-8]`, **sous le bas du cadre** : selon l'alignement de pile
+(ASLR, qui varie à chaque run), ce push tombait sous la page de
+garde → violation d'accès 0xC0000005 **intermittente**, d'autant
+plus probable que le cadre est grand. Preuve : adresse fautive =
+RSP−8 en écriture, registres = exactement la séquence de
+`call tom_b_assert` (rappel : `assert` appelle le runtime à
+chaque exécution, chemin chaud compris). C'est le classique
+défaut de `__chkstk` ; le « exit 127 » non déterministe documenté
+par ailleurs (BUG-NATIF.md du chantier candide-nnue) est très
+probablement le même bug.
+
+**Correctif** (`ctx_prologue`, nativegen.c) : au-delà de
+**4088 octets** de cadre (4096 − 8 pour le push d'adresse de
+retour), le prologue sonde chaque page en descendant sur
+cadre+8 octets (touches séquentielles de 4096 en 4096 : la page
+de garde ne peut pas être sautée), puis replace %rsp à
+RBP−cadre — équivalent en ligne de `__chkstk`, sans dépendance
+externe, %rax libre au prologue. En deçà de 4088 octets, code
+strictement inchangé.
+
+**Validation** : reproductibles N=205/215/220/300 (asserts
+add/mul, sans division) qui plantaient 3/5 à 4/5 runs →
+**10/10 runs propres chacun** ; sonde présente dans leur asm,
+absente des petits cadres (e_appels inchangé, sortie correcte) ;
+corpus natif 151 PASS / 3 échecs préexistants ; suite
+compilateur 20 PASS / 317 FAIL = baseline Windows ; sorties des
+9 benches identiques avant/après. Impact performance : nul sur
+le code normal (sonde absente des petits cadres), quelques
+instructions de prologue pour les très grands cadres uniquement.
