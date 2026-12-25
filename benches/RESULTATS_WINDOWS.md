@@ -765,3 +765,65 @@ suite compilateur 20 PASS / 317 FAIL = baseline Windows ; goldens IR
 37/2 identiques à la baseline ; sorties des 9 benches identiques ;
 repros stables (mini 10/10, decouper ×200 12/12, pile N=205/215/220
 10/10 chacun).
+
+## Fin de branche perf/appels — phase 2 : écritures indexées (3 commits)
+
+### 21. Détachement COW inline autour des écritures indexées
+
+**Contexte** : chaque `set.index` émettait un `call tom_arr_detach`
+inconditionnel — 5,12 M d'appels au banc repro-nnue (2 boucles de 256
+écritures par appel d'`acc_apres`, ×5000).
+
+**Correctif** : chemin chaud inline (a nul ou compteur <= 1,
+comparaison non signée — les immortels partent en branche froide vers
+le vrai helper), patron de `emit_inline_arr_at`. Sémantique
+identique : le helper reste l'unique source de la copie COW.
+
+**Mesures** (repro-nnue, médiane de 10 passes entrelacées à 4) :
+acc_apres 96 → **74 ms (×1,3)**. Neutre sur les 9 bancs standard.
+
+### 22. get.index morts — contrôle de bornes sans chargement
+
+**Contexte** : la descente de préparation d'une affectation
+(`ir.c`, `ir_assign`) émet un `get.index` par étape d'indice du membre
+gauche pour vérifier les bornes AVANT l'évaluation de la valeur
+(TOM-RUN-008 prime, comme en C11) ; pour un `=`` simple, la valeur
+chargée n'est jamais lue.
+
+**Correctif** : pré-passe `scan_dead_gets` (recensement des
+occurrences de chaque nom ; marquage des `get.index` à résultat sans
+aucune autre occurrence que sa définition). À l'émission, le contrôle
+de bornes reste émis — seul le chargement de l'élément est sauté.
+
+**Mesures** : **NEUTRE** sur le banc moteur (74 → 76 ms, dans le
+bruit) ; conservé : le travail émis diminue (un chargement mort par
+écriture indexée) et la preuve de mortalité textuelle prépare
+l'élimination des accès doublés.
+
+### 23. Adresse d'accès indexé à taille d'élément constante
+
+**Contexte** : l'adressage inline rechargeait `elem_size` depuis
+l'en-tête (`movq 24(%rcx)`) puis le multipliait (`imulq`) — trois
+instructions sur le chemin critique de chaque accès, alors que la
+taille d'élément est une constante de compilation (le type du
+tableau est connu ; même disposition que le C11, qui passe type_size
+à `tom_arr_new`).
+
+**Correctif** : puissance de deux ≤ 8 → adressage à échelle du `leaq`
+(une instruction) ; sinon `imulq` immédiat ; chemin générique (taille
+dynamique) conservé.
+
+**Mesures** (repro-nnue, médianes entrelacées) : acc_apres 76 →
+**64 ms (×1,19)** ; evaluer **-9 à -11 %** (512 lectures par
+évaluation). **Cumulé des trois commits : acc_apres 96 → 64 ms
+(-33 %)**. Gap résiduel vs c11 : acc_apres **1,84× → 1,27×**,
+evaluer **1,08× → 1,06×**. Le résidu restant est l'inlining
+interprocédural + l'allocation de registres de clang (acc_apres est
+inlinée entière dans main côté C), hors périmètre sans allocateur
+de registres.
+
+**Validation de fin de branche** : corpus natif 151 PASS / 3 échecs
+préexistants (X025, X110, M005) ; suite compilateur 20 PASS / 317
+FAIL = baseline Windows ; goldens IR 37/2 identiques à la baseline ;
+sorties des 9 benches identiques ; sommes de contrôle repro-nnue
+identiques partout (-480000 / -500000).
