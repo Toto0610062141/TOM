@@ -5696,6 +5696,13 @@ static void scan_const_props(Ctx *c, const TomIrFunc *tf, bool *const_skip,
 /* pas d'appel, pas de release). Les instructions marquées sont sautées */
 /* à l'émission (translate_instr) SANS modifier les indices globaux vus */
 /* par les autres pré-passes.                                          */
+/*                                                                     */
+/* Phase 2 : le même traitement s'applique quand %tX est défini par un  */
+/* « get.field » (paire du CHAMP autour de son get.index — gap résiduel */
+/* acc_apres) : on remonte alors le struct source jusqu'à son load pour */
+/* identifier le slot propriétaire %sK utilisé par la garde de fenêtre, */
+/* et l'usage doit être un get.index. Les instructions déjà marquées    */
+/* (paire struct) sont transparentes dans la fenêtre.                   */
 static bool split_instr_copy(const char *text, char *lhs, size_t lhsz,
                              char *rhs, size_t rhssz) {
     const char *eq = strstr(text, " = ");
@@ -5754,6 +5761,27 @@ static bool parse_index_source(const char *rhs, const char *kw, char *tok,
     return true;
 }
 
+/* « get.field %src, N : Type » → src et Type de résultat. */
+static bool parse_get_field(const char *rhs, char *src, size_t srccap,
+                            char *ty, size_t tycap) {
+    if (strncmp(rhs, "get.field ", 10)) return false;
+    const char *p = rhs + 10;
+    if (*p != '%') return false;
+    const char *q = p + 1;
+    while (isalnum((unsigned char)*q) || *q == '_') q++;
+    if (q == p + 1 || *q != ',') return false;
+    size_t tl = (size_t)(q - p);
+    if (tl >= srccap) return false;
+    memcpy(src, p, tl);
+    src[tl] = '\0';
+    const char *r = strchr(q, ':');
+    if (!r || r[1] != ' ') return false;
+    size_t yl = strlen(r + 2);
+    if (yl == 0 || yl >= tycap) return false;
+    memcpy(ty, r + 2, yl + 1);
+    return true;
+}
+
 /* Nombre d'occurrences du jeton dans le texte (0 si absent). */
 static size_t count_token_text(const char *text, const char *tok) {
     char **tk = NULL;
@@ -5798,16 +5826,45 @@ static void scan_borrow_pairs(const TomIrFunc *src, bool *skip) {
             char tokX[128], tyX[256];
             if (!parse_typed_operand(rhs, "retain ", tokX, sizeof tokX,
                                      tyX, sizeof tyX)) continue;
-            /* j-1 : %tX = load %sK : T (même type) */
+            /* j-1 : définition de %tX — « load %sK : T » (emprunt
+             * direct) ou « get.field %tS, N : T » (emprunt de champ :
+             * on remonte %tS jusqu'à son load pour trouver le slot
+             * struct %sK propriétaire du champ). */
             char lhs0[128], rhs0[512];
             if (!split_instr_copy(lines[j - 1], lhs0, sizeof lhs0,
                                   rhs0, sizeof rhs0)) continue;
             if (strcmp(lhs0, tokX)) continue;
             char tokK[128], tyK[256];
-            if (!parse_typed_operand(rhs0, "load ", tokK, sizeof tokK,
-                                     tyK, sizeof tyK)) continue;
-            if (strcmp(tyK, tyX)) continue;
-            /* usage dans [j+1, j+8] : get.field / get.index de source %tX */
+            bool field_def = false;
+            if (parse_typed_operand(rhs0, "load ", tokK, sizeof tokK,
+                                    tyK, sizeof tyK)) {
+                if (strcmp(tyK, tyX)) continue;
+            } else {
+                char srcS[128], tyF[256];
+                if (!parse_get_field(rhs0, srcS, sizeof srcS,
+                                     tyF, sizeof tyF)) continue;
+                if (strcmp(tyF, tyX)) continue;
+                field_def = true;
+                /* remontée : « %tS = load %sK : ... » dans les 5
+                 * instructions précédentes (le retain du struct, élidé
+                 * en phase 1, peut s'intercaler) */
+                bool found = false;
+                for (int q = (int)j - 2; q >= 0 && q >= (int)j - 6; q--) {
+                    char lhsq[128], rhsq[512];
+                    if (!split_instr_copy(lines[q], lhsq, sizeof lhsq,
+                                          rhsq, sizeof rhsq)) continue;
+                    if (strcmp(lhsq, srcS)) continue;
+                    char tk3[128], ty3[256];
+                    if (!parse_typed_operand(rhsq, "load ", tk3, sizeof tk3,
+                                             ty3, sizeof ty3)) continue;
+                    strcpy(tokK, tk3);
+                    found = true;
+                    break;
+                }
+                if (!found) continue;
+            }
+            /* usage dans [j+1, j+8] : get.index (ou get.field pour un
+             * emprunt direct) de source %tX */
             size_t use = (size_t)-1;
             for (size_t q = j + 1; q < n && q <= j + 8; q++) {
                 char lhsq[128], rhsq[512];
@@ -5815,9 +5872,11 @@ static void scan_borrow_pairs(const TomIrFunc *src, bool *skip) {
                                       rhsq, sizeof rhsq)) continue;
                 if (!lhsq[0]) continue;
                 char src2[128];
-                if ((parse_index_source(rhsq, "get.field ", src2, sizeof src2) ||
-                     parse_index_source(rhsq, "get.index ", src2, sizeof src2)) &&
-                    !strcmp(src2, tokX)) { use = q; break; }
+                bool okUse = field_def
+                    ? parse_index_source(rhsq, "get.index ", src2, sizeof src2)
+                    : (parse_index_source(rhsq, "get.field ", src2, sizeof src2) ||
+                       parse_index_source(rhsq, "get.index ", src2, sizeof src2));
+                if (okUse && !strcmp(src2, tokX)) { use = q; break; }
             }
             if (use == (size_t)-1) continue;
             /* release %tX : T dans [usage+1, usage+3] */
@@ -5833,9 +5892,13 @@ static void scan_borrow_pairs(const TomIrFunc *src, bool *skip) {
                 if (!strcmp(tk2, tokX) && !strcmp(ty2, tyX)) { rel = q; break; }
             }
             if (rel == (size_t)-1) continue;
-            /* fenêtre ]j, rel[ sûre : ni jeton %sK, ni release, ni call */
+            /* fenêtre ]j, rel[ sûre : ni jeton %sK, ni release, ni call.
+             * Les instructions déjà marquées (paire struct élidée en
+             * phase 1) sont transparentes : sautées à l'émission, elles
+             * n'observent aucun compteur. */
             bool safe = true;
             for (size_t q = j + 1; q < rel; q++) {
+                if (skip[boff + q]) continue;
                 if (count_token_text(lines[q], tokK)) { safe = false; break; }
                 char lhsq[128], rhsq[512];
                 if (!split_instr_copy(lines[q], lhsq, sizeof lhsq,

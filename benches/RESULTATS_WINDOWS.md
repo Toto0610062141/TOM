@@ -732,3 +732,36 @@ suite compilateur 20 PASS / 317 FAIL = baseline Windows ; goldens
 IR 37/2 identiques à la baseline ; sorties des 9 benches
 identiques ; repros stables (mini 10/10, decouper ×200 12/12,
 pile N=205/215/220 10/10 chacun).
+
+### 20. Règle E phase 2 — élision des paires retain/release des champs autour de get.index (commit « Backend natif : règle E phase 2 — élision des paires retain/release des champs (acc_apres ×1,28) »)
+
+**Contexte** : après la phase 1 (§19), le gap résiduel était concentré
+dans `acc_apres` (2,0× vs c11) — les boucles de deltas
+`acc2[persp*256+j] = acc2[...] ± r.ft_poids[base+j]` paient encore la
+paire retain/release du **champ** (`%f` défini par `get.field`) autour
+de chaque `get.index`, que la phase 1 ne couvrait pas (elle exigait un
+`load` en définition).
+
+**Correctif** (extension de `scan_borrow_pairs`) : la définition de %tX
+peut désormais être un `get.field %tS, N : T` — on remonte alors %tS
+jusqu'à son `load` (5 instructions en arrière max) pour identifier le
+slot struct propriétaire %sK utilisé par la garde de fenêtre ; l'usage
+doit être un `get.index` de source %tX. Les instructions déjà marquées
+(paire struct de la phase 1) sont **transparentes** dans la fenêtre
+(éliminées à l'émission, elles n'observent aucun compteur). Gardes
+inchangées : occ==4, fenêtre sans jeton %sK ni release ni call. Le
+champ reste possédé par le slot struct pendant toute la fenêtre ;
+trajectoire de compteur identique après la fenêtre.
+
+**Mesures** (repro-nnue, vrai réseau, sommes de contrôle identiques
+partout : -480000 / -500000) : A/B phase 1 vs phase 2, 6 runs
+alternés, médianes — evaluer ×2000 : 160,5 → **144 ms (×1,115)** ;
+acc_apres ×5000 : 104,5 → **81,5 ms (×1,282)**. Cumulé depuis avant la
+règle E : evaluer ~809 → 144 ms (×5,6), acc_apres ~543 → 81 ms (×6,7).
+c11 sur la même machine : ~122 / ~45 ms.
+
+**Validation** : corpus natif 151 PASS / 3 échecs préexistants ;
+suite compilateur 20 PASS / 317 FAIL = baseline Windows ; goldens IR
+37/2 identiques à la baseline ; sorties des 9 benches identiques ;
+repros stables (mini 10/10, decouper ×200 12/12, pile N=205/215/220
+10/10 chacun).
