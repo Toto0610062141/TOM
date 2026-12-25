@@ -3793,6 +3793,26 @@ static void emit_inline_arr_at(Ctx *c, long adisp, long idisp, long l, long col)
     outl(c, "%s:", ldone);
 }
 
+/* tom_arr_detach inline : garde identique au helper — si le tableau est
+ * nul ou son compteur <= 1 (comparaison non signée : TOM_REF_IMMORTAL
+ * vaut (size_t)-1, qui doit passer par la copie, comme en C), le slot
+ * est déjà privé, on ne fait rien. Sinon, branche froide : appel du
+ * vrai helper, qui remplace le contenu du slot par la copie privée.
+ * Chemin chaud : zéro appel, deux comparaisons. Le scratch %r10 est
+ * libre ici (même convention que emit_inline_arr_at avec %rax). */
+static void emit_inline_arr_detach(Ctx *c, long disp) {
+    char lslow[32];
+    ctx_label(c, lslow, sizeof lslow);
+    outf(c, "movq %ld(%%rbp), %%r10", disp);
+    outf(c, "testq %%r10, %%r10");
+    outf(c, "jz %s", lslow);
+    outf(c, "cmpq $1, 0(%%r10)");
+    outf(c, "jbe %s", lslow);
+    outf(c, "leaq %ld(%%rbp), %s", disp, H_ARG0);
+    outf(c, "call tom_arr_detach");
+    outl(c, "%s:", lslow);
+}
+
 /* retain / release d'une valeur (instruction de l'IR). */
 static void emit_ref_instr(Ctx *c, const char *name, TType *t, bool release, const char *text) {
     Gen *g = c->g;
@@ -6566,8 +6586,7 @@ static void translate_instr(Ctx *c, const char *text) {
         if (!sv || !iv || !vv) {
             ctx_fail(c, text);
         } else {
-            outf(c, "leaq %ld(%%rbp), %s", sv->disp, H_ARG0);
-            outf(c, "call tom_arr_detach");
+            emit_inline_arr_detach(c, sv->disp);
             emit_inline_arr_at(c, sv->disp, iv->disp, l, col);
             copy_mem(c, "%rax", 0, "%rbp", vv->disp, type_size(g, vv->ty));
         }
@@ -6578,8 +6597,7 @@ static void translate_instr(Ctx *c, const char *text) {
         Val *sv = n == 1 ? ctx_val(c, names[0], text) : NULL;
         if (!sv) ctx_fail(c, text);
         else {
-            outf(c, "leaq %ld(%%rbp), %s", sv->disp, H_ARG0);
-            outf(c, "call tom_arr_detach");
+            emit_inline_arr_detach(c, sv->disp);
         }
         free(names);
     } else {
