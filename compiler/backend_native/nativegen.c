@@ -1235,6 +1235,16 @@ struct Ctx {
      * les fenêtres des autres pré-passes. NULL hors de translate_func
      * (contextes synthétisés : émission copiante par défaut). */
     const bool *borrow_skip;
+    /* Pré-passe « get.index mort » (scan_dead_gets) : dead_get[i]
+     * marque un get.index dont le temporaire résultat n'a aucune
+     * autre occurrence dans la fonction (l'ancienne valeur chargée
+     * par la descente de préparation d'une affectation simple n'est
+     * jamais lue). À l'émission, le contrôle de bornes reste émis —
+     * TOM-RUN-008 prime sur l'évaluation de la valeur, comme en C11 —
+     * seul le chargement de l'élément est sauté. NULL hors de
+     * translate_func (contextes synthétisés : émission copiante par
+     * défaut). */
+    const bool *dead_get;
     /* Pré-passe « ret fusionné » (scan_ret_fusion) : ret_skip[i] marque
      * un « ret %t » dont le définisseur immédiat laisse déjà le
      * résultat dans %rax — emit_return saute alors le rechargement
@@ -5940,6 +5950,80 @@ static void scan_borrow_pairs(const TomIrFunc *src, bool *skip) {
     }
 }
 
+/* Pré-passe « get.index mort » : la descente de préparation d'une
+ * affectation (ir.c, ir_assign) émet un get.index par étape d'indice
+ * du membre gauche pour vérifier les bornes AVANT l'évaluation de la
+ * valeur (TOM-RUN-008 prime, comme en C11) ; pour un « = » simple, la
+ * valeur chargée n'est ensuite jamais lue. Le contrôle de bornes reste
+ * sémantiquement requis : à l'émission, emit_inline_arr_at (gardes
+ * identiques au helper) est toujours émis — seul le chargement de
+ * l'élément est sauté. Preuve de mortalité strictement textuelle : le
+ * temporaire résultat n'a AUCUNE autre occurrence dans la fonction
+ * (recensement sur le texte canonique, celui-là même que toutes les
+ * passes consultent), donc aucun émetteur ne peut le lire. */
+static void scan_dead_gets(const TomIrFunc *tf, bool *dead) {
+    size_t gi = 0;
+    /* 1. Recensement des occurrences de chaque nom de la fonction. */
+    char **names = NULL;
+    size_t *cnt = NULL;
+    size_t nn = 0, cap = 0;
+    for (size_t b = 0; b < tf->nblocks; b++) {
+        const TomIrBlock *blk = &tf->blocks[b];
+        for (size_t j = 0; j < blk->count; j++, gi++) {
+            char *line = xstrdup(blk->instrs[j].text);
+            long pl, pc;
+            strip_position(line, &pl, &pc);
+            char **toks = NULL;
+            size_t nt = ir_name_tokens(line, &toks);
+            for (size_t q = 0; q < nt; q++) {
+                size_t f = 0;
+                while (f < nn && strcmp(names[f], toks[q])) f++;
+                if (f == nn) {
+                    if (nn == cap) {
+                        cap = cap ? cap * 2 : 64;
+                        names = realloc(names, cap * sizeof *names);
+                        cnt = realloc(cnt, cap * sizeof *cnt);
+                        if (!names || !cnt) exit(70);
+                    }
+                    names[nn] = xstrdup(toks[q]);
+                    cnt[nn] = 0;
+                    nn++;
+                }
+                cnt[f]++;
+            }
+            for (size_t q = 0; q < nt; q++) free(toks[q]);
+            free(toks);
+            free(line);
+        }
+    }
+    /* 2. Marquage des get.index à résultat mort (une seule occurrence :
+     * leur propre définition). */
+    gi = 0;
+    for (size_t b = 0; b < tf->nblocks; b++) {
+        const TomIrBlock *blk = &tf->blocks[b];
+        for (size_t j = 0; j < blk->count; j++, gi++) {
+            char *line = xstrdup(blk->instrs[j].text);
+            long pl, pc;
+            strip_position(line, &pl, &pc);
+            char lhs[128];
+            const char *rhs = NULL;
+            bool isdef = line_def(line, lhs, sizeof lhs, &rhs);
+            if (isdef && !strncmp(rhs, "get.index ", 10)) {
+                for (size_t f = 0; f < nn; f++) {
+                    if (!strcmp(names[f], lhs)) {
+                        if (cnt[f] == 1) dead[gi] = true;
+                        break;
+                    }
+                }
+            }
+            free(line);
+        }
+    }
+    for (size_t f = 0; f < nn; f++) free(names[f]);
+    free(names);
+    free(cnt);
+}
+
 /* ------------------------------------------------------------------ */
 /* Traduction d'une instruction (texte canonique de spec/ir.md)        */
 
@@ -6533,7 +6617,13 @@ static void translate_instr(Ctx *c, const char *text) {
             ctx_fail(c, text);
         } else {
             emit_inline_arr_at(c, av->disp, iv->disp, l, col);
-            copy_mem(c, "%rbp", d->disp, "%rax", 0, type_size(g, d->ty));
+            /* Résultat mort (descente de préparation d'une
+             * affectation, scan_dead_gets) : le contrôle de bornes
+             * ci-dessus reste émis — TOM-RUN-008 prime sur
+             * l'évaluation de la valeur, comme en C11 — mais
+             * l'élément n'est pas chargé. */
+            if (!c->dead_get || !c->dead_get[c->pat_idx])
+                copy_mem(c, "%rbp", d->disp, "%rax", 0, type_size(g, d->ty));
         }
         free(seg);
         free(names);
@@ -7158,8 +7248,10 @@ static void translate_func(Gen *g, const TomIrFunc *tf, int fnidx) {
     int *cbr_cond = calloc(ninstr ? ninstr : 1, sizeof *cbr_cond);
     bool *cbr_fuse_def = calloc(ninstr ? ninstr : 1, sizeof *cbr_fuse_def);
     bool *borrow_skip = calloc(ninstr ? ninstr : 1, sizeof *borrow_skip);
+    bool *dead_get = calloc(ninstr ? ninstr : 1, sizeof *dead_get);
     if (!pat_owned || !pat_skip || !pat_ctor || !copy_marks || !read_skip || !const_skip ||
-        !ret_skip || !ret_fuse_def || !cbr_cond || !cbr_fuse_def || !borrow_skip) exit(70);
+        !ret_skip || !ret_fuse_def || !cbr_cond || !cbr_fuse_def || !borrow_skip || !dead_get)
+        exit(70);
     scan_ctor_patterns(g, tf, pat_ctor, pat_skip);
     scan_push_patterns(tf, pat_owned, pat_skip);
     scan_copy_patterns(&c, tf, pat_skip, copy_marks, pat_owned, pat_ctor);
@@ -7176,6 +7268,9 @@ static void translate_func(Gen *g, const TomIrFunc *tf, int fnidx) {
     /* Règle E (emprunts) : après les autres pré-passes, marquée dans un
      * tableau dédié consulté seulement à l'émission. */
     scan_borrow_pairs(tf, borrow_skip);
+    /* get.index morts : preuve purement textuelle, indépendante des
+     * autres passes (aucune d'elles n'écrit dans dead_get). */
+    scan_dead_gets(tf, dead_get);
     /* Spill des paramètres APRÈS les pré-passes : la règle C peut
      * rediriger le slot d'un paramètre vers celui de sa variable
      * locale, et le spill doit alors écrire dans le slot redirigé.
@@ -7185,6 +7280,7 @@ static void translate_func(Gen *g, const TomIrFunc *tf, int fnidx) {
     c.pat_skip = pat_skip;
     c.pat_ctor = pat_ctor;
     c.borrow_skip = borrow_skip;
+    c.dead_get = dead_get;
     c.ret_skip = ret_skip;
     c.cbr_cond = cbr_cond;
     size_t gidx = 0;
@@ -7206,6 +7302,7 @@ static void translate_func(Gen *g, const TomIrFunc *tf, int fnidx) {
     free(pat_skip);
     free(pat_ctor);
     free(borrow_skip);
+    free(dead_get);
     free(copy_marks);
     free(read_skip);
     free(const_skip);
