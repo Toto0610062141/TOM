@@ -3778,8 +3778,14 @@ static void emit_inline_release(Ctx *c, long disp, bool is_str) {
  * chemin. Chemin chaud : adresse = data + i * elem_size, laissée dans
  * %rax (contrat de retour du helper, exploité par copy_mem ensuite).
  * Disposition de struct tom_arr_hdr : ref@0, len@8, cap@16,
- * elem_size@24, retain_elem@32, release_elem@40, data@48. */
-static void emit_inline_arr_at(Ctx *c, long adisp, long idisp, long l, long col) {
+ * elem_size@24, retain_elem@32, release_elem@40, data@48.
+ * esz > 0 : taille d'élément CONSTANTE DE COMPILATION (le type du
+ * tableau est connu — même disposition que le C11, qui passe
+ * type_size à tom_arr_new). Puissance de deux <= 8 : adressage à
+ * échelle du leaq, plus aucun rechargement ni imul ; sinon imul
+ * immédiat. esz <= 0 : taille dynamique, rechargée depuis l'en-tête
+ * (chemin générique historique). */
+static void emit_inline_arr_at(Ctx *c, long adisp, long idisp, long l, long col, long esz) {
     char lslow[32], ldone[32];
     ctx_label(c, lslow, sizeof lslow);
     ctx_label(c, ldone, sizeof ldone);
@@ -3792,9 +3798,16 @@ static void emit_inline_arr_at(Ctx *c, long adisp, long idisp, long l, long col)
     outf(c, "js %s", lslow);
     outf(c, "cmpq %%rax, %s", H_ARG1);
     outf(c, "jge %s", lslow);
-    outf(c, "movq 24(%s), %%rax", H_ARG0);
-    outf(c, "imulq %s, %%rax", H_ARG1);
-    outf(c, "leaq 48(%s,%rax,1), %%rax", H_ARG0);
+    if (esz > 0 && esz <= 8 && (esz & (esz - 1)) == 0)
+        outf(c, "leaq 48(%s,%s,%ld), %%rax", H_ARG0, H_ARG1, esz);
+    else if (esz > 0) {
+        outf(c, "imulq $%ld, %s, %%rax", esz, H_ARG1);
+        outf(c, "leaq 48(%s,%%rax,1), %%rax", H_ARG0);
+    } else {
+        outf(c, "movq 24(%s), %%rax", H_ARG0);
+        outf(c, "imulq %s, %%rax", H_ARG1);
+        outf(c, "leaq 48(%s,%rax,1), %%rax", H_ARG0);
+    }
     outf(c, "jmp %s", ldone);
     outl(c, "%s:", lslow);
     outf(c, "movl $%ld, %s", l, H_ARG2_32);
@@ -6616,7 +6629,10 @@ static void translate_instr(Ctx *c, const char *text) {
         if (!d || !av || !iv) {
             ctx_fail(c, text);
         } else {
-            emit_inline_arr_at(c, av->disp, iv->disp, l, col);
+            /* Taille d'élément constante : le type du tableau est
+             * connu à la compilation (0 = chemin générique). */
+            long esz = (av->ty->kind == TK_ARRAY && av->ty->a) ? type_size(g, av->ty->a) : 0;
+            emit_inline_arr_at(c, av->disp, iv->disp, l, col, esz);
             /* Résultat mort (descente de préparation d'une
              * affectation, scan_dead_gets) : le contrôle de bornes
              * ci-dessus reste émis — TOM-RUN-008 prime sur
@@ -6676,8 +6692,9 @@ static void translate_instr(Ctx *c, const char *text) {
         if (!sv || !iv || !vv) {
             ctx_fail(c, text);
         } else {
+            long esz = (sv->ty->kind == TK_ARRAY && sv->ty->a) ? type_size(g, sv->ty->a) : 0;
             emit_inline_arr_detach(c, sv->disp);
-            emit_inline_arr_at(c, sv->disp, iv->disp, l, col);
+            emit_inline_arr_at(c, sv->disp, iv->disp, l, col, esz);
             copy_mem(c, "%rax", 0, "%rbp", vv->disp, type_size(g, vv->ty));
         }
         free(names);
