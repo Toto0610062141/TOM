@@ -1228,6 +1228,23 @@ struct Ctx {
      * groupe de retains qui suit est absorbé (voir
      * scan_ctor_patterns). */
     const bool *pat_ctor;
+    /* Pré-passe « emprunts » (règle E, scan_borrow_pairs) : même
+     * indexation ; borrow_skip[i] marque un retain/release redondant
+     * autour d'un accès emprunté (get.field / get.index), sauté à
+     * l'émission. Consulté UNIQUEMENT par translate_instr — jamais par
+     * les fenêtres des autres pré-passes. NULL hors de translate_func
+     * (contextes synthétisés : émission copiante par défaut). */
+    const bool *borrow_skip;
+    /* Pré-passe « get.index mort » (scan_dead_gets) : dead_get[i]
+     * marque un get.index dont le temporaire résultat n'a aucune
+     * autre occurrence dans la fonction (l'ancienne valeur chargée
+     * par la descente de préparation d'une affectation simple n'est
+     * jamais lue). À l'émission, le contrôle de bornes reste émis —
+     * TOM-RUN-008 prime sur l'évaluation de la valeur, comme en C11 —
+     * seul le chargement de l'élément est sauté. NULL hors de
+     * translate_func (contextes synthétisés : émission copiante par
+     * défaut). */
+    const bool *dead_get;
     /* Pré-passe « ret fusionné » (scan_ret_fusion) : ret_skip[i] marque
      * un « ret %t » dont le définisseur immédiat laisse déjà le
      * résultat dans %rax — emit_return saute alors le rechargement
@@ -1879,11 +1896,60 @@ static void do_call(Ctx *c, TType *ret, TType **argtys, Src *srcs, int nargs,
 /* ------------------------------------------------------------------ */
 /* Prologue, réception des paramètres, retour                          */
 
-/* Émet le prologue standard une fois la taille du cadre connue. */
+static void ctx_label(Ctx *c, char *buf, size_t cap); /* définie plus bas */
+
+/* Émet le prologue standard une fois la taille du cadre connue.
+ *
+ * Sondage de pile : au-delà de 4088 octets de cadre (une page de 4096
+ * moins les 8 octets de l'adresse de retour que tout « call » empile à
+ * [rsp-8], SOUS le bas du cadre), le prologue sonde chaque page en
+ * descendant. Sans cela, le « subq $cadre, %rsp » puis le premier
+ * « call » peuvent sauter par-dessus la page de garde de la pile
+ * (Windows n'engage au départ qu'une page, cf. SizeOfStackCommit de
+ * l'en-tête PE) → violation d'accès 0xC0000005 à l'exécution, dont
+ * l'occurrence dépend de l'alignement de pile (ASLR) : crash
+ * INTERMITTENT, d'autant plus probable que le cadre est grand.
+ * Constaté sur des fonctions mono-bloc de ~4000+ instructions
+ * (reproductible : %TEMP%/repro_nodiv.tom).
+ *
+ * Le sondage touche les pages une par une en descendant (jamais plus
+ * d'une page à la fois : la page de garde ne peut pas être sautée) sur
+ * une distance de cadre+8 octets, puis replace %rsp à RBP-cadre :
+ * équivalent en ligne de __chkstk, sans dépendance externe. %rax est
+ * libre au prologue (aucune valeur vivante ; la réception des
+ * paramètres n'utilise pas %rax et le corps recharge tout
+ * explicitement). Sans effet pour les cadres ≤ 4088 octets.
+ *
+ * Garde TOM_NATWIN (proposition Muse adoptée) : le sondage n'est émis
+ * que dans les builds Windows de tomc (_WIN32 && __x86_64__) ; le chemin
+ * ELF reste strictement inchangé (sous Linux la pile s'étend sur faute,
+ * il n'y a pas de page de garde PE à respecter). Seuil conservé à 4088
+ * octets, strictement plus sûr que 4096 : le push d'adresse de retour à
+ * [rsp-8] tombe SOUS le bas du cadre. */
 static void ctx_prologue(Ctx *c) {
     outl(c, "\tpushq %%rbp");
     outl(c, "\tmovq %%rsp, %%rbp");
-    if (c->framesize > 0) outf(c, "subq $%ld, %%rsp", c->framesize);
+    if (c->framesize <= 0) return;
+#ifdef TOM_NATWIN
+    if (c->framesize <= 4088) {
+        outf(c, "subq $%ld, %%rsp", c->framesize);
+        return;
+    }
+    char lprobe[32];
+    ctx_label(c, lprobe, sizeof lprobe);
+    outf(c, "movq $%ld, %%rax", c->framesize + 8);
+    outl(c, "%s:", lprobe);
+    outf(c, "subq $4096, %%rsp");
+    outf(c, "testq %%rsp, (%%rsp)");
+    outf(c, "subq $4096, %%rax");
+    outf(c, "jge %s", lprobe);
+    outf(c, "subq %%rax, %%rsp");
+    outf(c, "addq $8, %%rsp");
+#else
+    /* Chemin ELF inchangé (proposition Muse adoptée) : pas de sondage
+     * de page de garde hors Windows. */
+    outf(c, "subq $%ld, %%rsp", c->framesize);
+#endif
 }
 
 /* Finalise la taille du cadre après l'enregistrement des valeurs :
@@ -3712,8 +3778,14 @@ static void emit_inline_release(Ctx *c, long disp, bool is_str) {
  * chemin. Chemin chaud : adresse = data + i * elem_size, laissée dans
  * %rax (contrat de retour du helper, exploité par copy_mem ensuite).
  * Disposition de struct tom_arr_hdr : ref@0, len@8, cap@16,
- * elem_size@24, retain_elem@32, release_elem@40, data@48. */
-static void emit_inline_arr_at(Ctx *c, long adisp, long idisp, long l, long col) {
+ * elem_size@24, retain_elem@32, release_elem@40, data@48.
+ * esz > 0 : taille d'élément CONSTANTE DE COMPILATION (le type du
+ * tableau est connu — même disposition que le C11, qui passe
+ * type_size à tom_arr_new). Puissance de deux <= 8 : adressage à
+ * échelle du leaq, plus aucun rechargement ni imul ; sinon imul
+ * immédiat. esz <= 0 : taille dynamique, rechargée depuis l'en-tête
+ * (chemin générique historique). */
+static void emit_inline_arr_at(Ctx *c, long adisp, long idisp, long l, long col, long esz) {
     char lslow[32], ldone[32];
     ctx_label(c, lslow, sizeof lslow);
     ctx_label(c, ldone, sizeof ldone);
@@ -3726,15 +3798,42 @@ static void emit_inline_arr_at(Ctx *c, long adisp, long idisp, long l, long col)
     outf(c, "js %s", lslow);
     outf(c, "cmpq %%rax, %s", H_ARG1);
     outf(c, "jge %s", lslow);
-    outf(c, "movq 24(%s), %%rax", H_ARG0);
-    outf(c, "imulq %s, %%rax", H_ARG1);
-    outf(c, "leaq 48(%s,%rax,1), %%rax", H_ARG0);
+    if (esz > 0 && esz <= 8 && (esz & (esz - 1)) == 0)
+        outf(c, "leaq 48(%s,%s,%ld), %%rax", H_ARG0, H_ARG1, esz);
+    else if (esz > 0) {
+        outf(c, "imulq $%ld, %s, %%rax", esz, H_ARG1);
+        outf(c, "leaq 48(%s,%%rax,1), %%rax", H_ARG0);
+    } else {
+        outf(c, "movq 24(%s), %%rax", H_ARG0);
+        outf(c, "imulq %s, %%rax", H_ARG1);
+        outf(c, "leaq 48(%s,%rax,1), %%rax", H_ARG0);
+    }
     outf(c, "jmp %s", ldone);
     outl(c, "%s:", lslow);
     outf(c, "movl $%ld, %s", l, H_ARG2_32);
     outf(c, "movl $%ld, %s", col, H_ARG3_32);
     outf(c, "call tom_arr_at");
     outl(c, "%s:", ldone);
+}
+
+/* tom_arr_detach inline : garde identique au helper — si le tableau est
+ * nul ou son compteur <= 1 (comparaison non signée : TOM_REF_IMMORTAL
+ * vaut (size_t)-1, qui doit passer par la copie, comme en C), le slot
+ * est déjà privé, on ne fait rien. Sinon, branche froide : appel du
+ * vrai helper, qui remplace le contenu du slot par la copie privée.
+ * Chemin chaud : zéro appel, deux comparaisons. Le scratch %r10 est
+ * libre ici (même convention que emit_inline_arr_at avec %rax). */
+static void emit_inline_arr_detach(Ctx *c, long disp) {
+    char lslow[32];
+    ctx_label(c, lslow, sizeof lslow);
+    outf(c, "movq %ld(%%rbp), %%r10", disp);
+    outf(c, "testq %%r10, %%r10");
+    outf(c, "jz %s", lslow);
+    outf(c, "cmpq $1, 0(%%r10)");
+    outf(c, "jbe %s", lslow);
+    outf(c, "leaq %ld(%%rbp), %s", disp, H_ARG0);
+    outf(c, "call tom_arr_detach");
+    outl(c, "%s:", lslow);
 }
 
 /* retain / release d'une valeur (instruction de l'IR). */
@@ -5615,6 +5714,330 @@ static void scan_const_props(Ctx *c, const TomIrFunc *tf, bool *const_skip,
 }
 
 /* ------------------------------------------------------------------ */
+/* Pré-passe « emprunts » (règle E) : élision des paires retain/release */
+/* redondantes autour des accès empruntés (get.field / get.index).      */
+/*                                                                     */
+/* L'émetteur IR enveloppe chaque accès d'un retain puis d'un release  */
+/* de la valeur conteneur — pour un champ de struct, du STRUCT entier   */
+/* (tous ses champs à compteur). Ce pair est neutre (retain puis        */
+/* release de la même valeur) mais coûte ~100 instructions par accès    */
+/* champ de struct là où le backend C11 lit le champ directement :      */
+/* gap mesuré ×4 sur la passe avant NNUE (repro-nnue, evaluer).         */
+/*                                                                     */
+/* Le pair est élidable dès lors que :                                  */
+/*   - %tX est défini par un « load %sK : T » adjacent (j-1), de même   */
+/*     type T que le retain ;                                          */
+/*   - l'usage (get.field / get.index de source %tX) suit dans         */
+/*     [j+1, j+8] et le « release %tX : T » dans [usage+1, usage+3] ;   */
+/*   - %tX n'a que ces 4 occurrences dans toute la fonction ;           */
+/*   - la fenêtre ]j, release[ ne contient ni jeton %sK, ni release,    */
+/*     ni call : le slot source garde la propriété pendant la fenêtre.  */
+/* Entre le load et l'usage il n'y a que des calculs d'indice : le slot */
+/* %sK possède la valeur pendant toute la fenêtre, et le release        */
+/* supprimé ne défait que le retain supprimé — trajectoire de compteur  */
+/* identique après la fenêtre (rien n'observe les compteurs dedans :    */
+/* pas d'appel, pas de release). Les instructions marquées sont sautées */
+/* à l'émission (translate_instr) SANS modifier les indices globaux vus */
+/* par les autres pré-passes.                                          */
+/*                                                                     */
+/* Phase 2 : le même traitement s'applique quand %tX est défini par un  */
+/* « get.field » (paire du CHAMP autour de son get.index — gap résiduel */
+/* acc_apres) : on remonte alors le struct source jusqu'à son load pour */
+/* identifier le slot propriétaire %sK utilisé par la garde de fenêtre, */
+/* et l'usage doit être un get.index. Les instructions déjà marquées    */
+/* (paire struct) sont transparentes dans la fenêtre.                   */
+static bool split_instr_copy(const char *text, char *lhs, size_t lhsz,
+                             char *rhs, size_t rhssz) {
+    const char *eq = strstr(text, " = ");
+    if (eq) {
+        size_t ll = (size_t)(eq - text);
+        if (ll == 0 || ll >= lhsz) return false;
+        memcpy(lhs, text, ll);
+        lhs[ll] = '\0';
+        size_t rl = strlen(eq + 3);
+        if (rl >= rhssz) return false;
+        memcpy(rhs, eq + 3, rl + 1);
+    } else {
+        size_t rl = strlen(text);
+        if (rl >= rhssz) return false;
+        lhs[0] = '\0';
+        memcpy(rhs, text, rl + 1);
+    }
+    return true;
+}
+
+/* « %jeton : Type » après un mot-clé (retain / release / load). */
+static bool parse_typed_operand(const char *rhs, const char *kw, char *tok,
+                                size_t tokcap, char *ty, size_t tycap) {
+    size_t kl = strlen(kw);
+    if (strncmp(rhs, kw, kl)) return false;
+    const char *p = rhs + kl;
+    if (*p != '%') return false;
+    const char *q = p + 1;
+    while (isalnum((unsigned char)*q) || *q == '_') q++;
+    if (q == p + 1) return false;
+    size_t tl = (size_t)(q - p);
+    if (tl >= tokcap) return false;
+    memcpy(tok, p, tl);
+    tok[tl] = '\0';
+    if (q[0] != ' ' || q[1] != ':' || q[2] != ' ') return false;
+    size_t yl = strlen(q + 3);
+    if (yl == 0 || yl >= tycap) return false;
+    memcpy(ty, q + 3, yl + 1);
+    return true;
+}
+
+/* Source « %jeton, » d'un get.field / get.index. */
+static bool parse_index_source(const char *rhs, const char *kw, char *tok,
+                               size_t tokcap) {
+    size_t kl = strlen(kw);
+    if (strncmp(rhs, kw, kl)) return false;
+    const char *p = rhs + kl;
+    if (*p != '%') return false;
+    const char *q = p + 1;
+    while (isalnum((unsigned char)*q) || *q == '_') q++;
+    if (q == p + 1 || *q != ',') return false;
+    size_t tl = (size_t)(q - p);
+    if (tl >= tokcap) return false;
+    memcpy(tok, p, tl);
+    tok[tl] = '\0';
+    return true;
+}
+
+/* « get.field %src, N : Type » → src et Type de résultat. */
+static bool parse_get_field(const char *rhs, char *src, size_t srccap,
+                            char *ty, size_t tycap) {
+    if (strncmp(rhs, "get.field ", 10)) return false;
+    const char *p = rhs + 10;
+    if (*p != '%') return false;
+    const char *q = p + 1;
+    while (isalnum((unsigned char)*q) || *q == '_') q++;
+    if (q == p + 1 || *q != ',') return false;
+    size_t tl = (size_t)(q - p);
+    if (tl >= srccap) return false;
+    memcpy(src, p, tl);
+    src[tl] = '\0';
+    const char *r = strchr(q, ':');
+    if (!r || r[1] != ' ') return false;
+    size_t yl = strlen(r + 2);
+    if (yl == 0 || yl >= tycap) return false;
+    memcpy(ty, r + 2, yl + 1);
+    return true;
+}
+
+/* Nombre d'occurrences du jeton dans le texte (0 si absent). */
+static size_t count_token_text(const char *text, const char *tok) {
+    char **tk = NULL;
+    size_t nt = ir_name_tokens(text, &tk);
+    size_t n = 0;
+    for (size_t q = 0; q < nt; q++) {
+        if (!strcmp(tk[q], tok)) n++;
+        free(tk[q]);
+    }
+    free(tk);
+    return n;
+}
+
+static size_t count_token_func(const TomIrFunc *src, const char *tok) {
+    size_t n = 0;
+    for (size_t b = 0; b < src->nblocks; b++) {
+        const TomIrBlock *blk = &src->blocks[b];
+        for (size_t j = 0; j < blk->count; j++)
+            n += count_token_text(blk->instrs[j].text, tok);
+    }
+    return n;
+}
+
+static void scan_borrow_pairs(const TomIrFunc *src, bool *skip) {
+    size_t boff = 0;
+    for (size_t b = 0; b < src->nblocks; b++) {
+        const TomIrBlock *blk = &src->blocks[b];
+        size_t n = blk->count;
+        if (n < 4) { boff += n; continue; }
+        char **lines = calloc(n, sizeof *lines);
+        if (!lines) exit(70);
+        for (size_t j = 0; j < n; j++) {
+            lines[j] = xstrdup(blk->instrs[j].text);
+            long pl, pc;
+            strip_position(lines[j], &pl, &pc);
+        }
+        for (size_t j = 1; j + 2 < n; j++) {
+            char lhs[128], rhs[512];
+            /* j : retain %tX : T (sans lhs) */
+            if (!split_instr_copy(lines[j], lhs, sizeof lhs, rhs, sizeof rhs)) continue;
+            if (lhs[0]) continue;
+            char tokX[128], tyX[256];
+            if (!parse_typed_operand(rhs, "retain ", tokX, sizeof tokX,
+                                     tyX, sizeof tyX)) continue;
+            /* j-1 : définition de %tX — « load %sK : T » (emprunt
+             * direct) ou « get.field %tS, N : T » (emprunt de champ :
+             * on remonte %tS jusqu'à son load pour trouver le slot
+             * struct %sK propriétaire du champ). */
+            char lhs0[128], rhs0[512];
+            if (!split_instr_copy(lines[j - 1], lhs0, sizeof lhs0,
+                                  rhs0, sizeof rhs0)) continue;
+            if (strcmp(lhs0, tokX)) continue;
+            char tokK[128], tyK[256];
+            bool field_def = false;
+            if (parse_typed_operand(rhs0, "load ", tokK, sizeof tokK,
+                                    tyK, sizeof tyK)) {
+                if (strcmp(tyK, tyX)) continue;
+            } else {
+                char srcS[128], tyF[256];
+                if (!parse_get_field(rhs0, srcS, sizeof srcS,
+                                     tyF, sizeof tyF)) continue;
+                if (strcmp(tyF, tyX)) continue;
+                field_def = true;
+                /* remontée : « %tS = load %sK : ... » dans les 5
+                 * instructions précédentes (le retain du struct, élidé
+                 * en phase 1, peut s'intercaler) */
+                bool found = false;
+                for (int q = (int)j - 2; q >= 0 && q >= (int)j - 6; q--) {
+                    char lhsq[128], rhsq[512];
+                    if (!split_instr_copy(lines[q], lhsq, sizeof lhsq,
+                                          rhsq, sizeof rhsq)) continue;
+                    if (strcmp(lhsq, srcS)) continue;
+                    char tk3[128], ty3[256];
+                    if (!parse_typed_operand(rhsq, "load ", tk3, sizeof tk3,
+                                             ty3, sizeof ty3)) continue;
+                    strcpy(tokK, tk3);
+                    found = true;
+                    break;
+                }
+                if (!found) continue;
+            }
+            /* usage dans [j+1, j+8] : get.index (ou get.field pour un
+             * emprunt direct) de source %tX */
+            size_t use = (size_t)-1;
+            for (size_t q = j + 1; q < n && q <= j + 8; q++) {
+                char lhsq[128], rhsq[512];
+                if (!split_instr_copy(lines[q], lhsq, sizeof lhsq,
+                                      rhsq, sizeof rhsq)) continue;
+                if (!lhsq[0]) continue;
+                char src2[128];
+                bool okUse = field_def
+                    ? parse_index_source(rhsq, "get.index ", src2, sizeof src2)
+                    : (parse_index_source(rhsq, "get.field ", src2, sizeof src2) ||
+                       parse_index_source(rhsq, "get.index ", src2, sizeof src2));
+                if (okUse && !strcmp(src2, tokX)) { use = q; break; }
+            }
+            if (use == (size_t)-1) continue;
+            /* release %tX : T dans [usage+1, usage+3] */
+            size_t rel = (size_t)-1;
+            for (size_t q = use + 1; q < n && q <= use + 3; q++) {
+                char lhsq[128], rhsq[512];
+                if (!split_instr_copy(lines[q], lhsq, sizeof lhsq,
+                                      rhsq, sizeof rhsq)) continue;
+                if (lhsq[0]) continue;
+                char tk2[128], ty2[256];
+                if (!parse_typed_operand(rhsq, "release ", tk2, sizeof tk2,
+                                         ty2, sizeof ty2)) continue;
+                if (!strcmp(tk2, tokX) && !strcmp(ty2, tyX)) { rel = q; break; }
+            }
+            if (rel == (size_t)-1) continue;
+            /* fenêtre ]j, rel[ sûre : ni jeton %sK, ni release, ni call.
+             * Les instructions déjà marquées (paire struct élidée en
+             * phase 1) sont transparentes : sautées à l'émission, elles
+             * n'observent aucun compteur. */
+            bool safe = true;
+            for (size_t q = j + 1; q < rel; q++) {
+                if (skip[boff + q]) continue;
+                if (count_token_text(lines[q], tokK)) { safe = false; break; }
+                char lhsq[128], rhsq[512];
+                if (!split_instr_copy(lines[q], lhsq, sizeof lhsq,
+                                      rhsq, sizeof rhsq)) { safe = false; break; }
+                if (!strncmp(rhsq, "release ", 8) || !strncmp(rhsq, "call ", 5)) {
+                    safe = false;
+                    break;
+                }
+            }
+            if (!safe) continue;
+            /* %tX : exactement 4 occurrences dans toute la fonction */
+            if (count_token_func(src, tokX) != 4) continue;
+            skip[boff + j] = true;
+            skip[boff + rel] = true;
+        }
+        for (size_t j = 0; j < n; j++) free(lines[j]);
+        free(lines);
+        boff += n;
+    }
+}
+
+/* Pré-passe « get.index mort » : la descente de préparation d'une
+ * affectation (ir.c, ir_assign) émet un get.index par étape d'indice
+ * du membre gauche pour vérifier les bornes AVANT l'évaluation de la
+ * valeur (TOM-RUN-008 prime, comme en C11) ; pour un « = » simple, la
+ * valeur chargée n'est ensuite jamais lue. Le contrôle de bornes reste
+ * sémantiquement requis : à l'émission, emit_inline_arr_at (gardes
+ * identiques au helper) est toujours émis — seul le chargement de
+ * l'élément est sauté. Preuve de mortalité strictement textuelle : le
+ * temporaire résultat n'a AUCUNE autre occurrence dans la fonction
+ * (recensement sur le texte canonique, celui-là même que toutes les
+ * passes consultent), donc aucun émetteur ne peut le lire. */
+static void scan_dead_gets(const TomIrFunc *tf, bool *dead) {
+    size_t gi = 0;
+    /* 1. Recensement des occurrences de chaque nom de la fonction. */
+    char **names = NULL;
+    size_t *cnt = NULL;
+    size_t nn = 0, cap = 0;
+    for (size_t b = 0; b < tf->nblocks; b++) {
+        const TomIrBlock *blk = &tf->blocks[b];
+        for (size_t j = 0; j < blk->count; j++, gi++) {
+            char *line = xstrdup(blk->instrs[j].text);
+            long pl, pc;
+            strip_position(line, &pl, &pc);
+            char **toks = NULL;
+            size_t nt = ir_name_tokens(line, &toks);
+            for (size_t q = 0; q < nt; q++) {
+                size_t f = 0;
+                while (f < nn && strcmp(names[f], toks[q])) f++;
+                if (f == nn) {
+                    if (nn == cap) {
+                        cap = cap ? cap * 2 : 64;
+                        names = realloc(names, cap * sizeof *names);
+                        cnt = realloc(cnt, cap * sizeof *cnt);
+                        if (!names || !cnt) exit(70);
+                    }
+                    names[nn] = xstrdup(toks[q]);
+                    cnt[nn] = 0;
+                    nn++;
+                }
+                cnt[f]++;
+            }
+            for (size_t q = 0; q < nt; q++) free(toks[q]);
+            free(toks);
+            free(line);
+        }
+    }
+    /* 2. Marquage des get.index à résultat mort (une seule occurrence :
+     * leur propre définition). */
+    gi = 0;
+    for (size_t b = 0; b < tf->nblocks; b++) {
+        const TomIrBlock *blk = &tf->blocks[b];
+        for (size_t j = 0; j < blk->count; j++, gi++) {
+            char *line = xstrdup(blk->instrs[j].text);
+            long pl, pc;
+            strip_position(line, &pl, &pc);
+            char lhs[128];
+            const char *rhs = NULL;
+            bool isdef = line_def(line, lhs, sizeof lhs, &rhs);
+            if (isdef && !strncmp(rhs, "get.index ", 10)) {
+                for (size_t f = 0; f < nn; f++) {
+                    if (!strcmp(names[f], lhs)) {
+                        if (cnt[f] == 1) dead[gi] = true;
+                        break;
+                    }
+                }
+            }
+            free(line);
+        }
+    }
+    for (size_t f = 0; f < nn; f++) free(names[f]);
+    free(names);
+    free(cnt);
+}
+
+/* ------------------------------------------------------------------ */
 /* Traduction d'une instruction (texte canonique de spec/ir.md)        */
 
 static void translate_instr(Ctx *c, const char *text) {
@@ -5623,8 +6046,11 @@ static void translate_instr(Ctx *c, const char *text) {
     /* Instruction absorbée par le patron accumulateur (retain du
      * maillon feuille, releases post-appel, release de l'ancienne
      * valeur) : la référence correspondante est consommée par
-     * tom_arr_push_owned, rien à émettre. */
-    if (c->pat_skip && c->pat_skip[c->pat_idx]) return;
+     * tom_arr_push_owned, rien à émettre. Ou pair retain/release
+     * redondant autour d'un accès emprunté (règle E) : le slot source
+     * garde la propriété pendant la fenêtre, rien à émettre. */
+    if ((c->pat_skip && c->pat_skip[c->pat_idx]) ||
+        (c->borrow_skip && c->borrow_skip[c->pat_idx])) return;
     g->dbg_line = text;
     char *line = xstrdup(text);
     long l = 0, col = 0;
@@ -6203,8 +6629,17 @@ static void translate_instr(Ctx *c, const char *text) {
         if (!d || !av || !iv) {
             ctx_fail(c, text);
         } else {
-            emit_inline_arr_at(c, av->disp, iv->disp, l, col);
-            copy_mem(c, "%rbp", d->disp, "%rax", 0, type_size(g, d->ty));
+            /* Taille d'élément constante : le type du tableau est
+             * connu à la compilation (0 = chemin générique). */
+            long esz = (av->ty->kind == TK_ARRAY && av->ty->a) ? type_size(g, av->ty->a) : 0;
+            emit_inline_arr_at(c, av->disp, iv->disp, l, col, esz);
+            /* Résultat mort (descente de préparation d'une
+             * affectation, scan_dead_gets) : le contrôle de bornes
+             * ci-dessus reste émis — TOM-RUN-008 prime sur
+             * l'évaluation de la valeur, comme en C11 — mais
+             * l'élément n'est pas chargé. */
+            if (!c->dead_get || !c->dead_get[c->pat_idx])
+                copy_mem(c, "%rbp", d->disp, "%rax", 0, type_size(g, d->ty));
         }
         free(seg);
         free(names);
@@ -6257,9 +6692,9 @@ static void translate_instr(Ctx *c, const char *text) {
         if (!sv || !iv || !vv) {
             ctx_fail(c, text);
         } else {
-            outf(c, "leaq %ld(%%rbp), %s", sv->disp, H_ARG0);
-            outf(c, "call tom_arr_detach");
-            emit_inline_arr_at(c, sv->disp, iv->disp, l, col);
+            long esz = (sv->ty->kind == TK_ARRAY && sv->ty->a) ? type_size(g, sv->ty->a) : 0;
+            emit_inline_arr_detach(c, sv->disp);
+            emit_inline_arr_at(c, sv->disp, iv->disp, l, col, esz);
             copy_mem(c, "%rax", 0, "%rbp", vv->disp, type_size(g, vv->ty));
         }
         free(names);
@@ -6269,8 +6704,7 @@ static void translate_instr(Ctx *c, const char *text) {
         Val *sv = n == 1 ? ctx_val(c, names[0], text) : NULL;
         if (!sv) ctx_fail(c, text);
         else {
-            outf(c, "leaq %ld(%%rbp), %s", sv->disp, H_ARG0);
-            outf(c, "call tom_arr_detach");
+            emit_inline_arr_detach(c, sv->disp);
         }
         free(names);
     } else {
@@ -6830,8 +7264,11 @@ static void translate_func(Gen *g, const TomIrFunc *tf, int fnidx) {
     bool *ret_fuse_def = calloc(ninstr ? ninstr : 1, sizeof *ret_fuse_def);
     int *cbr_cond = calloc(ninstr ? ninstr : 1, sizeof *cbr_cond);
     bool *cbr_fuse_def = calloc(ninstr ? ninstr : 1, sizeof *cbr_fuse_def);
+    bool *borrow_skip = calloc(ninstr ? ninstr : 1, sizeof *borrow_skip);
+    bool *dead_get = calloc(ninstr ? ninstr : 1, sizeof *dead_get);
     if (!pat_owned || !pat_skip || !pat_ctor || !copy_marks || !read_skip || !const_skip ||
-        !ret_skip || !ret_fuse_def || !cbr_cond || !cbr_fuse_def) exit(70);
+        !ret_skip || !ret_fuse_def || !cbr_cond || !cbr_fuse_def || !borrow_skip || !dead_get)
+        exit(70);
     scan_ctor_patterns(g, tf, pat_ctor, pat_skip);
     scan_push_patterns(tf, pat_owned, pat_skip);
     scan_copy_patterns(&c, tf, pat_skip, copy_marks, pat_owned, pat_ctor);
@@ -6845,6 +7282,12 @@ static void translate_func(Gen *g, const TomIrFunc *tf, int fnidx) {
                     pat_owned, pat_ctor);
     scan_cbr_fusion(&c, tf, cbr_cond, cbr_fuse_def, pat_skip, copy_marks,
                     pat_owned, pat_ctor);
+    /* Règle E (emprunts) : après les autres pré-passes, marquée dans un
+     * tableau dédié consulté seulement à l'émission. */
+    scan_borrow_pairs(tf, borrow_skip);
+    /* get.index morts : preuve purement textuelle, indépendante des
+     * autres passes (aucune d'elles n'écrit dans dead_get). */
+    scan_dead_gets(tf, dead_get);
     /* Spill des paramètres APRÈS les pré-passes : la règle C peut
      * rediriger le slot d'un paramètre vers celui de sa variable
      * locale, et le spill doit alors écrire dans le slot redirigé.
@@ -6853,6 +7296,8 @@ static void translate_func(Gen *g, const TomIrFunc *tf, int fnidx) {
     c.pat_owned = pat_owned;
     c.pat_skip = pat_skip;
     c.pat_ctor = pat_ctor;
+    c.borrow_skip = borrow_skip;
+    c.dead_get = dead_get;
     c.ret_skip = ret_skip;
     c.cbr_cond = cbr_cond;
     size_t gidx = 0;
@@ -6873,6 +7318,8 @@ static void translate_func(Gen *g, const TomIrFunc *tf, int fnidx) {
     free(pat_owned);
     free(pat_skip);
     free(pat_ctor);
+    free(borrow_skip);
+    free(dead_get);
     free(copy_marks);
     free(read_skip);
     free(const_skip);
@@ -7316,6 +7763,379 @@ static void gen_export_wrapper(Gen *g, const char *line) {
 }
 
 /* ------------------------------------------------------------------ */
+/* Inlining de fonctions feuilles mono-bloc (v1)                       */
+/*                                                                     */
+/* Callee éligible : un seul bloc de 3–24 instructions, 1–4 paramètres */
+/* et résultat scalaires Int/UInt, aucun appel, aucun branchement,     */
+/* allocs scalaires uniquement, aucun store vers un paramètre, dernier */
+/* instr « ret %t » avec %t non-paramètre, non exportée, non-entry, et */
+/* exactement UN site d'appel dans tout le module. À ce site           */
+/* « %lhs = call @f(%args…) : T », on épisse le corps renommé :        */
+/* temporaires préfixés « %x<site>_ », params → args, opérande du ret  */
+/* → %lhs (l'instr ret est supprimée : le contrôle coule vers           */
+/* l'instruction suivante du caller). Les positions @ligne:col sont    */
+/* préservées (diagnostics corrects). La callee reste émise (code mort */
+/* inoffensif). v1 mono-bloc : les callees à branches necessiteront le */
+/* renommage d'étiquettes (v2).                                        */
+
+typedef struct { const char *from; const char *to; } RenamePair;
+
+/* Remplace les jetons « %nom » du texte selon la table ; tous les autres
+ * octets (positions, ponctuation) sont copiés tels quels. Rend une
+ * chaîne allouée (le buyer la libère). */
+static char *rename_tokens(const char *text, const RenamePair *map, size_t nmap) {
+    Str out;
+    str_init(&out);
+    const char *p = text;
+    while (*p) {
+        if (*p == '%') {
+            const char *q = p + 1;
+            while (isalnum((unsigned char)*q) || *q == '_') q++;
+            size_t len = (size_t)(q - p);
+            const char *rep = NULL;
+            for (size_t i = 0; i < nmap; i++)
+                if (strlen(map[i].from) == len && !strncmp(map[i].from, p, len)) {
+                    rep = map[i].to;
+                    break;
+                }
+            if (rep) str_add(&out, rep);
+            else str_addn(&out, p, len);
+            p = q;
+        } else {
+            str_addn(&out, p, 1);
+            p++;
+        }
+    }
+    return out.buf;
+}
+
+static size_t count_call_sites(TomIrFunc **funcs, size_t nfuncs, const char *name) {
+    char needle[300];
+    snprintf(needle, sizeof needle, "call @%s(", name);
+    size_t n = 0;
+    for (size_t i = 0; i < nfuncs; i++) {
+        TomIrFunc *f = funcs[i];
+        for (size_t b = 0; b < f->nblocks; b++)
+            for (size_t j = 0; j < f->blocks[b].count; j++)
+                if (strstr(f->blocks[b].instrs[j].text, needle)) n++;
+    }
+    return n;
+}
+
+static bool leaf_eligible(Gen *g, const TomIrModule *m, size_t i,
+                          char *retname, size_t retcap) {
+    const TomIrFunc *f = &m->funcs[i];
+    FuncInfo *fi = &g->funcs[i];
+    if (strlen(f->name) > 200) return false;
+    if (f->nblocks != 1) return false;
+    const TomIrBlock *blk = &f->blocks[0];
+    if (blk->count < 3 || blk->count > 24) return false;
+    if (fi->nparams < 1 || fi->nparams > 4) return false;
+    for (size_t k = 0; k < fi->nparams; k++)
+        if (fi->ptypes[k]->kind != TK_INT && fi->ptypes[k]->kind != TK_UINT) return false;
+    if (fi->ret->kind != TK_INT && fi->ret->kind != TK_UINT) return false;
+    if (m->entry && !strcmp(f->name, m->entry)) return false;
+    for (size_t e = 0; e < m->nexports; e++)
+        if (strstr(m->exports[e], f->name)) return false;
+    for (size_t j = 0; j < blk->count; j++) {
+        const char *t = blk->instrs[j].text;
+        if (strstr(t, "call ") || strstr(t, "cbr ") || strstr(t, "br ->") ||
+            strstr(t, "unreachable") || strstr(t, "retain ") || strstr(t, "release ") ||
+            strstr(t, "make."))
+            return false;
+        if (!strncmp(t, "store %a", 8)) return false; /* store vers un param */
+        const char *al = strstr(t, " = alloc : ");
+        if (al) {
+            const char *ty = al + 11;
+            if (strncmp(ty, "Int", 3) && strncmp(ty, "UInt", 4) && strncmp(ty, "Bool", 4))
+                return false;
+        }
+    }
+    /* dernier instr : « ret %nom » (position éventuelle ignorée) ;
+     * l'opérande ne doit pas être un paramètre. */
+    char *last = xstrdup(blk->instrs[blk->count - 1].text);
+    long pl, pc;
+    strip_position(last, &pl, &pc);
+    bool ok = false;
+    if (!strncmp(last, "ret ", 4) && last[4] == '%') {
+        const char *p = last + 4;
+        size_t n = 0;
+        while ((isalnum((unsigned char)*p) || *p == '_' || *p == '%') && n + 1 < retcap)
+            retname[n++] = *p++;
+        retname[n] = '\0';
+        while (*p == ' ') p++;
+        ok = (*p == '\0') && n > 1;
+        for (size_t k = 0; k < fi->nparams && ok; k++)
+            if (!strcmp(retname, fi->pnames[k])) ok = false;
+    }
+    free(last);
+    return ok;
+}
+
+/* Trouve l'unique site « %lhs = call @name(%args…) : T » dans les
+ * fonctions effectives. Rend false si introuvable ou forme inattendue. */
+static bool find_call_site(TomIrFunc **funcs, size_t nfuncs, const char *name,
+                           size_t *fi_out, size_t *bi_out, size_t *ji_out,
+                           char *lhs, size_t lhsz, char args[][128], int *nargs_out) {
+    char needle[300];
+    snprintf(needle, sizeof needle, " = call @%s(", name);
+    for (size_t i = 0; i < nfuncs; i++) {
+        TomIrFunc *f = funcs[i];
+        for (size_t b = 0; b < f->nblocks; b++) {
+            TomIrBlock *blk = &f->blocks[b];
+            for (size_t j = 0; j < blk->count; j++) {
+                const char *t = blk->instrs[j].text;
+                const char *hit = strstr(t, needle);
+                if (!hit) continue;
+                /* lhs = texte avant « = call » (espaces finaux retirés) */
+                size_t llen = (size_t)(hit - t);
+                while (llen > 0 && t[llen - 1] == ' ') llen--;
+                if (llen == 0 || llen >= lhsz || t[0] != '%') return false;
+                memcpy(lhs, t, llen);
+                lhs[llen] = '\0';
+                const char *lp = hit + strlen(needle) - 1; /* sur « ( » */
+                const char *rp = match_paren(lp);
+                if (!rp) return false;
+                char *argstr = xstrndup(lp + 1, (size_t)(rp - lp - 1));
+                char **an = NULL;
+                int na = argstr[0] ? parse_names_dyn(argstr, &an) : 0;
+                free(argstr);
+                if (na < 1 || na > 4) {
+                    for (int q = 0; q < na; q++) free(an[q]);
+                    free(an);
+                    return false;
+                }
+                for (int q = 0; q < na; q++) {
+                    if (strlen(an[q]) >= 128) { /* nom trop long : abandon */
+                        for (int r = 0; r < na; r++) free(an[r]);
+                        free(an);
+                        return false;
+                    }
+                    strcpy(args[q], an[q]);
+                    free(an[q]);
+                }
+                free(an);
+                *fi_out = i; *bi_out = b; *ji_out = j;
+                *nargs_out = na;
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+static void free_func_copy(TomIrFunc *f) {
+    if (!f) return;
+    free(f->name);
+    free(f->header);
+    for (size_t b = 0; b < f->nblocks; b++) {
+        free(f->blocks[b].label);
+        for (size_t j = 0; j < f->blocks[b].count; j++) free(f->blocks[b].instrs[j].text);
+        free(f->blocks[b].instrs);
+    }
+    free(f->blocks);
+    free(f);
+}
+
+/* Copie profonde du caller avec le corps renommé de la callee épissé à
+ * la place de l'instruction d'appel (ji) du bloc bi. */
+static TomIrFunc *build_inlined_caller(TomIrFunc *caller, size_t bi, size_t ji,
+                                       const TomIrFunc *callee, FuncInfo *cfi,
+                                       const char *retname, const char *lhs,
+                                       char args[][128], int nargs, int site) {
+    const TomIrBlock *cblk = &callee->blocks[0];
+    /* table de renommage */
+    RenamePair map[256];
+    size_t nmap = 0;
+    char (*pref_names)[160] = calloc(256, sizeof *pref_names);
+    size_t npref = 0;
+    if (!pref_names) exit(70);
+    char pref[32];
+    snprintf(pref, sizeof pref, "%%x%d_", site);
+    map[nmap].from = retname; map[nmap].to = lhs; nmap++;
+    for (int k = 0; k < nargs; k++) {
+        map[nmap].from = cfi->pnames[k];
+        map[nmap].to = args[k];
+        nmap++;
+    }
+    /* Substitution du triple paramètre « alloc %sK ; store %sK,%aJ ;
+     * %tN = load %sK » : quand le slot %sK n'a que ces trois occurrences
+     * dans le corps, il ne fait que copier l'argument — on supprime les
+     * trois instructions et on renomme %tN directement vers l'argument de
+     * l'appelant (args[J]), ce qui supprime la chaîne de copie paramètre
+     * (store + copie du load + rechargement de l'opérande). Gardes :
+     * %tN différent de retname (sinon le lhs de l'appel ne serait plus
+     * défini) et absent de la table ; les callees éligibles n'ont que des
+     * paramètres scalaires Int/UInt sans retain/release (leaf_eligible),
+     * donc aucune discipline de compteur n'est en jeu. */
+    bool drop[64] = {false};
+    size_t ndrop = 0;
+    for (size_t j = 0; j + 1 < cblk->count && j < 64; j++) {
+        const char *t = cblk->instrs[j].text;
+        if (strncmp(t, "store %", 7) != 0) continue;
+        /* « store %sK, %src » : extrait les deux noms */
+        const char *p = t + 7, *q = p;
+        while (isalnum((unsigned char)*q) || *q == '_') q++;
+        if (q == p || q[0] != ',' || q[1] != ' ') continue;
+        const char *r = q + 2;
+        if (r[0] != '%') continue;
+        const char *s = r + 1;
+        while (isalnum((unsigned char)*s) || *s == '_') s++;
+        if (s == r + 1) continue;
+        char slot[128], src[128];
+        if ((size_t)(q - p) + 1 >= sizeof slot || (size_t)(s - r) >= sizeof src) continue;
+        slot[0] = '%';
+        memcpy(slot + 1, p, (size_t)(q - p));
+        slot[q - p + 1] = '\0';
+        memcpy(src, r, (size_t)(s - r));
+        src[s - r] = '\0';
+        /* la source doit être un paramètre de la callee */
+        int J = -1;
+        for (int k = 0; k < nargs; k++)
+            if (!strcmp(src, cfi->pnames[k])) { J = k; break; }
+        if (J < 0) continue;
+        /* le slot ne doit avoir que 3 occurrences : alloc + store + load */
+        size_t occ = 0;
+        for (size_t u = 0; u < cblk->count; u++) {
+            char **tk = NULL;
+            size_t nt = ir_name_tokens(cblk->instrs[u].text, &tk);
+            for (size_t z = 0; z < nt; z++) {
+                if (!strcmp(tk[z], slot)) occ++;
+                free(tk[z]);
+            }
+            free(tk);
+        }
+        if (occ != 3) continue;
+        /* repère l'alloc et le load du slot */
+        size_t ia = (size_t)-1, il = (size_t)-1;
+        char lhsname[128] = "";
+        size_t slen = strlen(slot);
+        for (size_t u = 0; u + 1 < cblk->count; u++) {
+            const char *w = cblk->instrs[u].text;
+            if (!strncmp(w, slot, slen) && !strncmp(w + slen, " = alloc : ", 11))
+                ia = u;
+            const char *eq = strstr(w, " = load ");
+            if (eq && w[0] == '%') {
+                const char *ls = eq + 8;
+                if (!strncmp(ls, slot, slen) &&
+                    (ls[slen] == ' ' || ls[slen] == '\0')) {
+                    size_t ll = (size_t)(eq - w);
+                    if (ll > 0 && ll < sizeof lhsname) {
+                        memcpy(lhsname, w, ll);
+                        lhsname[ll] = '\0';
+                        il = u;
+                    }
+                }
+            }
+        }
+        if (ia == (size_t)-1 || il == (size_t)-1 || !lhsname[0]) continue;
+        if (!strcmp(lhsname, retname)) continue; /* lhs de l'appel à préserver */
+        bool known = false;
+        for (size_t r2 = 0; r2 < nmap; r2++)
+            if (!strcmp(map[r2].from, lhsname)) { known = true; break; }
+        if (known || nmap >= 256) continue;
+        map[nmap].from = xstrdup(lhsname);
+        map[nmap].to = args[J];
+        nmap++;
+        if (!drop[ia]) { drop[ia] = true; ndrop++; }
+        if (!drop[j]) { drop[j] = true; ndrop++; }
+        if (!drop[il]) { drop[il] = true; ndrop++; }
+    }
+    /* autres noms du corps → préfixés (dédoublonnés contre toute la table) */
+    for (size_t j = 0; j + 1 < cblk->count; j++) {
+        char *tmp = xstrdup(cblk->instrs[j].text);
+        char **tk = NULL;
+        size_t nt = ir_name_tokens(tmp, &tk);
+        for (size_t q = 0; q < nt; q++) {
+            bool known = false;
+            for (size_t r = 0; r < nmap; r++)
+                if (!strcmp(map[r].from, tk[q])) { known = true; break; }
+            if (!known && nmap < 256 && npref < 256) {
+                snprintf(pref_names[npref], 160, "%s%s", pref, tk[q] + 1);
+                map[nmap].from = xstrdup(tk[q]); /* copie : tk est libéré */
+                map[nmap].to = pref_names[npref];
+                nmap++;
+                npref++;
+            }
+            free(tk[q]);
+        }
+        free(tk);
+        free(tmp);
+    }
+    /* copie profonde + épissure */
+    TomIrFunc *out = calloc(1, sizeof *out);
+    if (!out) exit(70);
+    out->name = xstrdup(caller->name);
+    out->header = xstrdup(caller->header);
+    out->nblocks = out->capblocks = caller->nblocks;
+    out->blocks = calloc(out->nblocks, sizeof *out->blocks);
+    if (!out->blocks) exit(70);
+    for (size_t b = 0; b < caller->nblocks; b++) {
+        TomIrBlock *ob = &out->blocks[b];
+        const TomIrBlock *cb = &caller->blocks[b];
+        ob->label = xstrdup(cb->label);
+        if (b != bi) {
+            ob->count = ob->cap = cb->count;
+            ob->instrs = calloc(cb->count ? cb->count : 1, sizeof *ob->instrs);
+            if (!ob->instrs) exit(70);
+            for (size_t j = 0; j < cb->count; j++)
+                ob->instrs[j].text = xstrdup(cb->instrs[j].text);
+        } else {
+            size_t nnew = cb->count - 1 + (cblk->count - 1) - ndrop;
+            ob->count = ob->cap = nnew;
+            ob->instrs = calloc(nnew ? nnew : 1, sizeof *ob->instrs);
+            if (!ob->instrs) exit(70);
+            size_t w = 0;
+            for (size_t j = 0; j < ji; j++)
+                ob->instrs[w++].text = xstrdup(cb->instrs[j].text);
+            for (size_t k = 0; k + 1 < cblk->count; k++) {
+                if (k < 64 && drop[k]) continue;
+                ob->instrs[w++].text = rename_tokens(cblk->instrs[k].text, map, nmap);
+            }
+            for (size_t j = ji + 1; j < cb->count; j++)
+                ob->instrs[w++].text = xstrdup(cb->instrs[j].text);
+        }
+    }
+    /* libère les « from » alloués (map[0]=retname et map[1..nargs]=pnames
+     * pointent vers des chaînes du buyer, non allouées ici) */
+    for (size_t r = 1 + (size_t)nargs; r < nmap; r++) free((void *)map[r].from);
+    free(pref_names);
+    return out;
+}
+
+/* Passe d'inlining : rend le tableau des fonctions effectives à traduisre
+ * (pointeurs originaux ou copies modifiées, à libérer par free_func_copy). */
+static TomIrFunc **inline_leaf_pass(Gen *g, const TomIrModule *m) {
+    size_t n = m->nfuncs;
+    TomIrFunc **eff = malloc((n ? n : 1) * sizeof *eff);
+    if (!eff) exit(70);
+    for (size_t i = 0; i < n; i++) eff[i] = &m->funcs[i];
+    int site = 0;
+    for (size_t i = 0; i < n; i++) {
+        char retname[128];
+        if (!leaf_eligible(g, m, i, retname, sizeof retname)) continue;
+        if (count_call_sites(eff, n, m->funcs[i].name) != 1) continue;
+        size_t fi, bi, ji;
+        char lhs[128];
+        char args[4][128];
+        int nargs = 0;
+        if (!find_call_site(eff, n, m->funcs[i].name, &fi, &bi, &ji,
+                            lhs, sizeof lhs, args, &nargs))
+            continue;
+        if (fi == i) continue; /* récursion (garde) */
+        if (nargs != (int)g->funcs[i].nparams) continue;
+        TomIrFunc *mod = build_inlined_caller(eff[fi], bi, ji, &m->funcs[i],
+                                              &g->funcs[i], retname, lhs,
+                                              args, nargs, site);
+        if (!mod) continue;
+        if (eff[fi] != &m->funcs[fi]) free_func_copy(eff[fi]);
+        eff[fi] = mod;
+        site++;
+    }
+    return eff;
+}
+
+/* ------------------------------------------------------------------ */
 /* Point d'entrée du backend                                           */
 
 bool tom_nativegen(FILE *out, const TomIrModule *m, const char *source_path, int main_line,
@@ -7335,8 +8155,13 @@ bool tom_nativegen(FILE *out, const TomIrModule *m, const char *source_path, int
     g.nfuncs = m->nfuncs;
     for (size_t i = 0; i < m->nfuncs; i++) parse_header(&g, &m->funcs[i], &g.funcs[i]);
     parse_externs(&g);
+    /* Inlining des feuilles mono-bloc : traduit les copies modifiées. */
+    TomIrFunc **eff = inline_leaf_pass(&g, m);
     for (size_t i = 0; i < m->nfuncs && !g.failed; i++)
-        translate_func(&g, &m->funcs[i], (int)i);
+        translate_func(&g, eff[i], (int)i);
+    for (size_t i = 0; i < m->nfuncs; i++)
+        if (eff[i] != &m->funcs[i]) free_func_copy(eff[i]);
+    free(eff);
     for (size_t e = 0; e < m->nexports && !g.failed; e++) gen_export_wrapper(&g, m->exports[e]);
     if (!g.failed && !m->entry) g.failed = true;
     if (!g.failed) {
