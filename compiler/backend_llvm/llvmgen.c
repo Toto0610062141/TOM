@@ -19,11 +19,12 @@
  * l'environnement (toujours null) et transmet les arguments.
  *
  * Appels du runtime : les déclarations ci-dessous reproduisent les
- * coercitions d'ABI de clang-18 sur x86-64 pour les structures du
- * prélude — Result[Unit, IoError] (8 octets, tout entier) est rendu
- * comme un i64 ; les Result de 24 octets sont rendus par pointeur
- * caché (sret) ; Option[String] (16 octets) est rendu comme le type
- * littéral { i8, ptr } ; les paramètres _Bool du runtime sont des i1.
+ * coercitions d'ABI de clang-18 sur x86-64 (System V) et macOS ARM64
+ * (AAPCS64) pour les structures du prélude — Result[Unit, IoError]
+ * (8 octets, tout entier) est rendu comme un i64 ; les Result de
+ * 24 octets sont rendus par pointeur caché (sret) ; Option[String]
+ * (16 octets) est rendu comme { i8, ptr } sur System V et [2 x i64] sous
+ * AAPCS64 ; les paramètres _Bool du runtime sont des i1.
  * Les dispositions { i8, T } / { i8, T, E } de nos Option/Result
  * coïncident octet pour octet avec les typedef du runtime. */
 #define _POSIX_C_SOURCE 200809L
@@ -36,23 +37,18 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* Cible LLVM : le data-layout et le triple doivent suivre la machine
- * qui assemble le bitcode. Sur Apple Silicon, reprendre ceux de clang
- * (oracle : clang -emit-llvm -S) ; sinon conserver la cible x86-64
- * historique du backend. */
-#if defined(__APPLE__) && defined(__aarch64__)
+/* OD-102 : signatures AAPCS64 du runtime macOS ARM64, relevées avec
+ * l'oracle clang 18.1.8 (-O2 -emit-llvm -S -Dstatic= -Dinline=). Les
+ * structures rendues par pointeur caché portent sret ; Option[String]
+ * est rendue dans deux registres et déclarée [2 x i64]. */
+#if defined(__APPLE__) && defined(__MACH__) && \
+    (defined(__aarch64__) || defined(__arm64__))
 #define TOM_LLVM_AAPCS64 1
-#define TOM_LLVM_DATALAYOUT "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
-#define TOM_LLVM_TRIPLE "arm64-apple-macosx"
-/* AAPCS64 : le pointeur de retour structure passe par x8 et doit donc
- * porter l'attribut sret dans l'IR, contrairement à System V x86-64. */
 #define TOM_LLVM_SRET_PTR_ERR "ptr sret({ i8, ptr, i32 })"
 #define TOM_LLVM_SRET_INT_ERR "ptr sret({ i8, i64, i32 })"
 #define TOM_LLVM_SRET_FLOAT_ERR "ptr sret({ i8, double, i32 })"
 #define TOM_LLVM_ARG_RET "[2 x i64]"
 #else
-#define TOM_LLVM_DATALAYOUT "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
-#define TOM_LLVM_TRIPLE "x86_64-pc-linux-gnu"
 #define TOM_LLVM_SRET_PTR_ERR "ptr"
 #define TOM_LLVM_SRET_INT_ERR "ptr"
 #define TOM_LLVM_SRET_FLOAT_ERR "ptr"
@@ -642,7 +638,7 @@ static int resolve_decl(Gen *g, TType *t) {
 }
 
 /* ------------------------------------------------------------------ */
-/* Types LLVM, tailles et alignements (plateforme x86-64)              */
+/* Types LLVM, tailles et alignements (System V x86-64 / AAPCS64)      */
 
 static void llvm_type_into(Gen *g, TType *t, Str *out) {
     switch (t->kind) {
@@ -5137,10 +5133,17 @@ bool tom_llvmgen(FILE *out, const TomIrModule *m, const char *rt_file, int main_
 
     /* Assemblage. */
     fprintf(out, "; TOM — LLVM IR produit par le backend LLVM (OD-078)\n"
-                 "; source : %s\n"
-                 "target datalayout = \"%s\"\n"
-                 "target triple = \"%s\"\n\n",
-            m->source_name, TOM_LLVM_DATALAYOUT, TOM_LLVM_TRIPLE);
+                 "; source : %s\n",
+            m->source_name);
+#if !defined(__APPLE__) || !defined(__MACH__)
+    fputs("target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-"
+          "f80:128-n8:16:32:64-S128\"\n"
+          "target triple = \"x86_64-pc-linux-gnu\"\n\n",
+          out);
+#else
+    /* OD-102 : sous macOS, Clang choisit la cible et le data layout natifs. */
+    fputc('\n', out);
+#endif
     fputs(g.types.buf, out);
     if (g.types.len) fputc('\n', out);
     fputs(g.globals.buf, out);

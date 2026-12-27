@@ -139,7 +139,10 @@ expressions en SSA ; format : `spec/ir.md`, commande `tomc ir`).
 Le backend C11 continue de consommer l'AST typée ; le backend LLVM
 (`tomc build --backend llvm`) traduit l'IR en LLVM IR et le lie au
 runtime C compilé en bitcode (`clang-18`, `llvm-link-18`), ce qui
-garantit la même sémantique d'exécution des deux côtés. La parité
+garantit la même sémantique d'exécution des deux côtés. Sous macOS
+ARM64 (OD-102), les outils Homebrew `llvm@18` sont détectés
+automatiquement, Clang choisit la cible native et l'ABI AAPCS64 est
+respectée (`sret`, `Option[String]` rendu en `[2 x i64]`). La parité
 est vérifiée par un test différentiel C11 contre LLVM sur un corpus
 de programmes (sorties et codes comparés octet pour octet).
 

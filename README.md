@@ -21,6 +21,9 @@ def ligne(n: Int) -> String:
 ```
 
 Build: `make`, then `build/tomc run examples/fizzbuzz/main.tom`.
+Backend LLVM sur macOS ARM64 : `brew install llvm@18`, puis
+`build/tomc run examples/fizzbuzz/main.tom --backend llvm` (Homebrew est
+détecté automatiquement).
 Language: TOM 1.6 · Compiler: tomc 2.0.0 · Author: Thomas (independent developer).
 
 ---

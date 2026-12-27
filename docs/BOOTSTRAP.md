@@ -2,16 +2,19 @@
 
 Guide de contribution : comment obtenir un compilateur TOM complet à
 partir des seules sources du kit, et comment prouver que le
-compilateur s'auto-héberge. Statut de test : **Linux uniquement**
-(« Testée (Linux) ») ; la chaîne n'a jamais été exécutée sous
-Windows.
+compilateur s'auto-héberge. Statut de test : **Linux x86-64 et macOS
+ARM64** (C11 et LLVM ; le backend natif reste limité à Linux x86-64) ;
+la chaîne n'a jamais été exécutée sous Windows.
 
 ## Prérequis
 
 - Un compilateur C11 (`gcc` ou `clang`) et `make`.
 - `python3` (scripts de test, fuzzing, génération des PDF).
 - Pour le backend LLVM seulement : `clang-18`, `llvm-link-18`
-  (outillage LLVM 18).
+  (outillage LLVM 18). Sous macOS ARM64, `brew install llvm@18`
+  suffit : `tomc` retrouve automatiquement le préfixe Homebrew
+  `llvm@18` (y compris son `llvm-link` non suffixé), même s'il n'est
+  pas dans le `PATH`.
 - Pour `make pdf` seulement : le module Python `reportlab`
   (`pip install reportlab`).
 

@@ -1,6 +1,14 @@
 # État de la spécification TOM
 
-Révision 2026-12-21 (version 2.0.0 « Backend natif » livrée :
+Révision 2026-12-27 (OD-102 « LLVM macOS ARM64 » implémenté :
+`--backend llvm` produit des exécutables Mach-O ARM64 avec LLVM 18.1.8 ;
+détection Homebrew, cible native choisie par Clang 18, ABI AAPCS64
+(`sret`, `Option[String]` = `[2 x i64]`), reproductibilité Mach-O et
+`install name` de `--shared` corrigé ; `make test`, PGO 22/22, zlib 2/2
+et test macOS dédié 13/13 verts sur macOS 27.2 ARM64 ; aucun changement
+du langage TOM 1.6 ni du backend natif Linux x86-64 ; rapport
+`docs/milestones/macos-llvm-arm64.md` ;
+révision antérieure 2026-12-21 (version 2.0.0 « Backend natif » livrée :
 troisième backend `--backend native` — assembleur x86-64 émis
 depuis la TOM-IR, après la couche d'optimisation existante,
 assemblé et lié par les outils système (Linux x86-64) ;
@@ -1054,6 +1062,35 @@ compilateur : **1.0.0**. Critère central atteint et prouvé :
   (TOM-BUILD-004), preuve dans
   `tests/stdlib/flow/hors-corpus-od078/`. Statut « Testée (Linux) »
   inchangé.
+
+## Portage macOS ARM64 livré le 2026-12-27 — backend LLVM (OD-102)
+
+- **Cible validée** : macOS 27.2 sur Apple Silicon (`arm64`), LLVM 18.1.8
+  Homebrew (`clang-18`, `llvm-link`). Le backend C11 reste le défaut ; le
+  backend `--backend native` reste limité à Linux x86-64.
+- **Outillage** : recherche de `clang-18` et `llvm-link-18` dans `PATH`,
+  puis repli macOS sur `/opt/homebrew/opt/llvm@18/bin` et
+  `/usr/local/opt/llvm@18/bin` ; `llvm-link` non suffixé n'est accepté
+  que dans ce préfixe versionné. Échec : TOM-BUILD-004, code 3.
+- **Cible LLVM IR** : sous macOS, l'émetteur n'impose ni triple ni data
+  layout x86-64 ; Clang 18 choisit la cible native pour le runtime, le
+  programme et la liaison. Seul l'avertissement `override-module` est
+  désactivé.
+- **ABI AAPCS64** : attributs `sret` sur les déclarations et appels des
+  résultats de 24 octets ; `Option[String]` rendu par `tom_b_arg`
+  déclaré et appelé en `[2 x i64]`. Signatures relevées avec l'oracle
+  clang 18.1.8 et verrouillées par le test macOS.
+- **Mach-O** : les exécutables sont liés sous un nom fixe puis installés
+  sous le nom demandé, donc reproductibles ; `--shared` conserve son
+  chemin final comme `install name`.
+- **Validation** : `make test` exit 0 — lexer 67, parser 125, compilateur
+  337, modules 13, stdlib 98, macOS 13, `tomc test` 3, contrats 61, IR 39,
+  Optimizer 13, parité 42, ZÊTA 19, FFI 36, exports 8, zlib 2, lint 16,
+  format 58, outillage 370, manifeste 15, auto-hébergement 41 ; PGO
+  séparé 22/22. Les deux backends C11 et LLVM passent la stdlib, la
+  parité, la FFI et zlib.
+- **Limites** : portage validé sur macOS ARM64 uniquement, pas sur Mac
+  Intel ; backend natif inchangé ; rapport `docs/milestones/macos-llvm-arm64.md`.
 
 ## Baseline vérifiée le 2026-12-09 (étape 0 de la mission 0.1 → 1.0)
 

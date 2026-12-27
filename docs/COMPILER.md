@@ -455,6 +455,18 @@ OD-078 (LLVM), OD-079 (FFI/Unsafe) ; spécifications :
   (25 programmes, stdout/stderr/code comparés octet pour octet) ;
   les 119 programmes RUN du corpus compilateur produisent aussi des
   résultats identiques sur les deux backends.
+- **macOS ARM64** (OD-102) : `--backend llvm` produit des Mach-O ARM64
+  avec LLVM 18. Le pilote cherche `clang-18`/`llvm-link-18` dans `PATH`
+  puis, sous macOS seulement, dans les préfixes Homebrew `llvm@18`
+  (`llvm-link` non suffixé accepté dans ce préfixe versionné). L'IR
+  n'impose pas la cible x86-64 : Clang choisit la cible native. Les
+  signatures AAPCS64 du runtime portent `sret` pour les résultats de
+  24 octets et `Option[String]` est rendu par `[2 x i64]`. Les
+  exécutables sont liés sous un nom fixe puis copiés pour rester
+  reproductibles ; une bibliothèque `--shared` conserve son chemin
+  final comme `install name`. Validation : test dédié
+  `scripts/run_macos_llvm_tests.sh`, stdlib et parité sur les deux
+  backends, FFI/zlib, PGO et `make test` complets.
 - **FFI et Unsafe** (OD-079) : ligne `unsafe module` en première
   ligne (TOM-PARSE-011 ailleurs), `extern def` sans corps (symbole C
   = nom TOM exact, types scalaires seulement — TOM-TYPE-023), blocs
@@ -1074,6 +1086,9 @@ dans tomc comme les modules 0.5/1.4/1.5, importable par
   construction (clés de variables = identifiants de symboles) ;
   R3(e) n'a pas de cible (aucun fait extrait des motifs de `match`).
 - Non testé sous Windows ; `tomc` reste POSIX.
+- Backend LLVM macOS validé sur Apple Silicon (macOS 27.2, LLVM 18.1.8)
+  uniquement ; Mac Intel non validé. Le backend `--backend native` reste
+  limité à Linux x86-64.
 - **ZÊTA v1** : un paramètre d'entrée par zêta ; pas de zêtas
   génériques ; effets `State`/`Database`/`Network` déclaratifs
   seulement ; trace sur le backend C11 seulement ; graphe limité à

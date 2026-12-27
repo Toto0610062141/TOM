@@ -25,11 +25,20 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$ROOT"
 
 LIBZ=""
-for c in /lib/x86_64-linux-gnu/libz.so /usr/lib/x86_64-linux-gnu/libz.so \
-         /usr/lib/libz.so /usr/local/lib/libz.so; do
-    if [ -e "$c" ]; then LIBZ=$c; break; fi
-done
-if [ -z "$LIBZ" ] || [ ! -f /usr/include/zlib.h ]; then
+ZLIB_H="/usr/include/zlib.h"
+if [ "$(uname -s)" = "Darwin" ]; then
+    SDK=$(xcrun --show-sdk-path 2>/dev/null || true)
+    if [ -n "$SDK" ]; then
+        LIBZ="$SDK/usr/lib/libz.tbd"
+        ZLIB_H="$SDK/usr/include/zlib.h"
+    fi
+else
+    for c in /lib/x86_64-linux-gnu/libz.so /usr/lib/x86_64-linux-gnu/libz.so \
+             /usr/lib/libz.so /usr/local/lib/libz.so; do
+        if [ -e "$c" ]; then LIBZ=$c; break; fi
+    done
+fi
+if [ -z "$LIBZ" ] || [ ! -e "$LIBZ" ] || [ ! -f "$ZLIB_H" ]; then
     echo "ffi zlib : SKIP (libz ou zlib.h absente)"
     exit 0
 fi
