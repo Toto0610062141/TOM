@@ -42,6 +42,31 @@ Prérequis : le C du dépôt compile avec clang (macOS ou Linux) ; libcurl est
 chargée à l'exécution (`dlopen`), donc **aucune option de liaison
 supplémentaire** n'est nécessaire.
 
+## Faire un DMG tout prêt
+
+```sh
+cd chatia
+./empaqueter.sh            # → dist/ChatIA-3.0-universal.dmg (532 Ko)
+./empaqueter.sh 3.1        # autre numéro de version
+```
+
+Le script compile le binaire deux fois (`TOM_CC="clang -arch …"`) puis le
+réunit en binaire universel arm64 + x86_64 avec `lipo`, assemble
+`ChatIA.app` (lanceur qui ouvre une fenêtre Terminal, `Info.plist`, icône
+dessinée par `outils/icone.py`), signe en ad hoc et fabrique le DMG avec
+`hdiutil`. Le DMG contient `ChatIA.app`, un lien vers `Applications` et un
+`Lisez-moi.txt`.
+
+ChatIA est un programme en mode texte : l'application macOS n'est qu'un
+lanceur, l'écran reste le Terminal. `LSUIElement` est vrai, donc pas
+d'icône dans le Dock.
+
+Deux limites, assumées : la signature est ad hoc sans notarisation, donc au
+premier lancement d'un DMG téléchargé macOS demande une confirmation (clic
+droit → Ouvrir, ou `xattr -dr com.apple.quarantine /Applications/ChatIA.app`) ;
+et l'application n'est pas encore un binaire signé d'un compte développeur
+Apple, ce qui interdit une diffusion publique sans notarisation.
+
 ## Vérifier
 
 ```sh
@@ -62,6 +87,7 @@ réponse en flux réelle.
 
 | Fichier | Rôle | Original Java |
 |---|---|---|
+| `empaqueter.sh` · `outils/icone.py` | DMG installable : binaire universel, `ChatIA.app`, icône | (absent de l'original) |
 | `noyau/arguments.tom` | lecture des `--drapeaux` de la ligne de commande | (lecture d'`argv` dans `MainActivity`) |
 | `noyau/chaines.tom` | lignes, remplacement, coupes UTF-8 sûres | (outils dispersés) |
 | `noyau/fournisseurs.tom` | catalogue des IA gratuites, filtres, noms courts | `Fournisseur.java` |
