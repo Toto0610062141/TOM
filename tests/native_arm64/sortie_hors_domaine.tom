@@ -1,0 +1,8 @@
+# Oracle runtime : main rend -1, hors de 0..255 -> TOM-RUN-004, code 101.
+def signe(x: Int) -> Int:
+    if x < 0:
+        return 0 - 1
+    return 1
+
+def main() -> Int:
+    return signe(0 - 42)

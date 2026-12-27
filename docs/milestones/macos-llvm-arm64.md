@@ -6,8 +6,9 @@ Date de validation : 2026-12-27.
 
 OD-102 ajoute au backend `--backend llvm` une cible macOS ARM64 avec
 LLVM 18.1.8. Le langage TOM 1.6, la TOM-IR et le backend C11 restent
-inchangés ; le backend C11 demeure le défaut. Le backend
-`--backend native` reste limité à Linux x86-64.
+inchangés ; le backend C11 demeure le défaut. OD-102 ne modifie pas le
+backend `--backend native` ; son socle macOS arm64 ultérieur (J3) est décrit
+dans `docs/milestones/native-arm64-j3.md`.
 
 La cible Linux x86-64 du backend LLVM conserve son triple, son data
 layout et sa chaîne `llvm-link-18` historiques.
@@ -99,10 +100,11 @@ Validations séparées :
 ## Limites
 
 - Validation sur macOS ARM64 uniquement ; macOS Intel n'est pas validé.
-- Le backend natif `--backend native` reste Linux x86-64.
+- Le backend natif `--backend native` n'est pas modifié par OD-102 ; le
+  socle J3 ajouté séparément ne fait pas partie de ce jalon.
 - Les benchmarks `benches/RESULTATS_MAC_M1.md` ne font pas partie de ce
-  correctif ; la baseline doit être réactualisée sur la toolchain finale
-  LLVM 18 sans LTO. Une comparaison LTO ultérieure reste une expérience
+  correctif ; la baseline a été réactualisée séparément sur LLVM 18 sans
+  LTO (`8f623de`). Une comparaison LTO ultérieure reste une expérience
   séparée.
 - Les sources Markdown de documentation sont mises à jour, mais les PDF
   n'ont pas été régénérés : `reportlab` n'est pas installé sur cette

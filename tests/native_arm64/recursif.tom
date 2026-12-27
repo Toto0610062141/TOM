@@ -1,0 +1,8 @@
+# Oracle manuel : fib(10) = 55 ; valide aussi la preservation de x30.
+def fib(n: Int) -> Int:
+    if n < 2:
+        return n
+    return fib(n - 1) + fib(n - 2)
+
+def main() -> Int:
+    return fib(10)

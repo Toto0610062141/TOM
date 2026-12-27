@@ -114,6 +114,7 @@ différence établie.
 ## Limite du jalon
 
 J1 est validé : C11 et LLVM 18 produisent et exécutent de l'arm64 natif sur
-M1. J2 sous Rosetta a été sauté. Le backend `--backend native` reste le
-générateur x86-64 historique ; `nativegen_arm64.c` du jalon J3 n'existe pas
-encore et n'entre pas dans ces mesures.
+M1. J2 sous Rosetta a été sauté. Au moment de ces mesures, le backend
+`--backend native` était le générateur x86-64 historique et
+`nativegen_arm64.c` n'existait pas encore. Le socle J3 ajouté ultérieurement
+n'entre pas dans ces mesures.

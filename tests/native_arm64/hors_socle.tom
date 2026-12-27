@@ -1,0 +1,4 @@
+# Les chaînes sont hors du socle J3 : native doit rendre TOM-BUILD-006.
+def main() -> Int:
+    let _r = stdout_write("hors socle\n")
+    return 0

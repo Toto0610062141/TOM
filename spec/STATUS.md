@@ -1,6 +1,14 @@
 # État de la spécification TOM
 
-Révision 2026-12-27 (OD-102 « LLVM macOS ARM64 » implémenté :
+Révision 2026-12-27 (J3 « socle natif macOS arm64 » implémenté :
+`nativegen_arm64.c` émet du Mach-O AArch64 pour les fonctions Int,
+jusqu'à huit paramètres, les emplacements Int/Bool, les appels directs,
+l'arithmétique vérifiée ou prouvée PGO, les comparaisons et les
+branchements ; les formes hors socle sont refusées par TOM-BUILD-006 ;
+`make test` complet exit 0 et harnais macOS dédié 9/9 verts ; aucun
+changement du langage TOM 1.6 ;
+rapport `docs/milestones/native-arm64-j3.md`) ;
+révision antérieure 2026-12-27 (OD-102 « LLVM macOS ARM64 » implémenté :
 `--backend llvm` produit des exécutables Mach-O ARM64 avec LLVM 18.1.8 ;
 détection Homebrew, cible native choisie par Clang 18, ABI AAPCS64
 (`sret`, `Option[String]` = `[2 x i64]`), reproductibilité Mach-O et
@@ -1063,11 +1071,39 @@ compilateur : **1.0.0**. Critère central atteint et prouvé :
   `tests/stdlib/flow/hors-corpus-od078/`. Statut « Testée (Linux) »
   inchangé.
 
+## Socle natif macOS ARM64 livré le 2026-12-27 — J3
+
+- **Cible validée** : macOS 27.2 sur Apple Silicon, assemblage et liaison
+  par Apple clang. `compiler/backend_native/nativegen_arm64.c` est sélectionné
+  par le pilote uniquement sous macOS arm64 ; le générateur x86-64 historique
+  reste inchangé sur les autres cibles.
+- **Socle** : fonctions Int avec zéro à huit paramètres (x0–x7), valeurs
+  Int/Bool en emplacements de pile de huit octets, constantes Int64 par
+  movz/movk, appels TOM directs, aides arithmétiques du runtime, formes natives
+  prouvées PGO, comparaisons, branchements, retours et point d'entrée C.
+  Prologue/épilogue `stp`/`ldp x29, x30`, symboles Mach-O préfixés par `_`,
+  labels assembleur-locaux `L…` et adresse du chemin source par
+  `adrp`/`add @PAGEOFF`.
+- **Refus explicite** : types utilisateur, agrégats, chaînes, UInt/Float,
+  FFI, exports, fermetures et retain/release sont hors J3 et produisent
+  TOM-BUILD-006. Maximum de 256 emplacements par fonction et huit paramètres ;
+  aucun repli silencieux vers C11/LLVM.
+- **Validation** : `make test` complet exit 0 ;
+  `scripts/run_macos_native_arm64_tests.sh` — 9 PASS, 0 FAIL. Sept programmes
+  comparés à C11 et LLVM en mode par défaut et `--no-pgo --no-opt` (codes,
+  stdout, stderr), refus d'une chaîne hors socle, déterminisme de l'assembleur
+  et du binaire, patrons Mach-O/AArch64. Le harnais est branché dans `make test`
+  et ignoré hors macOS arm64 ou sans LLVM 18 Homebrew. Rapport
+  `docs/milestones/native-arm64-j3.md`.
+- **Limites** : J4-J5 restent à faire pour les agrégats et le reste du langage ;
+  aucune mesure de performance du backend natif arm64 n'est revendiquée à J3.
+
 ## Portage macOS ARM64 livré le 2026-12-27 — backend LLVM (OD-102)
 
 - **Cible validée** : macOS 27.2 sur Apple Silicon (`arm64`), LLVM 18.1.8
-  Homebrew (`clang-18`, `llvm-link`). Le backend C11 reste le défaut ; le
-  backend `--backend native` reste limité à Linux x86-64.
+  Homebrew (`clang-18`, `llvm-link`). Le backend C11 reste le défaut ;
+  OD-102 ne modifie pas le backend `--backend native` (le socle J3 est
+  documenté séparément ci-dessus).
 - **Outillage** : recherche de `clang-18` et `llvm-link-18` dans `PATH`,
   puis repli macOS sur `/opt/homebrew/opt/llvm@18/bin` et
   `/usr/local/opt/llvm@18/bin` ; `llvm-link` non suffixé n'est accepté
@@ -1085,12 +1121,13 @@ compilateur : **1.0.0**. Critère central atteint et prouvé :
   chemin final comme `install name`.
 - **Validation** : `make test` exit 0 — lexer 67, parser 125, compilateur
   337, modules 13, stdlib 98, macOS 13, `tomc test` 3, contrats 61, IR 39,
-  Optimizer 13, parité 42, ZÊTA 19, FFI 36, exports 8, zlib 2, lint 16,
+  Optimizer 13, parité 42, ZÊTA 19, FFI 36, exports 8, zlib 2, lint 17,
   format 58, outillage 370, manifeste 15, auto-hébergement 41 ; PGO
   séparé 22/22. Les deux backends C11 et LLVM passent la stdlib, la
   parité, la FFI et zlib.
 - **Limites** : portage validé sur macOS ARM64 uniquement, pas sur Mac
-  Intel ; backend natif inchangé ; rapport `docs/milestones/macos-llvm-arm64.md`.
+  Intel ; backend natif inchangé par OD-102 ; rapport
+  `docs/milestones/macos-llvm-arm64.md`.
 
 ## Baseline vérifiée le 2026-12-09 (étape 0 de la mission 0.1 → 1.0)
 

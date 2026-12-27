@@ -26,6 +26,11 @@
 #include "../backend_c11/codegen.h"
 #include "../backend_llvm/llvmgen.h"
 #include "../backend_native/nativegen.h"
+#if defined(__APPLE__) && defined(__MACH__) && \
+    (defined(__aarch64__) || defined(__arm64__))
+#include "../backend_native/nativegen_arm64.h"
+#define TOM_NATMAC_ARM64 1
+#endif
 #include "../diag/diag.h"
 #include "../fmt/fmt.h"
 #include "../ir/ir.h"
@@ -142,8 +147,8 @@ static void usage(void) {
           "  tomc --help\n\n"
           "--link est répétable (build et run) ; --emit-c exige le backend\n"
           "c11, --emit-llvm le backend llvm et --emit-asm le backend\n"
-          "natif (2.0 : assembleur x86-64 émis depuis la TOM-IR, assemblé\n"
-          "et lié par les outils système ; Linux x86-64 seulement).\n"
+          "natif (2.0 : assembleur x86-64 ou arm64 émis depuis la TOM-IR,\n"
+          "assemblé et lié par les outils système ; macOS arm64 : socle J3 Int).\n"
           "--no-pgo (build, run, ir) désactive le Proof-Guided Optimization\n"
           "(1.2, OD-096) : émission intégralement vérifiée, comme en 1.1.2.\n"
           "--no-opt (build, run, ir) désactive la couche TOM Optimizer\n"
@@ -659,7 +664,11 @@ static int emit_and_native(TomProgramLoad *pl, const char *tmpdir, const char *e
     const TomNode *main_fn = pl->prog.entry->res.main_fn;
     int mline = main_fn ? (int)main_fn->span.line : 1;
     int mcol = main_fn ? (int)main_fn->span.column : 1;
+#ifdef TOM_NATMAC_ARM64
+    bool gen_ok = tom_nativegen_arm64(f, irm, pl->prog.entry->path, mline, mcol);
+#else
     bool gen_ok = tom_nativegen(f, irm, pl->prog.entry->path, mline, mcol);
+#endif
     tom_ir_free(irm);
     if (fclose(f) != 0) gen_ok = false;
     if (!gen_ok) {
@@ -696,10 +705,28 @@ static int emit_and_native(TomProgramLoad *pl, const char *tmpdir, const char *e
     /* 3. Chaîne d'outils système : runtime en objet, puis assemblage
      * et liens du .s produit. */
     {
+        const char *link_exe = exe_path;
+#ifdef TOM_NATMAC_ARM64
+        /* Comme pour LLVM et C11 sous Darwin, ld64 fait dépendre l'UUID
+         * et la signature ad hoc du nom de sortie : lier sous un nom fixe. */
+        char fixed_exe[8192];
+        if ((size_t)snprintf(fixed_exe, sizeof fixed_exe, "%s/programme", tmpdir) >=
+            sizeof fixed_exe) {
+            build_diag(diags, "TOM-BUILD-006", "chemin temporaire trop long", tmpdir);
+            print_diags(pl, json);
+            return EXIT_CC;
+        }
+        link_exe = fixed_exe;
+#endif
         char ccbuf[1024];
         char *a1[24];
         int n1 = cc_prefix(a1, 12, ccbuf, sizeof ccbuf);
         a1[n1++] = "-O2";
+#ifdef TOM_NATMAC_ARM64
+        /* Les globales autrefois « static » du runtime ne doivent pas
+         * devenir des communs suralignés dans __DATA,__common (ld Darwin). */
+        a1[n1++] = "-fno-common";
+#endif
         a1[n1++] = "-c";
         a1[n1++] = "-Dstatic=";
         a1[n1++] = "-Dinline=";
@@ -714,13 +741,23 @@ static int emit_and_native(TomProgramLoad *pl, const char *tmpdir, const char *e
         int n2 = cc_prefix(a2, 12, ccbuf2, sizeof ccbuf2);
         a2[n2++] = "-O2";
         a2[n2++] = "-o";
-        a2[n2++] = (char *)exe_path;
+        a2[n2++] = (char *)link_exe;
         a2[n2++] = spath;
         a2[n2++] = rto;
         for (int i = 0; i < nlinks && n2 < 52; i++) a2[n2++] = (char *)links[i];
         a2[n2++] = "-lm";
         a2[n2] = NULL;
         if (native_step(pl, a2, json) != EXIT_OK) return EXIT_CC;
+#ifdef TOM_NATMAC_ARM64
+        if (!copy_executable(link_exe, exe_path)) {
+            build_diag(diags, "TOM-BUILD-006", "écriture de l'exécutable impossible", exe_path);
+            print_diags(pl, json);
+            remove(link_exe);
+            remove(exe_path);
+            return EXIT_CC;
+        }
+        remove(link_exe);
+#endif
     }
     return EXIT_OK;
 }
@@ -739,7 +776,11 @@ static void build_native_command(char *cmd, size_t cap, const char *exe, const c
         if (k > 0 && !cmd_append(cmd, cap, &k, " ")) break;
         if (!cmd_append(cmd, cap, &k, t)) break;
     }
-    cmd_append(cmd, cap, &k, " -O2 -c -Dstatic= -Dinline= -w runtime.c -o runtime.o ; ");
+    cmd_append(cmd, cap, &k, " -O2 ");
+#ifdef TOM_NATMAC_ARM64
+    cmd_append(cmd, cap, &k, "-fno-common ");
+#endif
+    cmd_append(cmd, cap, &k, "-c -Dstatic= -Dinline= -w runtime.c -o runtime.o ; ");
     {
         char ccbuf2[1024];
         snprintf(ccbuf2, sizeof ccbuf2, "%s", cc_env);
@@ -1499,7 +1540,7 @@ static int cmd_build(const char *path, const char *out, const char *emit_c, cons
         {
             char p2[8192];
             const char *names[] = {"programme.s", "runtime.c", "tom_runtime.h", "runtime.o",
-                                   NULL};
+                                   "programme", NULL};
             for (int i = 0; names[i]; i++) {
                 snprintf(p2, sizeof p2, "%s/%s", tmpdir, names[i]);
                 remove(p2);

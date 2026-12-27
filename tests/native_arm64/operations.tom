@@ -1,0 +1,23 @@
+# Oracles manuels :
+# calculer(20, 4) : ((20-4)*2)/3 = 10, 10%5 = 0, -0 = 0 -> 1.
+# calculer(20, 6) : ((20-6)*2)/3 = 9, 9%5 = 4, -4 < 0 -> 9.
+# main : 1 + 9 = 10. Couvre aussi eq, not, idivn/imodn/inegn en PGO
+# et un Bool mutable (alloc/store/load Bool) dans le mode vérifié.
+def calculer(a: Int, b: Int) -> Int:
+    let mut r = a - b
+    r = r * 2
+    r = r / 3
+    r = r % 5
+    r = -r
+    if r == 0:
+        return 1
+    if not (r < 0):
+        return 7
+    return 9
+
+def main() -> Int:
+    let mut drapeau = true
+    drapeau = false
+    if drapeau:
+        return 99
+    return calculer(20, 4) + calculer(20, 6)

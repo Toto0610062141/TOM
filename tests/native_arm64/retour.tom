@@ -1,0 +1,3 @@
+# Oracle manuel : main rend la constante 42.
+def main() -> Int:
+    return 42

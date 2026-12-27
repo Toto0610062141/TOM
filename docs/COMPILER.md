@@ -1018,10 +1018,16 @@ dans tomc comme les modules 0.5/1.4/1.5, importable par
   (`tom_ir_build`, après PGO et TOM Optimizer — pas de septième
   passe), puis assemble et lie par les outils système (`cc`
   pilote as/ld) avec le runtime C compilé en objet (même parade
-  que LLVM : `-Dstatic= -Dinline=`). Linux x86-64 seulement ;
-  Windows reste servi par le chemin C11 + mingw. Le langage ne
+  que LLVM : `-Dstatic= -Dinline=`). Le générateur x86-64 historique
+  vise Linux x86-64 ; Windows reste servi par le chemin C11 + mingw. Le langage ne
   change pas (TOM 1.6) : seule la chaîne de production gagne une
   voie indépendante de tout compilateur C tiers pour l'émission.
+- **Socle macOS arm64 (J3)** : `nativegen_arm64.c` consomme la même IR et
+  émet du Mach-O AArch64 pour les fonctions Int, jusqu'à huit paramètres,
+  les emplacements Int/Bool, les appels directs, l'arithmétique vérifiée ou
+  prouvée PGO, les comparaisons et les branchements. Les agrégats, chaînes,
+  flottants, FFI, fermetures et comptages de références sont refusés par
+  TOM-BUILD-006 en attendant J4-J5 ; le générateur x86-64 est inchangé.
 - **Surface CLI** : `--backend native` (build et run),
   `--emit-asm <fichier.s>` (build seulement), manifeste de build
   supporté (`c_sha256` = empreinte de l'assembleur produit,
@@ -1029,7 +1035,7 @@ dans tomc comme les modules 0.5/1.4/1.5, importable par
   explicitement avec ce backend ; tout refus de forme ou échec
   d'outillage est **TOM-BUILD-006** (spec/diagnostics.toml), code
   de sortie 3 — jamais de silence.
-- **Couverture** : langage complet — scalaires, tableaux et
+- **Couverture x86-64** : langage complet — scalaires, tableaux et
   chaînes, structs, enums, Option/Result en valeur, génériques
   (dont imbriqués : le natif couvre X146, que LLVM refuse encore,
   frontière OD-078), fermetures et callbacks, bibliothèque

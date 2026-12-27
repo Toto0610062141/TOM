@@ -1,0 +1,7 @@
+# Oracle manuel : 1 + 2 + 3 + 4 + 5 + 6 + 7 + 8 = 36.
+# Les huit paramètres occupent x0--x7 en AAPCS64.
+def somme8(a: Int, b: Int, c: Int, d: Int, e: Int, f: Int, g: Int, h: Int) -> Int:
+    return a + b + c + d + e + f + g + h
+
+def main() -> Int:
+    return somme8(1, 2, 3, 4, 5, 6, 7, 8)

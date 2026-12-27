@@ -1,0 +1,11 @@
+# Oracle manuel : la boucle additionne 0 + 1 + 2 + 3 = 6.
+def somme(n: Int) -> Int:
+    let mut total = 0
+    let mut i = 0
+    while i < n:
+        total += i
+        i += 1
+    return total
+
+def main() -> Int:
+    return somme(4)

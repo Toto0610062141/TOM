@@ -1,0 +1,6 @@
+# Oracle runtime : INT64_MAX + 1 doit échouer avec TOM-RUN-001, code 101.
+def ajouter(a: Int, b: Int) -> Int:
+    return a + b
+
+def main() -> Int:
+    return ajouter(9223372036854775807, 1)

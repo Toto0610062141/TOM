@@ -3,8 +3,9 @@
 Guide de contribution : comment obtenir un compilateur TOM complet à
 partir des seules sources du kit, et comment prouver que le
 compilateur s'auto-héberge. Statut de test : **Linux x86-64 et macOS
-ARM64** (C11 et LLVM ; le backend natif reste limité à Linux x86-64) ;
-la chaîne n'a jamais été exécutée sous Windows.
+ARM64** (C11 et LLVM ; générateur natif x86-64 historique et socle J3
+Int du backend natif sur macOS arm64) ; la chaîne n'a jamais été
+exécutée sous Windows.
 
 ## Prérequis
 

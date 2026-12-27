@@ -23,8 +23,8 @@ usage :
 
 --link est répétable (build et run) ; --emit-c exige le backend
 c11, --emit-llvm le backend llvm et --emit-asm le backend
-natif (2.0 : assembleur x86-64 émis depuis la TOM-IR, assemblé
-et lié par les outils système ; Linux x86-64 seulement).
+natif (2.0 : assembleur x86-64 ou arm64 émis depuis la TOM-IR,
+assemblé et lié par les outils système ; macOS arm64 : socle J3 Int).
 --no-pgo (build, run, ir) désactive le Proof-Guided Optimization
 (1.2, OD-096) : émission intégralement vérifiée, comme en 1.1.2.
 --no-opt (build, run, ir) désactive la couche TOM Optimizer
