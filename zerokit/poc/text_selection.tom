@@ -1,0 +1,1053 @@
+# text_selection.tom — port TOM de TextSelection.swift (ZeroKit)
+# (OskarGroth/ZeroKit, Sources/ZeroKitCore/Input/TextSelection.swift,
+# commit d1960d9f5560425f554ef22cd322b2258c946773)
+#
+# Région de texte sélectionnable multi-lignes à coordonnées document
+# stables (indexBloc, offset UTF-16), survivant au défilement virtualisé
+# et au re-wrap : enregistrement des lignes avec offsets UTF-16
+# automatiques/explicites, glisser-sélection (drag) avec hit-testing,
+# mots sous le curseur (double-clic, y compris runs stylés), texte
+# sélectionné multi-blocs avec resolver optionnel et plafond maxBlocks,
+# rectangles de sélection et de recherche ⌘F insensible à la casse.
+# Miroir de NativeTextSelection.
+#
+# Construction incrémentale par tranches validées (vertical slices) :
+#   tranche 1 : types de base, mesure monospace, beginFrame/register ;
+#   tranche 2 : hit-testing, drag, cache et assemblage des blocs ;
+#   tranche 3 : mots (wordAt/selectWord) et texte sélectionné ;
+#   tranche 4 : rectangles de sélection et de recherche.
+#
+# ÉCARTS v1 DOCUMENTÉS (aucun n'est dissimulé) :
+#   1. MESURE — CoreText/GlyphAtlas sont remplacés par une abstraction
+#      monospace documentée : avance = 0,6 × taille_pt par unité UTF-16,
+#      indépendante du rôle (garde-fou : avance <= 0 -> indice 0).
+#      x_offset_texte = index borné à [0, n] × avance ;
+#      indice_caractere_texte = floor(x / avance) borné à [0, n]
+#      (approximation du hit-testing CTLineGetStringIndexForPosition,
+#      qui peut rendre kCFNotFound au-delà de la ligne : borné à n ici,
+#      puis wordAt ramène à n-1 comme le Swift).
+#   2. CASSE — la recherche « insensible à la casse » (NSString
+#      .caseInsensitive) est approchée par un pliage ASCII + Latin-1
+#      (A-Z et À-Þ sauf ×) ; au-delà (grec, cyrillique, pliages
+#      spéciaux Unicode) ce n'est PAS porté. Conséquence : la longueur
+#      d'une correspondance vaut toujours la longueur de la requête en
+#      unités UTF-16 (pliage 1:1), alors que NSString peut rendre une
+#      longueur différente.
+#   3. MOTS — isWordUnit (CharacterSet.alphanumerics + '_' + '-') est
+#      approché : alphanumériques = ASCII + Latin-1 (0xC0-0xFF sauf
+#      0xD7 '×' et 0xF7 '÷') ; les autres scripts (CJK, arabe, etc.)
+#      ne sont PAS des unités de mot en v1.
+#   4. DICTIONNAIRES — les [Int: ...] Swift (nextAutoOffsetByBlock,
+#      cachedBlockTexts, regroupement par bloc) deviennent des tableaux
+#      linéaires documentés (EntreeAuto, EntreeCache, GroupeBloc),
+#      recherche O(n) — suffisant pour des vues virtualisées.
+#   5. CLASSE -> VALEUR — NativeTextSelection (final class mutable)
+#      devient une struct : chaque opération REND un nouvel état
+#      (même patron que etat_editeur.tom).
+#   6. RESOLVER OPTIONNEL — Option[fn(...)] est refusé par le backend
+#      LLVM (TOM-BUILD-004, périmètre OD-078) : le resolveBlockText
+#      optionnel de selectedText est modélisé par DEUX points d'entrée,
+#      texte_selectionne (sans resolver) et texte_selectionne_avec
+#      (resolver fn(Int) -> Option[String]) ; sémantiquement équivalent
+#      au Swift (closure absente ou résultat nil -> repli sur les
+#      lignes visibles puis sur le cache).
+#   7. maxBlocks: Int? -> Option[Int] (None = aucun plafond).
+#   8. beginDrag rend un Bool en Swift ; ici l'état rendu porte
+#      en_glisser (false = point manqué, la sélection ayant été effacée
+#      par effacer, comme clear()).
+#   9. GÉOMÉTRIE — CGRect/CGPoint -> flex_layout.Rect + Point local ;
+#      rect.insetBy(dx: -4, dy: -2).contains(pt) -> rect_etendu_contient
+#      (rectangle ÉLARGI de 4 pt en x et 2 pt en y ; bords min inclus,
+#      max exclus, comme CGRectContainsPoint).
+#  10. UTF-16 — longueurs et sous-chaînes NSString passent par
+#      tampon_texte.utf16_de_chaine / chaine_de_utf16 : jamais d'octets
+#      UTF-8 confondus avec des unités UTF-16.
+#  11. VISIBILITÉ — RegisteredLine et les structures de dictionnaires
+#      sont pub (TOM n'a pas de champs privés) ; hitAnchor, xOffset,
+#      characterIndex (privés en Swift) et les accesseurs d'offsets
+#      résolus sont publics pour les tests.
+#  12. TUPLES — wordAt -> MotTrouve ; selectWord -> ResultatSelectionMot
+#      (nouvel état + résultat optionnel, la classe Swift mutant en place).
+#  13. TRI — assembler_texte_bloc trie par insertion stable (listes
+#      courtes) au lieu de sorted().
+#  14. FontRole -> constantes Int (rôle conservé comme DONNÉE, sans
+#      effet sur la mesure monospace v1) ; LineJoinSeparator -> enum
+#      JointureLigne + constructeurs jointure_*.
+#  15. selectedText joint les morceaux par "\n" (pieces.joined), fidèle
+#      au Swift, quels que soient les séparateurs réels des lignes.
+#  16. beginFrame ne vide PAS le cache (fidèle au Swift) : le cache
+#      survit au frame suivant et sert de repli quand un bloc n'a plus
+#      d'entrées visibles.
+#  17. ROBUSTESSE LOCALE — sous_chaine_utf16 borne les plages hors domaine
+#      au lieu de lever NSRangeException comme NSString. selectedText borne
+#      déjà ses plages comme le Swift : cet écart ne change pas son résultat.
+import flex_layout
+import tampon_texte
+
+# ---------------------------------------------------------------------------
+# Rôles de fonte (miroir de l'enum FontRole:Int ; littéraux stables car les
+# bras de match exigent des littéraux). En v1 le rôle est une donnée : la
+# mesure monospace n'en dépend pas.
+# ---------------------------------------------------------------------------
+pub def ROLE_REGULIER() -> Int:
+    return 0
+
+pub def ROLE_MOYEN() -> Int:
+    return 1
+
+pub def ROLE_SEMIGRAS() -> Int:
+    return 2
+
+pub def ROLE_GRAS() -> Int:
+    return 3
+
+pub def ROLE_LOURD() -> Int:
+    return 4
+
+pub def ROLE_ITALIQUE() -> Int:
+    return 5
+
+pub def ROLE_MONO() -> Int:
+    return 6
+
+pub def ROLE_MONO_MOYEN() -> Int:
+    return 7
+
+pub def ROLE_SERIF_MOYEN() -> Int:
+    return 8
+
+pub def ROLE_SERIF_REGULIER() -> Int:
+    return 9
+
+pub def ROLE_SERIF_SEMIGRAS() -> Int:
+    return 10
+
+pub def ROLE_SERIF_GRAS() -> Int:
+    return 11
+
+# ---------------------------------------------------------------------------
+# Types
+# ---------------------------------------------------------------------------
+# Point en points de vue (miroir de CGPoint).
+pub struct Point:
+    x: Float
+    y: Float
+
+# Séparateur de jointure de fin de ligne (miroir de LineJoinSeparator).
+pub enum JointureLigne:
+    SautLigne          # .newline : "\n"
+    Vide               # .empty   : ""
+    Texte(String)      # .text(s) ; .space = Texte(" ")
+
+# Run stylé exact dans une LigneSelectable (miroir de SelectableRun :
+# gras/italique/pastilles de code inline à géométrie mixte).
+pub struct RunSelectable:
+    texte: String
+    x_decalage_pt: Float     # xOffsetPt : X relatif à rect_pt.x de la ligne
+    largeur_pt: Float        # widthPt : avance totale (padding inclus)
+    inset_texte_pt: Float    # textInsetPt : début réel des glyphes dans le run
+    role: Int
+    taille_pt: Float         # sizePt
+
+# Ligne sélectionnable en lecture seule (miroir de SelectableLine).
+pub struct LigneSelectable:
+    id_bloc: String
+    index_bloc: Int
+    ordinal_ligne: Int
+    debut_bloc_utf16: Option[Int]   # blockUTF16Start ; None = auto-accumulé
+    texte: String
+    rect_pt: flex_layout.Rect
+    role: Int
+    taille_pt: Float
+    jointure_finale: JointureLigne  # trailingJoin
+    runs: Array[RunSelectable]      # géométrie stylée optionnelle
+
+# Ancre en coordonnées document stables (miroir de TextSelectionAnchor).
+pub struct AncreSelection:
+    index_bloc: Int
+    offset_utf16: Int
+
+# Ligne enregistrée (miroir de RegisteredLine, privé en Swift).
+pub struct LigneEnregistree:
+    ligne: LigneSelectable
+    debut_bloc_resolu: Int          # resolvedBlockUTF16Start
+    longueur_utf16: Int
+
+# Entrée de nextAutoOffsetByBlock (tableau linéaire documenté, écart 4).
+pub struct EntreeAuto:
+    index_bloc: Int
+    prochain_offset: Int
+
+# Entrée du cache cachedBlockTexts (tableau linéaire documenté, écart 4).
+pub struct EntreeCache:
+    index_bloc: Int
+    texte: String
+
+# Groupe d'entrées d'un même bloc (miroir de [Int: [RegisteredLine]]).
+pub struct GroupeBloc:
+    index_bloc: Int
+    entrees: Array[LigneEnregistree]
+
+# État de sélection native (miroir de NativeTextSelection ; sémantique de
+# valeur : chaque opération rend un nouvel état, écart 5).
+pub struct SelectionNative:
+    entrees: Array[LigneEnregistree]
+    autos: Array[EntreeAuto]
+    cache: Array[EntreeCache]
+    ancre: Option[AncreSelection]
+    tete: Option[AncreSelection]
+    en_glisser: Bool                # isDragging
+    requete_recherche: String       # searchQuery
+
+# Résultat de mot_a (miroir du tuple (word, anchor, head, rectPt)).
+pub struct MotTrouve:
+    mot: String
+    ancre: AncreSelection
+    tete: AncreSelection
+    rect_pt: flex_layout.Rect
+
+# Résultat de selectionner_mot (miroir du tuple (word, rectPt)).
+pub struct MotSelectionne:
+    mot: String
+    rect_pt: flex_layout.Rect
+
+# Retour de selectionner_mot : nouvel état + résultat optionnel (écart 12).
+pub struct ResultatSelectionMot:
+    etat: SelectionNative
+    trouve: Option[MotSelectionne]
+
+# ---------------------------------------------------------------------------
+# Constructeurs (les inits Swift à paramètres par défaut deviennent des
+# fonctions explicites : TOM n'a pas d'arguments par défaut)
+# ---------------------------------------------------------------------------
+pub def point(x: Float, y: Float) -> Point:
+    return Point(x, y)
+
+pub def jointure_saut() -> JointureLigne:
+    return SautLigne
+
+pub def jointure_vide() -> JointureLigne:
+    return Vide
+
+pub def jointure_texte(s: String) -> JointureLigne:
+    return Texte(s)
+
+# Miroir de LineJoinSeparator.space.
+pub def jointure_espace() -> JointureLigne:
+    return Texte(" ")
+
+pub def run_complet(texte: String, x_decalage_pt: Float, largeur_pt: Float, inset_texte_pt: Float, role: Int, taille_pt: Float) -> RunSelectable:
+    return RunSelectable(texte, x_decalage_pt, largeur_pt, inset_texte_pt, role, taille_pt)
+
+# textInsetPt = 0 par défaut en Swift.
+pub def run_simple(texte: String, x_decalage_pt: Float, largeur_pt: Float, role: Int, taille_pt: Float) -> RunSelectable:
+    return RunSelectable(texte, x_decalage_pt, largeur_pt, 0.0, role, taille_pt)
+
+# Init complet de SelectableLine.
+pub def ligne_complete(id_bloc: String, index_bloc: Int, ordinal_ligne: Int, debut_bloc_utf16: Option[Int], texte: String, rect_pt: flex_layout.Rect, role: Int, taille_pt: Float, jointure_finale: JointureLigne, runs: Array[RunSelectable]) -> LigneSelectable:
+    return LigneSelectable(id_bloc, index_bloc, ordinal_ligne, debut_bloc_utf16, texte, rect_pt, role, taille_pt, jointure_finale, runs)
+
+# Valeurs par défaut Swift : blockIndex = 0, blockUTF16Start = nil,
+# trailingJoin = .newline, runs = [].
+pub def ligne_simple(id_bloc: String, ordinal_ligne: Int, texte: String, rect_pt: flex_layout.Rect, role: Int, taille_pt: Float) -> LigneSelectable:
+    return LigneSelectable(id_bloc, 0, ordinal_ligne, None, texte, rect_pt, role, taille_pt, SautLigne, array_new[RunSelectable]())
+
+# ---------------------------------------------------------------------------
+# Aides numériques
+# ---------------------------------------------------------------------------
+def imin(a: Int, b: Int) -> Int:
+    if a < b:
+        return a
+    return b
+
+def imax(a: Int, b: Int) -> Int:
+    if a > b:
+        return a
+    return b
+
+def fmin(a: Float, b: Float) -> Float:
+    if a < b:
+        return a
+    return b
+
+def fmax(a: Float, b: Float) -> Float:
+    if a > b:
+        return a
+    return b
+
+def fabs(x: Float) -> Float:
+    if x < 0.0:
+        return -x
+    return x
+
+# Addition UInt (même patron que tampon_texte.tom : pas d'avertissement
+# de débordement sur les opérations de bits).
+def uint_plus(a: UInt, b: UInt) -> UInt:
+    return a + b
+
+# ---------------------------------------------------------------------------
+# UTF-16 (jamais d'octets UTF-8 confondus avec des unités UTF-16, écart 10)
+# ---------------------------------------------------------------------------
+# Longueur en unités UTF-16 (miroir de (s as NSString).length).
+pub def longueur_utf16(s: String) -> Int:
+    return array_len[UInt](tampon_texte.utf16_de_chaine(s))
+
+# Tranche d'unités [debut, debut+longueur) bornée -> chaîne.
+def tranche_unites(unites: Array[UInt], debut: Int, longueur: Int) -> String:
+    let n = array_len[UInt](unites)
+    let d = imax(0, imin(n, debut))
+    let reste = imin(longueur, n - d)
+    let f = d + imax(0, reste)
+    let mut tranche = array_new[UInt]()
+    let mut i = d
+    while i < f:
+        let u = unites[i]
+        # NSString.substring peut couper une paire de substituts. Au pont
+        # vers String, chaque substitut isolé devient U+FFFD (oracle
+        # Foundation vérifié sur macOS) : ne pas laisser le codec UTF-8
+        # rejeter toute la tranche. Correction locale à TextSelection pour
+        # ne pas modifier le module partagé tampon_texte.
+        if u >= int_to_uint(55296) and u <= int_to_uint(56319):
+            if i + 1 < f:
+                let v = unites[i + 1]
+                if v >= int_to_uint(56320) and v <= int_to_uint(57343):
+                    tranche = array_push[UInt](tranche, u)
+                    tranche = array_push[UInt](tranche, v)
+                    i = i + 2
+                    continue
+            tranche = array_push[UInt](tranche, int_to_uint(65533))
+            i = i + 1
+            continue
+        if u >= int_to_uint(56320) and u <= int_to_uint(57343):
+            tranche = array_push[UInt](tranche, int_to_uint(65533))
+            i = i + 1
+            continue
+        tranche = array_push[UInt](tranche, u)
+        i = i + 1
+    return tampon_texte.chaine_de_utf16(tranche)
+
+# Sous-chaîne par plage UTF-16. Les plages valides mirorent
+# ns.substring(with:) ; les plages hors domaine sont bornées par robustesse
+# locale (écart 17), alors que NSString lèverait NSRangeException.
+pub def sous_chaine_utf16(s: String, debut: Int, longueur: Int) -> String:
+    return tranche_unites(tampon_texte.utf16_de_chaine(s), debut, longueur)
+
+# ---------------------------------------------------------------------------
+# Mesure monospace documentée (remplace CoreText/GlyphAtlas, écart 1)
+# ---------------------------------------------------------------------------
+# Avance d'une unité UTF-16 en points : 0,6 × taille_pt, indépendante du
+# rôle. Garde-fou : taille <= 0 -> avance <= 0 (indice rendu 0 en amont).
+pub def avance_unite(taille_pt: Float) -> Float:
+    return 0.6 * taille_pt
+
+# Décalage X d'un indice UTF-16 dans un texte simple (miroir de
+# GlyphAtlas.xOffset ; index borné à [0, longueur], texte vide -> 0).
+pub def x_offset_texte(texte: String, index_utf16: Int, taille_pt: Float) -> Float:
+    let n = longueur_utf16(texte)
+    if n == 0:
+        return 0.0
+    let c = imax(0, imin(n, index_utf16))
+    return int_to_float(c) * avance_unite(taille_pt)
+
+# Indice UTF-16 au point x local (miroir de GlyphAtlas.characterIndex ;
+# approximation documentée : floor(x / avance) borné à [0, n] ; x <= 0 -> 0).
+pub def indice_caractere_texte(texte: String, x_pt: Float, taille_pt: Float) -> Int:
+    let n = longueur_utf16(texte)
+    if n == 0:
+        return 0
+    if x_pt <= 0.0:
+        return 0
+    let adv = avance_unite(taille_pt)
+    if adv <= 0.0:
+        return 0
+    let brut = float_to_int(floor(x_pt / adv))
+    return imax(0, imin(n, brut))
+
+# ---------------------------------------------------------------------------
+# xOffset / characterIndex tenant compte des runs stylés (écart 11 : publics
+# pour les tests ; privés en Swift). La mesure reste monospace (écart 1).
+# ---------------------------------------------------------------------------
+# xOffset(in:utf16Index:) : texte simple si pas de runs, sinon parcours
+# des runs (bornes de run : <= curseur -> début du run ; == fin -> fin du
+# run ; au-delà du dernier -> xOffsetPt + widthPt du dernier run).
+pub def x_offset_ligne(ligne: LigneSelectable, index_utf16: Int) -> Float:
+    let runs = ligne.runs
+    let n_runs = array_len[RunSelectable](runs)
+    if n_runs == 0:
+        return x_offset_texte(ligne.texte, index_utf16, ligne.taille_pt)
+    let mut curseur = 0
+    let mut i = 0
+    while i < n_runs:
+        let run = runs[i]
+        let run_len = longueur_utf16(run.texte)
+        if index_utf16 <= curseur:
+            return run.x_decalage_pt + run.inset_texte_pt
+        if index_utf16 < curseur + run_len:
+            let local = index_utf16 - curseur
+            return run.x_decalage_pt + run.inset_texte_pt + x_offset_texte(run.texte, local, run.taille_pt)
+        if index_utf16 == curseur + run_len:
+            return run.x_decalage_pt + run.inset_texte_pt + x_offset_texte(run.texte, run_len, run.taille_pt)
+        curseur = curseur + run_len
+        i = i + 1
+    let dernier = runs[n_runs - 1]
+    return dernier.x_decalage_pt + dernier.largeur_pt
+
+# characterIndex(in:atLocalXPt:) : texte simple si pas de runs, sinon le
+# run dont localX <= xOffsetPt + widthPt (ou le dernier run forcé).
+pub def indice_caractere_ligne(ligne: LigneSelectable, x_local_pt: Float) -> Int:
+    let runs = ligne.runs
+    let n_runs = array_len[RunSelectable](runs)
+    if n_runs == 0:
+        return indice_caractere_texte(ligne.texte, x_local_pt, ligne.taille_pt)
+    let mut curseur = 0
+    let mut i = 0
+    while i < n_runs:
+        let run = runs[i]
+        let run_len = longueur_utf16(run.texte)
+        let fin_x_run = run.x_decalage_pt + run.largeur_pt
+        if x_local_pt <= fin_x_run or i == n_runs - 1:
+            let glyph_x = fmax(0.0, x_local_pt - run.x_decalage_pt - run.inset_texte_pt)
+            let local_idx = indice_caractere_texte(run.texte, glyph_x, run.taille_pt)
+            return curseur + local_idx
+        curseur = curseur + run_len
+        i = i + 1
+    return curseur
+
+# ---------------------------------------------------------------------------
+# Ordre des ancres (miroir de TextSelectionAnchor: Comparable)
+# ---------------------------------------------------------------------------
+# Ordre strict (miroir de l'opérateur < Swift : indexBloc puis offset).
+pub def ancre_avant(a: AncreSelection, b: AncreSelection) -> Bool:
+    if a.index_bloc != b.index_bloc:
+        return a.index_bloc < b.index_bloc
+    return a.offset_utf16 < b.offset_utf16
+
+pub def ancre_min(a: AncreSelection, b: AncreSelection) -> AncreSelection:
+    if ancre_avant(b, a):
+        return b
+    return a
+
+pub def ancre_max(a: AncreSelection, b: AncreSelection) -> AncreSelection:
+    if ancre_avant(a, b):
+        return b
+    return a
+
+# ---------------------------------------------------------------------------
+# Géométrie (écart 9)
+# ---------------------------------------------------------------------------
+# Miroir de rect.insetBy(dx: -4, dy: -2).contains(pt) : rectangle ÉLARGI
+# de 4 pt horizontalement et 2 pt verticalement ; bords min inclus, max
+# exclus (comme CGRectContainsPoint).
+def rect_etendu_contient(r: flex_layout.Rect, px: Float, py: Float) -> Bool:
+    let gauche = r.x - 4.0
+    let droite = r.x + r.larg + 4.0
+    let haut = r.y - 2.0
+    let bas = r.y + r.haut + 2.0
+    if px < gauche or px >= droite:
+        return false
+    if py < haut or py >= bas:
+        return false
+    return true
+
+# ---------------------------------------------------------------------------
+# Dictionnaire nextAutoOffsetByBlock en tableau linéaire (écart 4)
+# ---------------------------------------------------------------------------
+def auto_lire(autos: Array[EntreeAuto], index_bloc: Int) -> Int:
+    let n = array_len[EntreeAuto](autos)
+    let mut i = 0
+    while i < n:
+        if autos[i].index_bloc == index_bloc:
+            return autos[i].prochain_offset
+        i = i + 1
+    return 0
+
+# Écriture par reconstruction explicite (array_push rend un nouveau
+# tableau ; les tableaux TOM sont à sémantique de valeur).
+def auto_ecrire(autos: Array[EntreeAuto], index_bloc: Int, valeur: Int) -> Array[EntreeAuto]:
+    let n = array_len[EntreeAuto](autos)
+    let mut i = 0
+    while i < n:
+        if autos[i].index_bloc == index_bloc:
+            let mut out = array_new[EntreeAuto]()
+            let mut k = 0
+            while k < n:
+                if k == i:
+                    out = array_push[EntreeAuto](out, EntreeAuto(index_bloc, valeur))
+                else:
+                    out = array_push[EntreeAuto](out, autos[k])
+                k = k + 1
+            return out
+        i = i + 1
+    return array_push[EntreeAuto](autos, EntreeAuto(index_bloc, valeur))
+
+def cache_lire(cache: Array[EntreeCache], index_bloc: Int) -> Option[String]:
+    let n = array_len[EntreeCache](cache)
+    let mut i = 0
+    while i < n:
+        if cache[i].index_bloc == index_bloc:
+            return Some(cache[i].texte)
+        i = i + 1
+    return None
+
+def cache_ecrire(cache: Array[EntreeCache], index_bloc: Int, texte: String) -> Array[EntreeCache]:
+    let n = array_len[EntreeCache](cache)
+    let mut i = 0
+    while i < n:
+        if cache[i].index_bloc == index_bloc:
+            let mut out = array_new[EntreeCache]()
+            let mut k = 0
+            while k < n:
+                if k == i:
+                    out = array_push[EntreeCache](out, EntreeCache(index_bloc, texte))
+                else:
+                    out = array_push[EntreeCache](out, cache[k])
+                k = k + 1
+            return out
+        i = i + 1
+    return array_push[EntreeCache](cache, EntreeCache(index_bloc, texte))
+
+# Regroupe les entrées dont le bloc est dans [lo, hi] (miroir du
+# dictionnaire byBlock/visibleByBlock Swift).
+def grouper_par_bloc(entrees: Array[LigneEnregistree], lo: Int, hi: Int) -> Array[GroupeBloc]:
+    let mut groupes = array_new[GroupeBloc]()
+    let n = array_len[LigneEnregistree](entrees)
+    let mut i = 0
+    while i < n:
+        let entree = entrees[i]
+        let bi = entree.ligne.index_bloc
+        if bi >= lo and bi <= hi:
+            let ng = array_len[GroupeBloc](groupes)
+            let mut indice = -1
+            let mut g = 0
+            while g < ng:
+                if groupes[g].index_bloc == bi:
+                    indice = g
+                g = g + 1
+            if indice >= 0:
+                let mut out = array_new[GroupeBloc]()
+                let mut k = 0
+                while k < ng:
+                    if k == indice:
+                        let enrichi = array_push[LigneEnregistree](groupes[k].entrees, entree)
+                        out = array_push[GroupeBloc](out, GroupeBloc(bi, enrichi))
+                    else:
+                        out = array_push[GroupeBloc](out, groupes[k])
+                    k = k + 1
+                groupes = out
+            else:
+                let premier = array_push[LigneEnregistree](array_new[LigneEnregistree](), entree)
+                groupes = array_push[GroupeBloc](groupes, GroupeBloc(bi, premier))
+        i = i + 1
+    return groupes
+
+def chercher_groupe(groupes: Array[GroupeBloc], index_bloc: Int) -> Option[GroupeBloc]:
+    let n = array_len[GroupeBloc](groupes)
+    let mut i = 0
+    while i < n:
+        if groupes[i].index_bloc == index_bloc:
+            return Some(groupes[i])
+        i = i + 1
+    return None
+
+# Chaîne séparatrice d'une jointure (miroir de separatorString).
+def separateur_texte(j: JointureLigne) -> String:
+    match j:
+        SautLigne:
+            return "\n"
+        Vide:
+            return ""
+        Texte(s):
+            return s
+
+# assembleBlockText : tri stable par debut_bloc_resolu (insertion,
+# écart 13) puis concaténation avec le séparateur entre éléments
+# consécutifs (jamais après le dernier).
+def assembler_texte_bloc(liste: Array[LigneEnregistree]) -> String:
+    let n = array_len[LigneEnregistree](liste)
+    let mut tries = array_new[LigneEnregistree]()
+    let mut i = 0
+    while i < n:
+        let item = liste[i]
+        let mut insens = array_new[LigneEnregistree]()
+        let m = array_len[LigneEnregistree](tries)
+        let mut j = 0
+        let mut place = false
+        while j < m:
+            if not place and item.debut_bloc_resolu < tries[j].debut_bloc_resolu:
+                insens = array_push[LigneEnregistree](insens, item)
+                place = true
+            insens = array_push[LigneEnregistree](insens, tries[j])
+            j = j + 1
+        if not place:
+            insens = array_push[LigneEnregistree](insens, item)
+        tries = insens
+        i = i + 1
+    let mut out = ""
+    let m2 = array_len[LigneEnregistree](tries)
+    let mut k = 0
+    while k < m2:
+        out = concat(out, tries[k].ligne.texte)
+        if k + 1 < m2:
+            out = concat(out, separateur_texte(tries[k].ligne.jointure_finale))
+        k = k + 1
+    return out
+
+# snapshotVisibleSelectedBlocks : met en cache le texte assemblé de chaque
+# bloc de la plage [ancre, tête] (y compris ancre == tête, comme le Swift).
+def snapshot_blocs_visibles(e: SelectionNative) -> SelectionNative:
+    match e.ancre:
+        Some(va):
+            match e.tete:
+                Some(vh):
+                    let lo = ancre_min(va, vh)
+                    let hi = ancre_max(va, vh)
+                    let groupes = grouper_par_bloc(e.entrees, lo.index_bloc, hi.index_bloc)
+                    let mut cache = e.cache
+                    let ng = array_len[GroupeBloc](groupes)
+                    let mut g = 0
+                    while g < ng:
+                        cache = cache_ecrire(cache, groupes[g].index_bloc, assembler_texte_bloc(groupes[g].entrees))
+                        g = g + 1
+                    let mut e2 = e
+                    e2.cache = cache
+                    return e2
+                None:
+                    return e
+        None:
+            return e
+
+# ---------------------------------------------------------------------------
+# Construction et accès à l'état (miroir des propriétés publiques Swift)
+# ---------------------------------------------------------------------------
+pub def selection_neuve() -> SelectionNative:
+    return SelectionNative(array_new[LigneEnregistree](), array_new[EntreeAuto](), array_new[EntreeCache](), None, None, false, "")
+
+# lines : les LigneSelectable dans l'ordre d'enregistrement.
+pub def lignes(e: SelectionNative) -> Array[LigneSelectable]:
+    let mut out = array_new[LigneSelectable]()
+    let n = array_len[LigneEnregistree](e.entrees)
+    let mut i = 0
+    while i < n:
+        out = array_push[LigneSelectable](out, e.entrees[i].ligne)
+        i = i + 1
+    return out
+
+pub def nombre_lignes(e: SelectionNative) -> Int:
+    return array_len[LigneEnregistree](e.entrees)
+
+pub def ancre_de(e: SelectionNative) -> Option[AncreSelection]:
+    return e.ancre
+
+pub def tete_de(e: SelectionNative) -> Option[AncreSelection]:
+    return e.tete
+
+pub def est_en_glisser(e: SelectionNative) -> Bool:
+    return e.en_glisser
+
+pub def requete_recherche_de(e: SelectionNative) -> String:
+    return e.requete_recherche
+
+# searchQuery est un var public en Swift.
+pub def definir_recherche(e: SelectionNative, requete: String) -> SelectionNative:
+    let mut e2 = e
+    e2.requete_recherche = requete
+    return e2
+
+# hasSelection : ancre et tête présentes et différentes.
+pub def a_selection(e: SelectionNative) -> Bool:
+    match e.ancre:
+        Some(a):
+            match e.tete:
+                Some(h):
+                    if a == h:
+                        return false
+                    return true
+                None:
+                    return false
+        None:
+            return false
+
+# Accesseurs de test sur les entrées enregistrées (écart 11) : offset
+# UTF-16 résolu et longueur de la i-ième ligne enregistrée.
+pub def offset_resolu(e: SelectionNative, indice: Int) -> Int:
+    return e.entrees[indice].debut_bloc_resolu
+
+pub def longueur_enregistree(e: SelectionNative, indice: Int) -> Int:
+    return e.entrees[indice].longueur_utf16
+
+# ---------------------------------------------------------------------------
+# Cycle de frame et enregistrement (beginFrame / register / clear)
+# ---------------------------------------------------------------------------
+# beginFrame : vide les entrées et les offsets automatiques ; CONSERVE le
+# cache, l'ancre, la tête, le glisser et la requête (fidèle au Swift).
+pub def begin_frame(e: SelectionNative) -> SelectionNative:
+    let mut e2 = e
+    e2.entrees = array_new[LigneEnregistree]()
+    e2.autos = array_new[EntreeAuto]()
+    return e2
+
+# register : len en unités UTF-16 ; start explicite (blockUTF16Start) ou
+# auto (nextAutoOffsetByBlock du bloc, 0 si absent) ; l'offset auto du bloc
+# est TOUJOURS réécrit à start + len + longueur du séparateur.
+pub def enregistrer_ligne(e: SelectionNative, ligne: LigneSelectable) -> SelectionNative:
+    let len = longueur_utf16(ligne.texte)
+    let mut start = 0
+    match ligne.debut_bloc_utf16:
+        Some(d):
+            start = d
+        None:
+            start = auto_lire(e.autos, ligne.index_bloc)
+    let entree = LigneEnregistree(ligne, start, len)
+    let sep_len = longueur_utf16(separateur_texte(ligne.jointure_finale))
+    let mut e2 = e
+    e2.entrees = array_push[LigneEnregistree](e2.entrees, entree)
+    e2.autos = auto_ecrire(e2.autos, ligne.index_bloc, start + len + sep_len)
+    return e2
+
+# clear : efface ancre/tête/glisser et VIDE LE CACHE ; les entrées sont
+# conservées (fidèle au Swift).
+pub def effacer(e: SelectionNative) -> SelectionNative:
+    let mut e2 = e
+    e2.ancre = None
+    e2.tete = None
+    e2.en_glisser = false
+    e2.cache = array_new[EntreeCache]()
+    return e2
+
+# ---------------------------------------------------------------------------
+# Hit-testing et glisser-sélection (beginDrag / updateDrag / endDrag)
+# ---------------------------------------------------------------------------
+# hitAnchor (privé en Swift, public ici pour les tests, écart 11) :
+# première ligne dont le rectangle étendu contient le point.
+pub def hit_ancre(e: SelectionNative, pt: Point) -> Option[AncreSelection]:
+    let n = array_len[LigneEnregistree](e.entrees)
+    let mut i = 0
+    while i < n:
+        let entree = e.entrees[i]
+        let ligne = entree.ligne
+        if rect_etendu_contient(ligne.rect_pt, pt.x, pt.y):
+            let offset = indice_caractere_ligne(ligne, pt.x - ligne.rect_pt.x)
+            return Some(AncreSelection(ligne.index_bloc, entree.debut_bloc_resolu + offset))
+        i = i + 1
+    return None
+
+# beginDrag : en cas de miss, effacer (clear Swift) ; le Bool rendu par le
+# Swift se lit sur est_en_glisser de l'état rendu (écart 8).
+pub def debut_glisser(e: SelectionNative, pt: Point) -> SelectionNative:
+    match hit_ancre(e, pt):
+        Some(hit):
+            let mut e2 = e
+            e2.cache = array_new[EntreeCache]()
+            e2.ancre = Some(hit)
+            e2.tete = Some(hit)
+            e2.en_glisser = true
+            return snapshot_blocs_visibles(e2)
+        None:
+            return effacer(e)
+
+# updateDrag : sans effet si pas de glisser en cours ou si le point ne
+# touche aucune ligne.
+pub def maj_glisser(e: SelectionNative, pt: Point) -> SelectionNative:
+    if not e.en_glisser:
+        return e
+    match hit_ancre(e, pt):
+        Some(hit):
+            let mut e2 = e
+            e2.tete = Some(hit)
+            return snapshot_blocs_visibles(e2)
+        None:
+            return e
+
+pub def fin_glisser(e: SelectionNative) -> SelectionNative:
+    let mut e2 = e
+    e2.en_glisser = false
+    return snapshot_blocs_visibles(e2)
+
+# ---------------------------------------------------------------------------
+# Mots (wordAt / selectWord)
+# ---------------------------------------------------------------------------
+# Unité UTF-16 « de mot » (miroir de isWordUnit : alphanumériques + '_'
+# (95) + '-' (45)). Approximation v1 documentée (écart 3) : ASCII +
+# Latin-1 (0xC0-0xFF sauf 0xD7 et 0xF7) ; autres scripts non portant.
+def est_unite_mot(u: UInt) -> Bool:
+    if u >= int_to_uint(48) and u <= int_to_uint(57):
+        return true
+    if u >= int_to_uint(65) and u <= int_to_uint(90):
+        return true
+    if u >= int_to_uint(97) and u <= int_to_uint(122):
+        return true
+    if u == int_to_uint(95):
+        return true
+    if u == int_to_uint(45):
+        return true
+    if u >= int_to_uint(192) and u <= int_to_uint(255):
+        if u != int_to_uint(215) and u != int_to_uint(247):
+            return true
+    return false
+
+# wordAt : mot sous le point avec ses ancres document et son rectangle.
+# Fidèle au Swift y compris : clic sur un non-mot adjacent à un mot ->
+# ce mot ; sinon return nil qui ABANDONNE toute la recherche.
+pub def mot_a(e: SelectionNative, pt: Point) -> Option[MotTrouve]:
+    let n_entrees = array_len[LigneEnregistree](e.entrees)
+    let mut i = 0
+    while i < n_entrees:
+        let entree = e.entrees[i]
+        let ligne = entree.ligne
+        if not rect_etendu_contient(ligne.rect_pt, pt.x, pt.y):
+            i = i + 1
+            continue
+        let unites = tampon_texte.utf16_de_chaine(ligne.texte)
+        let n = array_len[UInt](unites)
+        if n == 0:
+            i = i + 1
+            continue
+        let mut idx = indice_caractere_ligne(ligne, pt.x - ligne.rect_pt.x)
+        if idx >= n:
+            idx = n - 1
+        if idx < 0:
+            i = i + 1
+            continue
+        if not est_unite_mot(unites[idx]):
+            if idx > 0 and est_unite_mot(unites[idx - 1]):
+                idx = idx - 1
+            else:
+                if idx + 1 < n and est_unite_mot(unites[idx + 1]):
+                    idx = idx + 1
+                else:
+                    return None
+        let mut debut = idx
+        while debut > 0 and est_unite_mot(unites[debut - 1]):
+            debut = debut - 1
+        let mut fin = idx + 1
+        while fin < n and est_unite_mot(unites[fin]):
+            fin = fin + 1
+        if fin <= debut:
+            i = i + 1
+            continue
+        let mot = tranche_unites(unites, debut, fin - debut)
+        let x0 = x_offset_ligne(ligne, debut)
+        let x1 = x_offset_ligne(ligne, fin)
+        let rect = flex_layout.Rect(ligne.rect_pt.x + fmin(x0, x1), ligne.rect_pt.y, fmax(4.0, fabs(x1 - x0)), ligne.rect_pt.haut)
+        let a = AncreSelection(ligne.index_bloc, entree.debut_bloc_resolu + debut)
+        let h = AncreSelection(ligne.index_bloc, entree.debut_bloc_resolu + fin)
+        return Some(MotTrouve(mot, a, h, rect))
+    return None
+
+# selectWord : pose ancre/tête sur le mot, vide le cache, snapshotte ;
+# rend le nouvel état + (mot, rect) optionnel. Sans mot : état INCHANGÉ
+# (le Swift fait return nil sans clear).
+pub def selectionner_mot(e: SelectionNative, pt: Point) -> ResultatSelectionMot:
+    match mot_a(e, pt):
+        Some(trouve):
+            let mut e2 = e
+            e2.cache = array_new[EntreeCache]()
+            e2.ancre = Some(trouve.ancre)
+            e2.tete = Some(trouve.tete)
+            e2.en_glisser = false
+            let e3 = snapshot_blocs_visibles(e2)
+            return ResultatSelectionMot(e3, Some(MotSelectionne(trouve.mot, trouve.rect_pt)))
+        None:
+            return ResultatSelectionMot(e, None)
+
+# ---------------------------------------------------------------------------
+# Texte sélectionné multi-blocs (selectedText, écarts 6 et 7)
+# ---------------------------------------------------------------------------
+# Resolveur factice pour le point d'entrée sans resolver.
+def resolveur_absent(b: Int) -> Option[String]:
+    return None
+
+# Noyau commun : pour chaque bloc de [lo, fin_bloc], texte plein = resolver
+# (s'il est actif et rend Some) sinon lignes visibles assemblées sinon
+# cache ; tranche [s, f) bornée aux offsets de la sélection ; morceaux
+# joints par "\n" (pieces.joined, écart 15).
+def texte_selectionne_core(e: SelectionNative, resolveur: fn(Int) -> Option[String], avec_resolveur: Bool, max_blocks: Option[Int]) -> String:
+    match e.ancre:
+        None:
+            return ""
+        Some(va):
+            match e.tete:
+                None:
+                    return ""
+                Some(vh):
+                    if va == vh:
+                        return ""
+                    let lo = ancre_min(va, vh)
+                    let hi = ancre_max(va, vh)
+                    let visibles = grouper_par_bloc(e.entrees, lo.index_bloc, hi.index_bloc)
+                    let mut fin_bloc = hi.index_bloc
+                    match max_blocks:
+                        Some(cap):
+                            fin_bloc = imin(hi.index_bloc, lo.index_bloc + imax(0, cap - 1))
+                        None:
+                            let _u = 0
+                    let mut pieces = array_new[String]()
+                    let mut b = lo.index_bloc
+                    while b <= fin_bloc:
+                        let mut texte_bloc: Option[String] = None
+                        let mut resolu = false
+                        if avec_resolveur:
+                            match resolveur(b):
+                                Some(s):
+                                    texte_bloc = Some(s)
+                                    resolu = true
+                                None:
+                                    let _u2 = 0
+                        if not resolu:
+                            let mut visible_trouve = false
+                            match chercher_groupe(visibles, b):
+                                Some(g):
+                                    if array_len[LigneEnregistree](g.entrees) > 0:
+                                        texte_bloc = Some(assembler_texte_bloc(g.entrees))
+                                        visible_trouve = true
+                                None:
+                                    let _u3 = 0
+                            if not visible_trouve:
+                                texte_bloc = cache_lire(e.cache, b)
+                        match texte_bloc:
+                            Some(tb):
+                                let nb = longueur_utf16(tb)
+                                if nb > 0:
+                                    let mut s = 0
+                                    if b == lo.index_bloc:
+                                        s = imax(0, imin(nb, lo.offset_utf16))
+                                    let mut f = nb
+                                    if b == hi.index_bloc:
+                                        f = imax(0, imin(nb, hi.offset_utf16))
+                                    if f > s:
+                                        pieces = array_push[String](pieces, sous_chaine_utf16(tb, s, f - s))
+                            None:
+                                let _u4 = 0
+                        b = b + 1
+                    let mut out = ""
+                    let np = array_len[String](pieces)
+                    let mut k = 0
+                    while k < np:
+                        if k > 0:
+                            out = concat(out, "\n")
+                        out = concat(out, pieces[k])
+                        k = k + 1
+                    return out
+
+# selectedText sans resolver (resolveBlockText = nil).
+pub def texte_selectionne(e: SelectionNative, max_blocks: Option[Int]) -> String:
+    return texte_selectionne_core(e, resolveur_absent, false, max_blocks)
+
+# selectedText avec resolver (écart 6 : deux points d'entrée car
+# Option[fn] est refusé par le backend LLVM, OD-078).
+pub def texte_selectionne_avec(e: SelectionNative, resolveur: fn(Int) -> Option[String], max_blocks: Option[Int]) -> String:
+    return texte_selectionne_core(e, resolveur, true, max_blocks)
+
+# ---------------------------------------------------------------------------
+# Rectangles de sélection (selectionRects)
+# ---------------------------------------------------------------------------
+def rects_selection_entre(e: SelectionNative, lo: AncreSelection, hi: AncreSelection) -> Array[flex_layout.Rect]:
+    let mut rects = array_new[flex_layout.Rect]()
+    let n = array_len[LigneEnregistree](e.entrees)
+    let mut i = 0
+    while i < n:
+        let entree = e.entrees[i]
+        let ligne = entree.ligne
+        let bi = ligne.index_bloc
+        if bi >= lo.index_bloc and bi <= hi.index_bloc:
+            let ligne_debut = entree.debut_bloc_resolu
+            let ligne_fin = ligne_debut + entree.longueur_utf16
+            let mut sauter = false
+            if bi == lo.index_bloc and ligne_fin <= lo.offset_utf16:
+                sauter = true
+            if bi == hi.index_bloc and ligne_debut >= hi.offset_utf16:
+                sauter = true
+            if not sauter:
+                let mut s = 0
+                if bi == lo.index_bloc:
+                    s = imax(0, imin(entree.longueur_utf16, lo.offset_utf16 - ligne_debut))
+                let mut f = entree.longueur_utf16
+                if bi == hi.index_bloc:
+                    f = imax(0, imin(entree.longueur_utf16, hi.offset_utf16 - ligne_debut))
+                if f > s:
+                    let x0 = x_offset_ligne(ligne, s)
+                    let x1 = x_offset_ligne(ligne, f)
+                    let rect = flex_layout.Rect(ligne.rect_pt.x + fmin(x0, x1), ligne.rect_pt.y, fmax(4.0, fabs(x1 - x0)), ligne.rect_pt.haut)
+                    rects = array_push[flex_layout.Rect](rects, rect)
+        i = i + 1
+    return rects
+
+pub def rects_selection(e: SelectionNative) -> Array[flex_layout.Rect]:
+    match e.ancre:
+        Some(va):
+            match e.tete:
+                Some(vh):
+                    if va != vh:
+                        return rects_selection_entre(e, ancre_min(va, vh), ancre_max(va, vh))
+                    return array_new[flex_layout.Rect]()
+                None:
+                    return array_new[flex_layout.Rect]()
+        None:
+            return array_new[flex_layout.Rect]()
+
+# ---------------------------------------------------------------------------
+# Rectangles de recherche ⌘F (searchMatchRects, écart 2 pour la casse)
+# ---------------------------------------------------------------------------
+# Pliage de casse v1 : ASCII (A-Z) + Latin-1 (0xC0-0xDE sauf 0xD7).
+def plier_casse(u: UInt) -> UInt:
+    if u >= int_to_uint(65) and u <= int_to_uint(90):
+        return uint_plus(u, int_to_uint(32))
+    if u >= int_to_uint(192) and u <= int_to_uint(222):
+        if u != int_to_uint(215):
+            return uint_plus(u, int_to_uint(32))
+    return u
+
+# Première occurrence (pliage de casse v1) de la requête dans les unités
+# de la ligne à partir de `depart` ; rend la location UTF-16 ou -1.
+# La longueur de la correspondance vaut toujours q (pliage 1:1, écart 2).
+def chercher_ci(unites_ligne: Array[UInt], unites_requete: Array[UInt], depart: Int) -> Int:
+    let n = array_len[UInt](unites_ligne)
+    let q = array_len[UInt](unites_requete)
+    if q == 0:
+        return -1
+    let mut d = depart
+    if d < 0:
+        d = 0
+    let mut i = d
+    while i + q <= n:
+        let mut k = 0
+        let mut ok = true
+        while k < q and ok:
+            if plier_casse(unites_ligne[i + k]) != plier_casse(unites_requete[k]):
+                ok = false
+            k = k + 1
+        if ok:
+            return i
+        i = i + 1
+    return -1
+
+# searchMatchRects : toutes les occurrences insensibles à la casse de
+# searchQuery dans chaque ligne ; reprise après chaque occurrence à
+# location + max(1, longueur) (fidèle au Swift).
+pub def rects_recherche(e: SelectionNative) -> Array[flex_layout.Rect]:
+    let mut rects = array_new[flex_layout.Rect]()
+    if byte_len(e.requete_recherche) == 0:
+        return rects
+    let requete = tampon_texte.utf16_de_chaine(e.requete_recherche)
+    let q = array_len[UInt](requete)
+    let n = array_len[LigneEnregistree](e.entrees)
+    let mut i = 0
+    while i < n:
+        let entree = e.entrees[i]
+        let ligne = entree.ligne
+        let unites = tampon_texte.utf16_de_chaine(ligne.texte)
+        let nl = array_len[UInt](unites)
+        let mut depart = 0
+        let mut continuer = true
+        while continuer and depart < nl:
+            let loc = chercher_ci(unites, requete, depart)
+            if loc < 0:
+                continuer = false
+            else:
+                let x0 = x_offset_ligne(ligne, loc)
+                let x1 = x_offset_ligne(ligne, loc + q)
+                let rect = flex_layout.Rect(ligne.rect_pt.x + fmin(x0, x1), ligne.rect_pt.y, fmax(4.0, fabs(x1 - x0)), ligne.rect_pt.haut)
+                rects = array_push[flex_layout.Rect](rects, rect)
+                depart = loc + imax(1, q)
+        i = i + 1
+    return rects
