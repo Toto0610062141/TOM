@@ -1,6 +1,7 @@
+.vscode/**
 src/**
-node_modules/**
-out/**
 .gitignore
 **/*.map
-scripts/**
+**/*.ts
+tsconfig.json
+*.vsix

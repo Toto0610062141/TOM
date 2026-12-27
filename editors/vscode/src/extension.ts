@@ -30,25 +30,14 @@ function citer(s: string): string {
     return `"${s.replace(/"/g, '""')}"`;
 }
 
-// --- Problem matcher : format humain de tomc ---
-// « fichier:ligne:colonne: erreur[TOM-XXX-NNN]: message »
-// (Le mot de sévérité français n'est pas reconnu par VSCode : tout y
-// apparaît comme erreur. Les sévérités exactes viennent du serveur de
-// langage, qui consomme le format JSON.)
+// --- Problem matcher ---
+// Déclaré dans package.json (« contributes.problemMatchers », nom « tomc »)
+// pour le format humain de tomc : « fichier:ligne:colonne: erreur[TOM-XXX-NNN]: message ».
+// Les tâches y font référence par le nom « $tomc ». Le mot de sévérité
+// français n'est pas reconnu par VSCode : tout y apparaît comme erreur ;
+// les sévérités exactes viennent du serveur de langage (format JSON).
 
-const MATCHER_TOMC: vscode.ProblemMatcher = {
-    owner: "tom",
-    fileLocation: ["autoDetect"],
-    severity: "error",
-    pattern: {
-        regexp: "^(.*):(\\d+):(\\d+): (erreur|avertissement)\\[(TOM-[A-Z]+-\\d+)\\]: (.*)$",
-        file: 1,
-        line: 2,
-        column: 3,
-        code: 5,
-        message: 6,
-    },
-};
+const MATCHER_TOMC = "$tomc";
 
 /** Type de tâche personnalisé « tomc » enregistré par l'extension. */
 const TYPE_TACHE = "tomc";

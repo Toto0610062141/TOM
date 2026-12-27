@@ -5,7 +5,12 @@
     "version": "0.1.0",
     "publisher": "neonissart",
     "license": "MIT",
-    "icon": "media/icon.svg",
+    "repository": {
+        "type": "git",
+        "url": "https://github.com/Toto0610062141/TOM",
+        "directory": "editors/vscode"
+    },
+    "icon": "media/icon.png",
     "engines": {
         "vscode": "^1.80.0"
     },
@@ -29,8 +34,8 @@
                 ],
                 "configuration": "./language-configuration.json",
                 "icon": {
-                    "light": "./media/tom-file.svg",
-                    "dark": "./media/tom-file.svg"
+                    "light": "./media/tom-file.png",
+                    "dark": "./media/tom-file.png"
                 }
             }
         ],
@@ -39,6 +44,25 @@
                 "language": "tom",
                 "scopeName": "source.tom",
                 "path": "./syntaxes/tom.tmLanguage.json"
+            }
+        ],
+        "problemMatchers": [
+            {
+                "name": "tomc",
+                "label": "Diagnostics tomc (format humain)",
+                "owner": "tom",
+                "fileLocation": [
+                    "autoDetect"
+                ],
+                "severity": "error",
+                "pattern": {
+                    "regexp": "^(.*):(\\d+):(\\d+): (erreur|avertissement)\\[(TOM-[A-Z]+-\\d+)\\]: (.*)$",
+                    "file": 1,
+                    "line": 2,
+                    "column": 3,
+                    "code": 5,
+                    "message": 6
+                }
             }
         ],
         "snippets": [
