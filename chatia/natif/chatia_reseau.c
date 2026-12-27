@@ -219,7 +219,12 @@ static void *transfert(void *arg) {
 
     pthread_mutex_lock(&c->verrou);
     c->code_http = (int)code;
-    if (rc != 0 && !c->abandon) {
+    /* 18 = CURLE_PARTIAL_FILE : le corps s'est arrêté avant sa fin annoncée
+     * (serveur qui ferme sans terminer le flux). Ce n'est pas une panne de
+     * transport : les octets déjà reçus sont bons, c'est au-dessus de
+     * décider qu'une réponse est incomplète. TOM lit donc une fin de flux
+     * et marque le message « interrompu » au lieu d'afficher une erreur. */
+    if (rc != 0 && rc != 18 && !c->abandon) {
         c->etat = ETAT_ERREUR;
         fixer_erreur(c, g_curl.easy_strerror(rc));
     } else {
@@ -294,12 +299,25 @@ const char *chatia_net_ligne(struct tom_opaque_Connexion *poignee) {
     pthread_mutex_lock(&c->verrou);
     size_t fin = c->taille; /* longueur de la ligne à rendre */
     int complete = 0;
-    for (size_t i = 0; i < c->taille; i++) {
-        if (c->tampon[i] == '\n') {
-            fin = i;
-            complete = 1;
-            break;
+    /* Les lignes vides (séparateurs SSE « \n\n ») sont consommées sans
+     * être rendues : sinon TOM les prendrait pour « rien à lire » et
+     * s'arrêterait au milieu d'un flux. */
+    while (1) {
+        fin = c->taille;
+        complete = 0;
+        for (size_t i = 0; i < c->taille; i++) {
+            if (c->tampon[i] == '\n') {
+                fin = i;
+                complete = 1;
+                break;
+            }
         }
+        if (!complete) break;
+        size_t utile = fin;
+        if (utile > 0 && c->tampon[utile - 1] == '\r') utile--;
+        if (utile > 0) break;
+        memmove(c->tampon, c->tampon + fin + 1, c->taille - (fin + 1));
+        c->taille -= fin + 1;
     }
     if (!complete && c->etat == ETAT_EN_COURS) {
         /* Rien de complet pour l'instant : on ne rend rien. Une ligne

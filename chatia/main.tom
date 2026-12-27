@@ -1,4 +1,5 @@
 import std.text
+import noyau.arguments
 import noyau.chaines
 import noyau.conversation
 import noyau.fournisseurs
@@ -71,35 +72,13 @@ def rester(e: ecran.Ecran) -> Sortie:
     return Sortie(e, false)
 
 def demande_verif() -> Bool:
-    return a_un_argument("--verif")
+    return arguments.present(arguments.de_la_ligne(), "--verif")
 
 def a_un_argument(quoi: String) -> Bool:
-    let mut i = 1
-    while i < arg_count():
-        match arg(i):
-            Some(a):
-                if a == quoi:
-                    return true
-            None:
-                let _rien = 0
-        i = i + 1
-    return false
+    return arguments.present(arguments.de_la_ligne(), quoi)
 
 def argument_de(quoi: String, defaut: String) -> String:
-    let mut i = 1
-    while i + 1 <= arg_count():
-        match arg(i):
-            Some(a):
-                if a == quoi:
-                    match arg(i + 1):
-                        Some(v):
-                            return v
-                        None:
-                            return defaut
-            None:
-                let _rien = 0
-        i = i + 1
-    return defaut
+    return arguments.valeur(arguments.de_la_ligne(), quoi, defaut)
 
 def dossier_de_travail() -> String:
     return concat(terminal.maison(), "/.chatia")

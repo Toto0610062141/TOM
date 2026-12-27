@@ -1,0 +1,42 @@
+# arguments.tom — lecture des arguments de la ligne de commande.
+#
+# `arg(i)` et `arg_count()` sont indexés à partir de 0 sur les arguments qui
+# suivent le nom du programme : le premier argument est `arg(0)`. Une lecture
+# qui démarre à 1 saute donc le premier argument, ce qui a réellement eu lieu
+# ici (`--essai` placé en tête était ignoré et l'application interrogeait le
+# vrai fournisseur). Tout le tri est fait ici, sur un tableau, pour être
+# vérifiable sans lancer de programme.
+
+import std.text
+
+# Les arguments reçus, dans l'ordre.
+pub pure def de_la_ligne() -> Array[String]:
+    let mut out = array_new[String]()
+    let mut i = 0
+    while i < arg_count():
+        match arg(i):
+            Some(a):
+                out = array_push[String](out, a)
+            None:
+                let _rien = 0
+        i = i + 1
+    return out
+
+# Vrai si le drapeau est présent (sans valeur).
+pub pure def present(args: Array[String], quoi: String) -> Bool:
+    let mut i = 0
+    while i < array_len[String](args):
+        if args[i] == quoi:
+            return true
+        i = i + 1
+    return false
+
+# Valeur qui suit le drapeau, ou `defaut`. Le drapeau en dernière position
+# n'a pas de valeur : c'est le défaut qui revient.
+pub pure def valeur(args: Array[String], quoi: String, defaut: String) -> String:
+    let mut i = 0
+    while i + 1 < array_len[String](args):
+        if args[i] == quoi:
+            return args[i + 1]
+        i = i + 1
+    return defaut
