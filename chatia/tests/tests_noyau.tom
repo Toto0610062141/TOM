@@ -1,3 +1,4 @@
+import noyau.arguments
 import noyau.chaines
 import noyau.sse
 import noyau.markdown
@@ -86,3 +87,24 @@ pub def test_erreurs_http():
 pub def test_fournisseurs_nom_court():
     assert(fournisseurs.nom_court("z-ai/glm-5.3:free") == "glm-5.3", "nom court")
     assert(fournisseurs.de("inconnu").id == fournisseurs.decouverte(), "repli Découverte")
+
+pub def test_arguments_premier():
+    # Le premier argument est l'indice 0 : une lecture démarrant à 1 le
+    # sautait, et « --essai » placé en tête partait sur le vrai fournisseur.
+    let a = ["--essai", "8765", "--dossier", "/tmp/x"]
+    assert(arguments.valeur(a, "--essai", "") == "8765", "drapeau en tête")
+    assert(arguments.valeur(a, "--dossier", "") == "/tmp/x", "dernier couple")
+    assert(arguments.present(a, "--essai"), "drapeau présent")
+
+pub def test_arguments_absents():
+    let a = ["--verif"]
+    assert(arguments.valeur(a, "--port", "8765") == "8765", "défaut")
+    assert(arguments.valeur(a, "--verif", "8765") == "8765", "drapeau sans valeur")
+    assert(not arguments.present(a, "--essai"), "absent")
+    assert(arguments.valeur([], "--x", "d") == "d", "liste vide")
+
+pub def test_arguments_valeur_ambigue():
+    # La valeur n'est jamais confondue avec un drapeau suivant.
+    let a = ["--dossier", "--essai", "1"]
+    assert(arguments.valeur(a, "--dossier", "") == "--essai", "valeur brute")
+    assert(arguments.valeur(a, "--essai", "") == "1", "couple suivant")

@@ -9,6 +9,7 @@
 #   python3 tests/serveur_essai.py 8765 &        # facultatif
 #   /tmp/chatia-verif
 import std.text
+import noyau.arguments
 import noyau.chaines
 import noyau.fournisseurs
 import noyau.roles
@@ -394,10 +395,11 @@ def fusionner(a: Bilan, c: Bilan) -> Bilan:
 
 # Port du serveur d'essai : premier argument, sinon 8765.
 def choix_port() -> String:
-    if arg_count() > 1:
-        match arg(1):
-            Some(p):
-                return p
-            None:
-                return "8765"
+    let choisi = arguments.valeur(arguments.de_la_ligne(), "--port", "")
+    if choisi != "":
+        return choisi
+    # Compatibilité : un port seul en premier argument.
+    let args = arguments.de_la_ligne()
+    if array_len[String](args) > 0 and not text.starts_with(args[0], "--"):
+        return args[0]
     return "8765"

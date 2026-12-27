@@ -45,13 +45,13 @@ supplémentaire** n'est nécessaire.
 ## Vérifier
 
 ```sh
-# unités du noyau (13 cas) : tomc test, sans réseau
+# unités du noyau (16 cas) : tomc test, sans réseau
 cd chatia && ../build/tomc test .
 
 # bout en bout (121 contrôles) : noyau, disque, réglages, puis réseau réel
 python3 tests/serveur_essai.py 8765 &     # faux serveur OpenAI, sans clé
 ../build/tomc build verif.tom --link natif/chatia_reseau.c -o /tmp/chatia-verif
-/tmp/chatia-verif 8765                    # 0 échec attendu
+/tmp/chatia-verif --port 8765              # 0 échec attendu (ou « chatia-verif 8765 »)
 ```
 
 `verif.tom` éprouve aussi le vrai service sans clé (fournisseur
@@ -62,6 +62,7 @@ réponse en flux réelle.
 
 | Fichier | Rôle | Original Java |
 |---|---|---|
+| `noyau/arguments.tom` | lecture des `--drapeaux` de la ligne de commande | (lecture d'`argv` dans `MainActivity`) |
 | `noyau/chaines.tom` | lignes, remplacement, coupes UTF-8 sûres | (outils dispersés) |
 | `noyau/fournisseurs.tom` | catalogue des IA gratuites, filtres, noms courts | `Fournisseur.java` |
 | `noyau/roles.tom` | rôles et consignes prêtes | `Roles.java` |
@@ -151,14 +152,17 @@ fenêtrée : images jointes, sélection de texte à la souris (`selection.tom`,
 
 ## Ce qui a été vérifié
 
-- `tomc test .` : 13 cas unitaires verts (chaînes, SSE, Markdown,
-  conversations, erreurs, fournisseurs).
+- `tomc test .` : 16 cas unitaires verts (chaînes, SSE, Markdown,
+  conversations, erreurs, fournisseurs, arguments de la ligne de commande).
 - `verif.tom` : 121 contrôles, dont un flux SSE complet et une liste de
   modèles contre le serveur d'essai local ; relancé une dizaine de fois
   sans échec.
 - Application réelle : message envoyé au service public « Découverte »
   (sans clé), réponse reçue en flux, conversation écrite sur disque puis
   relue.
+- Serveur d'essai, ses quatre modes : réponse normale, flux interrompu
+  (message marqué `coupe`, texte déjà reçu conservé), limite atteinte,
+  jetons lents.
 - Le même binaire se pilote sans écran (`printf 'Bonjour\n' | chatia`) :
   la boucle, la saisie, l'envoi et l'enregistrement passent par le même
   code que la version interactive.
