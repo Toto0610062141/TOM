@@ -1,0 +1,237 @@
+# test_snap.tom — oracles SnapEngine exécutés avec le vrai ZeroKitSnapEngine.swift.
+# Source des 201 valeurs : /tmp/snap-oracle-main.log, script /tmp/snap-oracle-src/main.swift,
+# compilé avec Swift 6.4 arm64 et le source du commit d1960d9. Les 24 scénarios et
+# les 201 valeurs sont assertés dans les dix groupes ci-dessous.
+# Les comparaisons sont exactes, y compris les seuils ULP littéraux, les ties,
+# les rectangles négatifs et les cas non finis explicitement couverts ci-dessous.
+import snap_engine
+import flex_layout
+import std.math
+
+def verifier(cond: Bool, msg: String) -> Bool:
+    assert(cond, msg)
+    return true
+
+def ligne(s: String) -> Unit:
+    let _r = stdout_write(concat(s, "\n"))
+
+def Q(x: Float, y: Float, w: Float, h: Float) -> flex_layout.Rect:
+    return flex_layout.Rect(x, y, w, h)
+
+def A() -> flex_layout.Rect:
+    return Q(0.0, 22.0, 10.0, 40.0)
+
+def L() -> flex_layout.Rect:
+    return Q(-2.0, 100.0, 2.0, 2.0)
+
+def B() -> flex_layout.Rect:
+    return Q(10.0, 100.0, 2.0, 2.0)
+
+def vides() -> Array[flex_layout.Rect]:
+    return array_new[flex_layout.Rect]()
+
+def vinf() -> Float:
+    return pow(10.0, 400.0)
+
+def vnan() -> Float:
+    return sqrt(-1.0)
+
+def null_rect() -> flex_layout.Rect:
+    # CGRect.null sur la référence Darwin : origine +Inf, dimensions nulles.
+    return Q(vinf(), vinf(), 0.0, 0.0)
+
+def rect_egal(r: flex_layout.Rect, x: Float, y: Float, w: Float, h: Float) -> Bool:
+    if r.x != x:
+        return false
+    if r.y != y:
+        return false
+    if r.larg != w:
+        return false
+    if r.haut != h:
+        return false
+    return true
+
+def verifier_rect(r: flex_layout.Rect, x: Float, y: Float, w: Float, h: Float, msg: String) -> Bool:
+    return verifier(rect_egal(r, x, y, w, h), msg)
+
+def verifier_result(r: snap_engine.SnapResult, x: Float, y: Float, w: Float, h: Float, dx: Float, dy: Float, ng: Int, msg: String) -> Bool:
+    verifier_rect(r.snapped_rect, x, y, w, h, concat(msg, " : rect"))
+    verifier(r.delta_x == dx, concat(msg, " : deltaX"))
+    verifier(r.delta_y == dy, concat(msg, " : deltaY"))
+    verifier(array_len[snap_engine.SnapGuide](r.guides) == ng, concat(msg, " : guideCount"))
+    return true
+
+def verifier_guide(g: snap_engine.SnapGuide, axis: Int, position: Float, lo: Float, hi: Float, msg: String) -> Bool:
+    verifier(g.axis == axis, concat(msg, " : axis"))
+    verifier(g.position == position, concat(msg, " : position"))
+    verifier(g.span_min == lo, concat(msg, " : spanMin"))
+    verifier(g.span_max == hi, concat(msg, " : spanMax"))
+    return true
+
+def guide_de(o: Option[snap_engine.SnapGuide], msg: String) -> snap_engine.SnapGuide:
+    match o:
+        Some(g):
+            return g
+        None:
+            verifier(false, msg)
+            return snap_engine.SnapGuide(0, 0.0, 0.0, 0.0)
+
+def verifier_sans_guide(o: Option[snap_engine.SnapGuide], msg: String) -> Bool:
+    match o:
+        Some(_):
+            return verifier(false, msg)
+        None:
+            return true
+
+# ---- G1 : snapMove X/Y et ordre des guides -------------------------------------
+def g1_basic() -> Unit:
+    let r = snap_engine.snap_move_defaut(Q(8.0, 20.0, 10.0, 10.0), [A()], 3.0)
+    verifier_result(r, 10.0, 22.0, 10.0, 10.0, 2.0, 2.0, 2, "G1 basic")
+    verifier_guide(r.guides[0], snap_engine.SNAP_VERTICAL(), 10.0, 10.0, 74.0, "G1 guide vertical")
+    verifier_guide(r.guides[1], snap_engine.SNAP_HORIZONTAL(), 22.0, -12.0, 32.0, "G1 guide horizontal")
+    ligne("G1 snapMove X/Y et guides : OK")
+
+# ---- G2 : rectangles négatifs et threshold invalide ----------------------------
+def g2_negatifs() -> Unit:
+    let r = snap_engine.snap_move_defaut(Q(18.0, 32.0, -10.0, -10.0), [Q(10.0, 62.0, -10.0, -40.0)], 3.0)
+    verifier_result(r, 10.0, 22.0, 10.0, 10.0, 2.0, 0.0, 2, "G2 négative")
+    verifier_guide(r.guides[0], snap_engine.SNAP_VERTICAL(), 10.0, 10.0, 74.0, "G2 guide vertical")
+    verifier_guide(r.guides[1], snap_engine.SNAP_HORIZONTAL(), 22.0, -12.0, 32.0, "G2 guide horizontal")
+    # Le threshold invalide désactive le snap mais conserve la standardisation.
+    let bad = snap_engine.snap_move(Q(18.0, 32.0, -10.0, -10.0), [A()], 0.0, Some(10.0))
+    verifier_result(bad, 8.0, 22.0, 10.0, 10.0, 0.0, 0.0, 0, "G2 threshold zéro")
+    ligne("G2 rectangles négatifs et threshold invalide : OK")
+
+# ---- G3 : grille, demis et objet delta zéro ------------------------------------
+def g3_grille() -> Unit:
+    let grid = snap_engine.snap_move(Q(15.0, -15.0, 2.0, 4.0), vides(), 5.0, Some(10.0))
+    verifier_result(grid, 20.0, -20.0, 2.0, 4.0, 5.0, -5.0, 0, "G3 grille demis")
+    let below = snap_engine.snap_move(Q(15.0, -15.0, 2.0, 4.0), vides(), 4.999999999999999, Some(10.0))
+    verifier_result(below, 15.0, -15.0, 2.0, 4.0, 0.0, 0.0, 0, "G3 grille sous threshold")
+    # L'objet X à delta zéro supprime la grille X ; la grille Y reste active.
+    let mixed = snap_engine.snap_move(Q(14.0, 12.5, 1.0, 1.0), [Q(0.0, 100.0, 15.0, 10.0)], 5.0, Some(10.0))
+    verifier_result(mixed, 14.0, 10.0, 1.0, 1.0, 0.0, -2.5, 1, "G3 mixte")
+    verifier_guide(mixed.guides[0], snap_engine.SNAP_VERTICAL(), 15.0, -2.0, 122.0, "G3 guide mixte")
+    ligne("G3 grille et objet delta zéro : OK")
+
+# ---- G4 : seuils objet exacts et voisins ULP -----------------------------------
+def g4_seuils() -> Unit:
+    let exact = snap_engine.snap_move_defaut(Q(-10.0, 0.0, 10.0, 10.0), [Q(6.0, 100.0, 2.0, 2.0)], 6.0)
+    verifier_result(exact, -4.0, 0.0, 10.0, 10.0, 6.0, 0.0, 1, "G4 threshold exact")
+    verifier_guide(exact.guides[0], snap_engine.SNAP_VERTICAL(), 6.0, -12.0, 114.0, "G4 guide exact")
+    # 6.0.nextUp = 6.000000000000001 : distance rejetée.
+    let up = snap_engine.snap_move_defaut(Q(-10.0, 0.0, 10.0, 10.0), [Q(6.000000000000001, 100.0, 2.0, 2.0)], 6.0)
+    verifier_result(up, -10.0, 0.0, 10.0, 10.0, 0.0, 0.0, 0, "G4 distance nextUp")
+    # 6.0.nextDown = 5.999999999999999 : threshold trop petit.
+    let down = snap_engine.snap_move_defaut(Q(-10.0, 0.0, 10.0, 10.0), [Q(6.0, 100.0, 2.0, 2.0)], 5.999999999999999)
+    verifier_result(down, -10.0, 0.0, 10.0, 10.0, 0.0, 0.0, 0, "G4 threshold nextDown")
+    ligne("G4 seuils objet et voisins ULP : OK")
+
+# ---- G5 : ties snapMove, premier gagnant ---------------------------------------
+def g5_ties_move() -> Unit:
+    let first = snap_engine.snap_move_defaut(Q(5.0, 5.0, 0.0, 0.0), [L(), B()], 5.0)
+    verifier_result(first, 0.0, 5.0, 0.0, 0.0, -5.0, 0.0, 1, "G5 tie premier")
+    verifier_guide(first.guides[0], snap_engine.SNAP_VERTICAL(), 0.0, -7.0, 114.0, "G5 guide premier")
+    let reverse = snap_engine.snap_move_defaut(Q(5.0, 5.0, 0.0, 0.0), [B(), L()], 5.0)
+    verifier_result(reverse, 10.0, 5.0, 0.0, 0.0, 5.0, 0.0, 1, "G5 tie inversé")
+    verifier_guide(reverse.guides[0], snap_engine.SNAP_VERTICAL(), 10.0, -7.0, 114.0, "G5 guide inversé")
+    ligne("G5 ties snapMove, premier gagnant : OK")
+
+# ---- G6 : epsilon des guides ---------------------------------------------------
+def g6_epsilon_guides() -> Unit:
+    let inside = snap_engine.snap_move_defaut(Q(8.0, 20.0, 10.0, 10.0), [A(), Q(-89.5, -50.0, 200.0, 10.0)], 3.0)
+    verifier_result(inside, 10.0, 22.0, 10.0, 10.0, 2.0, 2.0, 2, "G6 eps inclus")
+    verifier_guide(inside.guides[0], snap_engine.SNAP_VERTICAL(), 10.0, -62.0, 74.0, "G6 span eps inclus")
+    verifier_guide(inside.guides[1], snap_engine.SNAP_HORIZONTAL(), 22.0, -12.0, 32.0, "G6 horizontal eps inclus")
+    let outside = snap_engine.snap_move_defaut(Q(8.0, 20.0, 10.0, 10.0), [A(), Q(-89.25, -50.0, 200.0, 10.0)], 3.0)
+    verifier_result(outside, 10.0, 22.0, 10.0, 10.0, 2.0, 2.0, 2, "G6 eps exclu")
+    verifier_guide(outside.guides[0], snap_engine.SNAP_VERTICAL(), 10.0, 10.0, 74.0, "G6 span eps exclu")
+    verifier_guide(outside.guides[1], snap_engine.SNAP_HORIZONTAL(), 22.0, -12.0, 32.0, "G6 horizontal eps exclu")
+    ligne("G6 epsilon des guides : OK")
+
+# ---- G7 : filtrage des cibles et candidats non finis ---------------------------
+def g7_filtrage() -> Unit:
+    let targets = [null_rect(), Q(50.0, 50.0, 0.0, 10.0), Q(50.0, 50.0, 10.0, 0.0), Q(vnan(), 0.0, 10.0, 10.0), Q(vinf(), 0.0, 10.0, 10.0)]
+    let bad = snap_engine.snap_move_defaut(Q(0.0, 0.0, 10.0, 10.0), targets, 1000.0)
+    verifier_result(bad, 0.0, 0.0, 10.0, 10.0, 0.0, 0.0, 0, "G7 cibles invalides")
+    let cn = snap_engine.snap_move(Q(vnan(), 2.0, 10.0, 20.0), [A()], 10.0, Some(10.0))
+    verifier(math.is_nan(cn.snapped_rect.x), "G7 candidat NaN conserve x NaN")
+    verifier(cn.snapped_rect.y == 2.0, "G7 candidat NaN y")
+    verifier(cn.snapped_rect.larg == 10.0, "G7 candidat NaN largeur")
+    verifier(cn.snapped_rect.haut == 20.0, "G7 candidat NaN hauteur")
+    verifier(cn.delta_x == 0.0 and cn.delta_y == 0.0, "G7 candidat NaN deltas nuls")
+    verifier(array_len[snap_engine.SnapGuide](cn.guides) == 0, "G7 candidat NaN sans guide")
+    let null = snap_engine.snap_move(null_rect(), vides(), 6.0, Some(10.0))
+    verifier(math.is_inf(null.snapped_rect.x) and null.snapped_rect.x > 0.0, "G7 null x +Inf")
+    verifier(math.is_inf(null.snapped_rect.y) and null.snapped_rect.y > 0.0, "G7 null y +Inf")
+    verifier(null.snapped_rect.larg == 0.0 and null.snapped_rect.haut == 0.0, "G7 null dimensions nulles")
+    verifier(null.delta_x == 0.0, "G7 null deltaX")
+    verifier(null.delta_y == 0.0, "G7 null deltaY")
+    verifier(array_len[snap_engine.SnapGuide](null.guides) == 0, "G7 null sans guide")
+    ligne("G7 filtrage et candidats non finis : OK")
+
+# ---- G8 : asymétrie du second passage des guides -------------------------------
+def g8_guide_non_fini() -> Unit:
+    let r = snap_engine.snap_move_defaut(Q(8.0, 20.0, 10.0, 10.0), [A(), Q(10.0, -vinf(), 10.0, 10.0)], 3.0)
+    verifier_result(r, 10.0, 22.0, 10.0, 10.0, 2.0, 2.0, 2, "G8 guide non fini")
+    let gv = r.guides[0]
+    verifier(gv.axis == snap_engine.SNAP_VERTICAL(), "G8 guide vertical axis")
+    verifier(gv.position == 10.0, "G8 guide vertical position")
+    verifier(math.is_inf(gv.span_min) and gv.span_min < 0.0, "G8 spanMin -Inf oracle")
+    verifier(gv.span_max == 74.0, "G8 spanMax 74")
+    verifier_guide(r.guides[1], snap_engine.SNAP_HORIZONTAL(), 22.0, -12.0, 32.0, "G8 guide horizontal")
+    ligne("G8 asymétrie du second passage des guides : OK")
+
+# ---- G9 : snapEdge, dernier gagnant et horizontal ------------------------------
+def g9_edge() -> Unit:
+    let first = snap_engine.snap_edge(5.0, snap_engine.SNAP_VERTICAL(), [L(), B()], 5.0, 20.0, 30.0)
+    verifier(first.snapped_value == 10.0, "G9 edge tie dernier = 10")
+    verifier_guide(guide_de(first.guide, "G9 edge tie guide présent"), snap_engine.SNAP_VERTICAL(), 10.0, 8.0, 114.0, "G9 edge tie guide")
+    let reverse = snap_engine.snap_edge(5.0, snap_engine.SNAP_VERTICAL(), [B(), L()], 5.0, 20.0, 30.0)
+    verifier(reverse.snapped_value == 0.0, "G9 edge tie inversé = 0")
+    verifier_guide(guide_de(reverse.guide, "G9 edge inversé guide présent"), snap_engine.SNAP_VERTICAL(), 0.0, 8.0, 114.0, "G9 edge inversé guide")
+    let below = snap_engine.snap_edge(5.0, snap_engine.SNAP_VERTICAL(), [L(), B()], 4.999999999999999, 20.0, 30.0)
+    verifier(below.snapped_value == 5.0, "G9 edge nextDown valeur inchangée")
+    verifier_sans_guide(below.guide, "G9 edge nextDown sans guide")
+    let horizontal = snap_engine.snap_edge(24.0, snap_engine.SNAP_HORIZONTAL(), [A()], 3.0, 7.0, 9.0)
+    verifier(horizontal.snapped_value == 22.0, "G9 edge horizontal valeur 22")
+    verifier_guide(guide_de(horizontal.guide, "G9 edge horizontal guide présent"), snap_engine.SNAP_HORIZONTAL(), 22.0, -12.0, 22.0, "G9 edge horizontal guide")
+    ligne("G9 snapEdge, dernier gagnant et horizontal : OK")
+
+# ---- G10 : snapEdge non fini, invalides et immuabilité -------------------------
+def g10_edge_limites() -> Unit:
+    let nonfini = snap_engine.snap_edge(12.0, snap_engine.SNAP_VERTICAL(), [Q(10.0, -vinf(), 10.0, 10.0)], 3.0, 20.0, 30.0)
+    verifier(nonfini.snapped_value == 10.0, "G10 edge non fini valeur 10")
+    let g = guide_de(nonfini.guide, "G10 edge non fini guide présent")
+    verifier(g.axis == snap_engine.SNAP_VERTICAL(), "G10 edge non fini axis")
+    verifier(g.position == 10.0, "G10 edge non fini position")
+    verifier(math.is_inf(g.span_min) and g.span_min < 0.0, "G10 edge spanMin -Inf")
+    verifier(g.span_max == 42.0, "G10 edge spanMax 42")
+    let nan = snap_engine.snap_edge(vnan(), snap_engine.SNAP_VERTICAL(), [A()], 3.0, 20.0, 30.0)
+    verifier(math.is_nan(nan.snapped_value), "G10 edge NaN conserve NaN")
+    verifier_sans_guide(nan.guide, "G10 edge NaN sans guide")
+    let bad = snap_engine.snap_edge(24.0, snap_engine.SNAP_HORIZONTAL(), [A()], 0.0, 7.0, 9.0)
+    verifier(bad.snapped_value == 24.0, "G10 edge threshold zéro valeur inchangée")
+    verifier_sans_guide(bad.guide, "G10 edge threshold zéro sans guide")
+    # Les entrées valeur ne sont pas mutées par snapMove.
+    let candidate = Q(18.0, 32.0, -10.0, -10.0)
+    let targets = [A()]
+    let r = snap_engine.snap_move_defaut(candidate, targets, 3.0)
+    verifier(r.snapped_rect.x == 10.0, "G10 snap calculé")
+    verifier_rect(candidate, 18.0, 32.0, -10.0, -10.0, "G10 candidat original inchangé")
+    verifier_rect(targets[0], 0.0, 22.0, 10.0, 40.0, "G10 cible originale inchangée")
+    ligne("G10 snapEdge non fini, invalides et immuabilité : OK")
+
+def main() -> Int:
+    g1_basic()
+    g2_negatifs()
+    g3_grille()
+    g4_seuils()
+    g5_ties_move()
+    g6_epsilon_guides()
+    g7_filtrage()
+    g8_guide_non_fini()
+    g9_edge()
+    g10_edge_limites()
+    ligne("test_snap : 10 groupes OK")
+    return 0
