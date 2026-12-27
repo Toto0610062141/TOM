@@ -1,0 +1,142 @@
+# test_tampon.tom — tests du port ZeroKitTextBuffer : oracles calculés
+# à la main depuis le source Swift.
+import tampon_texte
+
+def verifier(cond: Bool, msg: String) -> Bool:
+    assert(cond, msg)
+    return true
+
+def main() -> Int:
+    # ---- Codecs UTF-8 <-> UTF-16 : aller-retour.
+    let s = "héllo 😀 €"
+    verifier(tampon_texte.chaine_de_utf16(tampon_texte.utf16_de_chaine(s)) == s, "codec : aller-retour")
+    let u = tampon_texte.utf16_de_chaine("😀")
+    verifier(array_len[UInt](u) == 2, "codec : emoji = 2 unites")
+    let _c1 = stdout_write("codec : OK\n")
+
+    # ---- Initialisation "ab\ncd\n" : 6 unites, 2 sauts, 3 lignes, 1 morceau.
+    let t0 = tampon_texte.tampon_initial("ab\ncd\n")
+    verifier(tampon_texte.longueur_utf16(t0) == 6, "init : longueur 6")
+    verifier(tampon_texte.nb_sauts_ligne(t0) == 2, "init : 2 sauts")
+    verifier(tampon_texte.nb_lignes(t0) == 3, "init : 3 lignes")
+    verifier(tampon_texte.nb_morceaux(t0) == 1, "init : 1 morceau")
+    verifier(tampon_texte.texte_ligne(t0, 0) == "ab", "init : ligne 0 = ab")
+    verifier(tampon_texte.texte_ligne(t0, 1) == "cd", "init : ligne 1 = cd")
+    verifier(tampon_texte.texte_ligne(t0, 2) == "", "init : ligne 2 vide")
+    verifier(tampon_texte.debut_ligne(t0, 2) == 6, "init : debut ligne 2 = 6")
+    let pl = tampon_texte.plage_ligne(t0, 1)
+    verifier(pl.debut == 3 and pl.fin == 5, "init : plage ligne 1 = [3,5)")
+    let _c2 = stdout_write("init : OK\n")
+
+    # ---- Insertion au milieu (offset 1) : scission en 3 morceaux.
+    let t1 = tampon_texte.inserer(t0, "XY", 1, true)
+    verifier(tampon_texte.texte_complet(t1) == "aXYb\ncd\n", "insert : aXYb\\ncd\\n")
+    verifier(tampon_texte.longueur_utf16(t1) == 8, "insert : longueur 8")
+    verifier(tampon_texte.nb_morceaux(t1) == 3, "insert : scission en 3 morceaux")
+    verifier(tampon_texte.peut_annuler(t1), "insert : undo disponible")
+    let _c3 = stdout_write("insert milieu : OK\n")
+
+    # ---- Insertion en fin : nouveau morceau puis fusion contigue.
+    let t2 = tampon_texte.inserer(t1, "Z", 8, true)
+    verifier(tampon_texte.nb_morceaux(t2) == 4, "insert fin : nouveau morceau (dernier = original)")
+    verifier(tampon_texte.texte_complet(t2) == "aXYb\ncd\nZ", "insert fin : Z")
+    let t3 = tampon_texte.inserer(t2, "W", 9, true)
+    verifier(tampon_texte.nb_morceaux(t3) == 4, "insert fin : fusion contigue, toujours 4")
+    verifier(tampon_texte.texte_complet(t3) == "aXYb\ncd\nZW", "insert fin : ZW")
+    let _c4 = stdout_write("insert fin (fusion) : OK\n")
+
+    # ---- Suppression [1,3) : "XY" retire.
+    let t4 = tampon_texte.supprimer(t3, 1, 3, true)
+    verifier(tampon_texte.texte_complet(t4) == "ab\ncd\nZW", "suppr : XY retire")
+    verifier(tampon_texte.longueur_utf16(t4) == 8, "suppr : longueur 8")
+    let _c5 = stdout_write("suppression : OK\n")
+
+    # ---- Remplacement [0,2) par "Q".
+    let t5 = tampon_texte.remplacer(t4, 0, 2, "Q", true)
+    verifier(tampon_texte.texte_complet(t5) == "Q\ncd\nZW", "rempl : Q\\ncd\\nZW")
+    verifier(tampon_texte.longueur_utf16(t5) == 7, "rempl : longueur 7")
+    let _c6 = stdout_write("remplacement : OK\n")
+
+    # ---- Undo / redo.
+    let u1 = tampon_texte.annuler(t5)
+    match u1:
+        Some(retour):
+            verifier(tampon_texte.texte_complet(retour) == "ab\ncd\nZW", "undo : etat precedent")
+            verifier(tampon_texte.peut_refaire(retour), "undo : redo possible")
+            let r1 = tampon_texte.refaire(retour)
+            match r1:
+                Some(avant):
+                    verifier(tampon_texte.texte_complet(avant) == "Q\ncd\nZW", "redo : retour a Q")
+                None:
+                    verifier(false, "redo : attendu")
+        None:
+            verifier(false, "undo : attendu")
+    # version : incrementee par chaque edition et chaque undo/redo.
+    verifier(tampon_texte.version_edition(t0) == int_to_uint(0), "version : 0 a l'init")
+    let _c7 = stdout_write("undo/redo : OK\n")
+
+    # ---- Edition sans historique : aucun instantané, redo vidé.
+    let t6 = tampon_texte.inserer(t0, "P", 0, false)
+    verifier(tampon_texte.texte_complet(t6) == "Pab\ncd\n", "sans undo : insertion faite")
+    verifier(not tampon_texte.peut_annuler(t6), "sans undo : aucune pile")
+    let _c8 = stdout_write("edition sans historique : OK\n")
+
+    # ---- Historique borne (profondeur 2) : 5 insertions, 2 annulations max.
+    let tb = tampon_texte.tampon_initial_prof("abc", 2)
+    let mut tc = tb
+    let mut k = 0
+    while k < 5:
+        tc = tampon_texte.inserer(tc, "x", 0, true)
+        k = k + 1
+    let td = tampon_texte.annuler(tc)
+    match td:
+        Some(te):
+            verifier(tampon_texte.peut_annuler(te), "profondeur : encore 1 undo")
+            verifier(tampon_texte.texte_complet(te) == "xxxxabc", "profondeur : undo -> etat apres 4 insertions")
+            match tampon_texte.annuler(te):
+                Some(tf):
+                    verifier(not tampon_texte.peut_annuler(tf), "profondeur : plus d'undo")
+                    verifier(tampon_texte.texte_complet(tf) == "xxxabc", "profondeur : etat apres 3 insertions (les plus vieux evacues)")
+                None:
+                    verifier(false, "profondeur : 2e undo attendu")
+        None:
+            verifier(false, "profondeur : 1er undo attendu")
+    let tv = tampon_texte.vider_historique(tc)
+    verifier(not tampon_texte.peut_annuler(tv) and not tampon_texte.peut_refaire(tv), "vider historique")
+    let _c9 = stdout_write("historique borne : OK\n")
+
+    # ---- Ligne/colonne sur "ab\ncd\n" (t0).
+    let lc1 = tampon_texte.ligne_colonne(t0, 4)
+    verifier(lc1.ligne == 1 and lc1.colonne == 1, "ligne/col : offset 4 -> (1,1)")
+    let lc2 = tampon_texte.ligne_colonne(t0, 5)
+    verifier(lc2.ligne == 1 and lc2.colonne == 2, "ligne/col : offset 5 -> (1,2)")
+    let lc3 = tampon_texte.ligne_colonne(t0, 3)
+    verifier(lc3.ligne == 1 and lc3.colonne == 0, "ligne/col : offset 3 (le \\n) -> (1,0)")
+    verifier(tampon_texte.offset_utf16(t0, 1, 99) == 5, "offset(l1, col 99) -> 5 (borne)")
+    verifier(tampon_texte.offset_utf16(t0, 0, 1) == 1, "offset(l0, col 1) -> 1")
+    let _c10 = stdout_write("ligne/colonne : OK\n")
+
+    # ---- Sous-chaîne (bornes clampées).
+    verifier(tampon_texte.sous_chaine(t0, 1, 4) == "b\nc", "sous-chaine [1,4)")
+    verifier(tampon_texte.sous_chaine(t0, 4, 100) == "d\n", "sous-chaine clampee")
+    verifier(tampon_texte.sous_chaine(t0, 5, 3) == "", "sous-chaine vide si inversée")
+    let _c11 = stdout_write("sous-chaine : OK\n")
+
+    # ---- Substituts : "a😀b" (4 unites UTF-16), insertion alignee.
+    let te = tampon_texte.tampon_initial("a😀b")
+    verifier(tampon_texte.longueur_utf16(te) == 4, "emoji : 4 unites")
+    verifier(tampon_texte.aligner_borne(te, 2) == 1, "emoji : snap bas -> 1")
+    verifier(tampon_texte.aligner_borne_haute(te, 2) == 3, "emoji : snap haut -> 3")
+    let te2 = tampon_texte.inserer(te, "X", 2, true)
+    verifier(tampon_texte.texte_complet(te2) == "aX😀b", "emoji : insertion avant la paire")
+    verifier(tampon_texte.longueur_utf16(te2) == 5, "emoji : longueur 5")
+    let _c12 = stdout_write("substituts : OK\n")
+
+    # ---- Insertion a une frontiere de morceau (offset 3 = debut de piece).
+    let tg = tampon_texte.inserer(t0, "Z", 3, true)
+    verifier(tampon_texte.nb_morceaux(tg) == 3, "frontiere : scission en 3 morceaux (morceau unique initial)")
+    verifier(tampon_texte.texte_complet(tg) == "ab\nZcd\n", "frontiere : ab\\nZcd\\n (apres le saut)")
+    let _c13 = stdout_write("frontiere de morceau : OK\n")
+
+    let _fin = stdout_write("test_tampon : 15 groupes OK\n")
+    return 0

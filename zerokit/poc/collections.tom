@@ -1,0 +1,63 @@
+# Module std.collections : opérations sur Array[T] prenant des
+# valeurs fonctions (lambdas ou fonctions nommées).
+#
+# Pureté : fold, find et count_if appellent la valeur fonction reçue
+# en paramètre ; OD-071 refuse l'appel d'une valeur fonction dans une
+# « pure def » (TOM-TYPE-013, la pureté d'une valeur reçue est
+# inconnue), donc ces trois fonctions ne sont PAS déclarées pures.
+# reverse, concat_arrays et slice_array n'appellent que des fonctions
+# pures du prélude : elles sont « pure def ».
+
+pub def fold[T, U](a: Array[T], init: U, f: fn(U, T) -> U) -> U:
+    let mut acc = init
+    for x in a:
+        acc = f(acc, x)
+    return acc
+
+pub def find[T](a: Array[T], pred: fn(T) -> Bool) -> Option[T]:
+    for x in a:
+        if pred(x):
+            return Some(x)
+    return None
+
+pub def count_if[T](a: Array[T], pred: fn(T) -> Bool) -> Int:
+    let mut n = 0
+    for x in a:
+        if pred(x):
+            n += 1
+    return n
+
+pub pure def reverse[T](a: Array[T]) -> Array[T]:
+    let mut r = array_new[T]()
+    let mut i = array_len[T](a) - 1
+    while i >= 0:
+        r = array_push[T](r, a[i])
+        i -= 1
+    return r
+
+pub pure def concat_arrays[T](a: Array[T], b: Array[T]) -> Array[T]:
+    let mut r = array_new[T]()
+    for x in a:
+        r = array_push[T](r, x)
+    for x in b:
+        r = array_push[T](r, x)
+    return r
+
+pub pure def slice_array[T](a: Array[T], debut: Int, longueur: Int) -> Array[T]:
+    let n = array_len[T](a)
+    let mut d = debut
+    if d < 0:
+        d = 0
+    if d > n:
+        d = n
+    let mut f = d + longueur
+    if f < d:
+        f = d
+    if f > n:
+        f = n
+    let mut r = array_new[T]()
+    let mut i = d
+    while i < f:
+        r = array_push[T](r, a[i])
+        i += 1
+    return r

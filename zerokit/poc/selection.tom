@@ -1,0 +1,506 @@
+# selection.tom — port TOM de ZeroKitSelectionModel
+# (OskarGroth/ZeroKit, Sources/ZeroKitCore/Input/ZeroKitSelectionModel.swift)
+#
+# Moteur de sélection multiple + lasso/marquee pur, miroir des
+# sémantiques Finder/Photos de macOS : clic simple (sélection +
+# ancre/focus), ⌘-clic (bascule), ⇧-clic (plage contiguë depuis
+# l'ancre, ⇧⌘ unionne), flèches (liste 1D ou grille 2D, ⇧ étend),
+# marquee interactif avec modes replace/union/toggle et retour
+# arrière par annuler_marquee.
+#
+# Écarts documentés :
+#   - générique sur ID (Hashable) en Swift -> spécialisé aux
+#     identifiants Int (extension naturelle : génériques TOM) ;
+#   - Set<ID> -> Array[Int] sans doublons (O(n) par test
+#     d'appartenance — suffisant pour les tests headless) ;
+#   - KeyModifiers (OptionSet) -> entiers binaires.
+
+import flex_layout
+
+# ---- Modificateurs (bits) ----
+
+pub def MOD_SHIFT() -> Int:
+    return 1
+
+pub def MOD_CMD() -> Int:
+    return 2
+
+# ---- Directions ----
+
+pub def DIR_GAUCHE() -> Int:
+    return 0
+
+pub def DIR_DROITE() -> Int:
+    return 1
+
+pub def DIR_HAUT() -> Int:
+    return 2
+
+pub def DIR_BAS() -> Int:
+    return 3
+
+pub def DIR_DEBUT() -> Int:
+    return 4
+
+pub def DIR_FIN() -> Int:
+    return 5
+
+# ---- Modes marquee ----
+
+pub def MARQUEE_REMPLACE() -> Int:
+    return 0
+
+pub def MARQUEE_UNION() -> Int:
+    return 1
+
+pub def MARQUEE_BASCULE() -> Int:
+    return 2
+
+pub struct Point:
+    x: Float
+    y: Float
+
+# Cadre d'élément pour le marquee (id + rectangle).
+pub struct CadreItem:
+    id: Int
+    rect: flex_layout.Rect
+
+pub struct ModeleSelection:
+    selectionnes: Array[Int]
+    ancre: Option[Int]
+    focus: Option[Int]
+    origine_marquee: Option[Point]
+    courant_marquee: Option[Point]
+    mode_marquee: Int
+    base_selection: Array[Int]
+    base_ancre: Option[Int]
+    base_focus: Option[Int]
+
+pub def modele_vide() -> ModeleSelection:
+    return ModeleSelection(array_new[Int](), None, None, None, None,
+                           MARQUEE_REMPLACE(), array_new[Int](), None, None)
+
+# ---- Aides (TOM n'a ni ternaire ni if-expression) ----
+
+def imin(a: Int, b: Int) -> Int:
+    if a < b:
+        return a
+    return b
+
+def imax(a: Int, b: Int) -> Int:
+    if a > b:
+        return a
+    return b
+
+def fmin(a: Float, b: Float) -> Float:
+    if a < b:
+        return a
+    return b
+
+def fabs(x: Float) -> Float:
+    if x < 0.0:
+        return -x
+    return x
+
+# Option vide ?
+def opt_vide(o: Option[Int]) -> Bool:
+    match o:
+        Some(_):
+            return false
+        None:
+            return true
+
+# Sélection de deux Option[Int].
+def opt_si(cond: Bool, a: Option[Int], b: Option[Int]) -> Option[Int]:
+    if cond:
+        return a
+    return b
+
+# Sélection de deux Array[Int].
+def ens_si(cond: Bool, a: Array[Int], b: Array[Int]) -> Array[Int]:
+    if cond:
+        return a
+    return b
+
+# ---- Ensembles (Array[Int] sans doublons) ----
+
+pub def ens_contient(s: Array[Int], id: Int) -> Bool:
+    let n = array_len[Int](s)
+    let mut i = 0
+    while i < n:
+        if s[i] == id:
+            return true
+        i = i + 1
+    return false
+
+pub def ens_ajouter(s: Array[Int], id: Int) -> Array[Int]:
+    if ens_contient(s, id):
+        return s
+    return array_push[Int](s, id)
+
+pub def ens_retirer(s: Array[Int], id: Int) -> Array[Int]:
+    let mut out = array_new[Int]()
+    let n = array_len[Int](s)
+    let mut i = 0
+    while i < n:
+        if s[i] != id:
+            out = array_push[Int](out, s[i])
+        i = i + 1
+    return out
+
+def ens_des(ids: Array[Int]) -> Array[Int]:
+    let mut out = array_new[Int]()
+    let n = array_len[Int](ids)
+    let mut i = 0
+    while i < n:
+        out = ens_ajouter(out, ids[i])
+        i = i + 1
+    return out
+
+def ens_union(a: Array[Int], b: Array[Int]) -> Array[Int]:
+    let mut out = a
+    let n = array_len[Int](b)
+    let mut i = 0
+    while i < n:
+        out = ens_ajouter(out, b[i])
+        i = i + 1
+    return out
+
+def ens_intersection(a: Array[Int], b: Array[Int]) -> Array[Int]:
+    let mut out = array_new[Int]()
+    let n = array_len[Int](a)
+    let mut i = 0
+    while i < n:
+        if ens_contient(b, a[i]):
+            out = array_push[Int](out, a[i])
+        i = i + 1
+    return out
+
+def ens_diff_symetrique(a: Array[Int], b: Array[Int]) -> Array[Int]:
+    let mut out = array_new[Int]()
+    let na = array_len[Int](a)
+    let mut i = 0
+    while i < na:
+        if not ens_contient(b, a[i]):
+            out = array_push[Int](out, a[i])
+        i = i + 1
+    let nb = array_len[Int](b)
+    i = 0
+    while i < nb:
+        if not ens_contient(a, b[i]):
+            out = array_push[Int](out, b[i])
+        i = i + 1
+    return out
+
+# Ensemble des ids ordonnes[lo..hi] (plage fermée).
+def ens_plage(ordonnes: Array[Int], lo: Int, hi: Int) -> Array[Int]:
+    let mut out = array_new[Int]()
+    let mut i = lo
+    while i <= hi:
+        out = ens_ajouter(out, ordonnes[i])
+        i = i + 1
+    return out
+
+# Premier indice d'id dans ordonnes, ou -1.
+def indice_de(ordonnes: Array[Int], id: Int) -> Int:
+    let n = array_len[Int](ordonnes)
+    let mut i = 0
+    while i < n:
+        if ordonnes[i] == id:
+            return i
+        i = i + 1
+    return -1
+
+# ---- État dérivé ----
+
+pub def est_vide(m: ModeleSelection) -> Bool:
+    return array_len[Int](m.selectionnes) == 0
+
+pub def compteur(m: ModeleSelection) -> Int:
+    return array_len[Int](m.selectionnes)
+
+pub def est_selectionne(m: ModeleSelection, id: Int) -> Bool:
+    return ens_contient(m.selectionnes, id)
+
+pub def marquee_actif(m: ModeleSelection) -> Bool:
+    return not opt_vide_point(m.origine_marquee)
+
+# Rectangle de marquee normalisé pendant le glisser, ou None.
+pub def rect_marquee(m: ModeleSelection) -> Option[flex_layout.Rect]:
+    match m.origine_marquee:
+        Some(a):
+            match m.courant_marquee:
+                Some(b):
+                    return Some(flex_layout.Rect(fmin(a.x, b.x), fmin(a.y, b.y),
+                                                fabs(b.x - a.x), fabs(b.y - a.y)))
+                None:
+                    return None
+        None:
+            return None
+    return None
+
+# ---- Clic (⌘/⇧) ----
+
+# Miroir de handleClick : clic sur id dans la liste ordonnée.
+pub def clic(m: ModeleSelection, id: Int, ordonnes: Array[Int], modificateurs: Int) -> ModeleSelection:
+    let avec_shift = a_mod(modificateurs, MOD_SHIFT())
+    let avec_cmd = a_mod(modificateurs, MOD_CMD())
+
+    if avec_shift:
+        # Départ de la plage : ancre, sinon focus, sinon l'id cliqué.
+        let depart = unwrap_or_option[Int](m.ancre, unwrap_or_option[Int](m.focus, id))
+        let i_de = indice_de(ordonnes, depart)
+        let i_vers = indice_de(ordonnes, id)
+        let mut selection = m.selectionnes
+        if i_de >= 0 and i_vers >= 0:
+            let plage = ens_plage(ordonnes, imin(i_de, i_vers), imax(i_de, i_vers))
+            if avec_cmd:
+                selection = ens_union(selection, plage)
+            else:
+                selection = plage
+        else:
+            selection = ens_ajouter(selection, id)
+        let ancre = opt_si(opt_vide(m.ancre), Some(depart), m.ancre)
+        return ModeleSelection(selection, ancre, Some(id), m.origine_marquee,
+                               m.courant_marquee, m.mode_marquee,
+                               m.base_selection, m.base_ancre, m.base_focus)
+
+    if avec_cmd:
+        # Bascule de l'appartenance.
+        let selection = ens_si(ens_contient(m.selectionnes, id),
+                               ens_retirer(m.selectionnes, id),
+                               ens_ajouter(m.selectionnes, id))
+        return ModeleSelection(selection, Some(id), Some(id), m.origine_marquee,
+                               m.courant_marquee, m.mode_marquee,
+                               m.base_selection, m.base_ancre, m.base_focus)
+
+    # Clic simple : sélection unique.
+    let unique = array_push[Int](array_new[Int](), id)
+    return ModeleSelection(unique, Some(id), Some(id), m.origine_marquee,
+                           m.courant_marquee, m.mode_marquee,
+                           m.base_selection, m.base_ancre, m.base_focus)
+
+pub def selectionner(m: ModeleSelection, id: Int) -> ModeleSelection:
+    let s = array_push[Int](array_new[Int](), id)
+    return ModeleSelection(s, Some(id), Some(id), m.origine_marquee,
+                           m.courant_marquee, m.mode_marquee,
+                           m.base_selection, m.base_ancre, m.base_focus)
+
+pub def tout_selectionner(m: ModeleSelection, ordonnes: Array[Int]) -> ModeleSelection:
+    let selection = ens_des(ordonnes)
+    let n = array_len[Int](ordonnes)
+    if n == 0:
+        return ModeleSelection(selection, None, None, m.origine_marquee,
+                               m.courant_marquee, m.mode_marquee,
+                               m.base_selection, m.base_ancre, m.base_focus)
+    # Ancre/focus conservés s'ils restent sélectionnés, sinon premier/dernier.
+    let ancre = opt_si(not opt_vide(m.ancre) and
+                       ens_contient(selection, unwrap_or_option[Int](m.ancre, -1)),
+                       m.ancre, Some(ordonnes[0]))
+    let focus = opt_si(not opt_vide(m.focus) and
+                       ens_contient(selection, unwrap_or_option[Int](m.focus, -1)),
+                       m.focus, Some(ordonnes[n - 1]))
+    return ModeleSelection(selection, ancre, focus, m.origine_marquee,
+                           m.courant_marquee, m.mode_marquee,
+                           m.base_selection, m.base_ancre, m.base_focus)
+
+pub def vider_selection(m: ModeleSelection) -> ModeleSelection:
+    return ModeleSelection(array_new[Int](), None, None, m.origine_marquee,
+                           m.courant_marquee, m.mode_marquee,
+                           m.base_selection, m.base_ancre, m.base_focus)
+
+# Élague les ids disparus et nettoie ancre/focus pendantes.
+pub def elaguer(m: ModeleSelection, valides: Array[Int]) -> ModeleSelection:
+    let selection = ens_intersection(m.selectionnes, valides)
+    let ancre = opt_si(not opt_vide(m.ancre) and
+                       not ens_contient(valides, unwrap_or_option[Int](m.ancre, -1)),
+                       None, m.ancre)
+    let focus = opt_si(not opt_vide(m.focus) and
+                       not ens_contient(valides, unwrap_or_option[Int](m.focus, -1)),
+                       None, m.focus)
+    return ModeleSelection(selection, ancre, focus, m.origine_marquee,
+                           m.courant_marquee, m.mode_marquee,
+                           m.base_selection, m.base_ancre, m.base_focus)
+
+# ---- Navigation clavier ----
+
+# Miroir de moveFocus : liste 1D (colonnes = 1) ou grille 2D,
+# extension de plage si etendre = vrai. Rend le modèle et l'id atteint.
+pub def deplacer_focus(m: ModeleSelection, direction: Int, ordonnes: Array[Int], colonnes: Int, etendre: Bool) -> Option[ModeleSelection]:
+    let n = array_len[Int](ordonnes)
+    if n == 0:
+        return None
+    let cols = imax(1, colonnes)
+    let mut cible = 0
+    let mut i_actuel = -1
+    match m.focus:
+        Some(f):
+            i_actuel = indice_de(ordonnes, f)
+        None:
+            let _u = 0
+
+    if i_actuel >= 0:
+        if direction == DIR_GAUCHE():
+            cible = imax(0, i_actuel - 1)
+        else:
+            if direction == DIR_DROITE():
+                cible = imin(n - 1, i_actuel + 1)
+            else:
+                if direction == DIR_HAUT():
+                    if i_actuel - cols >= 0:
+                        cible = i_actuel - cols
+                    else:
+                        cible = i_actuel
+                else:
+                    if direction == DIR_BAS():
+                        if i_actuel + cols < n:
+                            cible = i_actuel + cols
+                        else:
+                            cible = i_actuel
+                    else:
+                        if direction == DIR_DEBUT():
+                            cible = 0
+                        else:
+                            cible = n - 1
+    else:
+        # Sans focus : fin/gauche/haut -> dernier, autres -> premier.
+        if direction == DIR_FIN() or direction == DIR_GAUCHE() or direction == DIR_HAUT():
+            cible = n - 1
+        else:
+            cible = 0
+
+    let prochain = ordonnes[cible]
+    let mut modele2 = m
+    if etendre:
+        let depart = unwrap_or_option[Int](m.ancre, unwrap_or_option[Int](m.focus, prochain))
+        let i_de = indice_de(ordonnes, depart)
+        let selection = ens_si(i_de >= 0,
+            ens_plage(ordonnes, imin(i_de, cible), imax(i_de, cible)),
+            array_push[Int](array_new[Int](), prochain))
+        let ancre = opt_si(opt_vide(m.ancre), Some(depart), m.ancre)
+        modele2 = ModeleSelection(selection, ancre, Some(prochain), m.origine_marquee,
+                                 m.courant_marquee, m.mode_marquee,
+                                 m.base_selection, m.base_ancre, m.base_focus)
+    else:
+        modele2 = ModeleSelection(array_push[Int](array_new[Int](), prochain),
+                                  Some(prochain), Some(prochain), m.origine_marquee,
+                                  m.courant_marquee, m.mode_marquee,
+                                  m.base_selection, m.base_ancre, m.base_focus)
+    return Some(modele2)
+
+# ---- Marquee / lasso ----
+
+# Chevauchement AABB en intervalles fermés (les glisser 1D à largeur
+# ou hauteur nulle touchent encore les éléments).
+def boites_se_coupent(a: flex_layout.Rect, b: flex_layout.Rect) -> Bool:
+    let horizontal = a.x + a.larg >= b.x and a.x <= b.x + b.larg
+    let vertical = a.y + a.haut >= b.y and a.y <= b.y + b.haut
+    return horizontal and vertical
+
+pub def demarrer_marquee(m: ModeleSelection, point: Point, modificateurs: Int) -> ModeleSelection:
+    let mut mode = MARQUEE_REMPLACE()
+    let mut selection = m.selectionnes
+    let mut ancre = m.ancre
+    let mut focus = m.focus
+    if a_mod(modificateurs, MOD_CMD()):
+        mode = MARQUEE_BASCULE()
+    else:
+        if a_mod(modificateurs, MOD_SHIFT()):
+            mode = MARQUEE_UNION()
+        else:
+            selection = array_new[Int]()
+            ancre = None
+            focus = None
+    return ModeleSelection(selection, ancre, focus, Some(point), Some(point),
+                           mode, m.selectionnes, m.ancre, m.focus)
+
+pub def maj_marquee(m: ModeleSelection, point: Point, cadres: Array[CadreItem]) -> ModeleSelection:
+    if opt_vide_point(m.origine_marquee):
+        return m
+    let etat = ModeleSelection(m.selectionnes, m.ancre, m.focus, m.origine_marquee,
+                               Some(point), m.mode_marquee,
+                               m.base_selection, m.base_ancre, m.base_focus)
+    match rect_marquee(etat):
+        Some(boite):
+            let mut touches = array_new[Int]()
+            let mut premier: Option[Int] = None
+            let mut dernier: Option[Int] = None
+            let n = array_len[CadreItem](cadres)
+            let mut i = 0
+            while i < n:
+                let c = cadres[i]
+                let degeneratif = c.rect.larg <= 0.0 or c.rect.haut <= 0.0
+                if not degeneratif and boites_se_coupent(boite, c.rect):
+                    touches = ens_ajouter(touches, c.id)
+                    if opt_vide(premier):
+                        premier = Some(c.id)
+                    dernier = Some(c.id)
+                i = i + 1
+            if m.mode_marquee == MARQUEE_REMPLACE():
+                return ModeleSelection(touches, premier, dernier,
+                                       etat.origine_marquee, etat.courant_marquee,
+                                       m.mode_marquee, m.base_selection,
+                                       m.base_ancre, m.base_focus)
+            if m.mode_marquee == MARQUEE_UNION():
+                let sel = ens_union(m.base_selection, touches)
+                let ancre = opt_si(not opt_vide(m.base_ancre), m.base_ancre, premier)
+                let focus = opt_si(not opt_vide(dernier), dernier, m.base_focus)
+                return ModeleSelection(sel, ancre, focus,
+                                       etat.origine_marquee, etat.courant_marquee,
+                                       m.mode_marquee, m.base_selection,
+                                       m.base_ancre, m.base_focus)
+            # Bascule (⌘) : différence symétrique avec la base.
+            let sel = ens_diff_symetrique(m.base_selection, touches)
+            let vide = array_len[Int](sel) == 0
+            let mut ancre = premier
+            let mut focus = m.base_focus
+            if vide:
+                ancre = None
+                focus = None
+            else:
+                let base_ancre_valide = opt_si_int(not opt_vide(m.base_ancre), ens_contient(sel, unwrap_or_option[Int](m.base_ancre, -1)), false)
+                ancre = opt_si(base_ancre_valide, m.base_ancre, premier)
+                let dernier_valide = opt_si_int(not opt_vide(dernier), ens_contient(sel, unwrap_or_option[Int](dernier, -1)), false)
+                focus = opt_si(dernier_valide, dernier, m.base_focus)
+            return ModeleSelection(sel, ancre, focus,
+                                   etat.origine_marquee, etat.courant_marquee,
+                                   m.mode_marquee, m.base_selection,
+                                   m.base_ancre, m.base_focus)
+        None:
+            return m
+
+pub def fin_marquee(m: ModeleSelection) -> ModeleSelection:
+    return ModeleSelection(m.selectionnes, m.ancre, m.focus, None, None,
+                           m.mode_marquee, array_new[Int](), None, None)
+
+# Annule le marquee (Échap) et restaure la sélection d'avant.
+pub def annuler_marquee(m: ModeleSelection) -> ModeleSelection:
+    if opt_vide_point(m.origine_marquee):
+        return m
+    return fin_marquee(ModeleSelection(m.base_selection, m.base_ancre, m.base_focus,
+                                      m.origine_marquee, m.courant_marquee,
+                                      m.mode_marquee, m.base_selection,
+                                      m.base_ancre, m.base_focus))
+
+# Et logique court-circuit entre Bool (aide pour les expressions
+# multi-conditions sur une seule ligne).
+def opt_si_int(cond: Bool, a: Bool, b: Bool) -> Bool:
+    if cond:
+        return a
+    return b
+
+# Bit actif dans un masque Int (bit_and est UInt en TOM).
+def a_mod(masque: Int, bit: Int) -> Bool:
+    return bit_and(int_to_uint(masque), int_to_uint(bit)) != int_to_uint(0)
+
+# Option[Point] vide ?
+def opt_vide_point(o: Option[Point]) -> Bool:
+    match o:
+        Some(_):
+            return false
+        None:
+            return true
+
+# Union de deux masques Int.
+pub def masque_ou(a: Int, b: Int) -> Int:
+    return uint_to_int(bit_or(int_to_uint(a), int_to_uint(b)))

@@ -1,0 +1,107 @@
+# spring_1d.tom — Port TOM de ZeroKit Spring1D (ZeroKitCore/Physics/SpringPhysics.swift)
+#
+# Ressort harmonique amorti interrompible (F = -k(x - cible) - c*v),
+# intégration semi-implicite d'Euler sous-pasée (<= 2 ms par sous-pas) en
+# Float (binary64 chez TOM — miroir exact du Double de ZeroKitCore).
+# Sémantique du source Swift :
+#   - est_stable : |pos - cible| <= tol_pos et |v| <= tol_pos * 10,
+#     tol_pos = max(epsilon, |cible| * 1e-6) ; snap exact à la cible.
+#   - step : dt borné [1/240, 1/20], sous-pas = max(1, ceil(dt / 0.002)),
+#     h = dt / sous-pas, vitesse puis position mises à jour dans cet ordre.
+
+pub struct Ressort:
+    position: Float
+    vitesse: Float
+    cible: Float
+    raideur: Float
+    amortissement: Float
+    epsilon: Float
+
+def fabs(x: Float) -> Float:
+    if x < 0.0:
+        return -x
+    return x
+
+def fmax(a: Float, b: Float) -> Float:
+    if a > b:
+        return a
+    return b
+
+def fmin(a: Float, b: Float) -> Float:
+    if a < b:
+        return a
+    return b
+
+pub def ress_init(position: Float, cible: Float, raideur: Float, amortissement: Float, epsilon: Float) -> Ressort:
+    return Ressort(position, 0.0, cible, raideur, amortissement, epsilon)
+
+# Miroir de « isSettled » (hors mode geste, non porté ici).
+pub def est_stable(s: Ressort) -> Bool:
+    let tol_pos = fmax(s.epsilon, fabs(s.cible) * 0.000001)
+    return fabs(s.position - s.cible) <= tol_pos and fabs(s.vitesse) <= tol_pos * 10.0
+
+# Miroir de « step » : avance de dt secondes, rend le ressort mis à jour
+# (snap exact à la cible si stabilisé, comme le Swift).
+pub def ress_step(s: Ressort, dt_brut: Float) -> Ressort:
+    if est_stable(s):
+        return Ressort(s.cible, 0.0, s.cible, s.raideur, s.amortissement, s.epsilon)
+    let dt = fmax(1.0 / 240.0, fmin(1.0 / 20.0, dt_brut))
+    let n = fmax(1.0, ceil(dt / 0.002))
+    let h = dt / n
+    let mut position = s.position
+    let mut vitesse = s.vitesse
+    let mut i = 0
+    while i < float_to_int(n):
+        let force = -s.raideur * (position - s.cible) - s.amortissement * vitesse
+        vitesse = vitesse + force * h
+        position = position + vitesse * h
+        i = i + 1
+    let apres = Ressort(position, vitesse, s.cible, s.raideur, s.amortissement, s.epsilon)
+    if est_stable(apres):
+        return Ressort(s.cible, 0.0, s.cible, s.raideur, s.amortissement, s.epsilon)
+    return apres
+
+def main() -> Int:
+    # Test 1 : ressort sous-amorti (k=280, c=28 — c_crit ~ 33.5), cible 100.
+    let mut s = ress_init(0.0, 100.0, 280.0, 28.0, 0.0005)
+    let mut i = 0
+    while est_stable(s) == false and i < 2000:
+        s = ress_step(s, 1.0 / 60.0)
+        i = i + 1
+    assert(est_stable(s), "ressort 1 stabilisé")
+    assert(s.position == 100.0, "snap exact à la cible")
+    assert(s.vitesse == 0.0, "vitesse nulle au repos")
+    let _r1 = stdout_write(concat(concat("test 1 : stabilisé en ", to_string(i)), " pas (dt=1/60)\n"))
+
+    # Test 2 : sur-amorti (k=120, c=40 — c_crit ~ 21.9), cible 50, position 0.
+    # Aucun dépassement attendu : la position ne doit jamais dépasser la cible.
+    let mut s2 = ress_init(0.0, 50.0, 120.0, 40.0, 0.0005)
+    let mut i2 = 0
+    let mut depassement = false
+    while est_stable(s2) == false and i2 < 2000:
+        s2 = ress_step(s2, 1.0 / 60.0)
+        if s2.position > 50.0:
+            depassement = true
+        i2 = i2 + 1
+    assert(est_stable(s2), "ressort 2 stabilisé")
+    assert(s2.position == 50.0, "snap exact à la cible")
+    assert(depassement == false, "sur-amorti : aucun dépassement")
+    let _r2 = stdout_write(concat(concat("test 2 : stabilisé en ", to_string(i2)), " pas, sans dépassement\n"))
+
+    # Test 3 : reprise au milieu d'un mouvement (interrompuibilité) :
+    # 10 pas, puis nouvelle cible 200 — la vitesse est conservée.
+    let mut s3 = ress_init(0.0, 100.0, 280.0, 28.0, 0.0005)
+    let mut i3 = 0
+    while i3 < 10:
+        s3 = ress_step(s3, 1.0 / 60.0)
+        i3 = i3 + 1
+    let vitesse_avant = s3.vitesse
+    let _r3a = stdout_write(concat(concat("test 3 : vitesse au bout de 10 pas = ", float_to_string(vitesse_avant)), "\n"))
+    let mut s4 = Ressort(s3.position, s3.vitesse, 200.0, s3.raideur, s3.amortissement, s3.epsilon)
+    let mut i4 = 0
+    while est_stable(s4) == false and i4 < 2000:
+        s4 = ress_step(s4, 1.0 / 60.0)
+        i4 = i4 + 1
+    assert(s4.position == 200.0, "retarget : snap à la nouvelle cible")
+    let _r4 = stdout_write(concat(concat("test 3 : nouvelle cible atteinte en ", to_string(i4)), " pas\n"))
+    return 0

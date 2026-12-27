@@ -1,0 +1,920 @@
+# etat_editeur.tom — port TOM de TextEditorState.swift (ZeroKit)
+# (OskarGroth/ZeroKit, Sources/ZeroKitCore/Input/TextEditorState.swift)
+#
+# Moteur d'édition de texte pur : navigation sûre par frontières de
+# caractères, sélection ancre/tête, undo/redo coalescé (fenêtre 750 ms,
+# pile 128), kill-ring Emacs (⌃K/⌃Y), composition IME (NSTextInputClient)
+# avec restauration de l'état pré-composition et clauses multi-soulignées.
+#
+# Écarts documentés (v1) :
+#   - Unités : offsets d'OCTETS UTF-8 (le modèle Swift compte en unités
+#     UTF-16). Frontières de « graphème » ≈ frontières de codepoint
+#     UTF-8 : rangeOfComposedCharacterSequence est approximé par le
+#     regroupement des octets de continuation (0x80-0xBF) ; les
+#     séquences combinées (accents morts) ne sont pas fusionnées.
+#   - CFStringTokenizer (wordStart/wordEnd sur scripts non latins) est
+#     approximé : découpe par blancs puis par classes
+#     blanc / mot (alnum + _) / ponctuation ; contient_non_latin ≈
+#     « présence d'un octet ≥ 0x80 ».
+#   - TextEditorLayout / GlyphAtlas ne sont pas portés en v1 :
+#     moveUp/moveDown/pageUp/pageDown utilisent l'approximation
+#     monospace par lignes '\n' (colonne = offset - début de ligne,
+#     largeurs mesurées en caractères) ; ensureCaretVisible est
+#     reporté (champs scrollX/scrollY conservés pour v2).
+#   - TimeInterval (secondes Float) -> millisecondes Int ; fenêtre de
+#     coalescence 0,75 s -> 750 ms.
+#   - Les optionnels Swift deviennent des sentinelles -1 :
+#     marque_bas (composition IME), plage de remplacement (rempl_bas),
+#     ancre explicite, pref_col, derniere_coalesce_ms.
+#   - Range<Int> -> deux Int (bas, haut) ; pas de struct Plage dans
+#     l'API publique, uniquement dans les instantanés.
+
+# ---------------------------------------------------------------------------
+# Commandes (miroir de l'enum TextEditorCommand ; littéraux stables car
+# les bras de match exigent des littéraux).
+# ---------------------------------------------------------------------------
+
+pub def CMD_GAUCHE() -> Int:
+    return 0
+
+pub def CMD_DROITE() -> Int:
+    return 1
+
+pub def CMD_HAUT() -> Int:
+    return 2
+
+pub def CMD_BAS() -> Int:
+    return 3
+
+pub def CMD_GAUCHE_SEL() -> Int:
+    return 4
+
+pub def CMD_DROITE_SEL() -> Int:
+    return 5
+
+pub def CMD_HAUT_SEL() -> Int:
+    return 6
+
+pub def CMD_BAS_SEL() -> Int:
+    return 7
+
+pub def CMD_MOT_GAUCHE() -> Int:
+    return 8
+
+pub def CMD_MOT_DROITE() -> Int:
+    return 9
+
+pub def CMD_MOT_GAUCHE_SEL() -> Int:
+    return 10
+
+pub def CMD_MOT_DROITE_SEL() -> Int:
+    return 11
+
+pub def CMD_DEBUT_LIGNE() -> Int:
+    return 12
+
+pub def CMD_FIN_LIGNE() -> Int:
+    return 13
+
+pub def CMD_DEBUT_LIGNE_SEL() -> Int:
+    return 14
+
+pub def CMD_FIN_LIGNE_SEL() -> Int:
+    return 15
+
+pub def CMD_DEBUT_DOC() -> Int:
+    return 16
+
+pub def CMD_FIN_DOC() -> Int:
+    return 17
+
+pub def CMD_DEBUT_DOC_SEL() -> Int:
+    return 18
+
+pub def CMD_FIN_DOC_SEL() -> Int:
+    return 19
+
+pub def CMD_SUPPR_ARRIERE() -> Int:
+    return 20
+
+pub def CMD_SUPPR_AVANT() -> Int:
+    return 21
+
+pub def CMD_SUPPR_MOT_ARRIERE() -> Int:
+    return 22
+
+pub def CMD_SUPPR_MOT_AVANT() -> Int:
+    return 23
+
+pub def CMD_SUPPR_DEBUT_LIGNE() -> Int:
+    return 24
+
+pub def CMD_SUPPR_FIN_LIGNE() -> Int:
+    return 25
+
+pub def CMD_SUPPR_FIN_PARAG() -> Int:
+    return 26
+
+pub def CMD_YANK() -> Int:
+    return 27
+
+pub def CMD_TRANSPOSER() -> Int:
+    return 28
+
+pub def CMD_TOUT_SEL() -> Int:
+    return 29
+
+pub def CMD_NOUVELLE_LIGNE() -> Int:
+    return 30
+
+pub def CMD_TAB() -> Int:
+    return 31
+
+pub def CMD_PAGE_HAUT() -> Int:
+    return 32
+
+pub def CMD_PAGE_BAS() -> Int:
+    return 33
+
+pub def CMD_ANNULER() -> Int:
+    return 34
+
+pub def CMD_REFAIRE() -> Int:
+    return 35
+
+# ---------------------------------------------------------------------------
+# Types
+# ---------------------------------------------------------------------------
+
+# Instantané d'annulation (Snapshot en Swift) : texte + sélection + ancre.
+pub struct Instantane:
+    texte: String
+    sel_bas: Int
+    sel_haut: Int
+    ancre: Int
+
+# Clause marquée IME (MarkedClauseSpan) : plage relative au texte marqué.
+pub struct ClauseMarquee:
+    bas: Int
+    haut: Int
+    actif: Bool
+
+# État complet de l'éditeur (TextEditorState). Sémantique de valeur :
+# chaque opération rend un nouvel état.
+pub struct EtatEditeur:
+    texte: String
+    sel_bas: Int
+    sel_haut: Int
+    ancre: Int
+    marque_bas: Int                 # début du texte marqué IME ; -1 = aucun
+    marque_haut: Int
+    marque_sel_bas: Int             # sélection relative dans le texte marqué
+    marque_sel_haut: Int
+    clauses: Array[ClauseMarquee]
+    pref_col: Int                   # colonne caret préférée (monospace) ; -1 = aucune
+    defilement_x: Float             # scrollX (inutilisé en v1, conservé pour v2)
+    defilement_y: Float
+    derniere_edit_ms: Int
+    annuler: Array[Instantane]
+    refaire: Array[Instantane]
+    derniere_coalesce_ms: Int       # -1 = aucune insertion coalescée en cours
+    pre_compo_texte: String         # sauvegarde pré-composition IME
+    pre_compo_active: Bool
+    pre_compo_sel_bas: Int
+    pre_compo_sel_haut: Int
+    pre_compo_refaire: Array[Instantane]
+    tampon_kill: String             # kill-ring (⌃K / ⌃Y)
+
+# ---------------------------------------------------------------------------
+# Aides génériques
+# ---------------------------------------------------------------------------
+
+def imin(a: Int, b: Int) -> Int:
+    if a < b:
+        return a
+    return b
+
+def imax(a: Int, b: Int) -> Int:
+    if a > b:
+        return a
+    return b
+
+# Égalité de deux chaînes, octet par octet.
+pub def meme_texte(a: String, b: String) -> Bool:
+    let na = byte_len(a)
+    if na != byte_len(b):
+        return false
+    let mut i = 0
+    while i < na:
+        if byte_at(a, i) != byte_at(b, i):
+            return false
+        i = i + 1
+    return true
+
+# Copie sans le dernier élément.
+def retirer_dernier[T](a: Array[T]) -> Array[T]:
+    let n = array_len[T](a)
+    let mut out = array_new[T]()
+    let mut i = 0
+    while i < n - 1:
+        out = array_push[T](out, a[i])
+        i = i + 1
+    return out
+
+# Copie sans le premier élément (déborde la pile d'annulation > 128).
+def retirer_premier[T](a: Array[T]) -> Array[T]:
+    let n = array_len[T](a)
+    let mut out = array_new[T]()
+    let mut i = 1
+    while i < n:
+        out = array_push[T](out, a[i])
+        i = i + 1
+    return out
+
+# Égalité de deux instantanés (texte + sélection + ancre).
+def inst_eq(a: Instantane, b: Instantane) -> Bool:
+    if not meme_texte(a.texte, b.texte):
+        return false
+    if a.sel_bas != b.sel_bas:
+        return false
+    if a.sel_haut != b.sel_haut:
+        return false
+    return a.ancre == b.ancre
+
+# Égalité texte + sélection seulement (l'ancre est exclue, comme dans
+# la condition de retrait d'instantané à l'annulation de composition).
+def inst_eq_texte_sel(a: Instantane, b: Instantane) -> Bool:
+    if not meme_texte(a.texte, b.texte):
+        return false
+    if a.sel_bas != b.sel_bas:
+        return false
+    return a.sel_haut == b.sel_haut
+
+# ---------------------------------------------------------------------------
+# Octets et « graphèmes » (approximation UTF-8)
+# ---------------------------------------------------------------------------
+
+# Octet de continuation UTF-8 (0x80-0xBF) ?
+def est_continuation(b: Int) -> Bool:
+    return b >= 128 and b < 192
+
+# Ramène un offset sur le début du codepoint qui le contient.
+def borne_grapheme(texte: String, o: Int) -> Int:
+    let n = byte_len(texte)
+    let c = imax(0, imin(n, o))
+    if c == 0:
+        return 0
+    if c == n:
+        return n
+    if est_continuation(byte_at(texte, c)):
+        let mut i = c
+        while i > 0 and est_continuation(byte_at(texte, i)):
+            i = i - 1
+        return i
+    return c
+
+# Début du graphème situé juste avant l'offset.
+def grapheme_prec(texte: String, o: Int) -> Int:
+    if o <= 0:
+        return 0
+    let n = byte_len(texte)
+    let c = imin(n, o)
+    let mut i = c - 1
+    while i > 0 and est_continuation(byte_at(texte, i)):
+        i = i - 1
+    return i
+
+# Fin du graphème situé à l'offset (saut en cours de codepoint inclus).
+def grapheme_suiv(texte: String, o: Int) -> Int:
+    let n = byte_len(texte)
+    if o >= n:
+        return n
+    if o < 0:
+        return 0
+    let mut i = o
+    if est_continuation(byte_at(texte, i)):
+        # Milieu de codepoint : aller jusqu'à sa fin.
+        while i < n and est_continuation(byte_at(texte, i)):
+            i = i + 1
+        return i
+    i = o + 1
+    while i < n and est_continuation(byte_at(texte, i)):
+        i = i + 1
+    return i
+
+# ---------------------------------------------------------------------------
+# Tranches et remplacement
+# ---------------------------------------------------------------------------
+
+# Extrait texte[lo..hi] (offsets d'octets, bornes non bornées : amont).
+def tranche(texte: String, lo: Int, hi: Int) -> String:
+    let mut octets = array_new[UInt]()
+    let mut i = lo
+    while i < hi:
+        octets = array_push[UInt](octets, int_to_uint(byte_at(texte, i)))
+        i = i + 1
+    return unwrap_or_result[String, ParseError](string_from_bytes(octets), "")
+
+# Remplace texte[bas..haut] par s.
+def remplacer_texte(texte: String, bas: Int, haut: Int, s: String) -> String:
+    let n = byte_len(texte)
+    let avant = tranche(texte, 0, bas)
+    let apres = tranche(texte, haut, n)
+    return concat(concat(avant, s), apres)
+
+# ---------------------------------------------------------------------------
+# Mots et lignes
+# ---------------------------------------------------------------------------
+
+def est_blanc(b: Int) -> Bool:
+    return b <= 32
+
+def est_mot(b: Int) -> Bool:
+    if b >= 97 and b <= 122:
+        return true
+    if b >= 65 and b <= 90:
+        return true
+    if b >= 48 and b <= 57:
+        return true
+    return b == 95
+
+# Présence d'un script non latin (approximation v1 : tout octet ≥ 0x80).
+def contient_non_latin(texte: String) -> Bool:
+    let n = byte_len(texte)
+    let mut i = 0
+    while i < n:
+        if byte_at(texte, i) >= 128:
+            return true
+        i = i + 1
+    return false
+
+# Début du mot avant l'offset (approximation du CFStringTokenizer :
+# blancs ignorés, puis classe blanc / mot / ponctuation).
+def debut_mot(e: EtatEditeur, avant: Int) -> Int:
+    let texte = e.texte
+    let n = byte_len(texte)
+    let mut i = imax(0, imin(n, avant))
+    if i == 0:
+        return 0
+    while i > 0 and est_blanc(byte_at(texte, i - 1)):
+        i = i - 1
+    if i == 0:
+        return 0
+    let estmot = est_mot(byte_at(texte, i - 1))
+    let mut continuer = true
+    while i > 0 and continuer:
+        let b = byte_at(texte, i - 1)
+        if estmot:
+            continuer = est_mot(b)
+        else:
+            continuer = (not est_blanc(b)) and (not est_mot(b))
+        if continuer:
+            i = i - 1
+    return i
+
+# Fin du mot après l'offset (symétrique de debut_mot).
+def fin_mot(e: EtatEditeur, apres: Int) -> Int:
+    let texte = e.texte
+    let n = byte_len(texte)
+    let mut i = imax(0, imin(n, apres))
+    if i >= n:
+        return n
+    while i < n and est_blanc(byte_at(texte, i)):
+        i = i + 1
+    if i >= n:
+        return n
+    let estmot = est_mot(byte_at(texte, i))
+    let mut continuer = true
+    while i < n and continuer:
+        let b = byte_at(texte, i)
+        if estmot:
+            continuer = est_mot(b)
+        else:
+            continuer = (not est_blanc(b)) and (not est_mot(b))
+        if continuer:
+            i = i + 1
+    return i
+
+# Début de ligne ('\n' précédent) — repli sans TextEditorLayout.
+def debut_ligne(e: EtatEditeur, position: Int) -> Int:
+    let n = byte_len(e.texte)
+    let mut i = imin(n, imax(0, position))
+    while i > 0:
+        if byte_at(e.texte, i - 1) == 10:
+            return i
+        i = i - 1
+    return 0
+
+# Fin de ligne ('\n' suivant ou fin du texte).
+def fin_ligne(e: EtatEditeur, position: Int) -> Int:
+    let n = byte_len(e.texte)
+    let mut i = imin(n, imax(0, position))
+    while i < n:
+        if byte_at(e.texte, i) == 10:
+            return i
+        i = i + 1
+    return n
+
+# ---------------------------------------------------------------------------
+# Construction et accès
+# ---------------------------------------------------------------------------
+
+# État neuf sur le texte donné, caret en fin (miroir de l'init Swift).
+pub def etat_neuf(texte: String, maintenant: Int) -> EtatEditeur:
+    let n = byte_len(texte)
+    return EtatEditeur(texte, n, n, n, -1, -1, 0, 0,
+                       array_new[ClauseMarquee](), -1, 0.0, 0.0,
+                       maintenant, array_new[Instantane](),
+                       array_new[Instantane](), -1, "", false, 0, 0,
+                       array_new[Instantane](), "")
+
+# Remplace tout le texte et vide les piles (miroir de setText).
+pub def definir_texte(e: EtatEditeur, nouveau: String, tout_sel: Bool, maintenant: Int) -> EtatEditeur:
+    let n = byte_len(nouveau)
+    let mut sel_bas = n
+    let mut ancre = n
+    if tout_sel:
+        sel_bas = 0
+        ancre = 0
+    return EtatEditeur(nouveau, sel_bas, n, ancre, -1, -1, 0, 0,
+                       array_new[ClauseMarquee](), -1, e.defilement_x, e.defilement_y,
+                       maintenant, array_new[Instantane](),
+                       array_new[Instantane](), -1, "", false, 0, 0,
+                       array_new[Instantane](), "")
+
+pub def longueur(e: EtatEditeur) -> Int:
+    return byte_len(e.texte)
+
+# Tête de sélection (caretUTF16 en Swift).
+pub def caret_de(e: EtatEditeur) -> Int:
+    if e.ancre == e.sel_bas:
+        return e.sel_haut
+    return e.sel_bas
+
+pub def a_marque(e: EtatEditeur) -> Bool:
+    return e.marque_bas >= 0
+
+pub def peut_annuler(e: EtatEditeur) -> Bool:
+    return array_len[Instantane](e.annuler) > 0
+
+pub def peut_refaire(e: EtatEditeur) -> Bool:
+    return array_len[Instantane](e.refaire) > 0
+
+pub def instantanes_annuler(e: EtatEditeur) -> Int:
+    return array_len[Instantane](e.annuler)
+
+pub def instantanes_refaire(e: EtatEditeur) -> Int:
+    return array_len[Instantane](e.refaire)
+
+pub def pref_col_de(e: EtatEditeur) -> Int:
+    return e.pref_col
+
+pub def kill_de(e: EtatEditeur) -> String:
+    return e.tampon_kill
+
+# Texte sélectionné, borné au texte.
+pub def texte_selectionne(e: EtatEditeur) -> String:
+    if e.sel_bas == e.sel_haut:
+        return ""
+    return sous_chaine(e, e.sel_bas, e.sel_haut)
+
+# Extrait texte[bas..haut] borné au texte (substring en Swift).
+pub def sous_chaine(e: EtatEditeur, bas: Int, haut: Int) -> String:
+    let n = byte_len(e.texte)
+    let lo = imax(0, imin(n, bas))
+    let hi = imax(lo, imin(n, haut))
+    return tranche(e.texte, lo, hi)
+
+# ---------------------------------------------------------------------------
+# Undo / redo (coalescence 750 ms, pile plafonnée à 128)
+# ---------------------------------------------------------------------------
+
+# Pousse un instantané de l'état courant (miroir de pushUndoSnapshot).
+def pousser_instantane(e: EtatEditeur, coalescer: Bool, maintenant: Int) -> EtatEditeur:
+    let mut e2 = e
+    # Coalescence : insertion simple de 1 caractère, même famille, < 750 ms.
+    let mut coalesce_ok = false
+    if coalescer:
+        if array_len[Instantane](e2.annuler) > 0:
+            if e2.derniere_coalesce_ms >= 0:
+                if maintenant - e2.derniere_coalesce_ms < 750:
+                    coalesce_ok = true
+    if coalesce_ok:
+        e2.derniere_coalesce_ms = maintenant
+        return e2
+    let snap = Instantane(e2.texte, e2.sel_bas, e2.sel_haut, e2.ancre)
+    let n = array_len[Instantane](e2.annuler)
+    let deja_present = n > 0 and inst_eq(e2.annuler[n - 1], snap)
+    if not deja_present:
+        e2.annuler = array_push[Instantane](e2.annuler, snap)
+        if array_len[Instantane](e2.annuler) > 128:
+            e2.annuler = retirer_premier[Instantane](e2.annuler)
+    e2.refaire = array_new[Instantane]()
+    if coalescer:
+        e2.derniere_coalesce_ms = maintenant
+    else:
+        e2.derniere_coalesce_ms = -1
+    return e2
+
+# Annule la dernière édition (undo en Swift). État inchangé si vide.
+pub def annuler(e: EtatEditeur, maintenant: Int) -> EtatEditeur:
+    let e0 = demarquer(e)
+    let n = array_len[Instantane](e0.annuler)
+    if n == 0:
+        return e0
+    let precedent = e0.annuler[n - 1]
+    let mut e2 = e0
+    e2.annuler = retirer_dernier[Instantane](e0.annuler)
+    e2.refaire = array_push[Instantane](e0.refaire,
+                                        Instantane(e0.texte, e0.sel_bas, e0.sel_haut, e0.ancre))
+    e2.texte = precedent.texte
+    e2.sel_bas = precedent.sel_bas
+    e2.sel_haut = precedent.sel_haut
+    e2.ancre = precedent.ancre
+    e2.pref_col = -1
+    e2.derniere_coalesce_ms = -1
+    e2.derniere_edit_ms = maintenant
+    return e2
+
+# Refait l'édition annulée (redo en Swift). État inchangé si vide.
+pub def refaire(e: EtatEditeur, maintenant: Int) -> EtatEditeur:
+    let e0 = demarquer(e)
+    let n = array_len[Instantane](e0.refaire)
+    if n == 0:
+        return e0
+    let suivant = e0.refaire[n - 1]
+    let mut e2 = e0
+    e2.refaire = retirer_dernier[Instantane](e0.refaire)
+    e2.annuler = array_push[Instantane](e0.annuler,
+                                        Instantane(e0.texte, e0.sel_bas, e0.sel_haut, e0.ancre))
+    e2.texte = suivant.texte
+    e2.sel_bas = suivant.sel_bas
+    e2.sel_haut = suivant.sel_haut
+    e2.ancre = suivant.ancre
+    e2.pref_col = -1
+    e2.derniere_coalesce_ms = -1
+    e2.derniere_edit_ms = maintenant
+    return e2
+
+# ---------------------------------------------------------------------------
+# Édition (sémantique NSTextInputClient)
+# ---------------------------------------------------------------------------
+
+# Insère s (miroir de insertText). rempl_bas = -1 : la cible est la
+# sélection (ou le texte marqué s'il y a composition active).
+pub def inserer_texte(e: EtatEditeur, s: String, rempl_bas: Int, rempl_haut: Int, maintenant: Int) -> EtatEditeur:
+    let n = byte_len(e.texte)
+    # Plage cible : remplacement explicite, texte marqué, ou sélection.
+    let mut lo = 0
+    let mut hi = 0
+    if rempl_bas >= 0:
+        lo = imax(0, imin(n, rempl_bas))
+        hi = imax(lo, imin(n, rempl_haut))
+    else:
+        if e.marque_bas >= 0:
+            lo = e.marque_bas
+            hi = e.marque_haut
+        else:
+            lo = e.sel_bas
+            hi = e.sel_haut
+    let mut e2 = e
+    # Hors composition IME : la validation d'une composition ne pousse
+    # pas de doublon (setMarkedText a déjà poussé l'instantané initial).
+    if e2.marque_bas < 0:
+        let un_octet = byte_len(s) == 1
+        let saut_ligne = un_octet and byte_at(s, 0) == 10
+        let coalescer = (lo == hi) and un_octet and (not saut_ligne)
+        e2 = pousser_instantane(e2, coalescer, maintenant)
+    e2.texte = remplacer_texte(e2.texte, lo, hi, s)
+    let pos = lo + byte_len(s)
+    e2.sel_bas = pos
+    e2.sel_haut = pos
+    e2.ancre = pos
+    e2.marque_bas = -1
+    e2.marque_haut = -1
+    e2.marque_sel_bas = 0
+    e2.marque_sel_haut = 0
+    e2.clauses = array_new[ClauseMarquee]()
+    e2.pre_compo_active = false
+    e2.pref_col = -1
+    e2.derniere_edit_ms = maintenant
+    return e2
+
+# Démarque sans toucher au texte (unmarkText en Swift).
+pub def demarquer(e: EtatEditeur) -> EtatEditeur:
+    let mut e2 = e
+    e2.marque_bas = -1
+    e2.marque_haut = -1
+    e2.marque_sel_bas = 0
+    e2.marque_sel_haut = 0
+    e2.clauses = array_new[ClauseMarquee]()
+    e2.pre_compo_active = false
+    return e2
+
+# Marque un texte de composition IME (miroir de setMarkedText).
+# sel_rel_bas..sel_rel_haut : sélection RELATIVE au texte marqué.
+# Chaîne vide = annulation : restaure l'état pré-composition sans
+# laisser d'entrée d'annulation parasite.
+pub def marquer_texte(e: EtatEditeur, s: String, sel_rel_bas: Int, sel_rel_haut: Int,
+                      rempl_bas: Int, rempl_haut: Int,
+                      clauses: Array[ClauseMarquee], maintenant: Int) -> EtatEditeur:
+    let mut e2 = e
+    if e2.marque_bas < 0:
+        # Première marque : sauvegarder l'état pré-composition.
+        e2.pre_compo_texte = e2.texte
+        e2.pre_compo_active = true
+        e2.pre_compo_sel_bas = e2.sel_bas
+        e2.pre_compo_sel_haut = e2.sel_haut
+        e2.pre_compo_refaire = e2.refaire
+        e2 = pousser_instantane(e2, false, maintenant)
+    let n = byte_len(e2.texte)
+    let mut lo = 0
+    let mut hi = 0
+    if rempl_bas >= 0:
+        lo = imax(0, imin(n, rempl_bas))
+        hi = imax(lo, imin(n, rempl_haut))
+    else:
+        if e2.marque_bas >= 0:
+            lo = e2.marque_bas
+            hi = e2.marque_haut
+        else:
+            lo = e2.sel_bas
+            hi = e2.sel_haut
+    # Annulation de composition (chaîne vide).
+    if byte_len(s) == 0:
+        if e2.pre_compo_active:
+            e2.texte = e2.pre_compo_texte
+            e2.sel_bas = e2.pre_compo_sel_bas
+            e2.sel_haut = e2.pre_compo_sel_haut
+            e2.ancre = e2.pre_compo_sel_bas
+            let n_annul = array_len[Instantane](e2.annuler)
+            if n_annul > 0:
+                let dernier = e2.annuler[n_annul - 1]
+                let reference = Instantane(e2.pre_compo_texte, e2.pre_compo_sel_bas,
+                                           e2.pre_compo_sel_haut, e2.ancre)
+                if inst_eq_texte_sel(dernier, reference):
+                    e2.annuler = retirer_dernier[Instantane](e2.annuler)
+            e2.refaire = e2.pre_compo_refaire
+        else:
+            e2.texte = remplacer_texte(e2.texte, lo, hi, "")
+            e2.sel_bas = lo
+            e2.sel_haut = lo
+            e2.ancre = lo
+        e2.marque_bas = -1
+        e2.marque_haut = -1
+        e2.marque_sel_bas = 0
+        e2.marque_sel_haut = 0
+        e2.clauses = array_new[ClauseMarquee]()
+        e2.pre_compo_active = false
+        e2.derniere_edit_ms = maintenant
+        return e2
+    # Composition effective.
+    e2.texte = remplacer_texte(e2.texte, lo, hi, s)
+    let taille = byte_len(s)
+    let mr_debut = lo
+    let mr_fin = lo + taille
+    e2.marque_bas = mr_debut
+    e2.marque_haut = mr_fin
+    let rel_lo = imax(0, imin(taille, sel_rel_bas))
+    let rel_hi = imax(rel_lo, imin(taille, sel_rel_haut))
+    e2.marque_sel_bas = rel_lo
+    e2.marque_sel_haut = rel_hi
+    e2.clauses = clauses
+    e2.sel_bas = mr_debut + rel_lo
+    e2.sel_haut = mr_debut + rel_hi
+    e2.ancre = mr_debut + rel_lo
+    e2.pref_col = -1
+    e2.derniere_edit_ms = maintenant
+    return e2
+
+# Définit la sélection (miroir de setSelection ; ancre = -1 : ancre = lo).
+pub def definir_selection(e: EtatEditeur, bas: Int, haut: Int, ancre: Int, maintenant: Int) -> EtatEditeur:
+    let lo = borne_grapheme(e.texte, bas)
+    let hi = borne_grapheme(e.texte, imax(lo, haut))
+    let mut anc = lo
+    if ancre >= 0:
+        anc = borne_grapheme(e.texte, ancre)
+    let mut e2 = e
+    e2.sel_bas = lo
+    e2.sel_haut = hi
+    e2.ancre = anc
+    e2.pref_col = -1
+    e2.derniere_coalesce_ms = -1
+    e2.derniere_edit_ms = maintenant
+    return e2
+
+# Sélectionne le mot sous l'offset (miroir de selectWord).
+pub def sel_mot(e: EtatEditeur, position: Int, maintenant: Int) -> EtatEditeur:
+    let apres = grapheme_suiv(e.texte, position)
+    let lo = debut_mot(e, apres)
+    let hi = fin_mot(e, lo)
+    return definir_selection(e, lo, hi, lo, maintenant)
+
+# Sélectionne la ligne sous l'offset (miroir de selectLine, sans layout).
+pub def sel_ligne(e: EtatEditeur, position: Int, maintenant: Int) -> EtatEditeur:
+    let lo = debut_ligne(e, position)
+    let hi = fin_ligne(e, position)
+    return definir_selection(e, lo, hi, lo, maintenant)
+
+# ---------------------------------------------------------------------------
+# Déplacement vertical (approximation monospace v1)
+# ---------------------------------------------------------------------------
+
+# Position cible d'un déplacement vertical d'une ligne (colonne conservée,
+# bornée par la ligne cible). colonne = préférence (-1 : colonne courante).
+def cible_verticale(e: EtatEditeur, delta: Int, colonne: Int) -> Int:
+    let n = byte_len(e.texte)
+    let c = caret_de(e)
+    if delta < 0:
+        let ld = debut_ligne(e, c)
+        if ld == 0:
+            return 0
+        let pd = debut_ligne(e, ld - 1)
+        return pd + imin(colonne, (ld - 1) - pd)
+    let fin = fin_ligne(e, c)
+    if fin >= n:
+        return n
+    let nd = fin + 1
+    let nf = fin_ligne(e, nd)
+    return nd + imin(colonne, nf - nd)
+
+# Déplacement vertical d'une ligne, avec extension de sélection si demandé
+# (miroir de moveUp/Down[AndModifySelection]).
+def deplacement_vertical(e: EtatEditeur, delta: Int, etendre: Bool, maintenant: Int) -> EtatEditeur:
+    let c = caret_de(e)
+    let ld = debut_ligne(e, c)
+    let mut col = c - ld
+    if e.pref_col >= 0:
+        col = e.pref_col
+    let tete = cible_verticale(e, delta, col)
+    let mut e2 = e
+    if etendre:
+        e2 = definir_selection(e2, imin(e.ancre, tete), imax(e.ancre, tete), e.ancre, maintenant)
+    else:
+        e2 = definir_selection(e2, tete, tete, tete, maintenant)
+    e2.pref_col = col
+    return e2
+
+# ---------------------------------------------------------------------------
+# Exécution des commandes (miroir de perform)
+# ---------------------------------------------------------------------------
+
+pub def executer(e: EtatEditeur, commande: Int, maintenant: Int) -> EtatEditeur:
+    let n = byte_len(e.texte)
+    let c = caret_de(e)
+    match commande:
+        34:  # CMD_ANNULER
+            return annuler(e, maintenant)
+        35:  # CMD_REFAIRE
+            return refaire(e, maintenant)
+        29:  # CMD_TOUT_SEL
+            let e0 = demarquer(e)
+            return definir_selection(e0, 0, n, 0, maintenant)
+        30:  # CMD_NOUVELLE_LIGNE
+            return inserer_texte(e, "\n", -1, -1, maintenant)
+        31:  # CMD_TAB
+            return inserer_texte(e, "    ", -1, -1, maintenant)
+        32:  # CMD_PAGE_HAUT (approximation : 8 lignes, sans préférence)
+            let mut e2 = e
+            let mut k = 0
+            while k < 8:
+                let cp = caret_de(e2)
+                let ldp = debut_ligne(e2, cp)
+                let colp = cp - ldp
+                let tete = cible_verticale(e2, -1, colp)
+                e2 = definir_selection(e2, tete, tete, tete, maintenant)
+                k = k + 1
+            return e2
+        33:  # CMD_PAGE_BAS
+            let mut e2 = e
+            let mut k = 0
+            while k < 8:
+                let cp = caret_de(e2)
+                let ldp = debut_ligne(e2, cp)
+                let colp = cp - ldp
+                let tete = cible_verticale(e2, 1, colp)
+                e2 = definir_selection(e2, tete, tete, tete, maintenant)
+                k = k + 1
+            return e2
+        0:  # CMD_GAUCHE
+            let mut pos = e.sel_bas
+            if e.sel_bas == e.sel_haut:
+                pos = grapheme_prec(e.texte, e.sel_bas)
+            return definir_selection(e, pos, pos, pos, maintenant)
+        1:  # CMD_DROITE
+            let mut pos = e.sel_haut
+            if e.sel_bas == e.sel_haut:
+                pos = grapheme_suiv(e.texte, e.sel_haut)
+            return definir_selection(e, pos, pos, pos, maintenant)
+        4:  # CMD_GAUCHE_SEL
+            let tete = grapheme_prec(e.texte, c)
+            return definir_selection(e, imin(e.ancre, tete), imax(e.ancre, tete), e.ancre, maintenant)
+        5:  # CMD_DROITE_SEL
+            let tete = grapheme_suiv(e.texte, c)
+            return definir_selection(e, imin(e.ancre, tete), imax(e.ancre, tete), e.ancre, maintenant)
+        8:  # CMD_MOT_GAUCHE
+            let pos = debut_mot(e, e.sel_bas)
+            return definir_selection(e, pos, pos, pos, maintenant)
+        9:  # CMD_MOT_DROITE
+            let pos = fin_mot(e, e.sel_haut)
+            return definir_selection(e, pos, pos, pos, maintenant)
+        10:  # CMD_MOT_GAUCHE_SEL
+            let tete = debut_mot(e, c)
+            return definir_selection(e, imin(e.ancre, tete), imax(e.ancre, tete), e.ancre, maintenant)
+        11:  # CMD_MOT_DROITE_SEL
+            let tete = fin_mot(e, c)
+            return definir_selection(e, imin(e.ancre, tete), imax(e.ancre, tete), e.ancre, maintenant)
+        16:  # CMD_DEBUT_DOC
+            return definir_selection(e, 0, 0, 0, maintenant)
+        17:  # CMD_FIN_DOC
+            return definir_selection(e, n, n, n, maintenant)
+        18:  # CMD_DEBUT_DOC_SEL
+            return definir_selection(e, 0, e.ancre, e.ancre, maintenant)
+        19:  # CMD_FIN_DOC_SEL
+            return definir_selection(e, e.ancre, n, e.ancre, maintenant)
+        12:  # CMD_DEBUT_LIGNE
+            let pos = debut_ligne(e, c)
+            return definir_selection(e, pos, pos, pos, maintenant)
+        13:  # CMD_FIN_LIGNE
+            let pos = fin_ligne(e, c)
+            return definir_selection(e, pos, pos, pos, maintenant)
+        14:  # CMD_DEBUT_LIGNE_SEL
+            let tete = debut_ligne(e, c)
+            return definir_selection(e, imin(e.ancre, tete), imax(e.ancre, tete), e.ancre, maintenant)
+        15:  # CMD_FIN_LIGNE_SEL
+            let tete = fin_ligne(e, c)
+            return definir_selection(e, imin(e.ancre, tete), imax(e.ancre, tete), e.ancre, maintenant)
+        2:  # CMD_HAUT
+            return deplacement_vertical(e, -1, false, maintenant)
+        3:  # CMD_BAS
+            return deplacement_vertical(e, 1, false, maintenant)
+        6:  # CMD_HAUT_SEL
+            return deplacement_vertical(e, -1, true, maintenant)
+        7:  # CMD_BAS_SEL
+            return deplacement_vertical(e, 1, true, maintenant)
+        20:  # CMD_SUPPR_ARRIERE
+            if e.sel_bas != e.sel_haut:
+                return inserer_texte(e, "", e.sel_bas, e.sel_haut, maintenant)
+            if e.sel_bas > 0:
+                let p = grapheme_prec(e.texte, e.sel_bas)
+                return inserer_texte(e, "", p, e.sel_bas, maintenant)
+            return e
+        21:  # CMD_SUPPR_AVANT
+            if e.sel_bas != e.sel_haut:
+                return inserer_texte(e, "", e.sel_bas, e.sel_haut, maintenant)
+            if e.sel_haut < n:
+                let nx = grapheme_suiv(e.texte, e.sel_haut)
+                return inserer_texte(e, "", e.sel_haut, nx, maintenant)
+            return e
+        22:  # CMD_SUPPR_MOT_ARRIERE
+            if e.sel_bas != e.sel_haut:
+                return inserer_texte(e, "", e.sel_bas, e.sel_haut, maintenant)
+            let p = debut_mot(e, e.sel_bas)
+            return inserer_texte(e, "", p, e.sel_bas, maintenant)
+        23:  # CMD_SUPPR_MOT_AVANT
+            if e.sel_bas != e.sel_haut:
+                return inserer_texte(e, "", e.sel_bas, e.sel_haut, maintenant)
+            let nx = fin_mot(e, e.sel_haut)
+            return inserer_texte(e, "", e.sel_haut, nx, maintenant)
+        24:  # CMD_SUPPR_DEBUT_LIGNE
+            let s = debut_ligne(e, e.sel_bas)
+            return inserer_texte(e, "", s, e.sel_haut, maintenant)
+        25:  # CMD_SUPPR_FIN_LIGNE
+            let ef = fin_ligne(e, e.sel_haut)
+            let bas = e.sel_bas
+            let haut = imax(e.sel_haut, ef)
+            if haut > bas:
+                let mut e2 = e
+                e2.tampon_kill = sous_chaine(e, bas, haut)
+                e2 = inserer_texte(e2, "", bas, haut, maintenant)
+                return e2
+            return e
+        26:  # CMD_SUPPR_FIN_PARAG (v1 : identique à la ligne, sans layout)
+            let ef = fin_ligne(e, e.sel_haut)
+            let bas = e.sel_bas
+            let haut = imax(e.sel_haut, ef)
+            if haut > bas:
+                let mut e2 = e
+                e2.tampon_kill = sous_chaine(e, bas, haut)
+                e2 = inserer_texte(e2, "", bas, haut, maintenant)
+                return e2
+            return e
+        27:  # CMD_YANK
+            if byte_len(e.tampon_kill) > 0:
+                return inserer_texte(e, e.tampon_kill, -1, -1, maintenant)
+            return e
+        28:  # CMD_TRANSPOSER
+            if e.sel_bas != e.sel_haut:
+                return e
+            let pos = e.sel_bas
+            if pos <= 0:
+                return e
+            if pos >= n:
+                return e
+            let gauche = grapheme_prec(e.texte, pos)
+            let droite = grapheme_suiv(e.texte, pos)
+            let a = sous_chaine(e, gauche, pos)
+            let b = sous_chaine(e, pos, droite)
+            return inserer_texte(e, concat(b, a), gauche, droite, maintenant)
+        _:  # commande inconnue : état inchangé
+            return e

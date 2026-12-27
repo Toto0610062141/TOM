@@ -1,0 +1,471 @@
+# routeur.tom — port TOM de ZeroKitShortcutRouter
+# (OskarGroth/ZeroKit, Sources/ZeroKitCore/Input/ZeroKitShortcutRouter.swift)
+#
+# Routeur déclaratif de raccourcis clavier : accord exact
+# (caractère minuscule ou code de touche matériel macOS + modificateurs
+# ⌘⌥⌃⇧), portées en couches (modal > global), priorités, filtrage
+# pendant l'édition de texte, répétitions, détection de conflits et
+# introspection type palette de commandes (dédoublonnage des accords
+# masqués par une portée de précédence supérieure).
+#
+# Écart documenté : les closures d'action / de prédicat du Swift
+# deviennent un routage DECLARATIF — distribuer rend l'identifiant du
+# raccourci gagnant, l'hôte exécute l'action (les captures des
+# lambdas TOM sont figées : pas d'actions à effets de bord).
+
+# ---- Modificateurs (bits, miroir de KeyModifiers) ----
+
+pub def MOD_SHIFT() -> Int:
+    return 1
+
+pub def MOD_CMD() -> Int:
+    return 2
+
+pub def MOD_OPT() -> Int:
+    return 4
+
+pub def MOD_CTRL() -> Int:
+    return 8
+
+# Modificateurs pertinents pour l'accord (⌘⌥⌃⇧).
+def PERTINENTS() -> Int:
+    return masque_ou(masque_ou(MOD_CMD(), MOD_OPT()), masque_ou(MOD_CTRL(), MOD_SHIFT()))
+
+pub def a_mod(e: Int, mod: Int) -> Bool:
+    return bit_and(int_to_uint(e), int_to_uint(mod)) != int_to_uint(0)
+
+# ---- Événement clavier (miroir de KeyEvent) ----
+
+pub struct Evenement:
+    code_touche: Int      # 0 si l'événement est identifié par caractère
+    caracteres: String    # charactersIgnoringModifiers ("" si inconnu)
+    caracteres_bruts: String
+    modificateurs: Int
+    repetition: Bool
+
+# ---- Accord (miroir de ZeroKitKeyChord) ----
+
+pub struct Accord:
+    caractere: Option[String]
+    code: Option[Int]
+    modificateurs: Int
+
+def accord_car(caractere: String, modificateurs: Int) -> Accord:
+    # Le caractère est normalisé en minuscules (miroir du Swift).
+    return Accord(Some(minuscule(caractere)), None, filtre_modificateurs(modificateurs))
+
+def accord_code(code: Int, modificateurs: Int) -> Accord:
+    return Accord(None, Some(code), filtre_modificateurs(modificateurs))
+
+pub def touche(caractere: String, modificateurs: Int) -> Accord:
+    return accord_car(caractere, modificateurs)
+
+pub def cmd(caractere: String) -> Accord:
+    return accord_car(caractere, MOD_CMD())
+
+pub def cmd_maj(caractere: String) -> Accord:
+    return accord_car(caractere, masque_ou(MOD_CMD(), MOD_SHIFT()))
+
+pub def cmd_opt(caractere: String) -> Accord:
+    return accord_car(caractere, masque_ou(MOD_CMD(), MOD_OPT()))
+
+pub def echap() -> Accord:
+    return accord_code(53, 0)
+
+pub def retour() -> Accord:
+    return accord_code(36, 0)
+
+pub def tabulation() -> Accord:
+    return accord_code(48, 0)
+
+pub def maj_tab() -> Accord:
+    return accord_code(48, MOD_SHIFT())
+
+pub def espace() -> Accord:
+    return accord_code(49, 0)
+
+pub def retour_arriere() -> Accord:
+    return accord_code(51, 0)
+
+pub def suppression_avant() -> Accord:
+    return accord_code(117, 0)
+
+pub def fleche_gauche() -> Accord:
+    return accord_code(123, 0)
+
+pub def fleche_droite() -> Accord:
+    return accord_code(124, 0)
+
+pub def fleche_bas() -> Accord:
+    return accord_code(125, 0)
+
+pub def fleche_haut() -> Accord:
+    return accord_code(126, 0)
+
+def opt_vide_str(o: Option[String]) -> Bool:
+    match o:
+        Some(_):
+            return false
+        None:
+            return true
+
+def opt_vide_int(o: Option[Int]) -> Bool:
+    match o:
+        Some(_):
+            return false
+        None:
+            return true
+
+# Caractère ASCII en minuscules (l'entrée est un caractère unique).
+def minuscule(c: String) -> String:
+    let n = byte_len(c)
+    let mut out = array_new[UInt]()
+    let mut i = 0
+    while i < n:
+        let b = byte_at(c, i)
+        if b >= 65 and b <= 90:
+            out = array_push[UInt](out, int_to_uint(b + 32))
+        else:
+            out = array_push[UInt](out, int_to_uint(b))
+        i = i + 1
+    match string_from_bytes(out):
+        Ok(s):
+            return s
+        Err(_):
+            return c
+
+# Symboles US décalés -> touche de base (miroir de shiftedToUnshifted :
+# NSEvent.charactersIgnoringModifiers applique quand Shift).
+def octet_vers_chaine(b: Int) -> String:
+    match string_from_bytes([int_to_uint(b)]):
+        Ok(s):
+            return s
+        Err(_):
+            return ""
+
+# Symboles US décalés -> touche de base (miroir de shiftedToUnshifted :
+# NSEvent.charactersIgnoringModifiers applique quand Shift).
+def decale_vers_base(c: String) -> String:
+    if byte_len(c) != 1:
+        return c
+    let b = byte_at(c, 0)
+    let mut base = b
+    if b == 33:
+        base = 49
+    if b == 64:
+        base = 50
+    if b == 35:
+        base = 51
+    if b == 36:
+        base = 52
+    if b == 37:
+        base = 53
+    if b == 94:
+        base = 54
+    if b == 38:
+        base = 55
+    if b == 42:
+        base = 56
+    if b == 40:
+        base = 57
+    if b == 41:
+        base = 48
+    if b == 95:
+        base = 45
+    if b == 43:
+        base = 61
+    if b == 123:
+        base = 91
+    if b == 125:
+        base = 93
+    if b == 124:
+        base = 92
+    if b == 58:
+        base = 59
+    if b == 34:
+        base = 39
+    if b == 60:
+        base = 44
+    if b == 62:
+        base = 46
+    if b == 63:
+        base = 47
+    if b == 126:
+        base = 96
+    return octet_vers_chaine(base)
+
+# Égalité de deux accords (pour conflits et dédoublonnage).
+pub def accords_egaux(a: Accord, b: Accord) -> Bool:
+    if a.modificateurs != b.modificateurs:
+        return false
+    match a.caractere:
+        Some(ca):
+            match b.caractere:
+                Some(cb):
+                    if ca != cb:
+                        return false
+                None:
+                    return false
+        None:
+            if not opt_vide_str(b.caractere):
+                return false
+    match a.code:
+        Some(k):
+            match b.code:
+                Some(k2):
+                    if k != k2:
+                        return false
+                None:
+                    return false
+        None:
+            if not opt_vide_int(b.code):
+                return false
+    return true
+
+# Miroir de matches : déclencheur + modificateurs exacts, avec
+# repli des symboles US décalés vers la touche de base.
+pub def correspond(a: Accord, e: Evenement) -> Bool:
+    let mods_ev = filtre_modificateurs(e.modificateurs)
+    if mods_ev != a.modificateurs:
+        return false
+    match a.code:
+        Some(k):
+            return e.code_touche == k
+        None:
+            let _u = 0
+    match a.caractere:
+        Some(cible):
+            let mut candidat = minuscule(e.caracteres)
+            if byte_len(candidat) == 0:
+                candidat = minuscule(e.caracteres_bruts)
+            if candidat == cible:
+                return true
+            if a_mod(mods_ev, MOD_SHIFT()):
+                let base = decale_vers_base(candidat)
+                if base == cible:
+                    return true
+            return false
+        None:
+            return false
+
+# Miroir de displayBadge : glyphe Apple (⌃⌥⇧⌘ + caractère ou touche).
+pub def badge(a: Accord) -> String:
+    let mut out = ""
+    if a_mod(a.modificateurs, MOD_CTRL()):
+        out = concat(out, "⌃")
+    if a_mod(a.modificateurs, MOD_OPT()):
+        out = concat(out, "⌥")
+    if a_mod(a.modificateurs, MOD_SHIFT()):
+        out = concat(out, "⇧")
+    if a_mod(a.modificateurs, MOD_CMD()):
+        out = concat(out, "⌘")
+    match a.code:
+        Some(k):
+            out = concat(out, glyphe_touche(k))
+        None:
+            let _u = 0
+    match a.caractere:
+        Some(c):
+            if c == " ":
+                out = concat(out, "Space")
+            else:
+                out = concat(out, majuscule(c))
+        None:
+            let _u2 = 0
+    return out
+
+def majuscule(c: String) -> String:
+    let n = byte_len(c)
+    let mut out = array_new[UInt]()
+    let mut i = 0
+    while i < n:
+        let b = byte_at(c, i)
+        if b >= 97 and b <= 122:
+            out = array_push[UInt](out, int_to_uint(b - 32))
+        else:
+            out = array_push[UInt](out, int_to_uint(b))
+        i = i + 1
+    match string_from_bytes(out):
+        Ok(s):
+            return s
+        Err(_):
+            return c
+
+def glyphe_touche(code: Int) -> String:
+    if code == 53:
+        return "⎋"
+    if code == 36:
+        return "↩"
+    if code == 48:
+        return "⇥"
+    if code == 49:
+        return "Space"
+    if code == 51:
+        return "⌫"
+    if code == 117:
+        return "⌦"
+    if code == 123:
+        return "←"
+    if code == 124:
+        return "→"
+    if code == 125:
+        return "↓"
+    if code == 126:
+        return "↑"
+    return concat("#", to_string(code))
+
+# ---- Descripteur et routeur ----
+
+pub struct Descripteur:
+    id: String
+    titre: String
+    categorie: String
+    accord: Accord
+    portee: String
+    priorite: Int
+    autorise_edition_texte: Bool
+    autorise_repetition: Bool
+
+pub struct Liaison:
+    descripteur: Descripteur
+    actif: Bool
+
+pub struct Routeur:
+    liaisons: Array[Liaison]
+
+pub def routeur_vide() -> Routeur:
+    return Routeur(array_new[Liaison]())
+
+def descripteur_simple(id: String, titre: String, categorie: String, accord: Accord, portee: String, priorite: Int, autorise_edition: Bool, autorise_repetition: Bool) -> Descripteur:
+    return Descripteur(id, titre, categorie, accord, portee, priorite,
+                       autorise_edition, autorise_repetition)
+
+# Enregistre ou remplace la liaison d'identifiant donné (miroir de
+# register). Par défaut, seul Échap passe pendant l'édition de texte.
+pub def enregistrer(r: Routeur, d: Descripteur, actif: Bool) -> Routeur:
+    let autorise = opt_si_bool_edition(d.autorise_edition_texte, accords_egaux(d.accord, echap()))
+    let d2 = Descripteur(d.id, d.titre, d.categorie, d.accord, d.portee, d.priorite,
+                         autorise, d.autorise_repetition)
+    let mut liaisons = array_new[Liaison]()
+    let n = array_len[Liaison](r.liaisons)
+    let mut remplace = false
+    let mut i = 0
+    while i < n:
+        if r.liaisons[i].descripteur.id == d.id:
+            liaisons = array_push[Liaison](liaisons, Liaison(d2, actif))
+            remplace = true
+        else:
+            liaisons = array_push[Liaison](liaisons, r.liaisons[i])
+        i = i + 1
+    if not remplace:
+        liaisons = array_push[Liaison](liaisons, Liaison(d2, actif))
+    return Routeur(liaisons)
+
+def opt_si_bool_edition(a: Bool, b: Bool) -> Bool:
+    if a:
+        return true
+    return b
+
+# Convenience : enregistrement en une ligne.
+pub def enregistrer_touche(r: Routeur, id: String, titre: String, categorie: String, accord: Accord, portee: String, priorite: Int, autorise_edition_texte: Bool, autorise_repetition: Bool, actif: Bool) -> Routeur:
+    let d = Descripteur(id, titre, categorie, accord, portee, priorite,
+                        autorise_edition_texte, autorise_repetition)
+    return enregistrer(r, d, actif)
+
+pub def desenregistrer_id(r: Routeur, id: String) -> Routeur:
+    let mut liaisons = array_new[Liaison]()
+    let n = array_len[Liaison](r.liaisons)
+    let mut i = 0
+    while i < n:
+        if r.liaisons[i].descripteur.id != id:
+            liaisons = array_push[Liaison](liaisons, r.liaisons[i])
+        i = i + 1
+    return Routeur(liaisons)
+
+pub def desenregistrer_portee(r: Routeur, portee: String) -> Routeur:
+    let mut liaisons = array_new[Liaison]()
+    let n = array_len[Liaison](r.liaisons)
+    let mut i = 0
+    while i < n:
+        if r.liaisons[i].descripteur.portee != portee:
+            liaisons = array_push[Liaison](liaisons, r.liaisons[i])
+        i = i + 1
+    return Routeur(liaisons)
+
+pub def tout_retirer() -> Routeur:
+    return Routeur(array_new[Liaison]())
+
+# Miroir de conflicts : accords dupliqués dans une même portée.
+pub struct Conflit:
+    accord: Accord
+    ids: Array[String]
+
+pub def conflits(r: Routeur, portee: String) -> Array[Conflit]:
+    let mut out = array_new[Conflit]()
+    let n = array_len[Liaison](r.liaisons)
+    let mut i = 0
+    while i < n:
+        if r.liaisons[i].descripteur.portee == portee:
+            let a = r.liaisons[i].descripteur.accord
+            # Déjà recensé ?
+            let mut deja = false
+            let mut k = 0
+            while k < array_len[Conflit](out):
+                if accords_egaux(out[k].accord, a):
+                    deja = true
+                k = k + 1
+            if not deja:
+                # Compte toutes les liaisons de cette portée avec cet accord.
+                let mut ids = array_new[String]()
+                let mut j = 0
+                while j < n:
+                    if accords_egaux(r.liaisons[j].descripteur.accord, a) and r.liaisons[j].descripteur.portee == portee:
+                        ids = array_push[String](ids, r.liaisons[j].descripteur.id)
+                    j = j + 1
+                if array_len[String](ids) > 1:
+                    out = array_push[Conflit](out, Conflit(a, ids))
+        i = i + 1
+    return out
+
+# Miroir de dispatch : rend l'identifiant du raccourci exécuté, ou
+# None si aucun raccourci actif ne correspond. Les portées sont
+# parcourues de la précédence la plus haute vers la plus basse ;
+# dans une portée, la priorité la plus haute gagne.
+pub def distribuer(r: Routeur, e: Evenement, portees: Array[String], en_edition_texte: Bool) -> Option[String]:
+    let np = array_len[String](portees)
+    let mut p = 0
+    while p < np:
+        let portee = portees[p]
+        let n = array_len[Liaison](r.liaisons)
+        let mut meilleur: Option[Liaison] = None
+        let mut i = 0
+        while i < n:
+            let b = r.liaisons[i]
+            let d = b.descripteur
+            if d.portee == portee:
+                let garde1 = not (e.repetition and not d.autorise_repetition)
+                let garde2 = not (en_edition_texte and not d.autorise_edition_texte)
+                let garde = garde1 and garde2 and b.actif and correspond(d.accord, e)
+                if garde:
+                    match meilleur:
+                        Some(actuel):
+                            if d.priorite > actuel.descripteur.priorite:
+                                meilleur = Some(b)
+                        None:
+                            meilleur = Some(b)
+            i = i + 1
+        match meilleur:
+            Some(gagnant):
+                return Some(gagnant.descripteur.id)
+            None:
+                let _u = 0
+        p = p + 1
+    return None
+
+# Union de deux masques Int (bit_or est UInt en TOM).
+pub def masque_ou(a: Int, b: Int) -> Int:
+    return uint_to_int(bit_or(int_to_uint(a), int_to_uint(b)))
+
+# Masque réduit aux modificateurs pertinents (⌘⌥⌃⇧).
+def filtre_modificateurs(modificateurs: Int) -> Int:
+    return uint_to_int(bit_and(int_to_uint(modificateurs), int_to_uint(PERTINENTS())))

@@ -1,0 +1,235 @@
+# test_input.tom — tests des ports selection / routeur / pile_undo.
+# Oracles calculés à la main depuis les sources Swift.
+import selection
+import routeur
+import pile_undo
+import flex_layout
+
+def ver(cond: Bool, msg: String) -> Bool:
+    assert(cond, msg)
+    return true
+
+def ids(a: Int, b: Int, c: Int, d: Int) -> Array[Int]:
+    let mut out = array_new[Int]()
+    out = array_push[Int](out, a)
+    out = array_push[Int](out, b)
+    out = array_push[Int](out, c)
+    out = array_push[Int](out, d)
+    return out
+
+def main() -> Int:
+    # ================= selection =================
+    let ordre = ids(10, 20, 30, 40)
+    let m0 = selection.modele_vide()
+
+    # clic simple : sélection unique + ancre/focus.
+    let m1 = selection.clic(m0, 20, ordre, 0)
+    ver(selection.compteur(m1) == 1 and selection.est_selectionne(m1, 20), "sel : clic simple")
+    ver(unwrap_or_option[Int](m1.ancre, -1) == 20, "sel : ancre = id")
+
+    # ⇧-clic depuis l'ancre : plage contiguë.
+    let m2 = selection.clic(m1, 40, ordre, selection.MOD_SHIFT())
+    ver(selection.compteur(m2) == 3, "sel : shift-clic = plage 20..40")
+    ver(selection.est_selectionne(m2, 20) and selection.est_selectionne(m2, 30)
+        and selection.est_selectionne(m2, 40) and not selection.est_selectionne(m2, 10), "sel : plage exacte")
+
+    # ⇧⌘-clic : union de la plage avec la sélection courante.
+    let m3 = selection.clic(m2, 10, ordre, selection.masque_ou(selection.MOD_SHIFT(), selection.MOD_CMD()))
+    ver(selection.compteur(m3) == 4, "sel : shift+cmd = union (tout)")
+
+    # ⌘-clic : bascule.
+    let m4 = selection.clic(m2, 10, ordre, selection.MOD_CMD())
+    ver(selection.compteur(m4) == 4, "sel : cmd ajoute")
+    let m5 = selection.clic(m4, 30, ordre, selection.MOD_CMD())
+    ver(not selection.est_selectionne(m5, 30), "sel : cmd retire")
+
+    # tout sélectionner / vider / élaguer.
+    let m6 = selection.tout_selectionner(m5, ordre)
+    ver(selection.compteur(m6) == 4, "sel : tout")
+    let m7 = selection.vider_selection(m6)
+    ver(selection.est_vide(m7), "sel : vide")
+    let m8 = selection.clic(m7, 30, ordre, 0)
+    let m9 = selection.elaguer(m8, ids(10, 20, 40, 50))
+    ver(not selection.est_selectionne(m9, 30), "sel : elague id disparu")
+    let _s1 = stdout_write("selection : clics OK\n")
+
+    # navigation : flèches en liste 1D.
+    let n0 = selection.clic(selection.modele_vide(), 20, ordre, 0)
+    match selection.deplacer_focus(n0, selection.DIR_DROITE(), ordre, 1, false):
+        Some(n1):
+            ver(unwrap_or_option[Int](n1.focus, -1) == 30 and selection.compteur(n1) == 1, "sel : fleche droite")
+            # ⇧-flèche : extension de plage depuis l'ancre (20).
+            match selection.deplacer_focus(n1, selection.DIR_DROITE(), ordre, 1, true):
+                Some(n2):
+                    # l'ancre vaut 30 (posée par le déplacement simple) :
+                    # la plage étendue est 30..40.
+                    ver(selection.est_selectionne(n2, 30) and selection.est_selectionne(n2, 40)
+                        and not selection.est_selectionne(n2, 20) and selection.compteur(n2) == 2, "sel : shift-fleche etend")
+                None:
+                    ver(false, "sel : shift-fleche attendu")
+        None:
+            ver(false, "sel : fleche attendu")
+    # grille 2D : BAS avance d'une colonne entière.
+    let g0 = selection.clic(selection.modele_vide(), 10, ordre, 0)
+    match selection.deplacer_focus(g0, selection.DIR_BAS(), ordre, 2, false):
+        Some(g1):
+            ver(unwrap_or_option[Int](g1.focus, -1) == 30, "sel : grille bas (colonne 2)")
+        None:
+            ver(false, "sel : grille attendu")
+    # sans focus : HAUT -> dernier, BAS -> premier.
+    let v0 = selection.modele_vide()
+    match selection.deplacer_focus(v0, selection.DIR_HAUT(), ordre, 1, false):
+        Some(v1):
+            ver(unwrap_or_option[Int](v1.focus, -1) == 40, "sel : sans focus, haut -> dernier")
+        None:
+            ver(false, "sel : haut sans focus")
+    let _s2 = stdout_write("selection : navigation OK\n")
+
+    # marquee replace : deux cadres touchés, un non.
+    let mut cadres = array_new[selection.CadreItem]()
+    cadres = array_push[selection.CadreItem](cadres, selection.CadreItem(10, flex_layout.Rect(0.0, 0.0, 50.0, 20.0)))
+    cadres = array_push[selection.CadreItem](cadres, selection.CadreItem(20, flex_layout.Rect(60.0, 0.0, 50.0, 20.0)))
+    cadres = array_push[selection.CadreItem](cadres, selection.CadreItem(30, flex_layout.Rect(200.0, 0.0, 50.0, 20.0)))
+    let w0 = selection.demarrer_marquee(selection.clic(selection.modele_vide(), 30, ordre, 0),
+                                        selection.Point(0.0, 0.0), 0)
+    let w1 = selection.maj_marquee(w0, selection.Point(120.0, 20.0), cadres)
+    ver(selection.est_selectionne(w1, 10) and selection.est_selectionne(w1, 20)
+        and not selection.est_selectionne(w1, 30), "sel : marquee replace")
+    ver(unwrap_or_option[Int](w1.ancre, -1) == 10 and unwrap_or_option[Int](w1.focus, -1) == 20, "sel : ancre/focus marquee")
+    # annulation : restaure la sélection d'avant (30 seul).
+    let w2 = selection.annuler_marquee(w1)
+    ver(selection.compteur(w2) == 1 and selection.est_selectionne(w2, 30), "sel : annuler marquee restaure")
+    ver(not selection.marquee_actif(w2), "sel : marquee inactif apres annulation")
+    # union (⇧) : le marquee ajoute à la sélection existante.
+    let u0 = selection.demarrer_marquee(selection.clic(selection.modele_vide(), 30, ordre, 0),
+                                        selection.Point(0.0, 0.0), selection.MOD_SHIFT())
+    let u1 = selection.maj_marquee(u0, selection.Point(55.0, 20.0), cadres)
+    ver(selection.est_selectionne(u1, 30) and selection.est_selectionne(u1, 10), "sel : marquee union garde 30")
+    # bascule (⌘) : les touchés repartent (boîte touchant 10 et 20,
+    # base = {10} -> il ne reste que 20).
+    let b0 = selection.demarrer_marquee(selection.clic(selection.modele_vide(), 10, ordre, 0),
+                                        selection.Point(0.0, 0.0), selection.MOD_CMD())
+    let b1 = selection.maj_marquee(b0, selection.Point(120.0, 20.0), cadres)
+    ver(not selection.est_selectionne(b1, 10) and selection.est_selectionne(b1, 20), "sel : marquee bascule")
+    let _s3 = stdout_write("selection : marquee OK\n")
+
+    # ================= routeur =================
+    # accord ⌘K : correspond à l'événement ⌘-k, pas à k seul ni ⌘⇧k.
+    let accord_k = routeur.cmd("k")
+    let ev_cmdk = routeur.Evenement(0, "k", "k", routeur.MOD_CMD(), false)
+    let ev_k = routeur.Evenement(0, "k", "k", 0, false)
+    let ev_cmdmaj_k = routeur.Evenement(0, "k", "K", routeur.masque_ou(routeur.MOD_CMD(), routeur.MOD_SHIFT()), false)
+    ver(routeur.correspond(accord_k, ev_cmdk), "rout : cmd-k reconnu")
+    ver(not routeur.correspond(accord_k, ev_k), "rout : k seul refuse")
+    ver(not routeur.correspond(accord_k, ev_cmdmaj_k), "rout : cmd-shift-k refuse (mods exacts)")
+    # ⌘⇧1 : le symbole décalé "!" retombe sur la touche "1".
+    let accord_1 = routeur.cmd_maj("1")
+    let ev_bang = routeur.Evenement(0, "!", "!", routeur.masque_ou(routeur.MOD_CMD(), routeur.MOD_SHIFT()), false)
+    ver(routeur.correspond(accord_1, ev_bang), "rout : symbole decale -> touche de base")
+    # code de touche : Échap (53).
+    ver(routeur.correspond(routeur.echap(), routeur.Evenement(53, "", "", 0, false)), "rout : echap par code")
+    # badge : ⇧⌘Z.
+    ver(routeur.badge(routeur.cmd_maj("z")) == "⇧⌘Z", "rout : badge ⇧⌘Z")
+    ver(routeur.badge(routeur.echap()) == "⎋", "rout : badge echap")
+    let _r1 = stdout_write("routeur : accords OK\n")
+
+    # portées + priorités : modal masque global pour le même accord.
+    let r0 = routeur.routeur_vide()
+    let r1 = routeur.enregistrer_touche(r0, "global.cmdk", "Commande K", "General", routeur.cmd("k"), "global", 0, false, false, true)
+    let r2 = routeur.enregistrer_touche(r1, "modal.cmdk", "Fermer", "Modal", routeur.cmd("k"), "modal", 10, false, false, true)
+    let mut portees = array_new[String]()
+    portees = array_push[String](portees, "modal")
+    portees = array_push[String](portees, "global")
+    match routeur.distribuer(r2, ev_cmdk, portees, false):
+        Some(id_gagnant):
+            ver(id_gagnant == "modal.cmdk", "rout : modal prioritaire sur global")
+        None:
+            ver(false, "rout : gagnant attendu")
+    # modal désactivé -> retombe sur global.
+    let r3 = routeur.enregistrer_touche(r1, "modal.cmdk", "Fermer", "Modal", routeur.cmd("k"), "modal", 10, false, false, false)
+    match routeur.distribuer(r3, ev_cmdk, portees, false):
+        Some(id_gagnant2):
+            ver(id_gagnant2 == "global.cmdk", "rout : global quand modal inactif")
+        None:
+            ver(false, "rout : gagnant global attendu")
+    # édition de texte : ⌘K refusé, Échap passe (seul Échap est
+    # autorisé par défaut pendant l'édition — miroir du Swift).
+    let r2e = routeur.enregistrer_touche(r2, "modal.echap", "Fermer", "Modal", routeur.echap(), "modal", 0, false, false, true)
+    let ev_echap = routeur.Evenement(53, "", "", 0, false)
+    match routeur.distribuer(r2e, ev_echap, portees, true):
+        Some(id_e):
+            ver(id_e == "modal.echap", "rout : echap pendant edition")
+        None:
+            ver(false, "rout : echap attendu pendant edition")
+    match routeur.distribuer(r2e, ev_cmdk, portees, true):
+        Some(id_x):
+            ver(false, "rout : cmdk refuse pendant edition")
+        None:
+            ver(true, "rout : cmdk refuse pendant edition (aucun)")
+    # répétition refusée sans autorisation.
+    let ev_cmdk_rep = routeur.Evenement(0, "k", "k", routeur.MOD_CMD(), true)
+    match routeur.distribuer(r2e, ev_cmdk_rep, portees, false):
+        Some(id_y):
+            ver(false, "rout : repetition refusee")
+        None:
+            ver(true, "rout : repetition refusee (aucun)")
+    # conflits : deux liaisons ⌘K dans global.
+    let r4 = routeur.enregistrer_touche(r3, "global.cmdk2", "Autre K", "General", routeur.cmd("k"), "global", 0, false, false, true)
+    let conflits = routeur.conflits(r4, "global")
+    ver(array_len[routeur.Conflit](conflits) == 1, "rout : 1 conflit ⌘K dans global")
+    ver(array_len[String](conflits[0].ids) == 2, "rout : 2 ids en conflit")
+    let _r2 = stdout_write("routeur : portees, conflits OK\n")
+
+    # ================= pile_undo =================
+    # enregistrements simples + annuler/refaire.
+    let p0 = pile_undo.pile_initiale(100, 10, 0.45)
+    let p1 = pile_undo.enregistrer(p0, 200, "A", None, Some(1.0))
+    let p2 = pile_undo.enregistrer(p1, 300, "B", None, Some(2.0))
+    ver(pile_undo.peut_annuler(p2) and pile_undo.compte_annuler(p2) == 2, "pile : 2 etapes")
+    ver(unwrap_or_option[String](pile_undo.libelle_annuler(p2), "") == "B", "pile : libelle sommet")
+    match pile_undo.annuler(p2):
+        Some(p3):
+            ver(p3.courant == 200, "pile : undo -> 200")
+            match pile_undo.refaire(p3):
+                Some(p4):
+                    ver(p4.courant == 300, "pile : redo -> 300")
+                None:
+                    ver(false, "pile : redo attendu")
+        None:
+            ver(false, "pile : undo attendu")
+    let _p1 = stdout_write("pile_undo : annuler/refaire OK\n")
+
+    # coalescence : glisser continu fusionné dans la fenêtre.
+    let q0 = pile_undo.pile_initiale(0, 10, 0.45)
+    let q1 = pile_undo.enregistrer(q0, 5, "curseur", Some("curseur"), Some(1.0))
+    let q2 = pile_undo.enregistrer(q1, 9, "curseur", Some("curseur"), Some(1.2))
+    ver(pile_undo.compte_annuler(q2) == 1, "pile : coalescence (1 seule etape)")
+    ver(unwrap_or_option[String](pile_undo.libelle_annuler(q2), "") == "curseur", "pile : libelle rafraichi")
+    # retour à l'état initial -> le point de contrôle sort.
+    let q3 = pile_undo.enregistrer(q2, 0, "curseur", Some("curseur"), Some(1.4))
+    ver(pile_undo.compte_annuler(q3) == 0, "pile : retour a l'etat initial = no-op retire")
+    ver(p3_courant(q3) == 0, "pile : etat 0")
+    # hors fenêtre -> nouvelle étape (même clé, horodatage éloigné).
+    let q4 = pile_undo.enregistrer(q2, 20, "curseur", Some("curseur"), Some(5.0))
+    ver(pile_undo.compte_annuler(q4) == 2, "pile : hors fenetre = nouvelle etape")
+    let q5 = pile_undo.enregistrer(q4, 30, "curseur", Some("curseur"), Some(9.0))
+    ver(pile_undo.compte_annuler(q5) == 3, "pile : deuxieme hors fenetre = encore une etape")
+    let _p2 = stdout_write("pile_undo : coalescence OK\n")
+
+    # borne de profondeur.
+    let mut pb = pile_undo.pile_initiale(0, 2, 0.45)
+    let mut k = 1
+    while k <= 5:
+        pb = pile_undo.enregistrer(pb, k, "e", None, Some(int_to_float(k)))
+        k = k + 1
+    ver(pile_undo.compte_annuler(pb) == 2, "pile : profondeur bornee a 2")
+    # reinitialiser vide tout.
+    let pz = pile_undo.reinitialiser(pb, 99)
+    ver(not pile_undo.peut_annuler(pz) and not pile_undo.peut_refaire(pz) and pz.courant == 99, "pile : reinitialisee")
+    let _p3 = stdout_write("pile_undo : borne + reset OK\n")
+
+    let _fin = stdout_write("test_input : tous groupes OK\n")
+    return 0
+
+def p3_courant(p: pile_undo.PileUndo) -> Int:
+    return p.courant

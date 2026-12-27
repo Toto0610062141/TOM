@@ -1,0 +1,53 @@
+# perf_virtuel.tom — tenue à l'échelle 10 000+ (but de design ZeroKit).
+import liste_virtuelle
+import maconnerie
+
+def main() -> Int:
+    # 1. Liste virtuelle : 20 000 lignes.
+    let mut hs = array_new[Float]()
+    let mut i = 0
+    while i < 20000:
+        hs = array_push[Float](hs, int_to_float((i % 37) + 12))
+        i = i + 1
+    let t0 = monotonic_ns()
+    let l = liste_virtuelle.reconstruire(hs, 4.0)
+    let t1 = monotonic_ns()
+    assert(liste_virtuelle.compte(l) == 20000, "20k lignes")
+    # quelques plages visibles
+    let mut s: Float = 0.0
+    let mut k = 0
+    while k < 1000:
+        let p = liste_virtuelle.plage_visible(l, s, 600.0, 120.0)
+        s = s + liste_virtuelle.hauteur_totale(l) / 1000.0
+        k = k + 1
+    let t2 = monotonic_ns()
+    let _m1 = stdout_write(concat(concat("liste 20k : rebuild ", to_string((t1 - t0) / 1000000)), " ms"))
+    let _m2 = stdout_write(concat(concat(", 1000 plages ", to_string((t2 - t1) / 1000000)), " ms\n"))
+
+    # 2. Maconnerie : 10 000 cartes ratio variable.
+    let mut rs = array_new[Float]()
+    i = 0
+    while i < 10000:
+        rs = array_push[Float](rs, 0.5 + int_to_float(i % 13) / 10.0)
+        i = i + 1
+    let t3 = monotonic_ns()
+    let m = maconnerie.reconstruire(rs, 1200.0, 200.0, 6, 12.0, 12.0, 0.0, 0.0, 0.0)
+    let t4 = monotonic_ns()
+    assert(maconnerie.compte(m) == 10000, "10k cartes")
+    # balayage complet par culling
+    let mut total = 0
+    let mut s2: Float = 0.0
+    k = 0
+    while k < 500:
+        let v = maconnerie.cartes_visibles(m, s2, 800.0, 160.0)
+        total = total + array_len[maconnerie.CarteMaconnerie](v)
+        s2 = s2 + maconnerie_haut(m) / 500.0
+        k = k + 1
+    let t5 = monotonic_ns()
+    assert(total > 0, "culling non vide")
+    let _m3 = stdout_write(concat(concat("maconnerie 10k : rebuild+tri ", to_string((t4 - t3) / 1000000)), " ms"))
+    let _m4 = stdout_write(concat(concat(", 500 culls ", to_string((t5 - t4) / 1000000)), " ms\n"))
+    return 0
+
+def maconnerie_haut(m: maconnerie.Maconnerie) -> Float:
+    return m.haut_totale

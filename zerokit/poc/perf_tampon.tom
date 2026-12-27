@@ -1,0 +1,33 @@
+# perf_tampon.tom — tenue a l'echelle : 20 000 lignes inserees une a une
+# (chemin de fusion en fin de document), puis requetes par ligne.
+import tampon_texte
+
+def main() -> Int:
+    let t0 = tampon_texte.tampon_initial("")
+    let t1 = monotonic_ns()
+    let mut t = t0
+    let mut i = 0
+    while i < 20000:
+        t = tampon_texte.inserer(t, concat(concat("ligne ", to_string(i)), "\n"), tampon_texte.longueur_utf16(t), true)
+        i = i + 1
+    let t2 = monotonic_ns()
+    # assertions de coherence
+    assert(tampon_texte.nb_lignes(t) == 20001, "20001 lignes")
+    assert(tampon_texte.nb_morceaux(t) <= 3, "fusion : peu de morceaux")
+    assert(tampon_texte.texte_ligne(t, 19999) == "ligne 19999", "texte ligne 19999")
+    let lc = tampon_texte.ligne_colonne(t, tampon_texte.debut_ligne(t, 15000))
+    assert(lc.ligne == 15000 and lc.colonne == 0, "ligne/col au debut de la ligne 15000")
+    # 2000 requetes de plages de lignes
+    let mut k = 0
+    let mut checksum = 0
+    while k < 2000:
+        let p = tampon_texte.plage_ligne(t, (k * 9) % 20000)
+        checksum = checksum + (p.fin - p.debut)
+        k = k + 1
+    let t3 = monotonic_ns()
+    let _m1 = stdout_write(concat(concat("20k lignes : insertions ", to_string((t2 - t1) / 1000000)), " ms"))
+    let _m2 = stdout_write(concat(concat(", 2000 plages ", to_string((t3 - t2) / 1000000)), " ms"))
+    let _m3 = stdout_write(", checksum lignes moyen = ")
+    let _m4 = stdout_write(concat(to_string(checksum / 2000), ""))
+    let _m5 = stdout_write("\n")
+    return 0

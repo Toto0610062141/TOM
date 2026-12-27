@@ -1,0 +1,196 @@
+# maconnerie.tom — port TOM de ZeroKitCore MasonryLayout
+# (fin du fichier Sources/ZeroKitCore/Layout/FlexLayout.swift)
+#
+# Cascade « plus courte colonne » pour 10 000+ cartes à ratio variable :
+# reconstruction O(N), culling O(log N + K) par maxima de préfixe des
+# bords bas, tri par haut Y en fusion O(N log N) (l'ordre total (y,
+# indice) du Swift est préservé — le tri stable de Swift n'est pas
+# nécessaire puisque la clé est totale).
+#
+# Dépend de flex_layout pour Rect.
+
+import flex_layout
+
+pub struct CarteMaconnerie:
+    indice: Int
+    colonne: Int
+    cadre: flex_layout.Rect
+
+pub struct Maconnerie:
+    cartes: Array[CarteMaconnerie]
+    triees_par_haut: Array[CarteMaconnerie]
+    max_bas_prefixe: Array[Float]
+    colonnes: Int
+    larg_colonne: Float
+    haut_totale: Float
+
+def fmax(a: Float, b: Float) -> Float:
+    if a > b:
+        return a
+    return b
+
+def fmin(a: Float, b: Float) -> Float:
+    if a < b:
+        return a
+    return b
+
+def propre_nonneg(v: Float) -> Float:
+    return fmax(0.0, v)
+
+pub def maconnerie_vide() -> Maconnerie:
+    return Maconnerie(array_new[CarteMaconnerie](), array_new[CarteMaconnerie](),
+                      array_new[Float](), 1, 0.0, 0.0)
+
+# ---- Tri fusion par (haut Y, indice) ----
+
+def carte_avant(a: CarteMaconnerie, b: CarteMaconnerie) -> Bool:
+    if a.cadre.y != b.cadre.y:
+        return a.cadre.y < b.cadre.y
+    return a.indice < b.indice
+
+def fusionner(a: Array[CarteMaconnerie], b: Array[CarteMaconnerie]) -> Array[CarteMaconnerie]:
+    let mut out = array_new[CarteMaconnerie]()
+    let na = array_len[CarteMaconnerie](a)
+    let nb = array_len[CarteMaconnerie](b)
+    let mut i = 0
+    let mut j = 0
+    while i < na or j < nb:
+        if j >= nb:
+            out = array_push[CarteMaconnerie](out, a[i])
+            i = i + 1
+        else:
+            if i >= na:
+                out = array_push[CarteMaconnerie](out, b[j])
+                j = j + 1
+            else:
+                if carte_avant(a[i], b[j]):
+                    out = array_push[CarteMaconnerie](out, a[i])
+                    i = i + 1
+                else:
+                    out = array_push[CarteMaconnerie](out, b[j])
+                    j = j + 1
+    return out
+
+pub def tri_par_haut(c: Array[CarteMaconnerie]) -> Array[CarteMaconnerie]:
+    let n = array_len[CarteMaconnerie](c)
+    if n <= 1:
+        return c
+    let milieu = n / 2
+    let mut gauche = array_new[CarteMaconnerie]()
+    let mut droite = array_new[CarteMaconnerie]()
+    let mut i = 0
+    while i < milieu:
+        gauche = array_push[CarteMaconnerie](gauche, c[i])
+        i = i + 1
+    while i < n:
+        droite = array_push[CarteMaconnerie](droite, c[i])
+        i = i + 1
+    return fusionner(tri_par_haut(gauche), tri_par_haut(droite))
+
+# ---- Reconstruction (miroir de MasonryLayout.rebuild) ----
+
+# ratios[i] = largeur / hauteur (16/9, 1.0, 3/4…) ; haut_extra ajoute
+# une légende éventuelle sous chaque carte.
+pub def reconstruire(ratios: Array[Float], larg_conteneur: Float, min_larg_col: Float, max_colonnes: Int, gap_x: Float, gap_y: Float, haut_extra: Float, orig_x: Float, orig_y: Float) -> Maconnerie:
+    let vide = maconnerie_vide()
+    let nb = array_len[Float](ratios)
+    if nb == 0 or larg_conteneur <= 4.0:
+        return Maconnerie(array_new[CarteMaconnerie](), array_new[CarteMaconnerie](),
+                          array_new[Float](), 1, 0.0, 0.0)
+    let min_sur = fmax(24.0, min_larg_col)
+    let gx = propre_nonneg(gap_x)
+    let gy = propre_nonneg(gap_y)
+    let ajustees = floor((larg_conteneur + gx) / (min_sur + gx))
+    let mut colonnes = float_to_int(ajustees)
+    if colonnes > max_colonnes:
+        colonnes = max_colonnes
+    if colonnes < 1:
+        colonnes = 1
+    let larg_col = fmax(1.0, (larg_conteneur - gx * int_to_float(colonnes - 1)) / int_to_float(colonnes))
+
+    let mut hauts_colonnes = array_new[Float]()
+    let mut c = 0
+    while c < colonnes:
+        hauts_colonnes = array_push[Float](hauts_colonnes, orig_y)
+        c = c + 1
+
+    let mut cartes = array_new[CarteMaconnerie]()
+    let mut i = 0
+    while i < nb:
+        # Colonne la plus courte (première minimale, stricte comme le Swift).
+        let mut meilleure_col = 0
+        let mut meilleur_y = hauts_colonnes[0]
+        if colonnes > 1:
+            c = 1
+            while c < colonnes:
+                if hauts_colonnes[c] < meilleur_y:
+                    meilleur_y = hauts_colonnes[c]
+                    meilleure_col = c
+                c = c + 1
+        let ratio = fmax(0.25, fmin(4.0, ratios[i]))
+        let haut_carte = fmax(16.0, larg_col / ratio + haut_extra)
+        let x = orig_x + int_to_float(meilleure_col) * (larg_col + gx)
+        cartes = array_push[CarteMaconnerie](cartes,
+            CarteMaconnerie(i, meilleure_col,
+                flex_layout.Rect(x, meilleur_y, larg_col, haut_carte)))
+        hauts_colonnes[meilleure_col] = meilleur_y + haut_carte + gy
+        i = i + 1
+
+    let mut haut_max_col = orig_y
+    c = 0
+    while c < colonnes:
+        haut_max_col = fmax(haut_max_col, hauts_colonnes[c])
+        c = c + 1
+    let haut_totale = fmax(0.0, haut_max_col - orig_y - gy)
+
+    # Tri par haut Y puis maxima de préfixe des bords bas.
+    let triees = tri_par_haut(cartes)
+    let mut prefixe = array_new[Float]()
+    let mut courant: Float = -1000000000000.0
+    let mut k = 0
+    let n = array_len[CarteMaconnerie](triees)
+    while k < n:
+        let bas = triees[k].cadre.y + triees[k].cadre.haut
+        if bas > courant:
+            courant = bas
+        prefixe = array_push[Float](prefixe, courant)
+        k = k + 1
+
+    return Maconnerie(cartes, triees, prefixe, colonnes, larg_col, haut_totale)
+
+# ---- Culling visible O(log N + K) (miroir de forEachVisible /
+# visibleItems : la variante tableau est portée, la closure par
+# visiteur n'a pas d'équivalent direct en TOM) ----
+
+pub def cartes_visibles(m: Maconnerie, scroll_y: Float, haut_viewport: Float, surbalayage: Float) -> Array[CarteMaconnerie]:
+    let n = array_len[CarteMaconnerie](m.triees_par_haut)
+    let mut out = array_new[CarteMaconnerie]()
+    if n == 0:
+        return out
+    let sur = propre_nonneg(surbalayage)
+    let min_y = scroll_y - sur
+    let max_y = scroll_y + haut_viewport + sur
+
+    # Borne basse par maxima de préfixe monotones : premier i dont
+    # max_bas_prefixe[i] >= min_y.
+    let mut lo = 0
+    let mut hi = n
+    while lo < hi:
+        let mid = (lo + hi) / 2
+        if m.max_bas_prefixe[mid] < min_y:
+            lo = mid + 1
+        else:
+            hi = mid
+    let mut i = lo
+    while i < n:
+        let carte = m.triees_par_haut[i]
+        if carte.cadre.y > max_y:
+            return out
+        if carte.cadre.y + carte.cadre.haut >= min_y:
+            out = array_push[CarteMaconnerie](out, carte)
+        i = i + 1
+    return out
+
+# Nombre d'éléments placés (miroir de MasonryLayout.count).
+pub def compte(m: Maconnerie) -> Int:
+    return array_len[CarteMaconnerie](m.cartes)

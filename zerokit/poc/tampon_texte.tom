@@ -1,0 +1,787 @@
+import collections
+# tampon_texte.tom — port TOM de ZeroKitTextBuffer
+# (OskarGroth/ZeroKit, Sources/ZeroKitCore/Typography/ZeroKitTextBuffer.swift)
+#
+# Tampon de texte piece-table UTF-16 pour éditer des documents de
+# plusieurs méga-octets sans jamais copier le document entier :
+#   - `original` : unités UTF-16 chargées une fois à l'initialisation,
+#     jamais copiées lors des éditions ;
+#   - `ajoutes` : stockage à ajout unique pour toutes les insertions
+#     de la session ;
+#   - `morceaux` : table ordonnée de descripteurs pointant dans
+#     `original` ou `ajoutes`, chacun cachant son nombre de sauts de
+#     ligne (\n) pour la navigation par ligne ;
+#   - undo/redo : instantanés de la SEULE table des morceaux
+#     (O(morceaux) octets), jamais du texte.
+#
+# Écarts documentés :
+#   - Swift `UInt16` -> TOM UInt (64 bits) par unité : 4x plus de
+#     mémoire par unité, même sémantique (les valeurs tiennent sur 16
+#     bits, les comparaisons de substituts sont identiques) ;
+#   - Swift `class` mutable -> TOM valeur : chaque édition REND un
+#     nouveau tampon (les tableaux TOM sont COW : les instantanés
+#     undo partagent les morceaux sans copie) ;
+#   - les chaînes TOM étant UTF-8, deux codecs purs UTF-8 <-> UTF-16
+#     sont inclus (le tampon reste en UTF-16, comme NSString/CoreText).
+
+# ---- Constantes ----
+
+def SOURCE_ORIGINAL() -> Int:
+    return 0
+
+def SOURCE_AJOUTE() -> Int:
+    return 1
+
+def NL() -> UInt:
+    return int_to_uint(10)
+
+# Bornes des paires de substitution UTF-16 (U+D800..U+DFFF).
+def SURROG_HAUT_MIN() -> UInt:
+    return int_to_uint(55296)
+
+def SURROG_HAUT_MAX() -> UInt:
+    return int_to_uint(56319)
+
+def SURROG_BAS_MIN() -> UInt:
+    return int_to_uint(56320)
+
+def SURROG_BAS_MAX() -> UInt:
+    return int_to_uint(57343)
+
+def U16_SURROG_OFFSET() -> UInt:
+    return int_to_uint(65536)
+
+# ---- Codecs UTF-8 <-> UTF-16 (purs) ----
+
+# Octets UTF-8 d'une chaîne TOM -> unités UTF-16.
+pub def utf16_de_chaine(s: String) -> Array[UInt]:
+    let mut out = array_new[UInt]()
+    let n = byte_len(s)
+    let mut i = 0
+    while i < n:
+        let b = int_to_uint(byte_at(s, i))
+        if b < int_to_uint(128):
+            out = array_push[UInt](out, b)
+            i = i + 1
+        else:
+            if b < int_to_uint(224):
+                let cp = bit_or(shl(bit_and(b, int_to_uint(31)), 6),
+                               bit_and(int_to_uint(byte_at(s, i + 1)), int_to_uint(63)))
+                out = array_push[UInt](out, cp)
+                i = i + 2
+            else:
+                if b < int_to_uint(240):
+                    let cp = bit_or(bit_or(shl(bit_and(b, int_to_uint(15)), 12),
+                                           shl(bit_and(int_to_uint(byte_at(s, i + 1)), int_to_uint(63)), 6)),
+                                    bit_and(int_to_uint(byte_at(s, i + 2)), int_to_uint(63)))
+                    out = array_push[UInt](out, cp)
+                    i = i + 3
+                else:
+                    let cp = bit_or(bit_or(bit_or(shl(bit_and(b, int_to_uint(7)), 18),
+                                                  shl(bit_and(int_to_uint(byte_at(s, i + 1)), int_to_uint(63)), 12)),
+                                           shl(bit_and(int_to_uint(byte_at(s, i + 2)), int_to_uint(63)), 6)),
+                                    bit_and(int_to_uint(byte_at(s, i + 3)), int_to_uint(63)))
+                    let base = uint_sub(cp, U16_SURROG_OFFSET())
+                    let haut = uint_add(SURROG_HAUT_MIN(), shr(base, 10))
+                    let bas = uint_add(SURROG_BAS_MIN(), bit_and(base, int_to_uint(1023)))
+                    out = array_push[UInt](out, haut)
+                    out = array_push[UInt](out, bas)
+                    i = i + 4
+    return out
+
+# Unités UTF-16 -> chaîne TOM (octets UTF-8 valides, substituts
+# réassemblés).
+pub def chaine_de_utf16(unites: Array[UInt]) -> String:
+    let mut octets = array_new[UInt]()
+    let n = array_len[UInt](unites)
+    let mut i = 0
+    while i < n:
+        let u = unites[i]
+        # Paire de substitution ?
+        if u >= SURROG_HAUT_MIN() and u <= SURROG_HAUT_MAX() and i + 1 < n:
+            let v = unites[i + 1]
+            if v >= SURROG_BAS_MIN() and v <= SURROG_BAS_MAX():
+                let cp = uint_add(U16_SURROG_OFFSET(),
+                                 bit_or(shl(uint_sub(u, SURROG_HAUT_MIN()), 10),
+                                        bit_and(uint_sub(v, SURROG_BAS_MIN()), int_to_uint(1023))))
+                octets = utf8_pousse_scalaire(octets, cp)
+                i = i + 2
+            else:
+                # Substitut isolé (corrupt) : U+FFFD, comme Swift.
+                octets = utf8_pousse_scalaire(octets, int_to_uint(65533))
+                i = i + 1
+        else:
+            octets = utf8_pousse_scalaire(octets, u)
+            i = i + 1
+    match string_from_bytes(utf16_octets_vers_bytes(octets)):
+        Ok(s):
+            return s
+        Err(_):
+            return ""
+
+def utf16_octets_vers_bytes(octets: Array[UInt]) -> Array[UInt]:
+    return octets
+
+# Pousse un point de code (<= 0x10FFFF) en octets UTF-8.
+def utf8_pousse_scalaire(octets: Array[UInt], cp: UInt) -> Array[UInt]:
+    let mut out = octets
+    if cp < int_to_uint(128):
+        out = array_push[UInt](out, cp)
+        return out
+    if cp < int_to_uint(2048):
+        out = array_push[UInt](out, bit_or(int_to_uint(192), shr(cp, 6)))
+        out = array_push[UInt](out, bit_or(int_to_uint(128), bit_and(cp, int_to_uint(63))))
+        return out
+    if cp < int_to_uint(65536):
+        out = array_push[UInt](out, bit_or(int_to_uint(224), shr(cp, 12)))
+        out = array_push[UInt](out, bit_or(int_to_uint(128), bit_and(shr(cp, 6), int_to_uint(63))))
+        out = array_push[UInt](out, bit_or(int_to_uint(128), bit_and(cp, int_to_uint(63))))
+        return out
+    out = array_push[UInt](out, bit_or(int_to_uint(240), shr(cp, 18)))
+    out = array_push[UInt](out, bit_or(int_to_uint(128), bit_and(shr(cp, 12), int_to_uint(63))))
+    out = array_push[UInt](out, bit_or(int_to_uint(128), bit_and(shr(cp, 6), int_to_uint(63))))
+    out = array_push[UInt](out, bit_or(int_to_uint(128), bit_and(cp, int_to_uint(63))))
+    return out
+
+# Additions/soustractions UInt (pas d'avertissement de débordement).
+def uint_add(a: UInt, b: UInt) -> UInt:
+    return a + b
+
+def uint_sub(a: UInt, b: UInt) -> UInt:
+    return a - b
+
+# ---- Types ----
+
+pub struct Morceau:
+    source: Int
+    debut: Int
+    longueur: Int
+    sauts: Int
+
+pub struct Instantane:
+    morceaux: Array[Morceau]
+    longueur: Int
+    nb_sauts: Int
+
+pub struct TamponTexte:
+    original: Array[UInt]
+    nl_original: Array[Int]
+    ajoutes: Array[UInt]
+    nl_ajoutes: Array[Int]
+    morceaux: Array[Morceau]
+    longueur: Int
+    nb_sauts: Int
+    version: UInt
+    profondeur_max: Int
+    pile_undo: Array[Instantane]
+    pile_redo: Array[Instantane]
+
+pub struct Localisation:
+    morceau: Int
+    decalage: Int
+
+pub struct LigneCol:
+    ligne: Int
+    colonne: Int
+
+pub struct Intervalle:
+    debut: Int
+    fin: Int
+
+# ---- Construction ----
+
+pub def tampon_vide() -> TamponTexte:
+    return TamponTexte(array_new[UInt](), array_new[Int](),
+                       array_new[UInt](), array_new[Int](),
+                       array_new[Morceau](), 0, 0, int_to_uint(0), 200,
+                       array_new[Instantane](), array_new[Instantane]())
+
+pub def tampon_initial(texte: String) -> TamponTexte:
+    return tampon_initial_prof(texte, 200)
+
+pub def tampon_initial_prof(texte: String, profondeur: Int) -> TamponTexte:
+    let unites = utf16_de_chaine(texte)
+    let mut t = tampon_vide()
+    let n = array_len[UInt](unites)
+    let mut original = array_new[UInt]()
+    let mut nl = array_new[Int]()
+    let mut i = 0
+    while i < n:
+        original = array_push[UInt](original, unites[i])
+        if unites[i] == NL():
+            nl = array_push[Int](nl, i)
+        i = i + 1
+    if n > 0:
+        let mut morceaux = array_new[Morceau]()
+        morceaux = array_push[Morceau](morceaux,
+            Morceau(SOURCE_ORIGINAL(), 0, n, array_len[Int](nl)))
+        return TamponTexte(original, nl, array_new[UInt](), array_new[Int](),
+                           morceaux, n, array_len[Int](nl), int_to_uint(0),
+                           profondeur, array_new[Instantane](), array_new[Instantane]())
+    return TamponTexte(original, nl, array_new[UInt](), array_new[Int](),
+                       array_new[Morceau](), 0, 0, int_to_uint(0),
+                       profondeur, array_new[Instantane](), array_new[Instantane]())
+
+# ---- Compteurs ----
+
+pub def longueur_utf16(t: TamponTexte) -> Int:
+    return t.longueur
+
+pub def nb_sauts_ligne(t: TamponTexte) -> Int:
+    return t.nb_sauts
+
+pub def nb_lignes(t: TamponTexte) -> Int:
+    return t.nb_sauts + 1
+
+pub def nb_morceaux(t: TamponTexte) -> Int:
+    return array_len[Morceau](t.morceaux)
+
+pub def version_edition(t: TamponTexte) -> UInt:
+    return t.version
+
+pub def peut_annuler(t: TamponTexte) -> Bool:
+    return array_len[Instantane](t.pile_undo) > 0
+
+pub def peut_refaire(t: TamponTexte) -> Bool:
+    return array_len[Instantane](t.pile_redo) > 0
+
+# ---- Aides internes : requêtes de sauts de ligne indexées O(log L) ----
+
+# Premier indice d'arr trié tel que arr[indice] >= cible.
+def borne_basse(arr: Array[Int], cible: Int) -> Int:
+    let mut lo = 0
+    let mut hi = array_len[Int](arr)
+    while lo < hi:
+        let mid = lo + (hi - lo) / 2
+        if arr[mid] < cible:
+            lo = mid + 1
+        else:
+            hi = mid
+    return lo
+
+def imax(a: Int, b: Int) -> Int:
+    if a > b:
+        return a
+    return b
+
+def imin(a: Int, b: Int) -> Int:
+    if a < b:
+        return a
+    return b
+
+def tableau_nl(source: Int, t: TamponTexte) -> Array[Int]:
+    if source == SOURCE_ORIGINAL():
+        return t.nl_original
+    return t.nl_ajoutes
+
+def compter_sauts(t: TamponTexte, source: Int, debut: Int, longueur: Int) -> Int:
+    if longueur <= 0:
+        return 0
+    let arr = tableau_nl(source, t)
+    let lo = borne_basse(arr, debut)
+    let hi = borne_basse(arr, debut + longueur)
+    return imax(0, hi - lo)
+
+# Indice source du k-ième saut de ligne (0-base) dans
+# [debut, debut+longueur), ou -1 si absent.
+def kieme_nl_source(t: TamponTexte, source: Int, debut: Int, k: Int) -> Int:
+    let arr = tableau_nl(source, t)
+    let lo = borne_basse(arr, debut)
+    let pos = lo + k
+    if pos < 0 or pos >= array_len[Int](arr):
+        return -1
+    return arr[pos]
+
+# Indice source du dernier saut strictement avant `limite` dans
+# [debut, limite), ou -1 si absent.
+def dernier_nl_source(t: TamponTexte, source: Int, debut: Int, limite: Int) -> Int:
+    let arr = tableau_nl(source, t)
+    let hi = borne_basse(arr, limite)
+    if hi <= 0:
+        return -1
+    let candidat = arr[hi - 1]
+    if candidat >= debut:
+        return candidat
+    return -1
+
+def unite_source(t: TamponTexte, source: Int, indice: Int) -> UInt:
+    if source == SOURCE_ORIGINAL():
+        return t.original[indice]
+    return t.ajoutes[indice]
+
+# ---- Historique ----
+
+def pousser_undo(t: TamponTexte) -> TamponTexte:
+    let mut pile = copier_pile(t.pile_undo)
+    pile = array_push[Instantane](pile, Instantane(t.morceaux, t.longueur, t.nb_sauts))
+    if t.profondeur_max > 0 and array_len[Instantane](pile) > t.profondeur_max:
+        pile = couper_pile(pile, t.profondeur_max)
+    return TamponTexte(t.original, t.nl_original, t.ajoutes, t.nl_ajoutes,
+                        t.morceaux, t.longueur, t.nb_sauts, t.version,
+                        t.profondeur_max, pile, array_new[Instantane]())
+
+def copier_pile(p: Array[Instantane]) -> Array[Instantane]:
+    let mut out = array_new[Instantane]()
+    let n = array_len[Instantane](p)
+    let mut i = 0
+    while i < n:
+        out = array_push[Instantane](out, p[i])
+        i = i + 1
+    return out
+
+def couper_pile(p: Array[Instantane], garde: Int) -> Array[Instantane]:
+    # Garde les `garde` derniers instantanés (trop vieux : retirés).
+    let n = array_len[Instantane](p)
+    let depart = n - garde
+    let mut out = array_new[Instantane]()
+    let mut i = depart
+    while i < n:
+        out = array_push[Instantane](out, p[i])
+        i = i + 1
+    return out
+
+def vider_redo(t: TamponTexte) -> TamponTexte:
+    return TamponTexte(t.original, t.nl_original, t.ajoutes, t.nl_ajoutes,
+                       t.morceaux, t.longueur, t.nb_sauts, t.version,
+                       t.profondeur_max, t.pile_undo, array_new[Instantane]())
+
+def avec_morceaux(t: TamponTexte, morceaux: Array[Morceau], longueur: Int, nb_sauts: Int, version: UInt) -> TamponTexte:
+    return TamponTexte(t.original, t.nl_original, t.ajoutes, t.nl_ajoutes,
+                       morceaux, longueur, nb_sauts, version,
+                       t.profondeur_max, t.pile_undo, t.pile_redo)
+
+def version_suivante(t: TamponTexte) -> UInt:
+    return t.version + int_to_uint(1)
+
+# Prépare l'historique avant une édition : instantané undo (et pile
+# redo vidée, comme le Swift), ou simple vidage de la pile redo.
+def preparer_undo(t: TamponTexte, enregistrer: Bool) -> TamponTexte:
+    if enregistrer:
+        return pousser_undo(t)
+    return vider_redo(t)
+
+# ---- Localisation d'un décalage UTF-16 ----
+
+pub def localiser(t: TamponTexte, cible: Int) -> Localisation:
+    if cible <= 0 or array_len[Morceau](t.morceaux) == 0:
+        return Localisation(0, 0)
+    if cible >= t.longueur:
+        let dernier = array_len[Morceau](t.morceaux) - 1
+        return Localisation(dernier, t.morceaux[dernier].longueur)
+    let mut acc = 0
+    let mut i = 0
+    let n = array_len[Morceau](t.morceaux)
+    while i < n:
+        let l = t.morceaux[i].longueur
+        if cible < acc + l:
+            return Localisation(i, cible - acc)
+        acc = acc + l
+        i = i + 1
+    let dernier = array_len[Morceau](t.morceaux) - 1
+    return Localisation(dernier, t.morceaux[dernier].longueur)
+
+# Unité UTF-16 au décalage donné, ou None hors bornes.
+pub def unite_a(t: TamponTexte, offset: Int) -> Option[UInt]:
+    if offset < 0 or offset >= t.longueur:
+        return None
+    let loc = localiser(t, offset)
+    let m = t.morceaux[loc.morceau]
+    return Some(unite_source(t, m.source, m.debut + loc.decalage))
+
+def est_surroge_bas(u: UInt) -> Bool:
+    return u >= SURROG_BAS_MIN() and u <= SURROG_BAS_MAX()
+
+def est_surroge_haut(u: UInt) -> Bool:
+    return u >= SURROG_HAUT_MIN() and u <= SURROG_HAUT_MAX()
+
+# Alignement sur frontière de point de code (décalage reculé d'un
+# substitut bas).
+pub def aligner_borne(t: TamponTexte, brut: Int) -> Int:
+    let borne = imax(0, imin(t.longueur, brut))
+    if borne <= 0 or borne >= t.longueur:
+        return borne
+    match unite_a(t, borne):
+        Some(u):
+            if est_surroge_bas(u):
+                match unite_a(t, borne - 1):
+                    Some(p):
+                        if est_surroge_haut(p):
+                            return borne - 1
+                    None:
+                        let _u1 = 0
+        None:
+            let _u2 = 0
+    return borne
+
+# Alignement de la borne haute (décalage avancé d'un substitut bas).
+pub def aligner_borne_haute(t: TamponTexte, brut: Int) -> Int:
+    let borne = imax(0, imin(t.longueur, brut))
+    if borne <= 0 or borne >= t.longueur:
+        return borne
+    match unite_a(t, borne):
+        Some(u):
+            if est_surroge_bas(u):
+                match unite_a(t, borne - 1):
+                    Some(p):
+                        if est_surroge_haut(p):
+                            return imin(t.longueur, borne + 1)
+                    None:
+                        let _u1 = 0
+        None:
+            let _u2 = 0
+    return borne
+
+# ---- Édition : insertion / suppression / remplacement ----
+
+pub def inserer(t: TamponTexte, texte: String, offset: Int, enregistrer_undo: Bool) -> TamponTexte:
+    let unites = utf16_de_chaine(texte)
+    if array_len[UInt](unites) == 0:
+        return t
+    let t1 = preparer_undo(t, enregistrer_undo)
+    let sur = aligner_borne(t1, offset)
+    let t2 = inserer_unites(t1, unites, sur)
+    return avec_morceaux(t2, t2.morceaux, t2.longueur, t2.nb_sauts, version_suivante(t2))
+
+pub def supprimer(t: TamponTexte, debut_brut: Int, fin_brute: Int, enregistrer_undo: Bool) -> TamponTexte:
+    let lo = aligner_borne(t, debut_brut)
+    let hi = imax(lo, aligner_borne_haute(t, fin_brute))
+    if hi <= lo:
+        return t
+    let t1 = preparer_undo(t, enregistrer_undo)
+    let t2 = supprimer_unites(t1, lo, hi)
+    return avec_morceaux(t2, t2.morceaux, t2.longueur, t2.nb_sauts, version_suivante(t2))
+
+pub def remplacer(t: TamponTexte, debut_brut: Int, fin_brute: Int, texte: String, enregistrer_undo: Bool) -> TamponTexte:
+    let lo = aligner_borne(t, debut_brut)
+    let hi = imax(lo, aligner_borne_haute(t, fin_brute))
+    let unites = utf16_de_chaine(texte)
+    if hi <= lo and array_len[UInt](unites) == 0:
+        return t
+    let t1 = preparer_undo(t, enregistrer_undo)
+    let mut t2 = t1
+    if hi > lo:
+        t2 = supprimer_unites(t2, lo, hi)
+    if array_len[UInt](unites) > 0:
+        t2 = inserer_unites(t2, unites, lo)
+    return avec_morceaux(t2, t2.morceaux, t2.longueur, t2.nb_sauts, version_suivante(t2))
+
+# ---- Noyau piece-table ----
+
+def inserer_unites(t: TamponTexte, unites: Array[UInt], offset: Int) -> TamponTexte:
+    let debut_ajout = array_len[UInt](t.ajoutes)
+    # Note de perf : chaque array_push sur ce champ partagé (refcount >
+    # 1 — le patron accumulateur de tomc ne traverse pas les champs de
+    # struct) copie le tampon de session par memmove : O(n) par unité
+    # poussée, soit ~0,5 ms par insertion de quelques unités quand la
+    # session atteint 140 Ko. Acceptable pour l'édition interactive
+    # (budget 8 ms à 120 Hz) ; la correction structurelle est côté
+    # compilateur : faire tirer le patron accumulateur à travers les
+    # champs de struct (x.f = array_push(x.f, e)).
+    let mut ajoutes = t.ajoutes
+    let mut nl_ajoutes = t.nl_ajoutes
+    let aj = array_len[UInt](unites)
+    let mut nl = 0
+    let mut i = 0
+    while i < aj:
+        ajoutes = array_push[UInt](ajoutes, unites[i])
+        if unites[i] == NL():
+            nl_ajoutes = array_push[Int](nl_ajoutes, debut_ajout + i)
+            nl = nl + 1
+        i = i + 1
+    let nouveau = Morceau(SOURCE_AJOUTE(), debut_ajout, aj, nl)
+
+    let nm = array_len[Morceau](t.morceaux)
+    # Tampon vide : premier morceau.
+    if nm == 0:
+        let mut morceaux = array_new[Morceau]()
+        morceaux = array_push[Morceau](morceaux, nouveau)
+        return TamponTexte(t.original, t.nl_original, ajoutes, nl_ajoutes,
+                           morceaux, t.longueur + aj, t.nb_sauts + nl,
+                           t.version, t.profondeur_max, t.pile_undo, t.pile_redo)
+
+    # Chemin rapide : ajout en fin de document — fusion dans le
+    # dernier morceau `.ajoute` contigu, sinon nouveau morceau.
+    if offset == t.longueur:
+        let dernier = nm - 1
+        let mut morceaux = copier_morceaux(t.morceaux)
+        let d = morceaux[dernier]
+        if d.source == SOURCE_AJOUTE() and d.debut + d.longueur == debut_ajout:
+            morceaux[dernier] = Morceau(d.source, d.debut, d.longueur + aj, d.sauts + nl)
+        else:
+            morceaux = array_push[Morceau](morceaux, nouveau)
+        return TamponTexte(t.original, t.nl_original, ajoutes, nl_ajoutes,
+                          morceaux, t.longueur + aj, t.nb_sauts + nl,
+                          t.version, t.profondeur_max, t.pile_undo, t.pile_redo)
+
+    let loc = localiser(t, offset)
+    let p = loc.morceau
+    let off = loc.decalage
+    let mut morceaux = copier_morceaux(t.morceaux)
+
+    if off == 0:
+        # Fusion avec le `.ajoute` précédent contigu, sinon insertion.
+        if p > 0:
+            let prec = morceaux[p - 1]
+            if prec.source == SOURCE_AJOUTE() and prec.debut + prec.longueur == debut_ajout:
+                morceaux[p - 1] = Morceau(prec.source, prec.debut, prec.longueur + aj, prec.sauts + nl)
+                return TamponTexte(t.original, t.nl_original, ajoutes, nl_ajoutes,
+                                   morceaux, t.longueur + aj, t.nb_sauts + nl,
+                                   t.version, t.profondeur_max, t.pile_undo, t.pile_redo)
+        morceaux = inserer_morceau_a(morceaux, p, nouveau)
+    else:
+        if off == morceaux[p].longueur:
+            let cible = morceaux[p]
+            if cible.source == SOURCE_AJOUTE() and cible.debut + cible.longueur == debut_ajout:
+                morceaux[p] = Morceau(cible.source, cible.debut, cible.longueur + aj, cible.sauts + nl)
+            else:
+                morceaux = inserer_morceau_a(morceaux, p + 1, nouveau)
+        else:
+            # Scission : [gauche, nouveau, droite].
+            let orig = morceaux[p]
+            let g_long = off
+            let d_long = orig.longueur - off
+            let g_sauts = compter_sauts(t, orig.source, orig.debut, g_long)
+            let d_sauts = orig.sauts - g_sauts
+            let gauche = Morceau(orig.source, orig.debut, g_long, g_sauts)
+            let droite = Morceau(orig.source, orig.debut + g_long, d_long, d_sauts)
+            let mut reconstruits = array_new[Morceau]()
+            let mut k = 0
+            while k < p:
+                reconstruits = array_push[Morceau](reconstruits, morceaux[k])
+                k = k + 1
+            reconstruits = array_push[Morceau](reconstruits, gauche)
+            reconstruits = array_push[Morceau](reconstruits, nouveau)
+            reconstruits = array_push[Morceau](reconstruits, droite)
+            k = p + 1
+            while k < array_len[Morceau](morceaux):
+                reconstruits = array_push[Morceau](reconstruits, morceaux[k])
+                k = k + 1
+            morceaux = reconstruits
+
+    return TamponTexte(t.original, t.nl_original, ajoutes, nl_ajoutes,
+                       morceaux, t.longueur + aj, t.nb_sauts + nl,
+                       t.version, t.profondeur_max, t.pile_undo, t.pile_redo)
+
+def copier_morceaux(ms: Array[Morceau]) -> Array[Morceau]:
+    let mut out = array_new[Morceau]()
+    let n = array_len[Morceau](ms)
+    let mut i = 0
+    while i < n:
+        out = array_push[Morceau](out, ms[i])
+        i = i + 1
+    return out
+
+def inserer_morceau_a(ms: Array[Morceau], position: Int, m: Morceau) -> Array[Morceau]:
+    let mut out = array_new[Morceau]()
+    let n = array_len[Morceau](ms)
+    let mut i = 0
+    while i < position:
+        out = array_push[Morceau](out, ms[i])
+        i = i + 1
+    out = array_push[Morceau](out, m)
+    while i < n:
+        out = array_push[Morceau](out, ms[i])
+        i = i + 1
+    return out
+
+def supprimer_unites(t: TamponTexte, lo: Int, hi: Int) -> TamponTexte:
+    let long_sup = hi - lo
+    if long_sup <= 0 or array_len[Morceau](t.morceaux) == 0:
+        return t
+    let mut nouveaux = array_new[Morceau]()
+    let mut acc = 0
+    let mut nl_supprimes = 0
+    let n = array_len[Morceau](t.morceaux)
+    let mut i = 0
+    while i < n:
+        let m = t.morceaux[i]
+        let p_debut = acc
+        let p_fin = acc + m.longueur
+        acc = p_fin
+        if p_fin <= lo or p_debut >= hi:
+            nouveaux = array_push[Morceau](nouveaux, m)
+            i = i + 1
+            continue
+        if p_debut >= lo and p_fin <= hi:
+            nl_supprimes = nl_supprimes + m.sauts
+            i = i + 1
+            continue
+        # Chevauchement partiel.
+        let g_long = imax(0, lo - p_debut)
+        let d_long = imax(0, p_fin - hi)
+        let mut nl_gardes = 0
+        if g_long > 0:
+            let g_sauts = compter_sauts(t, m.source, m.debut, g_long)
+            nl_gardes = nl_gardes + g_sauts
+            nouveaux = array_push[Morceau](nouveaux,
+                Morceau(m.source, m.debut, g_long, g_sauts))
+        if d_long > 0:
+            let d_debut = m.debut + (m.longueur - d_long)
+            let d_sauts = compter_sauts(t, m.source, d_debut, d_long)
+            nl_gardes = nl_gardes + d_sauts
+            nouveaux = array_push[Morceau](nouveaux,
+                Morceau(m.source, d_debut, d_long, d_sauts))
+        nl_supprimes = nl_supprimes + imax(0, m.sauts - nl_gardes)
+        i = i + 1
+    return TamponTexte(t.original, t.nl_original, t.ajoutes, t.nl_ajoutes,
+                       nouveaux, t.longueur - long_sup,
+                       t.nb_sauts - nl_supprimes,
+                       t.version, t.profondeur_max, t.pile_undo, t.pile_redo)
+
+# ---- Undo / redo (instantanés O(morceaux)) ----
+
+pub def annuler(t: TamponTexte) -> Option[TamponTexte]:
+    let n = array_len[Instantane](t.pile_undo)
+    if n == 0:
+        return None
+    let precedent = t.pile_undo[n - 1]
+    let mut undo = array_new[Instantane]()
+    let mut i = 0
+    while i < n - 1:
+        undo = array_push[Instantane](undo, t.pile_undo[i])
+        i = i + 1
+    let redo = array_push[Instantane](copier_pile(t.pile_redo),
+        Instantane(t.morceaux, t.longueur, t.nb_sauts))
+    return Some(TamponTexte(t.original, t.nl_original, t.ajoutes, t.nl_ajoutes,
+                            precedent.morceaux, precedent.longueur, precedent.nb_sauts,
+                            version_suivante(t), t.profondeur_max, undo, redo))
+
+pub def refaire(t: TamponTexte) -> Option[TamponTexte]:
+    let n = array_len[Instantane](t.pile_redo)
+    if n == 0:
+        return None
+    let suivant = t.pile_redo[n - 1]
+    let mut redo = array_new[Instantane]()
+    let mut i = 0
+    while i < n - 1:
+        redo = array_push[Instantane](redo, t.pile_redo[i])
+        i = i + 1
+    let undo = array_push[Instantane](copier_pile(t.pile_undo),
+        Instantane(t.morceaux, t.longueur, t.nb_sauts))
+    return Some(TamponTexte(t.original, t.nl_original, t.ajoutes, t.nl_ajoutes,
+                            suivant.morceaux, suivant.longueur, suivant.nb_sauts,
+                            version_suivante(t), t.profondeur_max, undo, redo))
+
+pub def vider_historique(t: TamponTexte) -> TamponTexte:
+    return TamponTexte(t.original, t.nl_original, t.ajoutes, t.nl_ajoutes,
+                       t.morceaux, t.longueur, t.nb_sauts, t.version,
+                       t.profondeur_max, array_new[Instantane](), array_new[Instantane]())
+
+# ---- Extraction viewport et requêtes par ligne ----
+
+# Extrait la tranche UTF-16 [debut, fin) sans matérialiser le reste.
+pub def sous_chaine_unites(t: TamponTexte, debut_brut: Int, fin_brute: Int) -> Array[UInt]:
+    let lo = imax(0, imin(t.longueur, debut_brut))
+    let hi = imax(lo, imin(t.longueur, fin_brute))
+    let mut out = array_new[UInt]()
+    if hi <= lo:
+        return out
+    let mut acc = 0
+    let n = array_len[Morceau](t.morceaux)
+    let mut i = 0
+    while i < n:
+        let m = t.morceaux[i]
+        let p_debut = acc
+        let p_fin = acc + m.longueur
+        acc = p_fin
+        if p_fin <= lo:
+            i = i + 1
+            continue
+        if p_debut >= hi:
+            return out
+        let t_debut = imax(0, lo - p_debut)
+        let t_fin = imin(m.longueur, hi - p_debut)
+        let mut k = m.debut + t_debut
+        let k_fin = m.debut + t_fin
+        while k < k_fin:
+            out = array_push[UInt](out, unite_source(t, m.source, k))
+            k = k + 1
+        i = i + 1
+    return out
+
+pub def sous_chaine(t: TamponTexte, debut_brut: Int, fin_brute: Int) -> String:
+    return chaine_de_utf16(sous_chaine_unites(t, debut_brut, fin_brute))
+
+pub def texte_complet(t: TamponTexte) -> String:
+    return sous_chaine(t, 0, t.longueur)
+
+# Décalage UTF-16 de début de la ligne 0-base (O(morceaux + log L)).
+pub def debut_ligne(t: TamponTexte, indice: Int) -> Int:
+    let cible = imax(0, imin(nb_lignes(t) - 1, indice))
+    if cible == 0:
+        return 0
+    let mut lignes_vues = 0
+    let mut acc = 0
+    let n = array_len[Morceau](t.morceaux)
+    let mut i = 0
+    while i < n:
+        let m = t.morceaux[i]
+        if lignes_vues + m.sauts < cible:
+            lignes_vues = lignes_vues + m.sauts
+            acc = acc + m.longueur
+            i = i + 1
+            continue
+        let k = cible - lignes_vues - 1
+        let nl_src = kieme_nl_source(t, m.source, m.debut, k)
+        if nl_src >= 0 and nl_src < m.debut + m.longueur:
+            return acc + (nl_src - m.debut) + 1
+        acc = acc + m.longueur
+        i = i + 1
+    return t.longueur
+
+# Plage UTF-16 [debut, fin) de la ligne, sans le \n final.
+pub def plage_ligne(t: TamponTexte, indice: Int) -> Intervalle:
+    let borne = imax(0, imin(nb_lignes(t) - 1, indice))
+    let debut = debut_ligne(t, borne)
+    if borne == nb_lignes(t) - 1:
+        return Intervalle(debut, t.longueur)
+    let debut_suivant = debut_ligne(t, borne + 1)
+    return Intervalle(debut, imax(debut, debut_suivant - 1))
+
+pub def texte_ligne(t: TamponTexte, indice: Int) -> String:
+    let p = plage_ligne(t, indice)
+    return sous_chaine(t, p.debut, p.fin)
+
+# Décalage UTF-16 -> (ligne, colonne) 0-base (O(morceaux + log L)).
+pub def ligne_colonne(t: TamponTexte, offset_brut: Int) -> LigneCol:
+    let offset = imax(0, imin(t.longueur, offset_brut))
+    let mut ligne = 0
+    let mut debut_derniere_ligne = 0
+    let mut acc = 0
+    let n = array_len[Morceau](t.morceaux)
+    let mut i = 0
+    while i < n:
+        let m = t.morceaux[i]
+        let p_fin = acc + m.longueur
+        if p_fin <= offset:
+            if m.sauts > 0:
+                ligne = ligne + m.sauts
+                let dernier = dernier_nl_source(t, m.source, m.debut, m.debut + m.longueur)
+                if dernier >= 0:
+                    debut_derniere_ligne = acc + (dernier - m.debut) + 1
+            acc = p_fin
+            i = i + 1
+            continue
+        # L'objectif est dans ce morceau.
+        let long_locale = offset - acc
+        if long_locale > 0:
+            let nl_avant = compter_sauts(t, m.source, m.debut, long_locale)
+            if nl_avant > 0:
+                ligne = ligne + nl_avant
+                let dernier = dernier_nl_source(t, m.source, m.debut, m.debut + long_locale)
+                if dernier >= 0:
+                    debut_derniere_ligne = acc + (dernier - m.debut) + 1
+        return LigneCol(ligne, offset - debut_derniere_ligne)
+    return LigneCol(ligne, offset - debut_derniere_ligne)
+
+# (ligne, colonne) 0-base -> décalage UTF-16 (colonne bornée à la ligne).
+pub def offset_utf16(t: TamponTexte, ligne: Int, colonne: Int) -> Int:
+    let p = plage_ligne(t, ligne)
+    let col = imax(0, imin(p.fin - p.debut, colonne))
+    return p.debut + col
+
+# Sélection de deux tableaux selon un booléen (pas de ternaire en TOM).
+def si_nl(cond: Bool, a: Array[Int], b: Array[Int]) -> Array[Int]:
+    if cond:
+        return a
+    return b

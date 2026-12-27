@@ -1,0 +1,212 @@
+# pile_undo.tom — port TOM de ZeroKitUndoStack
+# (OskarGroth/ZeroKit, Sources/ZeroKitCore/Input/ZeroKitUndoStack.swift)
+#
+# Pile d'annulation/refaire bornée avec coalescence par fenêtre de
+# temps pour les glisser/curseurs continus : deux enregistrements
+# partageant la même clé de coalescence dans la fenêtre fusionnent
+# (l'état de retour au point de départ retire proprement le point de
+# contrôle), les annulations scellent la frontière pour ne jamais
+# coalescer à travers.
+#
+# Écarts documentés : générique sur State (Equatable) -> spécialisé
+# Int ; l'horodatage est un paramètre explicite (le Swift prend
+# systemUptime) ; sémantique de valeur TOM (chaque opération rend
+# une nouvelle pile).
+
+pub struct EntreeUndo:
+    etat: Int
+    libelle: String
+    horodatage: Option[Float]
+    cle_coalescence: Option[String]
+
+pub struct PileUndo:
+    courant: Int
+    pile: Array[EntreeUndo]
+    pile_refaire: Array[EntreeUndo]
+    profondeur_max: Int
+    fenetre_coalescence: Float
+
+def imax(a: Int, b: Int) -> Int:
+    if a > b:
+        return a
+    return b
+
+def fmax(a: Float, b: Float) -> Float:
+    if a > b:
+        return a
+    return b
+
+def opt_vide_f(o: Option[Float]) -> Bool:
+    match o:
+        Some(_):
+            return false
+        None:
+            return true
+
+def opt_vide_s(o: Option[String]) -> Bool:
+    match o:
+        Some(_):
+            return false
+        None:
+            return true
+
+def opt_si_s(cond: Bool, a: Option[String], b: Option[String]) -> Option[String]:
+    if cond:
+        return a
+    return b
+
+def copier_entrees(es: Array[EntreeUndo]) -> Array[EntreeUndo]:
+    let mut out = array_new[EntreeUndo]()
+    let n = array_len[EntreeUndo](es)
+    let mut i = 0
+    while i < n:
+        out = array_push[EntreeUndo](out, es[i])
+        i = i + 1
+    return out
+
+# Garder les `garde` dernières entrées (les plus anciennes sortent).
+def couper_entrees(es: Array[EntreeUndo], garde: Int) -> Array[EntreeUndo]:
+    let n = array_len[EntreeUndo](es)
+    let mut out = array_new[EntreeUndo]()
+    let mut i = n - garde
+    while i < n:
+        out = array_push[EntreeUndo](out, es[i])
+        i = i + 1
+    return out
+
+pub def pile_initiale(etat: Int, profondeur_max: Int, fenetre_coalescence: Float) -> PileUndo:
+    return PileUndo(etat, array_new[EntreeUndo](), array_new[EntreeUndo](),
+                    imax(1, profondeur_max), fmax(0.0, fenetre_coalescence))
+
+pub def peut_annuler(p: PileUndo) -> Bool:
+    return array_len[EntreeUndo](p.pile) > 0
+
+pub def peut_refaire(p: PileUndo) -> Bool:
+    return array_len[EntreeUndo](p.pile_refaire) > 0
+
+pub def libelle_annuler(p: PileUndo) -> Option[String]:
+    let n = array_len[EntreeUndo](p.pile)
+    if n == 0:
+        return None
+    return Some(p.pile[n - 1].libelle)
+
+pub def libelle_refaire(p: PileUndo) -> Option[String]:
+    let n = array_len[EntreeUndo](p.pile_refaire)
+    if n == 0:
+        return None
+    return Some(p.pile_refaire[n - 1].libelle)
+
+pub def compte_annuler(p: PileUndo) -> Int:
+    return array_len[EntreeUndo](p.pile)
+
+pub def compte_refaire(p: PileUndo) -> Int:
+    return array_len[EntreeUndo](p.pile_refaire)
+
+# Miroir de record : transition d'état, coalescence des glisser
+# continus partageant la clé dans la fenêtre de temps.
+pub def enregistrer(p: PileUndo, nouvel_etat: Int, libelle: String, cle_coalescence: Option[String], horodatage: Option[Float]) -> PileUndo:
+    if nouvel_etat == p.courant:
+        return p
+    let pile_refaire = array_new[EntreeUndo]()
+    let n = array_len[EntreeUndo](p.pile)
+
+    # Fenêtre de coalescence active ?
+    if n > 0 and not opt_vide_s(cle_coalescence):
+        let derniere = p.pile[n - 1]
+        let meme_cle = cle_egaux(derniere.cle_coalescence, cle_coalescence)
+        if meme_cle:
+            match derniere.horodatage:
+                Some(dernier_ts):
+                    let maintenant = unwrap_or_option[Float](horodatage, dernier_ts)
+                    if maintenant - dernier_ts >= 0.0 and maintenant - dernier_ts <= p.fenetre_coalescence:
+                        if nouvel_etat == derniere.etat:
+                            # Retour exact à l'état d'avant glisser : le
+                            # point de contrôle no-op sort proprement.
+                            let pile = couper_entrees(p.pile, n - 1)
+                            return PileUndo(nouvel_etat, pile, pile_refaire,
+                                            p.profondeur_max, p.fenetre_coalescence)
+                        # Fusion : remplace l'horodatage et le libellé.
+                        let mut pile = copier_entrees(p.pile)
+                        pile[n - 1] = EntreeUndo(derniere.etat, libelle, Some(maintenant),
+                                                  derniere.cle_coalescence)
+                        return PileUndo(nouvel_etat, pile, pile_refaire,
+                                        p.profondeur_max, p.fenetre_coalescence)
+                None:
+                    let _u = 0
+
+    let entree = EntreeUndo(p.courant, libelle, horodatage, cle_coalescence)
+    let mut pile = copier_entrees(p.pile)
+    pile = array_push[EntreeUndo](pile, entree)
+    if array_len[EntreeUndo](pile) > p.profondeur_max:
+        pile = couper_entrees(pile, p.profondeur_max)
+    return PileUndo(nouvel_etat, pile, pile_refaire,
+                    p.profondeur_max, p.fenetre_coalescence)
+
+# Termine la fenêtre de coalescence : le prochain enregistrement
+# ouvre une nouvelle étape d'annulation.
+pub def sceller(p: PileUndo) -> PileUndo:
+    let n = array_len[EntreeUndo](p.pile)
+    if n == 0:
+        return p
+    let mut pile = copier_entrees(p.pile)
+    let derniere = pile[n - 1]
+    pile[n - 1] = EntreeUndo(derniere.etat, derniere.libelle,
+                             derniere.horodatage, None)
+    return PileUndo(p.courant, pile, p.pile_refaire,
+                    p.profondeur_max, p.fenetre_coalescence)
+
+# Miroir de undo : revient au point de contrôle précédent (rend la
+# nouvelle pile ; l'état restauré est son `courant`).
+pub def annuler(p: PileUndo) -> Option[PileUndo]:
+    let n = array_len[EntreeUndo](p.pile)
+    if n == 0:
+        return None
+    let entree = p.pile[n - 1]
+    let mut pile = array_new[EntreeUndo]()
+    let mut i = 0
+    while i < n - 1:
+        pile = array_push[EntreeUndo](pile, p.pile[i])
+        i = i + 1
+    # Le point de contrôle nouvellement exposé est scellé.
+    let exposee = PileUndo(entree.etat, pile, p.pile_refaire,
+                           p.profondeur_max, p.fenetre_coalescence)
+    let scellee = sceller(exposee)
+    let pile_refaire = array_push[EntreeUndo](copier_entrees(p.pile_refaire),
+        EntreeUndo(p.courant, entree.libelle, None, None))
+    return Some(PileUndo(entree.etat, scellee.pile, pile_refaire,
+                         p.profondeur_max, p.fenetre_coalescence))
+
+# Miroir de redo : ré-applique le dernier point de contrôle annulé.
+pub def refaire(p: PileUndo) -> Option[PileUndo]:
+    let n = array_len[EntreeUndo](p.pile_refaire)
+    if n == 0:
+        return None
+    let entree = p.pile_refaire[n - 1]
+    let mut pile_refaire = array_new[EntreeUndo]()
+    let mut i = 0
+    while i < n - 1:
+        pile_refaire = array_push[EntreeUndo](pile_refaire, p.pile_refaire[i])
+        i = i + 1
+    let mut pile = array_push[EntreeUndo](copier_entrees(p.pile),
+        EntreeUndo(p.courant, entree.libelle, None, None))
+    if array_len[EntreeUndo](pile) > p.profondeur_max:
+        pile = couper_entrees(pile, p.profondeur_max)
+    return Some(PileUndo(entree.etat, pile, pile_refaire,
+                         p.profondeur_max, p.fenetre_coalescence))
+
+# Remplace l'état courant et vide les deux piles.
+pub def reinitialiser(p: PileUndo, etat: Int) -> PileUndo:
+    return PileUndo(etat, array_new[EntreeUndo](), array_new[EntreeUndo](),
+                    p.profondeur_max, p.fenetre_coalescence)
+
+# Deux clés de coalescence identiques (toutes deux présentes).
+def cle_egaux(a: Option[String], b: Option[String]) -> Bool:
+    match a:
+        Some(x):
+            match b:
+                Some(y):
+                    return x == y
+                None:
+                    return false
+        None:
+            return false

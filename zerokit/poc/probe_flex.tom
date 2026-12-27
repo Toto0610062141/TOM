@@ -1,0 +1,48 @@
+# probe_flex.tom — sonde des constructions nécessaires au port FlexLayout
+# (struct récursif via Array, Option[Float], Option[String], match exhaustif)
+
+pub struct Rect:
+    x: Float
+    y: Float
+    w: Float
+    h: Float
+
+pub struct Boite:
+    id: Option[String]
+    largeur: Option[Float]
+    hauteur: Option[Float]
+    ratio: Option[Float]
+    enfants: Array[Boite]
+
+def feuille(nom: String, w: Float, h: Float) -> Boite:
+    return Boite(Some(nom), Some(w), Some(h), None, array_new[Boite]())
+
+def main() -> Int:
+    let racine = Boite(None, Some(640.0), Some(480.0), None, array_new[Boite]())
+    let mut enfants = array_new[Boite]()
+    enfants = array_push[Boite](enfants, feuille("a", 100.0, 50.0))
+    enfants = array_push[Boite](enfants, feuille("b", 200.0, 60.0))
+    let arbre = Boite(Some("racine"), racine.largeur, racine.hauteur, Some(2.0), enfants)
+
+    # accès imbriqué
+    let premier = arbre.enfants[0]
+    match premier.id:
+        Some(n):
+            assert(n == "a", "id du premier enfant")
+        None:
+            assert(false, "id attendu")
+
+    match arbre.ratio:
+        Some(r):
+            assert(r == 2.0, "ratio")
+        None:
+            assert(false, "ratio attendu")
+
+    # option par défaut
+    let h_defaut = unwrap_or_option[Float](arbre.enfants[1].hauteur, 0.0)
+    assert(h_defaut == 60.0, "hauteur par défaut")
+
+    let r = Rect(0.0, 0.0, 640.0, 480.0)
+    assert(r.w == 640.0, "rect")
+    let _s = stdout_write("probe OK\n")
+    return 0

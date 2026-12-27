@@ -1,0 +1,778 @@
+# flex_layout.tom — port TOM de ZeroKitCore/Layout/FlexLayout.swift
+# (OskarGroth/ZeroKit, Sources/ZeroKitCore/Layout/FlexLayout.swift)
+#
+# Périmètre du port v1 : le moteur flexbox pur — deux passes (mesure
+# intrinsèque + résolution descendante), partitionnement en lignes avec
+# flex-wrap, redistribution itérative CSS Flexbox §9.7 (gel puis
+# redistribution des surplus/déficits), alignement croisé, justify,
+# miroir RTL — plus l'aide calculer_grille (miroir de computeGrid).
+#
+# Non portés dans cette v1 (points d'extension documentés) :
+#   - la mesure de texte intrinsèque (LayoutTextSpec + closure
+#     mesureur) : une feuille sans dimension explicite retombe sur
+#     min + aspectRatio, comme le Swift quand measureText est nil ;
+#   - SafeAreaInsets (géré par l'hôte) ;
+#   - computeAutoGrid, VirtualListLayout, MasonryLayout (modules suivants).
+#
+# Écart de sémantique documenté : Swift utilise Float32 ici, TOM Float
+# (binary64) — les arrondis de bord diffèrent de l'original, pas les
+# invariants (toute taille finit bornée par son [min, max]).
+#
+# Conventions : axes/alignements/justify/wrap en constantes Int
+# (enums fermés simples) ; « Float? » de Swift en Option[Float] ;
+# les sélections de valeurs passent par des fonctions d'aide (TOM
+# n'a ni ternaire ni expression conditionnelle).
+
+# ---- Constantes (enums fermés) ----
+
+pub def AXE_H() -> Int:
+    return 0
+
+pub def AXE_V() -> Int:
+    return 1
+
+pub def ALIGN_DEBUT() -> Int:
+    return 0
+
+pub def ALIGN_CENTRE() -> Int:
+    return 1
+
+pub def ALIGN_FIN() -> Int:
+    return 2
+
+pub def ALIGN_ETIRER() -> Int:
+    return 3
+
+pub def JUSTIFY_DEBUT() -> Int:
+    return 0
+
+pub def JUSTIFY_CENTRE() -> Int:
+    return 1
+
+pub def JUSTIFY_FIN() -> Int:
+    return 2
+
+pub def JUSTIFY_ESPACE() -> Int:
+    return 3
+
+pub def WRAP_NON() -> Int:
+    return 0
+
+pub def WRAP_OUI() -> Int:
+    return 1
+
+# « Infini praticable » : plafond des bornes max (Swift :
+# .greatestFiniteMagnitude ; 1e12 suffit et reste imprimable).
+pub def GRAND() -> Float:
+    return 1000000000000.0
+
+# ---- Types ----
+
+pub struct Marges:
+    haut: Float
+    droite: Float
+    bas: Float
+    gauche: Float
+
+pub struct Rect:
+    x: Float
+    y: Float
+    larg: Float
+    haut: Float
+
+# Boite de layout (miroir de LayoutBox, sans le champ texte de la v1).
+pub struct Boite:
+    id: Option[String]
+    axe: Int
+    wrap: Int
+    gap: Float
+    gap_croise: Option[Float]
+    padding: Marges
+    align: Int
+    justify: Int
+    largeur: Option[Float]
+    hauteur: Option[Float]
+    min_l: Float
+    max_l: Float
+    min_h: Float
+    max_h: Float
+    grow: Float
+    shrink: Float
+    ratio: Option[Float]
+    align_self: Option[Int]
+    enfants: Array[Boite]
+
+# Résolution (miroir de ResolvedRect).
+pub struct RectResolu:
+    id: Option[String]
+    cadre: Rect
+    enfants: Array[RectResolu]
+
+# Paire (largeur, hauteur) — remplace le tuple Swift.
+pub struct Paire:
+    larg: Float
+    haut: Float
+
+# Base de flex bornée (miroir du tuple de clampedFlexBasis).
+pub struct Bornes:
+    base: Float
+    mini: Float
+    maxi: Float
+
+# Ligne résolue (miroir de SolvedFlexLine).
+pub struct Ligne:
+    indices: Array[Int]
+    principales: Array[Float]
+    croisees: Array[Float]
+    etendue: Float
+
+# Groupe d'indices d'une ligne (les tableaux de tableaux ne sont pas
+# utilisés : un struct par ligne, comme Boite pour les enfants).
+pub struct Groupe:
+    indices: Array[Int]
+
+# ---- Aides numériques ----
+
+pub def fmin(a: Float, b: Float) -> Float:
+    if a < b:
+        return a
+    return b
+
+pub def fmax(a: Float, b: Float) -> Float:
+    if a > b:
+        return a
+    return b
+
+# Miroir de cleanNonNeg.
+pub def propre_nonneg(v: Float) -> Float:
+    return fmax(0.0, v)
+
+# Miroir de cleanMax : max >= min propre.
+pub def propre_max(v: Float, mini: Float) -> Float:
+    return fmax(propre_nonneg(mini), v)
+
+pub def marge_horizontale(m: Marges) -> Float:
+    return propre_nonneg(m.gauche) + propre_nonneg(m.droite)
+
+pub def marge_verticale(m: Marges) -> Float:
+    return propre_nonneg(m.haut) + propre_nonneg(m.bas)
+
+# ---- Aides Option ----
+
+# L'option est-elle vide ?
+pub def opt_vide_f(o: Option[Float]) -> Bool:
+    match o:
+        Some(_):
+            return false
+        None:
+            return true
+
+# Miroir de « w.isFinite ? min(max, max(min, w)) : nil » : borne la
+# valeur si présente, None sinon.
+pub def opt_borne(o: Option[Float], mini: Float, maxi: Float) -> Option[Float]:
+    match o:
+        Some(w):
+            return Some(fmin(maxi, fmax(mini, w)))
+        None:
+            return None
+
+# ---- Constructeurs ----
+
+pub def marges_zero() -> Marges:
+    return Marges(0.0, 0.0, 0.0, 0.0)
+
+pub def marges_tout(v: Float) -> Marges:
+    let p = propre_nonneg(v)
+    return Marges(p, p, p, p)
+
+# Boite par défaut (miroir des valeurs par défaut de LayoutBox).
+pub def boite_vide(axe: Int) -> Boite:
+    return Boite(None, axe, WRAP_NON(), 0.0, None, marges_zero(),
+                 ALIGN_ETIRER(), JUSTIFY_DEBUT(),
+                 None, None, 0.0, GRAND(), 0.0, GRAND(),
+                 0.0, 0.0, None, None, array_new[Boite]())
+
+# Boite complète à partir d'une base vide : axe, dimensions, enfants.
+pub def boite(axe: Int, larg: Option[Float], haut: Option[Float], enfants: Array[Boite]) -> Boite:
+    let b = boite_vide(axe)
+    return Boite(None, b.axe, b.wrap, b.gap, b.gap_croise, b.padding, b.align,
+                 b.justify, larg, haut, b.min_l, b.max_l, b.min_h, b.max_h,
+                 b.grow, b.shrink, b.ratio, b.align_self, enfants)
+
+# Boite nommée (pour chercher_rect).
+pub def boite_id(nom: String, axe: Int, larg: Option[Float], haut: Option[Float], enfants: Array[Boite]) -> Boite:
+    let b = boite(axe, larg, haut, enfants)
+    return Boite(Some(nom), b.axe, b.wrap, b.gap, b.gap_croise, b.padding, b.align,
+                 b.justify, b.largeur, b.hauteur, b.min_l, b.max_l, b.min_h, b.max_h,
+                 b.grow, b.shrink, b.ratio, b.align_self, b.enfants)
+
+# Boite flexible : facteurs grow et shrink explicites.
+pub def boite_flex(axe: Int, larg: Option[Float], haut: Option[Float], grow: Float, shrink: Float, enfants: Array[Boite]) -> Boite:
+    let b = boite(axe, larg, haut, enfants)
+    return Boite(None, b.axe, b.wrap, b.gap, b.gap_croise, b.padding, b.align,
+                 b.justify, b.largeur, b.hauteur, b.min_l, b.max_l, b.min_h, b.max_h,
+                 grow, shrink, b.ratio, b.align_self, b.enfants)
+
+# Boite avec mode de wrap explicite.
+pub def boite_wrap(axe: Int, wrap: Int, larg: Option[Float], haut: Option[Float], enfants: Array[Boite]) -> Boite:
+    let b = boite(axe, larg, haut, enfants)
+    return Boite(None, b.axe, wrap, b.gap, b.gap_croise, b.padding, b.align,
+                 b.justify, b.largeur, b.hauteur, b.min_l, b.max_l, b.min_h, b.max_h,
+                 b.grow, b.shrink, b.ratio, b.align_self, b.enfants)
+
+# ---- Sélecteurs axe-principal / axe-croisé ----
+
+pub def opt_dim_principale(est_ligne: Bool, b: Boite) -> Option[Float]:
+    if est_ligne:
+        return b.largeur
+    return b.hauteur
+
+pub def opt_dim_croisee(est_ligne: Bool, b: Boite) -> Option[Float]:
+    if est_ligne:
+        return b.hauteur
+    return b.largeur
+
+pub def min_principale(est_ligne: Bool, b: Boite) -> Float:
+    if est_ligne:
+        return propre_nonneg(b.min_l)
+    return propre_nonneg(b.min_h)
+
+pub def max_principale(est_ligne: Bool, b: Boite) -> Float:
+    if est_ligne:
+        return propre_max(b.max_l, propre_nonneg(b.min_l))
+    return propre_max(b.max_h, propre_nonneg(b.min_h))
+
+pub def min_croisee(est_ligne: Bool, b: Boite) -> Float:
+    if est_ligne:
+        return propre_nonneg(b.min_h)
+    return propre_nonneg(b.min_l)
+
+pub def max_croisee(est_ligne: Bool, b: Boite) -> Float:
+    if est_ligne:
+        return propre_max(b.max_h, propre_nonneg(b.min_h))
+    return propre_max(b.max_l, propre_nonneg(b.min_l))
+
+# ---- Mesure intrinsèque (miroir de measureIntrinsic, sans texte) ----
+
+pub def mesure_intrinseque(b: Boite, max_l_pt: Float, max_h_pt: Float) -> Paire:
+    let min_l = propre_nonneg(b.min_l)
+    let max_l = fmin(propre_max(b.max_l, min_l), fmax(min_l, max_l_pt))
+    let min_h = propre_nonneg(b.min_h)
+    let max_h = fmin(propre_max(b.max_h, min_h), fmax(min_h, max_h_pt))
+
+    let larg_explicite = opt_borne(b.largeur, min_l, max_l)
+    let haut_explicite = opt_borne(b.hauteur, min_h, max_h)
+
+    # 2. Feuille vide (honore aspectRatio) — chemin 1 (texte) non porté.
+    if array_len[Boite](b.enfants) == 0:
+        let mut w = unwrap_or_option[Float](larg_explicite, min_l)
+        let mut h = unwrap_or_option[Float](haut_explicite, min_h)
+        let ar = unwrap_or_option[Float](b.ratio, 0.0)
+        if ar > 0.01:
+            if not opt_vide_f(larg_explicite) and opt_vide_f(haut_explicite):
+                h = fmin(max_h, fmax(min_h, w / ar))
+            else:
+                if opt_vide_f(larg_explicite) and not opt_vide_f(haut_explicite):
+                    w = fmin(max_l, fmax(min_l, h * ar))
+                else:
+                    if opt_vide_f(larg_explicite) and opt_vide_f(haut_explicite) and w > 0.0:
+                        h = fmin(max_h, fmax(min_h, w / ar))
+        return Paire(w, h)
+
+    # 3. Conteneur : même solveur de lignes que la résolution.
+    let pad_h = marge_horizontale(b.padding)
+    let pad_v = marge_verticale(b.padding)
+    let gap = propre_nonneg(b.gap)
+    let gap_ligne = unwrap_or_option[Float](b.gap_croise, gap)
+    let est_ligne = b.axe == AXE_H()
+
+    let cible_int_l = fmax(0.0, unwrap_or_option[Float](larg_explicite, max_l) - pad_h)
+    let cible_int_h = fmax(0.0, unwrap_or_option[Float](haut_explicite, max_h) - pad_v)
+
+    let lignes = resoudre_lignes(b, cible_int_l, cible_int_h, gap, est_ligne)
+
+    let mut max_principal: Float = 0.0
+    let mut total_croise: Float = 0.0
+    let mut idx = 0
+    while idx < array_len[Ligne](lignes):
+        let l = lignes[idx]
+        let n = array_len[Int](l.indices)
+        let mut somme: Float = 0.0
+        let mut j = 0
+        while j < n:
+            somme = somme + l.principales[j]
+            j = j + 1
+        let principal = somme + gap * propre_nonneg(int_to_float(n - 1))
+        max_principal = fmax(max_principal, principal)
+        if idx > 0:
+            total_croise = total_croise + gap_ligne
+        total_croise = total_croise + l.etendue
+        idx = idx + 1
+
+    let mut nat_l: Float = 0.0
+    let mut nat_h: Float = 0.0
+    if est_ligne:
+        nat_l = max_principal + pad_h
+        nat_h = total_croise + pad_v
+    else:
+        nat_l = total_croise + pad_h
+        nat_h = max_principal + pad_v
+    return Paire(unwrap_or_option[Float](larg_explicite, fmin(max_l, fmax(min_l, nat_l))),
+                 unwrap_or_option[Float](haut_explicite, fmin(max_h, fmax(min_h, nat_h))))
+
+# ---- Base flex bornée (miroir de clampedFlexBasis, sans texte) ----
+
+pub def base_flex_bornee(enfant: Boite, est_ligne: Bool, dispo_principal: Float, dispo_croise: Float) -> Bornes:
+    let mini = min_principale(est_ligne, enfant)
+    let maxi = max_principale(est_ligne, enfant)
+    let e = unwrap_or_option[Float](opt_dim_principale(est_ligne, enfant), -1.0)
+    if e >= 0.0:
+        return Bornes(fmin(maxi, fmax(mini, e)), mini, maxi)
+    # Sans texte : feuilles sans explicite restent à min (grow 100 %
+    # tête) ; conteneurs et boites à ratio sont mesurés.
+    if array_len[Boite](enfant.enfants) > 0 or not opt_vide_f(enfant.ratio):
+        let max_l = si_f(est_ligne, fmin(maxi, dispo_principal), dispo_croise)
+        let max_h = si_f(est_ligne, dispo_croise, fmin(maxi, dispo_principal))
+        let nat = mesure_intrinseque(enfant, max_l, max_h)
+        let brut = si_f(est_ligne, nat.larg, nat.haut)
+        return Bornes(fmin(maxi, fmax(mini, brut)), mini, maxi)
+    return Bornes(mini, mini, maxi)
+
+# Sélection booléenne de deux Float (pas de ternaire en TOM).
+pub def si_f(cond: Bool, a: Float, b: Float) -> Float:
+    if cond:
+        return a
+    return b
+
+# ---- Redistribution principale itérative (CSS §9.7,
+# miroir de distributeLineMainAxis) ----
+
+pub def distribuer_ligne(indices: Array[Int], boites: Array[Boite], bases: Array[Float], minis: Array[Float], maxis: Array[Float], dispo_principal: Float, gap: Float) -> Array[Float]:
+    let n = array_len[Int](indices)
+    let mut tailles = array_new[Float]()
+    let mut i = 0
+    while i < n:
+        tailles = array_push[Float](tailles, bases[i])
+        i = i + 1
+    if n == 0:
+        return tailles
+    let gap_total = gap * propre_nonneg(int_to_float(n - 1))
+    let cible = fmax(0.0, dispo_principal - gap_total)
+
+    let mut somme_init: Float = 0.0
+    i = 0
+    while i < n:
+        somme_init = somme_init + tailles[i]
+        i = i + 1
+    let en_gain = (cible - somme_init) > 0.01
+    let en_perte = (cible - somme_init) < -0.01
+    if not en_gain and not en_perte:
+        return tailles
+
+    let mut geles = array_new[Bool]()
+    i = 0
+    while i < n:
+        let enfant = boites[indices[i]]
+        let mut gele = false
+        if en_gain:
+            gele = propre_nonneg(enfant.grow) <= 0.0 or bases[i] >= maxis[i] - 0.001
+        else:
+            gele = propre_nonneg(enfant.shrink) <= 0.0 or bases[i] <= minis[i] + 0.001
+        geles = array_push[Bool](geles, gele)
+        i = i + 1
+
+    let mut tour = 0
+    while tour < n:
+        let mut utilise_geles: Float = 0.0
+        let mut somme_bases_libres: Float = 0.0
+        let mut facteur_total: Float = 0.0
+        i = 0
+        while i < n:
+            if geles[i]:
+                utilise_geles = utilise_geles + tailles[i]
+            else:
+                somme_bases_libres = somme_bases_libres + bases[i]
+                let enfant = boites[indices[i]]
+                if en_gain:
+                    facteur_total = facteur_total + propre_nonneg(enfant.grow)
+                else:
+                    facteur_total = facteur_total + propre_nonneg(enfant.shrink) * fmax(0.001, bases[i])
+            i = i + 1
+        if facteur_total <= 0.0:
+            return tailles
+        let restant = cible - utilise_geles - somme_bases_libres
+        if (en_gain and restant <= 0.01) or (en_perte and restant >= -0.01):
+            i = 0
+            while i < n:
+                if not geles[i]:
+                    tailles[i] = bases[i]
+                i = i + 1
+            return tailles
+        let mut au_moins_une_borne = false
+        i = 0
+        while i < n:
+            if not geles[i]:
+                let enfant = boites[indices[i]]
+                let mut facteur: Float = 0.0
+                if en_gain:
+                    facteur = propre_nonneg(enfant.grow)
+                else:
+                    facteur = propre_nonneg(enfant.shrink) * fmax(0.001, bases[i])
+                let brut = bases[i] + restant * (facteur / facteur_total)
+                if brut < minis[i]:
+                    tailles[i] = minis[i]
+                    geles[i] = true
+                    au_moins_une_borne = true
+                else:
+                    if brut > maxis[i]:
+                        tailles[i] = maxis[i]
+                        geles[i] = true
+                        au_moins_une_borne = true
+                    else:
+                        tailles[i] = brut
+            i = i + 1
+        if not au_moins_une_borne:
+            return tailles
+        tour = tour + 1
+    return tailles
+
+# ---- Taille croisée après allocation principale (miroir de
+# resolveItemCrossSize, sans texte) ----
+
+pub def taille_croisee(enfant: Boite, alloue_principal: Float, est_ligne: Bool, dispo_croise: Float) -> Float:
+    let mini = min_croisee(est_ligne, enfant)
+    let maxi = max_croisee(est_ligne, enfant)
+    let e = unwrap_or_option[Float](opt_dim_croisee(est_ligne, enfant), -1.0)
+    if e >= 0.0:
+        return fmin(maxi, fmax(mini, e))
+    let ar = unwrap_or_option[Float](enfant.ratio, 0.0)
+    if ar > 0.01:
+        let derive = si_f(est_ligne, alloue_principal / ar, alloue_principal * ar)
+        return fmin(maxi, fmax(mini, derive))
+    if array_len[Boite](enfant.enfants) > 0:
+        let nat = mesure_intrinseque(enfant,
+            si_f(est_ligne, alloue_principal, fmin(maxi, dispo_croise)),
+            si_f(est_ligne, fmin(maxi, dispo_croise), alloue_principal))
+        let brut = si_f(est_ligne, nat.haut, nat.larg)
+        return fmin(maxi, fmax(mini, brut))
+    return mini
+
+# ---- Solveur de lignes (miroir de solveContainerLines, sans texte) ----
+
+pub def resoudre_lignes(b: Boite, int_l: Float, int_h: Float, gap: Float, est_ligne: Bool) -> Array[Ligne]:
+    let n = array_len[Boite](b.enfants)
+    if n == 0:
+        return array_new[Ligne]()
+    let dispo_principal = si_f(est_ligne, int_l, int_h)
+    let dispo_croise = si_f(est_ligne, int_h, int_l)
+
+    let mut toutes_bases = array_new[Float]()
+    let mut tous_minis = array_new[Float]()
+    let mut tous_maxis = array_new[Float]()
+    let mut i = 0
+    while i < n:
+        let bornes = base_flex_bornee(b.enfants[i], est_ligne, dispo_principal, dispo_croise)
+        toutes_bases = array_push[Float](toutes_bases, bornes.base)
+        tous_minis = array_push[Float](tous_minis, bornes.mini)
+        tous_maxis = array_push[Float](tous_maxis, bornes.maxi)
+        i = i + 1
+
+    # Partition en lignes.
+    let mut groupes = array_new[Groupe]()
+    if b.wrap == WRAP_OUI():
+        let mut courante = array_new[Int]()
+        let mut courante_principal: Float = 0.0
+        i = 0
+        while i < n:
+            let item_principal = toutes_bases[i]
+            let mut cand: Float = 0.0
+            if array_len[Int](courante) == 0:
+                cand = item_principal
+            else:
+                cand = courante_principal + gap + item_principal
+            if array_len[Int](courante) > 0 and dispo_principal > 0.01 and cand > dispo_principal + 0.01:
+                groupes = array_push[Groupe](groupes, Groupe(courante))
+                let mut neuve = array_new[Int]()
+                neuve = array_push[Int](neuve, i)
+                courante = neuve
+                courante_principal = item_principal
+            else:
+                courante = array_push[Int](courante, i)
+                courante_principal = cand
+            i = i + 1
+        if array_len[Int](courante) > 0:
+            groupes = array_push[Groupe](groupes, Groupe(courante))
+    else:
+        let mut tout = array_new[Int]()
+        i = 0
+        while i < n:
+            tout = array_push[Int](tout, i)
+            i = i + 1
+        groupes = array_push[Groupe](groupes, Groupe(tout))
+
+    let mut resolues = array_new[Ligne]()
+    let mut g = 0
+    while g < array_len[Groupe](groupes):
+        let indices = groupes[g].indices
+        let ni = array_len[Int](indices)
+        let mut finales = array_new[Float]()
+        if dispo_principal < 1000000000.0:
+            let mut bases = array_new[Float]()
+            let mut minis = array_new[Float]()
+            let mut maxis = array_new[Float]()
+            let mut k = 0
+            while k < ni:
+                bases = array_push[Float](bases, toutes_bases[indices[k]])
+                minis = array_push[Float](minis, tous_minis[indices[k]])
+                maxis = array_push[Float](maxis, tous_maxis[indices[k]])
+                k = k + 1
+            finales = distribuer_ligne(indices, b.enfants, bases, minis, maxis, dispo_principal, gap)
+        else:
+            let mut k = 0
+            while k < ni:
+                finales = array_push[Float](finales, toutes_bases[indices[k]])
+                k = k + 1
+
+        let mut croisees = array_new[Float]()
+        let mut etendue: Float = 0.0
+        let mut k = 0
+        while k < ni:
+            let c = taille_croisee(b.enfants[indices[k]], finales[k], est_ligne, dispo_croise)
+            croisees = array_push[Float](croisees, c)
+            if c > etendue:
+                etendue = c
+            k = k + 1
+        if b.wrap == WRAP_OUI() and etendue <= 0.001:
+            etendue = 32.0
+        resolues = array_push[Ligne](resolues, Ligne(indices, finales, croisees, etendue))
+        g = g + 1
+    return resolues
+
+# ---- Taille croisée effective et décalage (miroir de la passe
+# resolve, extrait en fonctions pures) ----
+
+pub def taille_croisee_place(ec: Float, ar: Float, align_eff: Int, mini: Float, maxi: Float, croise_ligne: Float, intrin: Float, est_ligne: Bool) -> Float:
+    if ec >= 0.0:
+        return fmin(maxi, fmax(mini, ec))
+    if ar > 0.01:
+        return intrin
+    if align_eff == ALIGN_ETIRER():
+        # Étirée à la ligne, jamais sous la hauteur croisée remesurée.
+        return fmin(maxi, fmax(mini, fmax(croise_ligne, intrin)))
+    if intrin > 0.0:
+        return fmin(maxi, fmax(mini, intrin))
+    return fmin(maxi, fmax(mini, fmin(croise_ligne, si_f(est_ligne, 32.0, croise_ligne))))
+
+pub def decalage_croise(align_eff: Int, croise_ligne: Float, c_taille: Float) -> Float:
+    if align_eff == ALIGN_CENTRE():
+        return (croise_ligne - c_taille) * 0.5
+    if align_eff == ALIGN_FIN():
+        return croise_ligne - c_taille
+    return 0.0
+
+# ---- Résolution descendante (miroir de resolve, sans texte) ----
+
+pub def resoudre(b: Boite, cadre: Rect, rtl: Bool) -> RectResolu:
+    if array_len[Boite](b.enfants) == 0:
+        return RectResolu(b.id, cadre, array_new[RectResolu]())
+
+    let pad_gauche = propre_nonneg(b.padding.gauche)
+    let pad_droite = propre_nonneg(b.padding.droite)
+    let pad_haut = propre_nonneg(b.padding.haut)
+    let pad_bas = propre_nonneg(b.padding.bas)
+    let int_x = cadre.x + pad_gauche
+    let int_y = cadre.y + pad_haut
+    let int_l = fmax(0.0, cadre.larg - pad_gauche - pad_droite)
+    let int_h = fmax(0.0, cadre.haut - pad_haut - pad_bas)
+    let gap = propre_nonneg(b.gap)
+    let gap_ligne = unwrap_or_option[Float](b.gap_croise, gap)
+    let est_ligne = b.axe == AXE_H()
+    let dispo_principal = si_f(est_ligne, int_l, int_h)
+
+    let lignes = resoudre_lignes(b, int_l, int_h, gap, est_ligne)
+
+    let mut resolus = array_new[RectResolu]()
+    let mut curseur_croise: Float = 0.0
+    let mut li = 0
+    while li < array_len[Ligne](lignes):
+        let l = lignes[li]
+        let nl = array_len[Int](l.indices)
+        let mut croise_ligne: Float = 0.0
+        if b.wrap == WRAP_OUI():
+            croise_ligne = l.etendue
+        else:
+            croise_ligne = si_f(est_ligne, int_h, int_l)
+
+        let mut somme: Float = 0.0
+        let mut k = 0
+        while k < nl:
+            somme = somme + l.principales[k]
+            k = k + 1
+        let gap_total = gap * propre_nonneg(int_to_float(nl - 1))
+        let utilise = somme + gap_total
+        let reste = fmax(0.0, dispo_principal - utilise)
+        let mut curseur: Float = 0.0
+        let mut pas_gap: Float = gap
+
+        if b.justify == JUSTIFY_CENTRE():
+            curseur = reste * 0.5
+        else:
+            if b.justify == JUSTIFY_FIN():
+                curseur = reste
+            else:
+                if b.justify == JUSTIFY_ESPACE():
+                    curseur = 0.0
+                    if nl > 1:
+                        pas_gap = gap + reste / int_to_float(nl - 1)
+
+        k = 0
+        while k < nl:
+            let enfant = b.enfants[l.indices[k]]
+            let m_taille = l.principales[k]
+            let intrin_croise = l.croisees[k]
+            let align_effectif = unwrap_or_option[Int](enfant.align_self, b.align)
+            let ec = unwrap_or_option[Float](opt_dim_croisee(est_ligne, enfant), -1.0)
+            let mini = min_croisee(est_ligne, enfant)
+            let maxi = max_croisee(est_ligne, enfant)
+            let ar = unwrap_or_option[Float](enfant.ratio, 0.0)
+
+            let c_taille = taille_croisee_place(ec, ar, align_effectif, mini, maxi,
+                                                croise_ligne, intrin_croise, est_ligne)
+            let decal_croise = decalage_croise(align_effectif, croise_ligne, c_taille)
+
+            let mut cadre_enfant = Rect(0.0, 0.0, 0.0, 0.0)
+            if est_ligne:
+                let mut x_pt: Float = 0.0
+                if rtl:
+                    x_pt = cadre.x + cadre.larg - pad_droite - curseur - m_taille
+                else:
+                    x_pt = int_x + curseur
+                cadre_enfant = Rect(x_pt, int_y + curseur_croise + decal_croise,
+                                    m_taille, c_taille)
+            else:
+                let colonne_droite_x = cadre.x + cadre.larg - pad_droite - curseur_croise
+                let colonne_gauche_x = int_x + curseur_croise
+                let mut x_pt: Float = 0.0
+                if rtl:
+                    x_pt = colonne_droite_x - decal_croise - c_taille
+                else:
+                    x_pt = colonne_gauche_x + decal_croise
+                cadre_enfant = Rect(x_pt, int_y + curseur, c_taille, m_taille)
+
+            resolus = array_push[RectResolu](resolus, resoudre(enfant, cadre_enfant, rtl))
+            curseur = curseur + m_taille + pas_gap
+            k = k + 1
+        curseur_croise = curseur_croise + croise_ligne + gap_ligne
+        li = li + 1
+
+    return RectResolu(b.id, cadre, resolus)
+
+# ---- Entrée publique (miroir de compute) ----
+
+pub def calculer(racine: Boite, dispo_l: Float, dispo_h: Float, rtl: Bool) -> RectResolu:
+    let min_l = propre_nonneg(racine.min_l)
+    let max_l = propre_max(racine.max_l, min_l)
+    let min_h = propre_nonneg(racine.min_h)
+    let max_h = propre_max(racine.max_h, min_h)
+
+    let w_exp = unwrap_or_option[Float](racine.largeur, -1.0)
+    let mut racine_l: Float = 0.0
+    if w_exp >= 0.0:
+        racine_l = fmin(max_l, fmax(min_l, w_exp))
+    else:
+        if dispo_l > 0.001:
+            racine_l = fmin(max_l, fmax(min_l, dispo_l))
+        else:
+            let intrin = mesure_intrinseque(racine, max_l,
+                si_f(dispo_h > 0.001, dispo_h, max_h))
+            racine_l = fmin(max_l, fmax(min_l, intrin.larg))
+
+    let h_exp = unwrap_or_option[Float](racine.hauteur, -1.0)
+    let mut racine_h: Float = 0.0
+    if h_exp >= 0.0:
+        racine_h = fmin(max_h, fmax(min_h, h_exp))
+    else:
+        if dispo_h > 0.001:
+            racine_h = fmin(max_h, fmax(min_h, dispo_h))
+        else:
+            let intrin = mesure_intrinseque(racine, racine_l, max_h)
+            racine_h = fmin(max_h, fmax(min_h, intrin.haut))
+
+    let cadre = Rect(0.0, 0.0, fmax(0.0, racine_l), fmax(0.0, racine_h))
+    return resoudre(racine, cadre, rtl)
+
+# ---- Grille (miroir de computeGrid, miroir RTL inclus) ----
+
+pub def calculer_grille(nb: Int, colonnes: Int, gap_x: Float, gap_y: Float, haut_item: Float, origine: Rect, rtl: Bool) -> Array[Rect]:
+    if nb <= 0 or colonnes <= 0:
+        return array_new[Rect]()
+    let gx = propre_nonneg(gap_x)
+    let gy = propre_nonneg(gap_y)
+    let gap_total_x = gx * int_to_float(colonnes - 1)
+    let cell_l = fmax(0.0, (origine.larg - gap_total_x) / int_to_float(colonnes))
+    let cell_h = propre_nonneg(haut_item)
+    let pas_x = cell_l + gx
+    let pas_y = cell_h + gy
+    let mut rects = array_new[Rect]()
+    let mut i = 0
+    while i < nb:
+        let col = i % colonnes
+        let row = i / colonnes
+        let mut x_pt: Float = 0.0
+        if rtl:
+            x_pt = origine.x + origine.larg - (int_to_float(col) * pas_x + cell_l)
+        else:
+            x_pt = origine.x + int_to_float(col) * pas_x
+        rects = array_push[Rect](rects, Rect(x_pt,
+                                             origine.y + int_to_float(row) * pas_y,
+                                             cell_l, cell_h))
+        i = i + 1
+    return rects
+
+# ---- Grille auto-responsive (miroir de computeAutoGrid) ----
+
+pub struct GrilleAuto:
+    colonnes: Int
+    rects: Array[Rect]
+    haut_totale: Float
+
+# Choisit le nombre de colonnes depuis min_larg_col et la largeur
+# disponible, puis délègue à calculer_grille avec hauteur = larg/ratio.
+pub def calculer_grille_auto(nb: Int, min_larg_col: Float, max_colonnes: Int, gap_x: Float, gap_y: Float, ratio: Float, origine: Rect, rtl: Bool) -> GrilleAuto:
+    if nb <= 0 or origine.larg <= 1.0:
+        return GrilleAuto(1, array_new[Rect](), 0.0)
+    let min_sur = fmax(16.0, propre_nonneg(min_larg_col))
+    let gx = propre_nonneg(gap_x)
+    let gy = propre_nonneg(gap_y)
+    let ajustees = floor((origine.larg + gx) / (min_sur + gx))
+    let mut colonnes = float_to_int(ajustees)
+    if colonnes > max_colonnes:
+        colonnes = max_colonnes
+    if colonnes < 1:
+        colonnes = 1
+    let cell_l = fmax(1.0, (origine.larg - gx * int_to_float(colonnes - 1)) / int_to_float(colonnes))
+    let ratio_sur = fmax(0.1, ratio)
+    let cell_h = cell_l / ratio_sur
+    let rects = calculer_grille(nb, colonnes, gx, gy, cell_h, origine, rtl)
+    let rangees = (nb + colonnes - 1) / colonnes
+    let haut_totale = int_to_float(rangees) * cell_h + propre_nonneg(int_to_float(rangees - 1)) * gy
+    return GrilleAuto(colonnes, rects, haut_totale)
+
+# ---- Recherche par identifiant (miroir de ResolvedRect.rect(_:)) ----
+
+pub def chercher_rect(r: RectResolu, nom: String) -> Option[Rect]:
+    match r.id:
+        Some(i):
+            if i == nom:
+                return Some(r.cadre)
+        None:
+            let _u = 0
+    let mut k = 0
+    while k < array_len[RectResolu](r.enfants):
+        match chercher_rect(r.enfants[k], nom):
+            Some(trouve):
+                return Some(trouve)
+            None:
+                let _u2 = 0
+        k = k + 1
+    return None

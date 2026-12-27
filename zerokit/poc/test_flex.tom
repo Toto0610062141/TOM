@@ -1,0 +1,162 @@
+# test_flex.tom — tests du port FlexLayout : oracles calculés à la main
+# (mêmes invariants que le source Swift, en Float64).
+import flex_layout
+
+def proche(a: Float, b: Float) -> Bool:
+    let d = a - b
+    if d < 0.0:
+        return (b - a) < 0.01
+    return d < 0.01
+
+def cadre_de(r: flex_layout.RectResolu, nom: String) -> flex_layout.Rect:
+    match flex_layout.chercher_rect(r, nom):
+        Some(c):
+            return c
+        None:
+            assert(false, concat("boite introuvable : ", nom))
+            return flex_layout.Rect(0.0, 0.0, 0.0, 0.0)
+
+def feuille(larg: Float, haut: Float) -> flex_layout.Boite:
+    return flex_layout.boite(flex_layout.AXE_H(), Some(larg), Some(haut), array_new[flex_layout.Boite]())
+
+def main() -> Int:
+    # 1. Ligne simple : deux feuilles explicites dans 640x480.
+    let mut es1 = array_new[flex_layout.Boite]()
+    es1 = array_push[flex_layout.Boite](es1, flex_layout.boite_id("a", flex_layout.AXE_H(), Some(100.0), Some(50.0), array_new[flex_layout.Boite]()))
+    es1 = array_push[flex_layout.Boite](es1, flex_layout.boite_id("b", flex_layout.AXE_H(), Some(200.0), Some(60.0), array_new[flex_layout.Boite]()))
+    let racine1 = flex_layout.boite(flex_layout.AXE_H(), Some(640.0), Some(480.0), es1)
+    let r1 = flex_layout.calculer(racine1, 640.0, 480.0, false)
+    let c1a = cadre_de(r1, "a")
+    assert(proche(c1a.x, 0.0) and proche(c1a.y, 0.0) and proche(c1a.larg, 100.0) and proche(c1a.haut, 50.0), "test 1 : a")
+    let c1b = cadre_de(r1, "b")
+    assert(proche(c1b.x, 100.0) and proche(c1b.larg, 200.0) and proche(c1b.haut, 60.0), "test 1 : b")
+    let _t1 = stdout_write("test 1 (ligne simple) OK\n")
+
+    # 2. flexGrow uniforme : 3x100 dans 640 -> 213.33 chacun.
+    let mut es2 = array_new[flex_layout.Boite]()
+    let mut i2 = 0
+    while i2 < 3:
+        es2 = array_push[flex_layout.Boite](es2, flex_layout.boite_flex(flex_layout.AXE_H(), Some(100.0), Some(50.0), 1.0, 1.0, array_new[flex_layout.Boite]()))
+        i2 = i2 + 1
+    let racine2 = flex_layout.boite(flex_layout.AXE_H(), Some(640.0), Some(480.0), es2)
+    let r2 = flex_layout.calculer(racine2, 640.0, 480.0, false)
+    let c2 = r2.enfants[0].cadre
+    assert(proche(c2.larg, 213.3333), "test 2 : grow 1/3")
+    assert(proche(r2.enfants[1].cadre.x, 213.3333), "test 2 : position 2e")
+    let _t2 = stdout_write("test 2 (flexGrow) OK\n")
+
+    # 3. flex-wrap : 3x300 dans 640 -> ligne 1 = [300,300], ligne 2 = [300].
+    let mut es3 = array_new[flex_layout.Boite]()
+    es3 = array_push[flex_layout.Boite](es3, flex_layout.boite_id("w1", flex_layout.AXE_H(), Some(300.0), Some(100.0), array_new[flex_layout.Boite]()))
+    es3 = array_push[flex_layout.Boite](es3, flex_layout.boite_id("w2", flex_layout.AXE_H(), Some(300.0), Some(100.0), array_new[flex_layout.Boite]()))
+    es3 = array_push[flex_layout.Boite](es3, flex_layout.boite_id("w3", flex_layout.AXE_H(), Some(300.0), Some(100.0), array_new[flex_layout.Boite]()))
+    let racine3 = flex_layout.boite_wrap(flex_layout.AXE_H(), flex_layout.WRAP_OUI(), Some(640.0), Some(480.0), es3)
+    let r3 = flex_layout.calculer(racine3, 640.0, 480.0, false)
+    let c3w1 = cadre_de(r3, "w1")
+    let c3w2 = cadre_de(r3, "w2")
+    let c3w3 = cadre_de(r3, "w3")
+    assert(proche(c3w1.x, 0.0) and proche(c3w2.x, 300.0), "test 3 : ligne 1")
+    assert(proche(c3w3.x, 0.0) and proche(c3w3.y, 100.0), "test 3 : ligne 2 sous la 1re")
+    let _t3 = stdout_write("test 3 (flex-wrap) OK\n")
+
+    # 4. justify centre : 2x100 dans 640 -> premier x = 220.
+    let mut es4 = array_new[flex_layout.Boite]()
+    es4 = array_push[flex_layout.Boite](es4, feuille(100.0, 50.0))
+    es4 = array_push[flex_layout.Boite](es4, feuille(100.0, 50.0))
+    let base4 = flex_layout.boite(flex_layout.AXE_H(), Some(640.0), Some(480.0), es4)
+    let racine4 = flex_layout.Boite(None, base4.axe, base4.wrap, base4.gap, base4.gap_croise,
+                           base4.padding, base4.align, flex_layout.JUSTIFY_CENTRE(),
+                           base4.largeur, base4.hauteur, base4.min_l, base4.max_l,
+                           base4.min_h, base4.max_h, base4.grow, base4.shrink,
+                           base4.ratio, base4.align_self, base4.enfants)
+    let r4 = flex_layout.calculer(racine4, 640.0, 480.0, false)
+    assert(proche(r4.enfants[0].cadre.x, 220.0), "test 4 : centre")
+    assert(proche(r4.enfants[1].cadre.x, 320.0), "test 4 : centre 2e")
+    let _t4 = stdout_write("test 4 (justify centre) OK\n")
+
+    # 5. RTL : une feuille 100 large -> x = 640 - 100 = 540.
+    let mut es5 = array_new[flex_layout.Boite]()
+    es5 = array_push[flex_layout.Boite](es5, feuille(100.0, 50.0))
+    let racine5 = flex_layout.boite(flex_layout.AXE_H(), Some(640.0), Some(480.0), es5)
+    let r5 = flex_layout.calculer(racine5, 640.0, 480.0, true)
+    assert(proche(r5.enfants[0].cadre.x, 540.0), "test 5 : miroir RTL")
+    let _t5 = stdout_write("test 5 (RTL) OK\n")
+
+    # 6. Colonne verticale : deux feuilles 100x50 -> y = 0 puis 50.
+    let mut es6 = array_new[flex_layout.Boite]()
+    es6 = array_push[flex_layout.Boite](es6, feuille(100.0, 50.0))
+    es6 = array_push[flex_layout.Boite](es6, feuille(100.0, 50.0))
+    let racine6 = flex_layout.boite(flex_layout.AXE_V(), Some(640.0), Some(480.0), es6)
+    let r6 = flex_layout.calculer(racine6, 640.0, 480.0, false)
+    assert(proche(r6.enfants[0].cadre.y, 0.0) and proche(r6.enfants[1].cadre.y, 50.0), "test 6 : colonne")
+    assert(proche(r6.enfants[0].cadre.x, 0.0) and proche(r6.enfants[1].cadre.x, 0.0), "test 6 : x colonne")
+    let _t6 = stdout_write("test 6 (colonne) OK\n")
+
+    # 7. Grille : 5 items, 2 colonnes, gap 10 -> cellule 315, pas 325/110.
+    let grille = flex_layout.calculer_grille(5, 2, 10.0, 10.0, 100.0, flex_layout.Rect(0.0, 0.0, 640.0, 0.0), false)
+    assert(proche(grille[0].x, 0.0) and proche(grille[0].larg, 315.0), "test 7 : case 0")
+    assert(proche(grille[1].x, 325.0), "test 7 : case 1")
+    assert(proche(grille[2].y, 110.0), "test 7 : case 2 (2e ligne)")
+    assert(proche(grille[4].y, 220.0), "test 7 : case 4 (3e ligne)")
+    let _t7 = stdout_write("test 7 (grille) OK\n")
+
+    # 8. aspectRatio : feuille largeur 200, ratio 2 -> hauteur 100.
+    let mut es8 = array_new[flex_layout.Boite]()
+    let f8 = flex_layout.boite(flex_layout.AXE_H(), Some(200.0), None, array_new[flex_layout.Boite]())
+    let leaf8 = flex_layout.Boite(None, f8.axe, f8.wrap, f8.gap, f8.gap_croise, f8.padding,
+                         f8.align, f8.justify, f8.largeur, f8.hauteur,
+                         f8.min_l, f8.max_l, f8.min_h, f8.max_h,
+                         f8.grow, f8.shrink, Some(2.0), f8.align_self, f8.enfants)
+    es8 = array_push[flex_layout.Boite](es8, leaf8)
+    let racine8 = flex_layout.boite(flex_layout.AXE_H(), Some(640.0), Some(480.0), es8)
+    let r8 = flex_layout.calculer(racine8, 640.0, 480.0, false)
+    assert(proche(r8.enfants[0].cadre.larg, 200.0) and proche(r8.enfants[0].cadre.haut, 100.0), "test 8 : ratio")
+    let _t8 = stdout_write("test 8 (aspectRatio) OK\n")
+
+    # 9. flexShrink : 2x400 dans 640 -> 320 chacun.
+    let mut es9 = array_new[flex_layout.Boite]()
+    es9 = array_push[flex_layout.Boite](es9, flex_layout.boite_flex(flex_layout.AXE_H(), Some(400.0), Some(50.0), 0.0, 1.0, array_new[flex_layout.Boite]()))
+    es9 = array_push[flex_layout.Boite](es9, flex_layout.boite_flex(flex_layout.AXE_H(), Some(400.0), Some(50.0), 0.0, 1.0, array_new[flex_layout.Boite]()))
+    let racine9 = flex_layout.boite(flex_layout.AXE_H(), Some(640.0), Some(480.0), es9)
+    let r9 = flex_layout.calculer(racine9, 640.0, 480.0, false)
+    assert(proche(r9.enfants[0].cadre.larg, 320.0), "test 9 : shrink 1/2")
+    assert(proche(r9.enfants[1].cadre.x, 320.0), "test 9 : position 2e")
+    let _t9 = stdout_write("test 9 (flexShrink) OK\n")
+
+    # 10. Imbrication : conteneur 300 dans 640, deux feuilles dedans.
+    let mut internes = array_new[flex_layout.Boite]()
+    internes = array_push[flex_layout.Boite](internes, flex_layout.boite_id("n1", flex_layout.AXE_H(), Some(100.0), Some(50.0), array_new[flex_layout.Boite]()))
+    internes = array_push[flex_layout.Boite](internes, flex_layout.boite_id("n2", flex_layout.AXE_H(), Some(100.0), Some(50.0), array_new[flex_layout.Boite]()))
+    let conteneur = flex_layout.boite_id("boite", flex_layout.AXE_H(), Some(300.0), None, internes)
+    let mut es10 = array_new[flex_layout.Boite]()
+    es10 = array_push[flex_layout.Boite](es10, conteneur)
+    let racine10 = flex_layout.boite(flex_layout.AXE_H(), Some(640.0), Some(480.0), es10)
+    let r10 = flex_layout.calculer(racine10, 640.0, 480.0, false)
+    let c10 = cadre_de(r10, "boite")
+    # enfant unique étiré en croisé (align stretch) : hauteur 480.
+    assert(proche(c10.larg, 300.0) and proche(c10.haut, 480.0), "test 10 : conteneur étiré")
+    let n1 = cadre_de(r10, "n1")
+    let n2 = cadre_de(r10, "n2")
+    assert(proche(n1.x, 0.0) and proche(n2.x, 100.0), "test 10 : petits-enfants")
+    let _t10 = stdout_write("test 10 (imbrication) OK\n")
+
+    # 11. Bornes min pendant grow : grow 1 mais max 150 -> plafonné à 150,
+    #     le surplus passe aux autres (CSS §9.7 gel et redistribution).
+    let mut es11 = array_new[flex_layout.Boite]()
+    let mut plaf = array_new[flex_layout.Boite]()
+    plaf = array_push[flex_layout.Boite](plaf, flex_layout.boite_flex(flex_layout.AXE_H(), Some(100.0), Some(50.0), 1.0, 1.0, array_new[flex_layout.Boite]()))
+    let bp = plaf[0]
+    let borne = flex_layout.Boite(None, bp.axe, bp.wrap, bp.gap, bp.gap_croise, bp.padding,
+                         bp.align, bp.justify, bp.largeur, bp.hauteur,
+                         bp.min_l, 150.0, bp.min_h, bp.max_h,
+                         bp.grow, bp.shrink, bp.ratio, bp.align_self, bp.enfants)
+    es11 = array_push[flex_layout.Boite](es11, borne)
+    es11 = array_push[flex_layout.Boite](es11, flex_layout.boite_flex(flex_layout.AXE_H(), Some(100.0), Some(50.0), 1.0, 1.0, array_new[flex_layout.Boite]()))
+    let racine11 = flex_layout.boite(flex_layout.AXE_H(), Some(400.0), Some(480.0), es11)
+    let r11 = flex_layout.calculer(racine11, 400.0, 480.0, false)
+    assert(proche(r11.enfants[0].cadre.larg, 150.0), "test 11 : plafonné à max")
+    assert(proche(r11.enfants[1].cadre.larg, 250.0), "test 11 : redistribution du surplus")
+    let _t11 = stdout_write("test 11 (gel + redistribution) OK\n")
+
+    let _fin = stdout_write("flex_layout : 11/11 OK\n")
+    return 0

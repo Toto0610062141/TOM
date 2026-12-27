@@ -1,0 +1,113 @@
+# test_virtuel.tom — tests liste_virtuelle + maconnerie + grille auto.
+# Oracles calculés à la main depuis le source Swift (Float64).
+import flex_layout
+import liste_virtuelle
+import maconnerie
+
+def proche(a: Float, b: Float) -> Bool:
+    let d = a - b
+    if d < 0.0:
+        return (b - a) < 0.01
+    return d < 0.01
+
+def main() -> Int:
+    # ---- liste_virtuelle : hauteurs 10/20/30, espacement 5
+    # offsets attendus : [0, 15, 40, 70].
+    let mut hs = array_new[Float]()
+    hs = array_push[Float](hs, 10.0)
+    hs = array_push[Float](hs, 20.0)
+    hs = array_push[Float](hs, 30.0)
+    let l = liste_virtuelle.reconstruire(hs, 5.0)
+    assert(liste_virtuelle.compte(l) == 3, "lv : compte")
+    assert(proche(liste_virtuelle.hauteur_totale(l), 70.0), "lv : hauteur totale")
+    assert(proche(liste_virtuelle.haut_y(l, 1), 15.0), "lv : haut_y(1)")
+    assert(proche(liste_virtuelle.hauteur_element(l, 1), 20.0), "lv : hauteur(1)")
+    assert(proche(liste_virtuelle.hauteur_element(l, 2), 30.0), "lv : hauteur dernier sans espacement")
+    let _t1 = stdout_write("lv : reconstruction OK\n")
+
+    # ajout O(1) : offsets [0,15,40,75,83].
+    let l2 = liste_virtuelle.ajouter(l, 8.0)
+    assert(liste_virtuelle.compte(l2) == 4, "lv : compte apres ajout")
+    assert(proche(liste_virtuelle.haut_y(l2, 3), 75.0), "lv : haut_y(3) apres ajout")
+    assert(proche(liste_virtuelle.hauteur_element(l2, 3), 8.0), "lv : hauteur(3)")
+    assert(proche(liste_virtuelle.hauteur_totale(l2), 83.0), "lv : totale apres ajout")
+    let _t2 = stdout_write("lv : ajout O(1) OK\n")
+
+    # plage visible : scroll 0, viewport 20 -> [0, 2).
+    let p1 = liste_virtuelle.plage_visible(l2, 0.0, 20.0, 0.0)
+    assert(p1.debut == 0 and p1.fin == 2, "lv : plage [0,2)")
+    # scroll 16, viewport 20 -> [1, 2).
+    let p2 = liste_virtuelle.plage_visible(l2, 16.0, 20.0, 0.0)
+    assert(p2.debut == 1 and p2.fin == 2, "lv : plage [1,2)")
+    # hors contenu : scroll 1000 -> vide.
+    let p3 = liste_virtuelle.plage_visible(l2, 1000.0, 20.0, 0.0)
+    assert(p3.debut == 4 and p3.fin == 4, "lv : plage vide au-dela")
+    let _t3 = stdout_write("lv : plages visibles OK\n")
+
+    # ---- grille auto : 5 items, minCol 300, conteneur 640, gap 10, ratio 2
+    # -> 2 colonnes, cellule 315x157.5, hauteur totale 492.5.
+    let ga = flex_layout.calculer_grille_auto(5, 300.0, 12, 10.0, 10.0, 2.0,
+                                              flex_layout.Rect(0.0, 0.0, 640.0, 0.0), false)
+    assert(ga.colonnes == 2, "ga : 2 colonnes")
+    assert(proche(ga.rects[0].larg, 315.0) and proche(ga.rects[0].haut, 157.5), "ga : cellule")
+    assert(proche(ga.rects[1].x, 325.0), "ga : 2e colonne")
+    assert(proche(ga.rects[2].y, 167.5), "ga : 2e rangee")
+    assert(proche(ga.rects[4].y, 335.0), "ga : 3e rangee")
+    assert(proche(ga.haut_totale, 492.5), "ga : hauteur totale")
+    let _t4 = stdout_write("ga : grille auto OK\n")
+
+    # ---- maconnerie : 4 cartes ratio 1, conteneur 620, minCol 200, 3 col, gap 10
+    # -> colonnes 200 de large, cartes 200x200, 4e carte en colonne 0 y=210.
+    let mut ratios = array_new[Float]()
+    ratios = array_push[Float](ratios, 1.0)
+    ratios = array_push[Float](ratios, 1.0)
+    ratios = array_push[Float](ratios, 1.0)
+    ratios = array_push[Float](ratios, 1.0)
+    let m = maconnerie.reconstruire(ratios, 620.0, 200.0, 3, 10.0, 10.0, 0.0, 0.0, 0.0)
+    assert(maconnerie.compte(m) == 4, "ma : compte")
+    assert(m.colonnes == 3, "ma : 3 colonnes")
+    assert(proche(m.larg_colonne, 200.0), "ma : largeur colonne")
+    assert(proche(m.haut_totale, 410.0), "ma : hauteur totale")
+    let c0 = m.cartes[0]
+    assert(c0.colonne == 0 and proche(c0.cadre.x, 0.0) and proche(c0.cadre.y, 0.0), "ma : carte 0")
+    let c1 = m.cartes[1]
+    assert(c1.colonne == 1 and proche(c1.cadre.x, 210.0), "ma : carte 1 en colonne 1")
+    let c3 = m.cartes[3]
+    assert(c3.colonne == 0 and proche(c3.cadre.y, 210.0), "ma : carte 3 reutilise la colonne courte")
+    let _t5 = stdout_write("ma : cascade plus courte colonne OK\n")
+
+    # tri par haut : les 3 premieres cartes (y=0) dans l'ordre des indices,
+    # la 4e (y=210) en dernier.
+    assert(m.triees_par_haut[0].indice == 0 and m.triees_par_haut[1].indice == 1
+           and m.triees_par_haut[2].indice == 2 and m.triees_par_haut[3].indice == 3,
+           "ma : tri par (y, indice)")
+    let _t6 = stdout_write("ma : tri fusion OK\n")
+
+    # culling : scroll 0, viewport 100 -> les 3 cartes du haut.
+    let v1 = maconnerie.cartes_visibles(m, 0.0, 100.0, 0.0)
+    assert(array_len[maconnerie.CarteMaconnerie](v1) == 3, "ma : 3 visibles en haut")
+    # scroll 205, viewport 100 -> seulement la carte 3 (y=210..410).
+    let v2 = maconnerie.cartes_visibles(m, 205.0, 100.0, 0.0)
+    assert(array_len[maconnerie.CarteMaconnerie](v2) == 1, "ma : 1 visible au milieu")
+    assert(v2[0].indice == 3, "ma : c'est la carte 3")
+    # tout au-dela : rien.
+    let v3 = maconnerie.cartes_visibles(m, 1000.0, 100.0, 0.0)
+    assert(array_len[maconnerie.CarteMaconnerie](v3) == 0, "ma : rien au-dela")
+    let _t7 = stdout_write("ma : culling O(log N + K) OK\n")
+
+    # bornes de ratio : 0.1 -> clampe 0.25 (h=800), 5.0 -> clampe 4 (h=50).
+    let mut r2 = array_new[Float]()
+    r2 = array_push[Float](r2, 0.1)
+    r2 = array_push[Float](r2, 5.0)
+    let m2 = maconnerie.reconstruire(r2, 620.0, 200.0, 3, 10.0, 10.0, 0.0, 0.0, 0.0)
+    assert(proche(m2.cartes[0].cadre.haut, 800.0), "ma : ratio bas clampe")
+    assert(proche(m2.cartes[1].cadre.haut, 50.0), "ma : ratio haut clampe")
+    let _t8 = stdout_write("ma : bornes de ratio OK\n")
+
+    # conteneur trop etroit -> maconnerie vide.
+    let m3 = maconnerie.reconstruire(r2, 0.0, 200.0, 3, 10.0, 10.0, 0.0, 0.0, 0.0)
+    assert(maconnerie.compte(m3) == 0 and m3.colonnes == 1, "ma : garde conteneur")
+    let _t9 = stdout_write("ma : garde conteneur etroit OK\n")
+
+    let _fin = stdout_write("test_virtuel : 13/13 OK\n")
+    return 0

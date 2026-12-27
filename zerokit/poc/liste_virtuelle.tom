@@ -1,0 +1,131 @@
+# liste_virtuelle.tom — port TOM de ZeroKitCore VirtualListLayout
+# (fin du fichier Sources/ZeroKitCore/Layout/FlexLayout.swift)
+#
+# Virtualiseur à sommes de préfixes pour 10 000+ lignes à hauteur
+# variable : decalages[i] = haut Y de l'élément i, decalages[n] =
+# hauteur totale du contenu. Reconstruction O(N), consultation par
+# dichotomie O(log N).
+#
+# Écart documenté : les tableaux TOM sont des valeurs COW (array_push
+# rend un nouveau tableau) — l'objectif « zéro allocation par trame »
+# du Swift suppose une mutation en place ; l'algorithme et les bornes
+# sont identiques.
+
+pub struct ListeVirtuelle:
+    decalages: Array[Float]
+    espacement: Float
+
+# Intervalle [debut, fin) d'indices — remplace Range<Int>.
+pub struct Intervalle:
+    debut: Int
+    fin: Int
+
+def fmax(a: Float, b: Float) -> Float:
+    if a > b:
+        return a
+    return b
+
+# Liste vide : decalages = [0] (un élément, zéro élément logique).
+pub def liste_vide() -> ListeVirtuelle:
+    let mut d = array_new[Float]()
+    d = array_push[Float](d, 0.0)
+    return ListeVirtuelle(d, 0.0)
+
+pub def compte(l: ListeVirtuelle) -> Int:
+    let n = array_len[Float](l.decalages) - 1
+    if n < 0:
+        return 0
+    return n
+
+pub def hauteur_totale(l: ListeVirtuelle) -> Float:
+    let n = array_len[Float](l.decalages)
+    if n == 0:
+        return 0.0
+    return l.decalages[n - 1]
+
+# Reconstruction complète depuis les hauteurs (miroir de rebuild).
+pub def reconstruire(hauteurs: Array[Float], espacement: Float) -> ListeVirtuelle:
+    let mut d = array_new[Float]()
+    d = array_push[Float](d, 0.0)
+    let mut y: Float = 0.0
+    let n = array_len[Float](hauteurs)
+    let mut i = 0
+    while i < n:
+        y = y + fmax(1.0, hauteurs[i])
+        if i + 1 < n:
+            y = y + espacement
+        d = array_push[Float](d, y)
+        i = i + 1
+    return ListeVirtuelle(d, espacement)
+
+# Ajout O(1) d'une ligne sans reconstruire (miroir de append).
+# Rend une NOUVELLE liste (sémantique de valeur TOM).
+pub def ajouter(l: ListeVirtuelle, hauteur: Float) -> ListeVirtuelle:
+    let h = fmax(1.0, hauteur)
+    let n = array_len[Float](l.decalages)
+    let mut d = array_new[Float]()
+    let mut i = 0
+    while i < n:
+        d = array_push[Float](d, l.decalages[i])
+        i = i + 1
+    if compte(l) == 0:
+        let mut neuve = array_new[Float]()
+        neuve = array_push[Float](neuve, 0.0)
+        neuve = array_push[Float](neuve, h)
+        return ListeVirtuelle(neuve, l.espacement)
+    let fin_prec = d[n - 1]
+    d[n - 1] = fin_prec + l.espacement
+    d = array_push[Float](d, fin_prec + l.espacement + h)
+    return ListeVirtuelle(d, l.espacement)
+
+# Haut Y de l'élément d'indice donné (0 hors bornes).
+pub def haut_y(l: ListeVirtuelle, indice: Int) -> Float:
+    if indice < 0 or indice >= compte(l):
+        return 0.0
+    return l.decalages[indice]
+
+# Hauteur de l'élément d'indice donné (0 hors bornes) — l'espacement
+# est déduit sauf pour le dernier.
+pub def hauteur_element(l: ListeVirtuelle, indice: Int) -> Float:
+    if indice < 0 or indice >= compte(l):
+        return 0.0
+    let portee = l.decalages[indice + 1] - l.decalages[indice]
+    if indice + 1 < compte(l):
+        return fmax(1.0, portee - l.espacement)
+    return fmax(1.0, portee)
+
+# Plage exacte des indices visibles, par double dichotomie
+# O(log N) (miroir de visibleRange). Intervalle [debut, fin).
+pub def plage_visible(l: ListeVirtuelle, scroll_y: Float, haut_viewport: Float, surbalayage: Float) -> Intervalle:
+    let n = compte(l)
+    if n == 0:
+        return Intervalle(0, 0)
+    let min_y = fmax(0.0, scroll_y - surbalayage)
+    let max_y = scroll_y + haut_viewport + surbalayage
+
+    # Borne basse : premier indice dont le bas dépasse min_y.
+    let mut lo = 0
+    let mut hi = n
+    while lo < hi:
+        let mid = (lo + hi) / 2
+        if l.decalages[mid + 1] <= min_y:
+            lo = mid + 1
+        else:
+            hi = mid
+    let mut premier = lo
+    if premier > n:
+        premier = n
+
+    # Borne haute : premier indice dont le haut dépasse max_y.
+    lo = premier
+    hi = n
+    while lo < hi:
+        let mid = (lo + hi) / 2
+        if l.decalages[mid] < max_y:
+            lo = mid + 1
+        else:
+            hi = mid
+    let mut fin = lo
+    if fin > n:
+        fin = n
+    return Intervalle(premier, fin)
