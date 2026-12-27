@@ -1,0 +1,176 @@
+# msl_data.tom — GÉNÉRÉ par generer_msl.py — ne pas éditer à la main.
+# Helpers TOM pur (FNV-1a 64 wrapping, Base64, points d'entrée MSL) et
+# métadonnées de référence de la brique ZeroKit MSL. Référence ZeroKit commit
+# d1960d9f5560425f554ef22cd322b2258c946773 (lecture seule) ; toutes les valeurs ci-dessous sont
+# revérifiées par generer_msl.py contre les faits établis avant émission
+# (longueurs, FNV-1a 64, points d'entrée, décodage strict et ré-encodage
+# canonique des payloads).
+import std.encoding
+
+# --- FNV-1a 64 bits, arithmétique wrapping explicite -------------------------
+# L'arithmétique Int/UInt de TOM est CHECKED (TOM-RUN-001) : « h * prime »
+# déborderait et arrêterait le programme. Wrapping explicite :
+#   - add64 : a + b mod 2^64 sans jamais déborder. Si a <= MAX - b alors
+#     a + b ne déborde pas ; sinon a + b - 2^64 = (a - (MAX - b)) - 1, et les
+#     deux soustractions restent dans [0, MAX] par construction ;
+#   - mul_prime : h * 0x100000001B3 mod 2^64 = shl(h, 40) + h * 435 avec
+#     435 = 2^8 + 2^7 + 2^5 + 2^4 + 2^1 + 2^0. shl perd les bits sortants
+#     (wrapping natif ; seul un décalage >= 64 piège, TOM-RUN-010) et chaque
+#     addition passe par add64.
+# Validé sur vecteurs Python indépendants (test_msl.tom, groupe G5).
+# Précondition de fnv1a_bytes : chaque élément est un octet 0...255, comme
+# ceux produits par string_bytes et base64_decode.
+
+pub pure def add64(a: UInt, b: UInt) -> UInt:
+    let max_u = bit_not(int_to_uint(0))
+    let limite = max_u - b
+    if a <= limite:
+        return a + b
+    return (a - limite) - int_to_uint(1)
+
+pub pure def mul_prime(h: UInt) -> UInt:
+    let mut t = shl(h, 40)
+    t = add64(t, h)
+    t = add64(t, shl(h, 1))
+    t = add64(t, shl(h, 4))
+    t = add64(t, shl(h, 5))
+    t = add64(t, shl(h, 7))
+    t = add64(t, shl(h, 8))
+    return t
+
+pub pure def fnv1a_bytes(data: Array[UInt]) -> UInt:
+    let mut h: UInt = 0xcbf29ce484222325
+    for b in data:
+        h = mul_prime(bit_xor(h, b))
+    return h
+
+pub pure def fnv1a_string(s: String) -> UInt:
+    return fnv1a_bytes(string_bytes(s))
+
+# --- Base64 ------------------------------------------------------------------
+# Le décodage std.encoding.base64_decode vérifie l'alphabet, la longueur et
+# la structure du padding, mais pas les bits inutilisés du padding. La
+# canonicalité des payloads est donc aussi vérifiée par ré-encodage et
+# comparaison octet par octet. b64_encode_rapide fait les array_push dans la
+# boucle ; il est validé contre std.encoding.base64_encode sur les vecteurs
+# RFC 4648 et sur des extraits des vrais payloads (test_msl.tom).
+
+pub pure def b64_decode_strict(s: String) -> Option[Array[UInt]]:
+    return encoding.base64_decode(s)
+
+pure def alphabet_b64() -> String:
+    return "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+pub pure def b64_encode_rapide(data: Array[UInt]) -> String:
+    let alpha = alphabet_b64()
+    let n = array_len[UInt](data)
+    let mut r = array_new[UInt]()
+    let mut i = 0
+    while i < n:
+        let b0 = uint_to_int(bit_and(data[i], 255))
+        let reste = n - i
+        let mut b1 = 0
+        let mut b2 = 0
+        if reste >= 2:
+            b1 = uint_to_int(bit_and(data[i + 1], 255))
+        if reste >= 3:
+            b2 = uint_to_int(bit_and(data[i + 2], 255))
+        r = array_push[UInt](r, int_to_uint(byte_at(alpha, b0 / 4)))
+        r = array_push[UInt](r, int_to_uint(byte_at(alpha, (b0 % 4) * 16 + b1 / 16)))
+        if reste >= 2:
+            r = array_push[UInt](r, int_to_uint(byte_at(alpha, (b1 % 16) * 4 + b2 / 64)))
+        else:
+            r = array_push[UInt](r, int_to_uint(61))
+        if reste >= 3:
+            r = array_push[UInt](r, int_to_uint(byte_at(alpha, b2 % 64)))
+        else:
+            r = array_push[UInt](r, int_to_uint(61))
+        i += 3
+    match string_from_bytes(r):
+        Ok(t):
+            return t
+        Err(_):
+            return ""
+
+# --- Points d'entrée MSL -----------------------------------------------------
+# Un point d'entrée est une ligne commençant par « vertex » ou « fragment »
+# (colonne 0), comme dans le source Swift de référence (5 vertex + 11 fragment).
+
+pub struct EntryPoints:
+    vertex: Int
+    fragment: Int
+
+pure def prefixe_a(s: String, i: Int, motif: String) -> Bool:
+    let m = byte_len(motif)
+    if i + m > byte_len(s):
+        return false
+    let mut k = 0
+    while k < m:
+        if byte_at(s, i + k) != byte_at(motif, k):
+            return false
+        k += 1
+    return true
+
+pub pure def compte_entry_points(s: String) -> EntryPoints:
+    let n = byte_len(s)
+    let mut v = 0
+    let mut f = 0
+    let mut i = 0
+    let mut debut = true
+    while i < n:
+        let c = byte_at(s, i)
+        if debut:
+            if prefixe_a(s, i, "vertex "):
+                v += 1
+            else:
+                if prefixe_a(s, i, "fragment "):
+                    f += 1
+            debut = false
+        if c == 10:
+            debut = true
+        i += 1
+    return EntryPoints(v, f)
+
+# --- Métadonnées de référence ---------------------------------------
+
+pub pure def source_octets() -> Int:
+    return 154150
+
+pub pure def source_caracteres() -> Int:
+    return 154142
+
+pub pure def source_fnv() -> UInt:
+    return 0x1bcb7617074a86e8
+
+pub pure def source_vertex() -> Int:
+    return 5
+
+pub pure def source_fragment() -> Int:
+    return 11
+
+pub pure def source_octets_non_ascii() -> Int:
+    return 12
+
+pub pure def bloc_header_octets() -> Int:
+    return 19256
+
+pub pure def bloc_header_fnv() -> UInt:
+    return 0xfde563a0434b5670
+
+pub pure def bloc_passes_octets() -> Int:
+    return 11075
+
+pub pure def bloc_passes_fnv() -> UInt:
+    return 0xf995c2038960e8d3
+
+pub pure def bloc_uisolid_octets() -> Int:
+    return 3572
+
+pub pure def bloc_uisolid_fnv() -> UInt:
+    return 0x97594ae45426b4c5
+
+pub pure def bloc_corebody_octets() -> Int:
+    return 120244
+
+pub pure def bloc_corebody_fnv() -> UInt:
+    return 0xfae79082fe91d5c3

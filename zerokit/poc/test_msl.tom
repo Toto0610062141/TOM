@@ -1,0 +1,395 @@
+# test_msl.tom — Tests de la brique ZeroKit MSL (msl_source / msl_payloads / msl_data).
+#
+# Oracles :
+#   - les métadonnées de msl_data.tom et msl_payloads.tom, REVÉRIFIÉES par
+#     generer_msl.py contre les faits établis (longueurs, FNV-1a et SHA-256
+#     figés) : source 154150 octets / 154142 caractères, FNV-1a
+#     0x1bcb7617074a86e8, 5 vertex + 11 fragment, trois payloads
+#     164890/170122/169706 octets ;
+#   - des vecteurs Python indépendants figés en littéraux dans ce fichier
+#     (groupe G5 : FNV-1a, add64, mul_prime, Base64 RFC 4648) ;
+#   - test_msl_generation.py, qui ré-extrait la référence Swift avec du code
+#     Python INDÉPENDANT de generer_msl.py et compare octet par octet les
+#     littéraux des modules générés, et vérifie le déterminisme de deux
+#     générations (octets + SHA-256).
+#
+# Couverture :
+#   G1 blocs   : longueurs + FNV de chacun des 4 blocs, déterminisme des getters ;
+#   G2 source  : longueur, FNV, composition exacte depuis les 4 getters, absence
+#                de LF final, 16 points d'entrée (5 vertex + 11 fragment),
+#                octets non ASCII, premier/dernier octet ;
+#   G3 payloads: longueur Base64, décodage strict (std.encoding), longueur
+#                décodée, FNV du décodé, ré-encodage canonique == chaîne
+#                générée, recoupement de l'encodeur rapide contre
+#                std.encoding.base64_encode (vecteurs RFC 4648 + extraits
+#                réels de 3000 octets), temps de décodage mesurés ;
+#   G4 mutations: caractère invalide, LF inséré/ajouté, troncature, padding
+#                modifié, octet décodé muté, octet du source muté, LF final
+#                ajouté — chaque mutation est refusée (None) ou détectée
+#                (longueur/FNV/ré-encodage différents) ;
+#   G5 helpers : FNV-1a, add64 et mul_prime (wrapping explicite) validés sur
+#                vecteurs Python, encodeur Base64 rapide validé sur les
+#                vecteurs RFC 4648 et contre std.encoding, refus du décodeur
+#                sur entrées invalides, bits de padding non canoniques détectés
+#                par ré-encodage.
+#
+# Conventions TOM respectées : indentation 4 espaces, pas d'accolades ni de
+# ';', pas de ternaire (if/else à blocs), Option examinée par match (jamais
+# == None), array_push réassigné (nouveau tableau), concat à exactement
+# 2 arguments, bit_and/shl sur UInt uniquement.
+
+import msl_source
+import msl_payloads
+import msl_data
+import std.encoding
+
+def verifier(cond: Bool, msg: String) -> Bool:
+    assert(cond, msg)
+    return true
+
+def ligne(s: String) -> Unit:
+    let _r = stdout_write(concat(s, "\n"))
+
+# --- Utilitaires de test ---------------------------------------------------
+
+# Compte les octets >= 0x80 (caractères non ASCII en UTF-8).
+def compte_octets_non_ascii(s: String) -> Int:
+    let mut n = 0
+    for b in string_bytes(s):
+        if b >= 128:
+            n += 1
+    return n
+
+# Copie le tableau en inversant le bit 0 de l'élément d'indice idx.
+def mute_octet(data: Array[UInt], idx: Int) -> Array[UInt]:
+    let mut r = array_new[UInt]()
+    let mut i = 0
+    for b in data:
+        if i == idx:
+            r = array_push[UInt](r, bit_xor(b, int_to_uint(1)))
+        else:
+            r = array_push[UInt](r, b)
+        i += 1
+    return r
+
+# Copie les n premiers éléments.
+def debut_tableau(data: Array[UInt], n: Int) -> Array[UInt]:
+    let mut r = array_new[UInt]()
+    let mut i = 0
+    for b in data:
+        if i < n:
+            r = array_push[UInt](r, b)
+        i += 1
+    return r
+
+# Les octets 0, 1, ..., 255 (vecteur FNV Python).
+def octets_0_a_255() -> Array[UInt]:
+    let mut r = array_new[UInt]()
+    let mut i = 0
+    while i < 256:
+        r = array_push[UInt](r, int_to_uint(i))
+        i += 1
+    return r
+
+# Égalité élément par élément (indépendante de l'égalité structurelle).
+def tableaux_egaux(a: Array[UInt], b: Array[UInt]) -> Bool:
+    if array_len[UInt](a) != array_len[UInt](b):
+        return false
+    let mut i = 0
+    while i < array_len[UInt](a):
+        if a[i] != b[i]:
+            return false
+        i += 1
+    return true
+
+# Chaîne depuis des octets ; les mutations de ce fichier produisent de
+# l'UTF-8 valide (ASCII), un Err est donc une erreur de test.
+def chaine_depuis(octets: Array[UInt], msg: String) -> String:
+    match string_from_bytes(octets):
+        Ok(t):
+            return t
+        Err(_):
+            verifier(false, msg)
+            return ""
+
+# Remplace l'octet d'indice idx par la valeur donnée (0-255).
+def remplace_octet(s: String, idx: Int, valeur: Int) -> String:
+    let mut r = array_new[UInt]()
+    let mut i = 0
+    for b in string_bytes(s):
+        if i == idx:
+            r = array_push[UInt](r, int_to_uint(valeur))
+        else:
+            r = array_push[UInt](r, b)
+        i += 1
+    return chaine_depuis(r, "remplace_octet : UTF-8 inattendu")
+
+# Retire les n derniers octets.
+def retire_fin(s: String, n: Int) -> String:
+    let octets = string_bytes(s)
+    let mut r = array_new[UInt]()
+    let mut i = 0
+    while i < array_len[UInt](octets) - n:
+        r = array_push[UInt](r, octets[i])
+        i += 1
+    return chaine_depuis(r, "retire_fin : UTF-8 inattendu")
+
+# Option[Array[UInt]] attendue refusée (None).
+def attend_refus(o: Option[Array[UInt]], msg: String) -> Bool:
+    match o:
+        Some(_):
+            return verifier(false, msg)
+        None:
+            return true
+
+# Option[Array[UInt]] attendue acceptée ; renvoie le tableau.
+def attend_accepte(o: Option[Array[UInt]], msg: String) -> Array[UInt]:
+    match o:
+        Some(a):
+            return a
+        None:
+            verifier(false, msg)
+            return array_new[UInt]()
+
+# ---- G1 : les quatre blocs -------------------------------------------------
+
+def g1_blocs() -> Unit:
+    let h1 = msl_source.shared_header_and_math()
+    let h2 = msl_source.shared_header_and_math()
+    verifier(h1 == h2, "G1 getter header déterministe")
+    verifier(byte_len(h1) == msl_data.bloc_header_octets(), "G1 header : longueur")
+    verifier(msl_data.fnv1a_string(h1) == msl_data.bloc_header_fnv(), "G1 header : FNV-1a")
+
+    let p1 = msl_source.shared_core_passes()
+    verifier(p1 == msl_source.shared_core_passes(), "G1 getter passes déterministe")
+    verifier(byte_len(p1) == msl_data.bloc_passes_octets(), "G1 passes : longueur")
+    verifier(msl_data.fnv1a_string(p1) == msl_data.bloc_passes_fnv(), "G1 passes : FNV-1a")
+
+    let u1 = msl_source.ui_solid_fragment_source()
+    verifier(u1 == msl_source.ui_solid_fragment_source(), "G1 getter uiSolid déterministe")
+    verifier(byte_len(u1) == msl_data.bloc_uisolid_octets(), "G1 uiSolid : longueur")
+    verifier(msl_data.fnv1a_string(u1) == msl_data.bloc_uisolid_fnv(), "G1 uiSolid : FNV-1a")
+
+    let c1 = msl_source.core_body()
+    verifier(c1 == msl_source.core_body(), "G1 getter coreBody déterministe")
+    verifier(byte_len(c1) == msl_data.bloc_corebody_octets(), "G1 coreBody : longueur")
+    verifier(msl_data.fnv1a_string(c1) == msl_data.bloc_corebody_fnv(), "G1 coreBody : FNV-1a")
+    ligne("G1 blocs (4 getters, longueurs + FNV + déterminisme) : OK")
+
+# ---- G2 : le source composé ------------------------------------------------
+
+def g2_source() -> Unit:
+    let src = msl_source.source_msl()
+    verifier(src == msl_source.source_msl(), "G2 source_msl déterministe")
+    verifier(byte_len(src) == msl_data.source_octets(), "G2 source : 154150 octets")
+    verifier(msl_data.fnv1a_string(src) == msl_data.source_fnv(), "G2 source : FNV-1a 0x1bcb7617074a86e8")
+
+    # Composition exacte depuis les quatre getters (même ordre que le Swift).
+    let c1 = concat(msl_source.shared_header_and_math(), "\n")
+    let c2 = concat(c1, msl_source.shared_core_passes())
+    let c3 = concat(c2, "\n")
+    let c4 = concat(c3, msl_source.ui_solid_fragment_source())
+    let c5 = concat(c4, "\n")
+    let attendu = concat(c5, msl_source.core_body())
+    verifier(attendu == src, "G2 source == header + LF + passes + LF + uiSolid + LF + coreBody")
+
+    # Absence de LF final : le dernier octet est « } » (125), pas LF (10).
+    let n = byte_len(src)
+    verifier(byte_at(src, n - 1) != 10, "G2 pas de LF final")
+    verifier(byte_at(src, n - 1) == 125, "G2 dernier octet = « } »")
+    verifier(byte_at(src, 0) == 35, "G2 premier octet = « # » (#include)")
+
+    # 16 points d'entrée : 5 vertex + 11 fragment (lignes en colonne 0).
+    let ep = msl_data.compte_entry_points(src)
+    verifier(ep.vertex == msl_data.source_vertex(), "G2 5 points d'entrée vertex")
+    verifier(ep.fragment == msl_data.source_fragment(), "G2 11 points d'entrée fragment")
+    verifier(ep.vertex + ep.fragment == 16, "G2 16 points d'entrée au total")
+
+    # 4 caractères non ASCII (« — » x3, « ≈ » x1) = 12 octets >= 0x80.
+    let nb_non_ascii = compte_octets_non_ascii(src)
+    verifier(nb_non_ascii == msl_data.source_octets_non_ascii(), "G2 12 octets non ASCII (4 caractères)")
+    ligne("G2 source composé (longueur, FNV, composition, pas de LF final, 16 entry points) : OK")
+
+# ---- G3 : les trois payloads ------------------------------------------------
+
+# Vérifie un payload : longueur Base64, décodage strict, longueur décodée,
+# FNV, ré-encodage canonique, recoupement encodeur rapide vs std sur un
+# extrait réel. Renvoie le décodé pour G4.
+def verifier_payload(nom: String, b64: String, octets_attendus: Int, b64_attendus: Int, fnv_attendu: UInt) -> Array[UInt]:
+    verifier(byte_len(b64) == b64_attendus, concat("G3 ", concat(nom, " : longueur Base64")))
+    let t0 = monotonic_ns()
+    let data = attend_accepte(msl_data.b64_decode_strict(b64), concat("G3 ", concat(nom, " : décodage strict refusé")))
+    let t1 = monotonic_ns()
+    verifier(array_len[UInt](data) == octets_attendus, concat("G3 ", concat(nom, " : longueur décodée (byteCount)")))
+    verifier(msl_data.fnv1a_bytes(data) == fnv_attendu, concat("G3 ", concat(nom, " : FNV-1a du décodé")))
+    let t2 = monotonic_ns()
+    let re = msl_data.b64_encode_rapide(data)
+    let t3 = monotonic_ns()
+    verifier(re == b64, concat("G3 ", concat(nom, " : ré-encodage canonique == Base64 généré")))
+    # Recoupement de l'encodeur rapide contre std.encoding sur un extrait réel.
+    let extrait = debut_tableau(data, 3000)
+    let re_extrait = msl_data.b64_encode_rapide(extrait)
+    let std_extrait = encoding.base64_encode(extrait)
+    verifier(re_extrait == std_extrait, concat("G3 ", concat(nom, " : encodeur rapide == std sur 3000 octets réels")))
+    let ms_decode = to_string((t1 - t0) / 1000000)
+    let ms_encode = to_string((t3 - t2) / 1000000)
+    let msg1 = concat("G3 ", nom)
+    let msg2 = concat(msg1, ": OK (décodage ")
+    let msg3 = concat(msg2, ms_decode)
+    let msg4 = concat(msg3, " ms, ré-encodage ")
+    let msg5 = concat(msg4, ms_encode)
+    ligne(concat(msg5, " ms)"))
+    return data
+
+def g3_payloads() -> Unit:
+    let macos = verifier_payload("macOS", msl_payloads.payload_macos_base64(), msl_payloads.payload_macos_octets(), msl_payloads.payload_macos_b64(), msl_payloads.payload_macos_fnv())
+    let ios_sim = verifier_payload("iOS Simulator", msl_payloads.payload_ios_sim_base64(), msl_payloads.payload_ios_sim_octets(), msl_payloads.payload_ios_sim_b64(), msl_payloads.payload_ios_sim_fnv())
+    let ios = verifier_payload("iOS", msl_payloads.payload_ios_base64(), msl_payloads.payload_ios_octets(), msl_payloads.payload_ios_b64(), msl_payloads.payload_ios_fnv())
+    # Les trois metallib sont distincts (FNV deux à deux différents).
+    verifier(msl_data.fnv1a_bytes(macos) != msl_data.fnv1a_bytes(ios_sim), "G3 macOS != iOS Simulator")
+    verifier(msl_data.fnv1a_bytes(macos) != msl_data.fnv1a_bytes(ios), "G3 macOS != iOS")
+    verifier(msl_data.fnv1a_bytes(ios_sim) != msl_data.fnv1a_bytes(ios), "G3 iOS Simulator != iOS")
+    ligne("G3 payloads (3 plateformes, décodage strict + FNV + ré-encodage canonique) : OK")
+
+# ---- G4 : mutations refusées ou détectées -----------------------------------
+
+def g4_mutations() -> Unit:
+    let b64 = msl_payloads.payload_macos_base64()
+    let octets_attendus = msl_payloads.payload_macos_octets()
+    let fnv_attendu = msl_payloads.payload_macos_fnv()
+
+    # (a) caractère hors alphabet Base64 en tête : refusé (None).
+    let m_inv = remplace_octet(b64, 0, 33)
+    attend_refus(msl_data.b64_decode_strict(m_inv), "G4 caractère « ! » devrait être refusé")
+
+    # (b) LF à l'intérieur (octet 10 à l'indice 100) : refusé (None).
+    let m_lf = remplace_octet(b64, 100, 10)
+    attend_refus(msl_data.b64_decode_strict(m_lf), "G4 LF interne devrait être refusé")
+
+    # (c) LF ajouté à la fin : longueur non multiple de 4, refusé.
+    attend_refus(msl_data.b64_decode_strict(concat(b64, "\n")), "G4 LF final ajouté devrait être refusé")
+
+    # (d) quatre LF ajoutés : longueur multiple de 4 mais octets invalides, refusé.
+    attend_refus(msl_data.b64_decode_strict(concat(b64, "\n\n\n\n")), "G4 4 LF ajoutés devraient être refusés")
+
+    # (e) troncature des 4 derniers caractères : décodé plus court, détecté.
+    let m_tronc = retire_fin(b64, 4)
+    let d_tronc = attend_accepte(msl_data.b64_decode_strict(m_tronc), "G4 troncature inattendument refusée")
+    verifier(array_len[UInt](d_tronc) != octets_attendus, "G4 troncature détectée par la longueur")
+    verifier(msl_data.fnv1a_bytes(d_tronc) != fnv_attendu, "G4 troncature détectée par le FNV")
+
+    # (f) padding modifié : le dernier caractère de chaque payload est « = » ;
+    # le remplacer par « A » doit être refusé ou détecté (longueur/FNV).
+    verifier(byte_at(b64, byte_len(b64) - 1) == 61, "G4 le payload macOS finit par « = »")
+    let m_pad = remplace_octet(b64, byte_len(b64) - 1, 65)
+    match msl_data.b64_decode_strict(m_pad):
+        Some(d_pad):
+            let detecte_pad = array_len[UInt](d_pad) != octets_attendus or msl_data.fnv1a_bytes(d_pad) != fnv_attendu
+            verifier(detecte_pad, "G4 padding modifié non détecté")
+        None:
+            let _ok = true
+    # même mutation sur les deux autres payloads (ils finissent aussi par « = »)
+    let b64_sim = msl_payloads.payload_ios_sim_base64()
+    verifier(byte_at(b64_sim, byte_len(b64_sim) - 1) == 61, "G4 le payload iOS Simulator finit par « = »")
+    match msl_data.b64_decode_strict(remplace_octet(b64_sim, byte_len(b64_sim) - 1, 65)):
+        Some(d_sim):
+            let detecte_sim = array_len[UInt](d_sim) != msl_payloads.payload_ios_sim_octets() or msl_data.fnv1a_bytes(d_sim) != msl_payloads.payload_ios_sim_fnv()
+            verifier(detecte_sim, "G4 padding iOS Simulator non détecté")
+        None:
+            let _ok2 = true
+    let b64_ios = msl_payloads.payload_ios_base64()
+    verifier(byte_at(b64_ios, byte_len(b64_ios) - 1) == 61, "G4 le payload iOS finit par « = »")
+    match msl_data.b64_decode_strict(remplace_octet(b64_ios, byte_len(b64_ios) - 1, 65)):
+        Some(d_ios):
+            let detecte_ios = array_len[UInt](d_ios) != msl_payloads.payload_ios_octets() or msl_data.fnv1a_bytes(d_ios) != msl_payloads.payload_ios_fnv()
+            verifier(detecte_ios, "G4 padding iOS non détecté")
+        None:
+            let _ok3 = true
+
+    # (g) octet décodé muté : FNV différent et ré-encodage différent.
+    let data = attend_accepte(msl_data.b64_decode_strict(b64), "G4 décodage du payload macOS")
+    let data_mute = mute_octet(data, 0)
+    verifier(msl_data.fnv1a_bytes(data_mute) != fnv_attendu, "G4 octet décodé muté détecté par le FNV")
+    verifier(msl_data.b64_encode_rapide(data_mute) != b64, "G4 octet décodé muté détecté par le ré-encodage")
+
+    # (h) octet du source MSL muté : FNV différent.
+    let src = msl_source.source_msl()
+    let src_mute = chaine_depuis(mute_octet(string_bytes(src), 0), "G4 source mutée : UTF-8 inattendu")
+    verifier(byte_len(src_mute) == byte_len(src), "G4 source mutée : même longueur")
+    verifier(msl_data.fnv1a_string(src_mute) != msl_data.source_fnv(), "G4 octet du source muté détecté par le FNV")
+
+    # (i) LF final ajouté au source : longueur différente, détectée.
+    let src_lf = concat(src, "\n")
+    verifier(byte_len(src_lf) == msl_data.source_octets() + 1, "G4 LF final ajouté : +1 octet")
+    verifier(byte_len(src_lf) != msl_data.source_octets(), "G4 LF final ajouté détecté par la longueur")
+    verifier(msl_data.fnv1a_string(src_lf) != msl_data.source_fnv(), "G4 LF final ajouté détecté par le FNV")
+    ligne("G4 mutations (octet/LF/padding/troncature refusées ou détectées) : OK")
+
+# ---- G5 : helpers validés sur vecteurs Python indépendants ------------------
+
+def g5_helpers() -> Unit:
+    # FNV-1a 64 (offset 0xcbf29ce484222325, prime 0x100000001B3) — vecteurs Python.
+    verifier(msl_data.fnv1a_string("") == 0xcbf29ce484222325, "G5 fnv(\"\")")
+    verifier(msl_data.fnv1a_string("a") == 0xaf63dc4c8601ec8c, "G5 fnv(\"a\")")
+    verifier(msl_data.fnv1a_string("foobar") == 0x85944171f73967e8, "G5 fnv(\"foobar\")")
+    verifier(msl_data.fnv1a_string("ZeroKit MSL") == 0x8d120196258dfb99, "G5 fnv(\"ZeroKit MSL\")")
+    verifier(msl_data.fnv1a_string("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/")
+             == 0xbfd40179057af9d0, "G5 fnv(alphabet Base64)")
+    verifier(msl_data.fnv1a_bytes(octets_0_a_255()) == 0x4242dc5249c33625, "G5 fnv(octets 0..255)")
+
+    # add64 : addition wrapping mod 2^64 sans débordement checked — vecteurs Python.
+    let max_u: UInt = 0xFFFFFFFFFFFFFFFF
+    verifier(msl_data.add64(max_u, int_to_uint(1)) == int_to_uint(0), "G5 add64(max, 1) = 0")
+    verifier(msl_data.add64(max_u, max_u) == 0xFFFFFFFFFFFFFFFE, "G5 add64(max, max) = max-1")
+    verifier(msl_data.add64(0x100000001B3, 0x100000001B3) == 0x20000000366, "G5 add64(prime, prime)")
+    verifier(msl_data.add64(0x8000000000000000, 0x8000000000000000) == int_to_uint(0), "G5 add64(2^63, 2^63) = 0")
+    verifier(msl_data.add64(int_to_uint(0), max_u) == max_u, "G5 add64(0, max) = max")
+
+    # mul_prime : h * 0x100000001B3 mod 2^64 — vecteurs Python.
+    verifier(msl_data.mul_prime(int_to_uint(0)) == int_to_uint(0), "G5 mul_prime(0) = 0")
+    verifier(msl_data.mul_prime(int_to_uint(1)) == 0x100000001B3, "G5 mul_prime(1) = prime")
+    verifier(msl_data.mul_prime(int_to_uint(2)) == 0x20000000366, "G5 mul_prime(2) = 2*prime")
+    verifier(msl_data.mul_prime(max_u) == 0xFFFFFEFFFFFFFE4D, "G5 mul_prime(max)")
+    verifier(msl_data.mul_prime(0x123456789ABCDEF0) == 0xABCDDEEEEEEED1D0, "G5 mul_prime(0x123456789ABCDEF0)")
+
+    # Encodeur Base64 rapide : vecteurs RFC 4648 + recoupement avec std.encoding.
+    verifier(msl_data.b64_encode_rapide(string_bytes("")) == "", "G5 b64(\"\") = \"\"")
+    verifier(msl_data.b64_encode_rapide(string_bytes("f")) == "Zg==", "G5 b64(\"f\") = Zg==")
+    verifier(msl_data.b64_encode_rapide(string_bytes("fo")) == "Zm8=", "G5 b64(\"fo\") = Zm8=")
+    verifier(msl_data.b64_encode_rapide(string_bytes("foo")) == "Zm9v", "G5 b64(\"foo\") = Zm9v")
+    verifier(msl_data.b64_encode_rapide(string_bytes("foob")) == "Zm9vYg==", "G5 b64(\"foob\") = Zm9vYg==")
+    verifier(msl_data.b64_encode_rapide(string_bytes("fooba")) == "Zm9vYmE=", "G5 b64(\"fooba\") = Zm9vYmE=")
+    verifier(msl_data.b64_encode_rapide(string_bytes("foobar")) == "Zm9vYmFy", "G5 b64(\"foobar\") = Zm9vYmFy")
+    let rapide_foobar = msl_data.b64_encode_rapide(string_bytes("foobar"))
+    let std_foobar = encoding.base64_encode(string_bytes("foobar"))
+    verifier(rapide_foobar == std_foobar, "G5 encodeur rapide == std.encoding.base64_encode")
+    let rapide_256 = msl_data.b64_encode_rapide(octets_0_a_255())
+    let std_256 = encoding.base64_encode(octets_0_a_255())
+    verifier(rapide_256 == std_256, "G5 encodeur rapide == std sur 256 octets binaires")
+
+    # Décodeur strict : acceptation et refus.
+    let d_foo = attend_accepte(msl_data.b64_decode_strict("Zm9vYmFy"), "G5 décodage de Zm9vYmFy")
+    verifier(tableaux_egaux(d_foo, string_bytes("foobar")), "G5 Zm9vYmFy -> foobar")
+    let d_vide = attend_accepte(msl_data.b64_decode_strict(""), "G5 décodage de \"\"")
+    verifier(array_len[UInt](d_vide) == 0, "G5 \"\" -> tableau vide")
+    attend_refus(msl_data.b64_decode_strict("Zg"), "G5 « Zg » (longueur 2) refusé")
+    attend_refus(msl_data.b64_decode_strict("Zg="), "G5 « Zg= » (longueur 3) refusé")
+    attend_refus(msl_data.b64_decode_strict("Zg==Zg=="), "G5 padding au milieu refusé")
+    attend_refus(msl_data.b64_decode_strict("!!=="), "G5 caractères invalides refusés")
+    attend_refus(msl_data.b64_decode_strict("Zg== "), "G5 espace final refusé")
+
+    # La std vérifie la structure du padding mais pas ses bits inutilisés :
+    # « Zh== » décode comme « Zg== ». Le ré-encodage détecte la non-canonicalité.
+    let d_pad_bits = attend_accepte(msl_data.b64_decode_strict("Zh=="), "G5 décodage structurel de Zh==")
+    verifier(msl_data.b64_encode_rapide(d_pad_bits) == "Zg==", "G5 Zh== ré-encodé en Zg==")
+    verifier(msl_data.b64_encode_rapide(d_pad_bits) != "Zh==", "G5 bits de padding non canoniques détectés")
+    ligne("G5 helpers (FNV-1a, add64, mul_prime, Base64) vs vecteurs Python : OK")
+
+def main() -> Int:
+    g1_blocs()
+    g2_source()
+    g3_payloads()
+    g4_mutations()
+    g5_helpers()
+    ligne("test_msl : 5 groupes OK")
+    return 0
