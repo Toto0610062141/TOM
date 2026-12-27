@@ -3,6 +3,9 @@
  * Codes de sortie (OD-014) : 0 succès, 1 erreurs de compilation, 2 usage ou
  * lecture, 3 échec du compilateur C. « tomc run » rend le code du programme.
  * Plateforme : POSIX (mkdtemp, mkstemp, fork/execvp, sys/wait.h) ; aucun shell. */
+#ifdef __APPLE__
+#define _DARWIN_C_SOURCE /* mkdtemp/mkstemp sont des extensions Darwin */
+#endif
 #define _POSIX_C_SOURCE 200809L
 #include <ctype.h>
 #include <dirent.h>
@@ -268,6 +271,29 @@ static bool copy_file(const char *from, const char *to) {
     return ok;
 }
 
+/* Sur macOS, la signature ad-hoc et l'UUID Mach-O dépendent du nom donné
+ * au linker. Les appels lient donc sous un nom fixe puis installent le
+ * résultat sous le nom demandé. Repli par copie si rename traverse des
+ * volumes ; le mode exécutable est conservé dans ce cas. */
+static bool install_built_exe(const char *built, const char *exe) {
+#ifdef __APPLE__
+    if (strcmp(built, exe) == 0) return true;
+    if (rename(built, exe) == 0) return true;
+    if (!copy_file(built, exe)) return false;
+    struct stat st;
+    if (stat(built, &st) != 0 || chmod(exe, st.st_mode & 07777) != 0) {
+        remove(exe);
+        return false;
+    }
+    remove(built);
+    return true;
+#else
+    (void)built;
+    (void)exe;
+    return true;
+#endif
+}
+
 static const char *base_name(const char *p) {
     const char *s = tom_last_sep(p);
     return s ? s + 1 : p;
@@ -335,6 +361,16 @@ static int emit_and_cc(TomProgramLoad *pl, const char *c_path, const char *exe_p
 
 
 static bool cmd_append(char *cmd, size_t cap, size_t *k, const char *s);
+
+/* Sur macOS, clang assemble et lie directement les bitcodes : llvm-link
+ * n'est pas fourni par les Command Line Tools. Ailleurs, conserver la
+ * chaîne LLVM 18 historique. */
+#ifdef __APPLE__
+#define TOM_LLVM_CC "clang"
+#else
+#define TOM_LLVM_CC "clang-18"
+#define TOM_LLVM_LINK "llvm-link-18"
+#endif
 
 /* ---- Backend LLVM (0.6, OD-078) ----
  * Chaîne : IR TOM -> .ll (backend_llvm/llvmgen.c) ; runtime C compilé
@@ -429,7 +465,7 @@ static int emit_and_llvm(TomProgramLoad *pl, const char *tmpdir, const char *exe
          * objet partagé échoue sur les relocations. */
         char *a1[16];
         int n1 = 0;
-        a1[n1++] = "clang-18";
+        a1[n1++] = TOM_LLVM_CC;
         a1[n1++] = "-O2";
         if (shared) a1[n1++] = "-fPIC";
         a1[n1++] = "-emit-llvm";
@@ -444,7 +480,10 @@ static int emit_and_llvm(TomProgramLoad *pl, const char *tmpdir, const char *exe
         if (llvm_step(pl, a1, json) != EXIT_OK) return EXIT_CC;
         char *a2[12];
         int n2 = 0;
-        a2[n2++] = "clang-18";
+        a2[n2++] = TOM_LLVM_CC;
+#ifdef __APPLE__
+        a2[n2++] = "-Wno-override-module";
+#endif
         if (shared) a2[n2++] = "-fPIC";
         a2[n2++] = "-emit-llvm";
         a2[n2++] = "-c";
@@ -453,19 +492,30 @@ static int emit_and_llvm(TomProgramLoad *pl, const char *tmpdir, const char *exe
         a2[n2++] = prbc;
         a2[n2] = NULL;
         if (llvm_step(pl, a2, json) != EXIT_OK) return EXIT_CC;
-        char *a3[] = {"llvm-link-18", rtbc, prbc, "-o", lkbc, NULL};
+#ifndef __APPLE__
+        char *a3[] = {TOM_LLVM_LINK, rtbc, prbc, "-o", lkbc, NULL};
         if (llvm_step(pl, a3, json) != EXIT_OK) return EXIT_CC;
+#endif
         char *a4[48];
         int na = 0;
-        a4[na++] = "clang-18";
+        a4[na++] = TOM_LLVM_CC;
         a4[na++] = "-O2";
+#ifdef __APPLE__
+        a4[na++] = "-flto"; /* optimisation inter-modules remplacant llvm-link */
+        a4[na++] = "-Wno-override-module";
+#endif
         /* 1.3 niveau C (FFI-G-11) : --shared — le bitcode lié (produit
-         * en -fPIC ci-dessus) est assemblé en objet partagé par
-         * « clang-18 -shared », même maillon final que l'exécutable. */
+         * en -fPIC ci-dessus) est assemblé en objet partagé par le
+         * même maillon final que l'exécutable. */
         if (shared) a4[na++] = "-shared";
         a4[na++] = "-o";
         a4[na++] = (char *)exe_path;
+#ifdef __APPLE__
+        a4[na++] = rtbc;
+        a4[na++] = prbc;
+#else
         a4[na++] = lkbc;
+#endif
         a4[na++] = "-lm";
         for (int i = 0; i < nlinks && na < 46; i++) a4[na++] = (char *)links[i];
         a4[na] = NULL;
@@ -481,12 +531,21 @@ static void build_llvm_command(char *cmd, size_t cap, const char *exe, const cha
     size_t k = 0;
     cmd[0] = '\0';
     cmd_append(cmd, cap, &k,
-               "clang-18 -O2 -emit-llvm -c -Dstatic= -Dinline= -w runtime.c -o runtime.bc ; "
-               "clang-18 -emit-llvm -c programme.ll -o programme.bc ; "
-               "llvm-link-18 runtime.bc programme.bc -o programme-lie.bc ; "
-               "clang-18 -O2 -o ");
+               TOM_LLVM_CC " -O2 -emit-llvm -c -Dstatic= -Dinline= -w runtime.c -o runtime.bc ; "
+               TOM_LLVM_CC " -emit-llvm -c programme.ll -o programme.bc ; ");
+#ifdef __APPLE__
+    cmd_append(cmd, cap, &k, TOM_LLVM_CC " -O2 -flto -o ");
+#else
+    cmd_append(cmd, cap, &k,
+               TOM_LLVM_LINK " runtime.bc programme.bc -o programme-lie.bc ; "
+               TOM_LLVM_CC " -O2 -o ");
+#endif
     cmd_append(cmd, cap, &k, exe);
+#ifdef __APPLE__
+    cmd_append(cmd, cap, &k, " runtime.bc programme.bc -lm");
+#else
     cmd_append(cmd, cap, &k, " programme-lie.bc -lm");
+#endif
     for (int i = 0; i < nlinks; i++) {
         cmd_append(cmd, cap, &k, " ");
         cmd_append(cmd, cap, &k, links[i]);
@@ -1303,10 +1362,25 @@ static int cmd_build(const char *path, const char *out, const char *emit_c, cons
         tom_program_free(&pl);
         return EXIT_CC;
     }
+    const char *build_exe = exe;
+#ifdef __APPLE__
+    char link_exe[4096 + 64];
+    /* Une bibliothèque conserve son chemin d'installation (LC_ID_DYLIB) :
+     * elle doit donc être liée directement sous son nom final. */
+    if (!shared) {
+        snprintf(link_exe, sizeof link_exe, "%s/programme", tmpdir);
+        build_exe = link_exe;
+    }
+#endif
     if (backend == BACKEND_LLVM) {
         char llpath[8192];
         snprintf(llpath, sizeof llpath, "%s/programme.ll", tmpdir);
-        rc = emit_and_llvm(&pl, tmpdir, exe, links, nlinks, json, pgo, opt, shared);
+        rc = emit_and_llvm(&pl, tmpdir, build_exe, links, nlinks, json, pgo, opt, shared);
+        if (rc == EXIT_OK && !install_built_exe(build_exe, exe)) {
+            build_diag(ediags, "TOM-BUILD-004", "installation de l'exécutable impossible", exe);
+            print_diags(&pl, json);
+            rc = EXIT_CC;
+        }
         if (emit_llvm && (rc == EXIT_OK || rc == EXIT_CC) &&
             !copy_file(llpath, emit_llvm)) {
             build_diag(ediags, "TOM-BUILD-004", "écriture du fichier LLVM IR impossible",
@@ -1349,6 +1423,7 @@ static int cmd_build(const char *path, const char *out, const char *emit_c, cons
                 remove(p2);
             }
         }
+        if (strcmp(build_exe, exe) != 0) remove(build_exe);
         rmdir(tmpdir);
         if (rc == EXIT_OK) print_diags(&pl, json);
         tom_program_free(&pl);
@@ -1357,7 +1432,12 @@ static int cmd_build(const char *path, const char *out, const char *emit_c, cons
     if (backend == BACKEND_NATIVE) {
         char spath[8192];
         snprintf(spath, sizeof spath, "%s/programme.s", tmpdir);
-        rc = emit_and_native(&pl, tmpdir, exe, links, nlinks, json, pgo, opt);
+        rc = emit_and_native(&pl, tmpdir, build_exe, links, nlinks, json, pgo, opt);
+        if (rc == EXIT_OK && !install_built_exe(build_exe, exe)) {
+            build_diag(ediags, "TOM-BUILD-006", "installation de l'exécutable impossible", exe);
+            print_diags(&pl, json);
+            rc = EXIT_CC;
+        }
         if (emit_asm && (rc == EXIT_OK || rc == EXIT_CC) && !copy_file(spath, emit_asm)) {
             build_diag(ediags, "TOM-BUILD-006", "écriture du fichier assembleur impossible",
                        emit_asm);
@@ -1398,12 +1478,18 @@ static int cmd_build(const char *path, const char *out, const char *emit_c, cons
                 remove(p2);
             }
         }
+        if (strcmp(build_exe, exe) != 0) remove(build_exe);
         rmdir(tmpdir);
         if (rc == EXIT_OK) print_diags(&pl, json);
         tom_program_free(&pl);
         return rc;
     }
-    rc = emit_and_cc(&pl, cpath, exe, json, links, nlinks, zeta_trace, pgo, shared);
+    rc = emit_and_cc(&pl, cpath, build_exe, json, links, nlinks, zeta_trace, pgo, shared);
+    if (rc == EXIT_OK && !install_built_exe(build_exe, exe)) {
+        build_diag(ediags, "TOM-BUILD-001", "installation de l'exécutable impossible", exe);
+        print_diags(&pl, json);
+        rc = EXIT_CC;
+    }
     if (emit_c && (rc == EXIT_OK || rc == EXIT_CC) && !copy_file(cpath, emit_c)) {
         build_diag(ediags, "TOM-BUILD-001", "écriture du fichier C impossible", emit_c);
         print_diags(&pl, json);
@@ -1434,6 +1520,7 @@ static int cmd_build(const char *path, const char *out, const char *emit_c, cons
         free(exe_bin);
     }
     remove(cpath);
+    if (strcmp(build_exe, exe) != 0) remove(build_exe);
     rmdir(tmpdir);
     if (rc == EXIT_OK) print_diags(&pl, json); /* avertissements éventuels */
     tom_program_free(&pl);
