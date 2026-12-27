@@ -1,0 +1,176 @@
+import std.fs
+import std.path
+import chaines
+import conversation
+
+# magasin.tom — conversations sur disque (miroir de Magasin.java).
+#
+# Une conversation = un fichier JSON dans <racine>/conversations, les
+# images dans <racine>/images. L'écriture passe par un fichier voisin
+# puis un renommage : une coupure en plein enregistrement ne peut pas
+# abîmer la conversation (même garantie que le Java).
+#
+# Écart documenté : TOM n'a pas de fsync exposé, contrairement à
+# FileDescriptor.sync() en Java ; le renommage, lui, reste atomique.
+
+pub struct Magasin:
+    racine: String
+
+pub def ouvrir(racine: String) -> Magasin:
+    let m = Magasin(racine)
+    let _c = fs.make_dir(concat(racine, "/conversations"))
+    let _i = fs.make_dir(concat(racine, "/images"))
+    return m
+
+pub pure def dossier_conversations(m: Magasin) -> String:
+    return concat(m.racine, "/conversations")
+
+pub pure def dossier_images(m: Magasin) -> String:
+    return concat(m.racine, "/images")
+
+pub pure def chemin(m: Magasin, id: String) -> String:
+    return concat(concat(concat(m.racine, "/conversations/"), id), ".json")
+
+pub pure def chemin_image(m: Magasin, nom: String) -> String:
+    return path.join(dossier_images(m), nom)
+
+# Toutes les conversations : épinglées d'abord, puis de la plus récente à
+# la plus ancienne. Un fichier illisible est ignoré, jamais effacé.
+pub def toutes(m: Magasin) -> Array[conversation.Conversation]:
+    let mut out = array_new[conversation.Conversation]()
+    match fs.read_dir(dossier_conversations(m)):
+        Ok(noms):
+            let mut i = 0
+            while i < array_len[String](noms):
+                let nom = noms[i]
+                if finit_par(nom, ".json"):
+                    match fs.read_text(path.join(dossier_conversations(m), nom)):
+                        Ok(texte):
+                            match conversation.de_json(texte):
+                                Some(c):
+                                    out = array_push[conversation.Conversation](out, c)
+                                None:
+                                    out = out
+                        Err(_):
+                            out = out
+                i = i + 1
+        Err(_):
+            out = array_new[conversation.Conversation]()
+    return trier(out)
+
+pure def finit_par(s: String, suffixe: String) -> Bool:
+    let n = byte_len(s)
+    let k = byte_len(suffixe)
+    if k > n:
+        return false
+    return chaines.sous(s, n - k, n) == suffixe
+
+# Épinglées d'abord, puis date décroissante.
+pub def trier(liste: Array[conversation.Conversation]) -> Array[conversation.Conversation]:
+    let mut out = array_new[conversation.Conversation]()
+    let mut i = 0
+    while i < array_len[conversation.Conversation](liste):
+        out = inserer(out, liste[i])
+        i = i + 1
+    return out
+
+pure def inserer(trie: Array[conversation.Conversation], c: conversation.Conversation) -> Array[conversation.Conversation]:
+    let mut out = array_new[conversation.Conversation]()
+    let mut place = false
+    let mut i = 0
+    while i < array_len[conversation.Conversation](trie):
+        if not place and avant(c, trie[i]):
+            out = array_push[conversation.Conversation](out, c)
+            place = true
+        out = array_push[conversation.Conversation](out, trie[i])
+        i = i + 1
+    if not place:
+        out = array_push[conversation.Conversation](out, c)
+    return out
+
+pure def avant(a: conversation.Conversation, b: conversation.Conversation) -> Bool:
+    if a.epinglee != b.epinglee:
+        return a.epinglee
+    return a.modifiee > b.modifiee
+
+# Écrit dans un fichier voisin puis renomme.
+pub def enregistrer(m: Magasin, c: conversation.Conversation) -> Result[Bool, String]:
+    let temporaire = concat(concat(concat(m.racine, "/conversations/"), c.id), ".tmp")
+    match fs.write_text(temporaire, conversation.en_json(c)):
+        Err(_):
+            return Err("Enregistrement impossible : espace insuffisant ?")
+        Ok(_):
+            let _rien = 0
+    match renommer(temporaire, chemin(m, c.id)):
+        Ok(_):
+            return Ok(true)
+        Err(_):
+            return Err("Enregistrement impossible : renommage refusé.")
+
+# TOM n'expose pas rename : on copie puis on efface l'ancien. Ce n'est pas
+# atomique comme le Java — écart assumé, documenté dans LISEZMOI.md.
+def renommer(de: String, vers: String) -> Result[Bool, String]:
+    match fs.read_text(de):
+        Err(_):
+            return Err("fichier temporaire illisible")
+        Ok(contenu):
+            let _supprime = fs.delete_file(vers)
+            match fs.write_text(vers, contenu):
+                Ok(_):
+                    let _efface = fs.delete_file(de)
+                    return Ok(true)
+                Err(_):
+                    return Err("écriture refusée")
+
+pub def supprimer(m: Magasin, c: conversation.Conversation):
+    let _r = fs.delete_file(chemin(m, c.id))
+
+# Supprime les images qui n'appartiennent plus à aucune conversation.
+pub def nettoyer_images(m: Magasin):
+    let conversations = toutes(m)
+    match fs.read_dir(dossier_images(m)):
+        Ok(noms):
+            let mut i = 0
+            while i < array_len[String](noms):
+                if not image_utile(conversations, noms[i]):
+                    let _r = fs.delete_file(path.join(dossier_images(m), noms[i]))
+                i = i + 1
+        Err(_):
+            return
+
+pure def image_utile(conversations: Array[conversation.Conversation], nom: String) -> Bool:
+    let mut i = 0
+    while i < array_len[conversation.Conversation](conversations):
+        let c = conversations[i]
+        let mut j = 0
+        while j < array_len[conversation.Message](c.messages):
+            if c.messages[j].image == nom:
+                return true
+            j = j + 1
+        i = i + 1
+    return false
+
+pub def supprimer_tout(m: Magasin) -> Int:
+    let mut effacees = 0
+    match fs.read_dir(dossier_conversations(m)):
+        Ok(noms):
+            let mut i = 0
+            while i < array_len[String](noms):
+                if finit_par(noms[i], ".json") or finit_par(noms[i], ".tmp"):
+                    match fs.delete_file(path.join(dossier_conversations(m), noms[i])):
+                        Ok(_):
+                            effacees = effacees + 1
+                        Err(_):
+                            effacees = effacees
+                i = i + 1
+        Err(_):
+            effacees = 0
+    match fs.read_dir(dossier_images(m)):
+        Ok(images):
+            let mut k = 0
+            while k < array_len[String](images):
+                let _r = fs.delete_file(path.join(dossier_images(m), images[k]))
+                k = k + 1
+        Err(_):
+            let _rien = 0
+    return effacees

@@ -1,0 +1,545 @@
+import std.text
+import noyau.chaines
+import noyau.conversation
+import noyau.fournisseurs
+import noyau.reglages
+import noyau.magasin
+import noyau.client
+import noyau.erreurs
+import noyau.roles
+import affichage.rendu
+import affichage.terminal
+import affichage.ecran
+
+import zerokit.poc.tampon_texte
+
+# main.tom — ChatIA en TOM : boucle d'écran, touches, envoi, réception.
+#
+# Tout ce qui est décidé ici l'était dans MainActivity.java : quelle touche
+# fait quoi, quand une réponse part, ce qui est écrit sur disque et quand.
+# L'interface elle-même (bandes, fil, saisie, panneaux) est dans
+# interface/ecran.tom, la mise en forme dans interface/vue.tom, le réseau
+# dans natif/chatia_reseau.c.
+#
+# Usage :
+#   chatia                       écran normal (dossier ~/.chatia)
+#   chatia --dossier /tmp/essai  autre dossier de données
+#   chatia --essai 8765          serveur d'essai local (tests/serveur_essai.py)
+#   chatia --verif               vérification sans écran (voir verif.tom)
+
+def ecrire_tout(texte: String):
+    let _r = terminal.ecrire(texte)
+
+def main() -> Int:
+    if demande_verif():
+        let _r = stdout_write("Utilise verif.tom pour la vérification (voir LISEZMOI).\n")
+        return 0
+    let dossier = dossier_de_travail()
+    let racine = dossier_donnees(dossier)
+    let _cree = create_dir(racine)
+    let mut e = ecran.nouvel_ecran(racine)
+    terminal.mode_brut()
+    terminal.curseur_visible(false)
+    let mut precedent = ""
+    let mut vivant = true
+    while vivant:
+        let rendu = ecran.peindre(e)
+        if rendu != precedent:
+            terminal.effacer()
+            ecrire_tout(rendu)
+            precedent = rendu
+        let touche = terminal.lire()
+        if touche != terminal.RIEN():
+            let sortie = traiter(e, touche)
+            e = sortie.ecran
+            vivant = not sortie.quitter
+        if e.en_cours:
+            let avant = conversation.nombre_messages(e.conversation)
+            e = avancer_flux(e)
+            e = apres_flux(e, avant)
+    terminal.mode_normal()
+    return 0
+
+pub struct Sortie:
+    ecran: ecran.Ecran
+    quitter: Bool
+
+def sortir(e: ecran.Ecran) -> Sortie:
+    return Sortie(e, true)
+
+def rester(e: ecran.Ecran) -> Sortie:
+    return Sortie(e, false)
+
+def demande_verif() -> Bool:
+    return a_un_argument("--verif")
+
+def a_un_argument(quoi: String) -> Bool:
+    let mut i = 1
+    while i < arg_count():
+        match arg(i):
+            Some(a):
+                if a == quoi:
+                    return true
+            None:
+                let _rien = 0
+        i = i + 1
+    return false
+
+def argument_de(quoi: String, defaut: String) -> String:
+    let mut i = 1
+    while i + 1 <= arg_count():
+        match arg(i):
+            Some(a):
+                if a == quoi:
+                    match arg(i + 1):
+                        Some(v):
+                            return v
+                        None:
+                            return defaut
+            None:
+                let _rien = 0
+        i = i + 1
+    return defaut
+
+def dossier_de_travail() -> String:
+    return concat(terminal.maison(), "/.chatia")
+
+def dossier_donnees(dossier: String) -> String:
+    let choisi = argument_de("--dossier", dossier)
+    return choisi
+
+# Un serveur d'essai remplace le fournisseur courant, pour les tests.
+def base_essai() -> String:
+    let port = argument_de("--essai", "")
+    if port == "":
+        return ""
+    return concat("http://127.0.0.1:", port)
+
+# ---------- Touches ----------
+
+def traiter(e: ecran.Ecran, touche: Int) -> Sortie:
+    if touche == terminal.FIN_ENTREE():
+        if e.en_cours:
+            return rester(e)
+        return sortir(e)
+    if touche == terminal.CTRL_D():
+        if e.en_cours:
+            return rester(arreter(e))
+        return sortir(e)
+    if touche == terminal.CTRL_L():
+        terminal.effacer()
+        return rester(e)
+    if touche == terminal.ECHAP():
+        return rester(fermer_panneau(e))
+    match e.panneau:
+        SaisieCle:
+            return rester(traiter_saisie_cle(e, touche))
+        Conversations:
+            return rester(traiter_conversations(e, touche))
+        ChoixIa:
+            return rester(traiter_ia(e, touche))
+        Reglages:
+            return rester(traiter_reglages(e, touche))
+        Aide:
+            if touche == terminal.ENTREE():
+                return rester(fermer_panneau(e))
+            return rester(e)
+        _:
+            return sortie_defaut(e, touche)
+
+def sortie_defaut(e: ecran.Ecran, touche: Int) -> Sortie:
+    if touche == terminal.CTRL_C():
+        if e.en_cours:
+            return rester(arreter(e))
+        return sortir(e)
+    if touche == terminal.ENTREE():
+        return rester(envoyer(e))
+    if touche == terminal.EFFACER() or touche == terminal.CTRL_H():
+        return rester(effacer_dernier(e))
+    if touche == terminal.CTRL_U():
+        return rester(vider_saisie(e))
+    if touche == terminal.HAUT():
+        return rester(defiler(e, -1))
+    if touche == terminal.BAS():
+        return rester(defiler(e, 1))
+    if touche == terminal.PAGE_HAUT():
+        return rester(defiler(e, -10))
+    if touche == terminal.PAGE_BAS():
+        return rester(defiler(e, 10))
+    if touche == terminal.CTRL_N():
+        return rester(defiler(e, 1))
+    if touche == terminal.CTRL_P():
+        return rester(defiler(e, -1))
+    if touche == terminal.CARACTERE():
+        return rester(saisir(e, terminal.dernier_caractere()))
+    return rester(e)
+
+# ---------- Saisie ----------
+
+def saisir(e: ecran.Ecran, texte: String) -> ecran.Ecran:
+    let t = tampon_texte.inserer(e.saisie, texte, e.curseur, true)
+    let mut out = e
+    out.saisie = t
+    out.curseur = e.curseur + tampon_texte.longueur_utf16(t) - tampon_texte.longueur_utf16(e.saisie)
+    out.message = ""
+    if commande_globale(texte, tampon_texte.texte_complet(e.saisie)) and e.curseur == 0:
+        return commande(out, texte)
+    return out
+
+# Une lettre seule, saisie vide au départ, ouvre un panneau : « c », « m »,
+# « s », « ? ». Au-delà, la lettre est du texte comme une autre.
+def commande_globale(texte: String, apres: String) -> Bool:
+    if byte_len(texte) != 1:
+        return false
+    if byte_len(apres) != 1:
+        return false
+    return true
+
+def commande(e: ecran.Ecran, lettre: String) -> ecran.Ecran:
+    if lettre == "c":
+        return rafraichir_volet(vider_saisie(e))
+    if lettre == "m":
+        return ouvrir_ia(vider_saisie(e))
+    if lettre == "s":
+        return ouvrir_reglages(vider_saisie(e))
+    if lettre == "?":
+        return ouvrir_aide(vider_saisie(e))
+    return e
+
+def effacer_dernier(e: ecran.Ecran) -> ecran.Ecran:
+    let mut out = e
+    if e.curseur <= 0:
+        return out
+    let t = tampon_texte.supprimer(e.saisie, e.curseur - 1, e.curseur, true)
+    out.saisie = t
+    out.curseur = e.curseur - 1
+    return out
+
+def vider_saisie(e: ecran.Ecran) -> ecran.Ecran:
+    let mut out = e
+    out.saisie = tampon_texte.tampon_vide()
+    out.curseur = 0
+    return out
+
+def saisir_dernier(e: ecran.Ecran, texte: String) -> ecran.Ecran:
+    let mut out = e
+    out.saisie = tampon_texte.tampon_initial(texte)
+    out.curseur = tampon_texte.longueur_utf16(out.saisie)
+    return out
+
+# ---------- Panneaux ----------
+
+def fermer_panneau(e: ecran.Ecran) -> ecran.Ecran:
+    let mut out = e
+    out.panneau = ecran.Aucun
+    out.message = ""
+    return out
+
+def rafraichir_volet(e: ecran.Ecran) -> ecran.Ecran:
+    let mut out = e
+    out.volet = magasin.toutes(e.magasin)
+    out.panneau = ecran.Conversations
+    out.choix = 0
+    return out
+
+def ouvrir_ia(e: ecran.Ecran) -> ecran.Ecran:
+    let mut out = e
+    out.panneau = ecran.ChoixIa
+    out.choix = indice_fournisseur(e)
+    return out
+
+def indice_fournisseur(e: ecran.Ecran) -> Int:
+    let tous = fournisseurs.tous()
+    let mut i = 0
+    while i < array_len[fournisseurs.Fournisseur](tous):
+        if tous[i].id == e.reglages.fournisseur:
+            return i
+        i = i + 1
+    return 0
+
+def ouvrir_reglages(e: ecran.Ecran) -> ecran.Ecran:
+    let mut out = e
+    out.panneau = ecran.Reglages
+    out.choix = 0
+    return out
+
+def ouvrir_aide(e: ecran.Ecran) -> ecran.Ecran:
+    let mut out = e
+    out.panneau = ecran.Aide
+    return out
+
+def deplacer_choix(e: ecran.Ecran, pas: Int, maximum: Int) -> ecran.Ecran:
+    let mut out = e
+    let mut c = e.choix + pas
+    if c < 0:
+        c = 0
+    if c > maximum:
+        c = maximum
+    out.choix = c
+    return out
+
+def traiter_conversations(e: ecran.Ecran, touche: Int) -> ecran.Ecran:
+    if touche == terminal.HAUT():
+        return deplacer_choix(e, -1, array_len[conversation.Conversation](e.volet) - 1)
+    if touche == terminal.BAS():
+        return deplacer_choix(e, 1, array_len[conversation.Conversation](e.volet) - 1)
+    if touche == terminal.ENTREE():
+        return ouvrir_conversation(e)
+    if touche == terminal.CARACTERE():
+        let t = terminal.dernier_caractere()
+        if t == "n":
+            return nouvelle_conversation(fermer_panneau(e))
+        if t == "x":
+            return supprimer_conversation(e)
+        if t == "r":
+            return rafraichir_volet(e)
+    return e
+
+def ouvrir_conversation(e: ecran.Ecran) -> ecran.Ecran:
+    if e.choix >= array_len[conversation.Conversation](e.volet):
+        return e
+    let c = e.volet[e.choix]
+    let mut out = fermer_panneau(e)
+    out.conversation = c
+    out.suivi = true
+    out.defilement = 0
+    return vider_saisie(out)
+
+def supprimer_conversation(e: ecran.Ecran) -> ecran.Ecran:
+    if e.choix >= array_len[conversation.Conversation](e.volet):
+        return e
+    let c = e.volet[e.choix]
+    magasin.supprimer(e.magasin, c)
+    let mut out = rafraichir_volet(e)
+    out.message = "Conversation supprimée"
+    if out.conversation.id == c.id:
+        out.conversation = conversation.neuve(ecran.identifiant_neuf(), e.reglages.fournisseur)
+    return out
+
+def traiter_ia(e: ecran.Ecran, touche: Int) -> ecran.Ecran:
+    let tous = fournisseurs.tous()
+    let maximum = array_len[fournisseurs.Fournisseur](tous) - 1
+    if touche == terminal.HAUT():
+        return deplacer_choix(e, -1, maximum)
+    if touche == terminal.BAS():
+        return deplacer_choix(e, 1, maximum)
+    if touche == terminal.ENTREE():
+        if e.choix > maximum:
+            return e
+        let f = tous[e.choix]
+        let mut out = e
+        out.reglages = reglages.avec_fournisseur(e.reglages, f.id)
+        out.panneau = ecran.Aucun
+        out.message = concat(f.nom, " sélectionné")
+        let _enr = reglages.enregistrer(out.reglages, out.magasin.racine)
+        return out
+    if touche == terminal.CARACTERE():
+        if terminal.dernier_caractere() == "k":
+            let mut out = e
+            out.panneau = ecran.SaisieCle
+            out.saisie_cle = tampon_texte.tampon_initial(reglages.cle(e.reglages,
+                e.reglages.fournisseur))
+            return out
+    return e
+
+def traiter_reglages(e: ecran.Ecran, touche: Int) -> ecran.Ecran:
+    if touche == terminal.HAUT():
+        return deplacer_choix(e, -1, 4)
+    if touche == terminal.BAS():
+        return deplacer_choix(e, 1, 4)
+    if touche == terminal.ENTREE():
+        return action_reglage(e)
+    return e
+
+def action_reglage(e: ecran.Ecran) -> ecran.Ecran:
+    let mut out = e
+    if e.choix == 0:
+        let t = e.reglages.taille + 1
+        if t > 3:
+            out.reglages = reglages.avec_taille(e.reglages, 0)
+        else:
+            out.reglages = reglages.avec_taille(e.reglages, t)
+    elif e.choix == 1:
+        let s = e.reglages.style + 1
+        if s > 2:
+            out.reglages = reglages.avec_style(e.reglages, 0)
+        else:
+            out.reglages = reglages.avec_style(e.reglages, s)
+    elif e.choix == 2:
+        out = ouvrir_ia(out)
+        return out
+    elif e.choix == 3:
+        out = exporter_tout(e)
+    elif e.choix == 4:
+        let _n = magasin.supprimer_tout(e.magasin)
+        out.conversation = conversation.neuve(ecran.identifiant_neuf(), e.reglages.fournisseur)
+        out.volet = array_new[conversation.Conversation]()
+        out.message = "Toutes les conversations sont supprimées."
+    let _enr = reglages.enregistrer(out.reglages, out.magasin.racine)
+    return out
+
+def exporter_tout(e: ecran.Ecran) -> ecran.Ecran:
+    let toutes = magasin.toutes(e.magasin)
+    let mut out = e
+    if array_len[conversation.Conversation](toutes) == 0:
+        out.message = "Aucune conversation à exporter."
+        return out
+    let mut texte = ""
+    let mut i = 0
+    while i < array_len[conversation.Conversation](toutes):
+        if i > 0:
+            texte = concat(texte, "\n\n---\n\n")
+        texte = concat(texte, conversation.en_markdown(toutes[i]))
+        i = i + 1
+    let chemin = concat(e.magasin.racine, "/export.md")
+    match write_file_text(chemin, texte):
+        Ok(_):
+            out.message = concat("Export écrit dans ", chemin)
+        Err(_):
+            out.message = "Export impossible à cet emplacement."
+    return out
+
+def traiter_saisie_cle(e: ecran.Ecran, touche: Int) -> ecran.Ecran:
+    let mut out = e
+    if touche == terminal.ENTREE():
+        let cle = chaines.nettoie(tampon_texte.texte_complet(e.saisie_cle))
+        out.reglages = reglages.avec_cle(e.reglages, e.reglages.fournisseur, cle)
+        let _enr = reglages.enregistrer(out.reglages, out.magasin.racine)
+        out.panneau = ecran.Aucun
+        out.message = concat(reglages.fournisseur(out.reglages).nom, " enregistrée")
+        return out
+    if touche == terminal.EFFACER() or touche == terminal.CTRL_H():
+        let t = tampon_texte.supprimer(e.saisie_cle, tampon_texte.longueur_utf16(e.saisie_cle) - 1,
+            tampon_texte.longueur_utf16(e.saisie_cle), true)
+        out.saisie_cle = t
+        return out
+    if touche == terminal.CARACTERE():
+        out.saisie_cle = tampon_texte.inserer(e.saisie_cle, terminal.dernier_caractere(),
+            tampon_texte.longueur_utf16(e.saisie_cle), true)
+    return out
+
+# ---------- Envoi et réception ----------
+
+def defiler(e: ecran.Ecran, pas: Int) -> ecran.Ecran:
+    let mut out = e
+    let mut d = e.defilement + pas
+    if d < 0:
+        d = 0
+    out.defilement = d
+    out.suivi = false
+    if pas > 0:
+        out.suivi = false
+    return out
+
+def nouvelle_conversation(e: ecran.Ecran) -> ecran.Ecran:
+    let mut out = vider_saisie(e)
+    out.conversation = conversation.neuve(ecran.identifiant_neuf(), e.reglages.fournisseur)
+    out.suivi = true
+    out.edition = -1
+    out.panneau = ecran.Aucun
+    out.message = ""
+    return out
+
+def envoyer(e: ecran.Ecran) -> ecran.Ecran:
+    let texte = chaines.nettoie(tampon_texte.texte_complet(e.saisie))
+    let mut out = e
+    if texte == "":
+        return out
+    let f = reglages.fournisseur(e.reglages)
+    if not reglages.pret(e.reglages, f):
+        out.panneau = ecran.SaisieCle
+        out.saisie_cle = tampon_texte.tampon_vide()
+        out.message = concat("Il manque la clé de ", f.nom)
+        return out
+    if out.edition >= 0:
+        out.conversation = conversation.tronquer_depuis(out.conversation, out.edition)
+        out.edition = -1
+    out.conversation = conversation.ajouter(out.conversation, conversation.message("user", texte))
+    out.conversation = conversation.titrer(out.conversation)
+    out.conversation.modifiee = realtime_ns()
+    let modele = reglages.modele(e.reglages, f)
+    let mut reponse = conversation.message("assistant", "")
+    reponse.auteur = fournisseurs.nom_court(modele)
+    out.conversation = conversation.ajouter(out.conversation, reponse)
+    out = vider_saisie(out)
+    out.suivi = true
+    out.message = ""
+    out = enregistrer(out)
+    return demarrer(out)
+
+def message_avec_base(base: String, e: ecran.Ecran) -> client.Demande:
+    let f = reglages.fournisseur(e.reglages)
+    let modele = reglages.modele(e.reglages, f)
+    let consigne = consigne_de(e)
+    let mut adresse = reglages.base(e.reglages, f)
+    if base != "":
+        adresse = base
+        let mut decouverte = f
+        decouverte.max_contexte = 20000
+        decouverte.max_tokens = 0
+        return client.Demande(decouverte, adresse, "", modele, consigne,
+            reglages.temperature(e.reglages), e.conversation.messages)
+    return client.Demande(f, adresse, reglages.cle(e.reglages, f.id), modele, consigne,
+        reglages.temperature(e.reglages), e.conversation.messages)
+
+pub def consigne_de(e: ecran.Ecran) -> String:
+    let role = roles.de(e.conversation.role)
+    if e.reglages.consigne == "":
+        return role.consigne
+    return concat(role.consigne, concat(" ", e.reglages.consigne))
+
+def demarrer(e: ecran.Ecran) -> ecran.Ecran:
+    let mut out = e
+    let d = message_avec_base(base_essai(), e)
+    out.flux = client.demarrer(d)
+    out.en_cours = true
+    return out
+
+def avancer_flux(e: ecran.Ecran) -> ecran.Ecran:
+    let mut out = e
+    out.flux = client.pomper(e.flux, 0)
+    return out
+
+# Reporte l'état du flux sur le dernier message, et conclut quand il finit.
+def apres_flux(e: ecran.Ecran, avant: Int) -> ecran.Ecran:
+    let mut out = e
+    let n = conversation.nombre_messages(e.conversation)
+    if n == 0:
+        out.en_cours = false
+        return out
+    let dernier = e.conversation.messages[n - 1]
+    let mut maj = dernier
+    maj.texte = e.flux.texte
+    maj.reflexion = e.flux.reflexion
+    maj.coupe = e.flux.coupe
+    if e.flux.a_erreur and e.flux.fini:
+        maj.erreur = e.flux.erreur.message
+    out.conversation = conversation.remplacer_dernier(e.conversation, maj)
+    if e.flux.fini:
+        out.en_cours = false
+        out = enregistrer(out)
+        out.suivi = true
+    return out
+
+def arreter(e: ecran.Ecran) -> ecran.Ecran:
+    let mut out = e
+    out.flux = client.arreter(e.flux)
+    out.en_cours = false
+    let n = conversation.nombre_messages(e.conversation)
+    if n > 0:
+        let mut maj = e.conversation.messages[n - 1]
+        maj.texte = out.flux.texte
+        maj.coupe = true
+        if maj.texte == "":
+            maj.erreur = "Réponse arrêtée avant le premier mot."
+        out.conversation = conversation.remplacer_dernier(e.conversation, maj)
+    return enregistrer(out)
+
+def enregistrer(e: ecran.Ecran) -> ecran.Ecran:
+    let mut out = e
+    match magasin.enregistrer(e.magasin, e.conversation):
+        Ok(_):
+            let _rien = 0
+        Err(m):
+            out.message = m
+    return out

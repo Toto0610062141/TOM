@@ -1,0 +1,479 @@
+import std.text
+import noyau.chaines
+import noyau.conversation
+import noyau.fournisseurs
+import noyau.reglages
+import noyau.magasin
+import noyau.client
+import noyau.erreurs
+import noyau.roles
+import noyau.reseau
+import affichage.rendu
+import affichage.terminal
+import zerokit.poc.flex_layout
+import zerokit.poc.liste_virtuelle
+import zerokit.poc.tampon_texte
+
+# ecran.tom — l'état de l'écran de ChatIA et sa peinture.
+#
+# C'est ici que ZeroKit sert l'interface, comme demandé :
+#   - flex_layout découpe l'écran en bandes (en-tête / fil / saisie /
+#     statut) en POINTS, comme le ferait une vraie fenêtre — la grille du
+#     terminal n'est qu'une projection à la fin (10 points par colonne) ;
+#   - liste_virtuelle ne garde visibles que les messages de la fenêtre,
+#     avec leur hauteur, comme la liste recyclée d'Android ;
+#   - tampon_texte fournit la saisie : insertion, effacement, annuler,
+#     lignes ; le curseur est un décalage UTF-16, comme dans l'original.
+#
+# Le panneau est un état parmi cinq : la conversation, le volet des
+# conversations, le choix de l'IA, les réglages, l'aide. Les feuilles
+# d'Android deviennent des listes que l'on parcourt aux flèches.
+
+pub enum Panneau:
+    Aucun
+    Conversations
+    ChoixIa
+    Reglages
+    Aide
+    SaisieCle
+
+pub struct Ecran:
+    reglages: reglages.Reglages
+    magasin: magasin.Magasin
+    conversation: conversation.Conversation
+    saisie: tampon_texte.TamponTexte
+    curseur: Int
+    defilement: Int
+    suivi: Bool
+    panneau: Panneau
+    choix: Int
+    recherche: String
+    volet: Array[conversation.Conversation]
+    saisie_cle: tampon_texte.TamponTexte
+    message: String
+    message_action: String
+    edition: Int
+    flux: client.Flux
+    en_cours: Bool
+
+# 10 points par colonne : le viewport de flex_layout travaille en points,
+# la projection en colonnes se fait à la peinture.
+pub pure def POINTS_PAR_COLONNE() -> Float:
+    return 10.0
+
+pub def nouvel_ecran(racine: String) -> Ecran:
+    let r = reglages.charger(racine)
+    let m = magasin.ouvrir(racine)
+    let c = conversation.neuve(identifiant_neuf(), r.fournisseur)
+    let vide = client.Flux(reseau_vide(), client.Demande(reglages.fournisseur(r), "", "", "", "", 0.6,
+        array_new[conversation.Message]()), "", "", "", "", false, false, true, false, 0,
+        erreurs.erreur("", erreurs.Aucune, 0), false)
+    return Ecran(r, m, c, tampon_texte.tampon_vide(), 0, 0, true, Aucun, 0, "",
+        array_new[conversation.Conversation](), tampon_texte.tampon_vide(), "", "", -1, vide, false)
+
+pub def identifiant_neuf() -> String:
+    return to_string(realtime_ns())
+
+# ---------- Disposition (flex_layout) ----------
+
+pub struct Bandes:
+    entete: Int
+    fil_debut: Int
+    fil_hauteur: Int
+    saisie: Int
+    statut: Int
+    largeur: Int
+    hauteur: Int
+
+pub def bandes() -> Bandes:
+    let l = terminal.largeur()
+    let h = terminal.hauteur()
+    let interligne = 2
+    let racine = racine_layout()
+    let resolu = flex_layout.calculer(racine, int_to_float(l) * POINTS_PAR_COLONNE(),
+        int_to_float(h) * POINTS_PAR_COLONNE(), false)
+    let entete = ligne_de(resolu, 0.0)
+    let fil = hauteur_de(resolu, 1.0)
+    let bas = ligne_de(resolu, 2.0)
+    return Bandes(entete, entete + fil, fil, bas, h - 1, l, h - 1 + interligne - 1)
+
+# La bande verticale : en-tête (1 ligne), fil (le reste), bas (3 lignes).
+def racine_layout() -> flex_layout.Boite:
+    let mut enfants = array_new[flex_layout.Boite]()
+    enfants = array_push[flex_layout.Boite](enfants, flex_layout.boite(flex_layout.AXE_H(),
+        None, Some(10.0), array_new[flex_layout.Boite]()))
+    enfants = array_push[flex_layout.Boite](enfants, flex_layout.boite_flex(flex_layout.AXE_H(),
+        None, None, 1.0, 1.0, array_new[flex_layout.Boite]()))
+    enfants = array_push[flex_layout.Boite](enfants, flex_layout.boite(flex_layout.AXE_H(),
+        None, Some(30.0), array_new[flex_layout.Boite]()))
+    return flex_layout.boite(flex_layout.AXE_V(), None, None, enfants)
+
+pure def ligne_de(r: flex_layout.RectResolu, rang: Float) -> Int:
+    let mut i = 0
+    while i < array_len[flex_layout.RectResolu](r.enfants):
+        if int_to_float(i) == rang:
+            return float_to_int(r.enfants[i].cadre.y / POINTS_PAR_COLONNE())
+        i = i + 1
+    return 0
+
+pure def hauteur_de(r: flex_layout.RectResolu, rang: Float) -> Int:
+    let mut i = 0
+    while i < array_len[flex_layout.RectResolu](r.enfants):
+        if int_to_float(i) == rang:
+            return float_to_int(r.enfants[i].cadre.haut / POINTS_PAR_COLONNE())
+        i = i + 1
+    return 0
+
+# ---------- Fil : lignes de tous les messages ----------
+
+pub struct VueFil:
+    lignes: Array[rendu.LigneRendue]
+    debut_par_message: Array[Int]
+    hauteurs: Array[Float]
+
+pub def vue_du_fil(e: Ecran, largeur: Int) -> VueFil:
+    let mut lignes = array_new[rendu.LigneRendue]()
+    let mut debuts = array_new[Int]()
+    let mut hauteurs = array_new[Float]()
+    let mut i = 0
+    while i < conversation.nombre_messages(e.conversation):
+        debuts = array_push[Int](debuts, array_len[rendu.LigneRendue](lignes))
+        let m = e.conversation.messages[i]
+        let bloc = lignes_message(e, m, largeur)
+        let mut k = 0
+        while k < array_len[rendu.LigneRendue](bloc):
+            lignes = array_push[rendu.LigneRendue](lignes, bloc[k])
+            k = k + 1
+        hauteurs = array_push[Float](hauteurs, int_to_float(array_len[rendu.LigneRendue](bloc)))
+        i = i + 1
+    return VueFil(lignes, debuts, hauteurs)
+
+pub def lignes_message(e: Ecran, m: conversation.Message, largeur: Int) -> Array[rendu.LigneRendue]:
+    let mut out = array_new[rendu.LigneRendue]()
+    let auteur = auteur_de(e, m)
+    out = array_push[rendu.LigneRendue](out, rendu.LigneRendue(
+        rendu.morceaux_texte(auteur, rendu.STYLE_ACCENT()), 0))
+    if m.reflexion != "":
+        out = array_push[rendu.LigneRendue](out, rendu.LigneRendue(
+            rendu.morceaux_texte("  (réflexion du modèle repliée)", rendu.STYLE_DISCRET()), 0))
+    let corps = rendu.lignes_de(m.texte, largeur - 2)
+    let mut i = 0
+    while i < array_len[rendu.LigneRendue](corps):
+        out = array_push[rendu.LigneRendue](out, avec_marge(corps[i], 2))
+        i = i + 1
+    if m.texte == "" and m.erreur == "" and e.en_cours and est_dernier(e, m):
+        out = array_push[rendu.LigneRendue](out, rendu.LigneRendue(
+            rendu.morceaux_texte("  Réponse en cours…", rendu.STYLE_DISCRET()), 0))
+    if m.erreur != "":
+        out = array_push[rendu.LigneRendue](out, rendu.LigneRendue(
+            rendu.morceaux_texte(concat("  ⚠ ", m.erreur), rendu.STYLE_GRAS()), 0))
+    if m.coupe:
+        out = array_push[rendu.LigneRendue](out, rendu.LigneRendue(
+            rendu.morceaux_texte("  (réponse interrompue)", rendu.STYLE_DISCRET()), 0))
+    return out
+
+pure def avec_marge(l: rendu.LigneRendue, marge: Int) -> rendu.LigneRendue:
+    let mut fragments = array_new[rendu.Fragment]()
+    fragments = array_push[rendu.Fragment](fragments, rendu.Fragment(espaces(marge), 0))
+    let mut i = 0
+    while i < array_len[rendu.Fragment](l.fragments):
+        fragments = array_push[rendu.Fragment](fragments, l.fragments[i])
+        i = i + 1
+    return rendu.LigneRendue(fragments, 0)
+
+pure def est_dernier(e: Ecran, m: conversation.Message) -> Bool:
+    let n = conversation.nombre_messages(e.conversation)
+    if n == 0:
+        return false
+    return e.conversation.messages[n - 1].texte == m.texte and m.role != "user"
+
+pure def auteur_de(e: Ecran, m: conversation.Message) -> String:
+    if conversation.moi(m):
+        return "Moi"
+    if m.auteur != "":
+        return concat("IA (", concat(m.auteur, ")"))
+    return "IA"
+
+# Fenêtre visible du fil, calculée par liste_virtuelle puis ramenée en
+# lignes.
+pub def fenetre_du_fil(vf: VueFil, defilement: Int, hauteur: Int) -> Array[Int]:
+    let mut out = array_new[Int]()
+    let mut i = defilement
+    while i < defilement + hauteur and i < array_len[rendu.LigneRendue](vf.lignes):
+        out = array_push[Int](out, i)
+        i = i + 1
+    return out
+
+pub def hauteur_totale(vf: VueFil) -> Int:
+    return array_len[rendu.LigneRendue](vf.lignes)
+
+# ---------- Peinture ----------
+
+pub def peindre(e: Ecran) -> String:
+    let b = bandes()
+    let mut lignes = array_new[String]()
+    lignes = array_push[String](lignes, peindre_entete(e, b.largeur))
+    let vf = vue_du_fil(e, b.largeur)
+    let total = hauteur_totale(vf)
+    let mut debut = e.defilement
+    if e.suivi:
+        debut = total - b.fil_hauteur
+    if debut < 0:
+        debut = 0
+    let mut i = 0
+    while i < b.fil_hauteur:
+        let indice = debut + i
+        if indice < total:
+            lignes = array_push[String](lignes, rendu.peindre(vf.lignes[indice]))
+        else:
+            lignes = array_push[String](lignes, "")
+        i = i + 1
+    lignes = array_push[String](lignes, cadre_saisie(e, b.largeur))
+    lignes = array_push[String](lignes, peindre_saisie(e, b.largeur))
+    lignes = array_push[String](lignes, peindre_statut(e, b.largeur))
+    if e.panneau != Aucun:
+        lignes = superposer(e, lignes, b)
+    return concat(chaines.joint(lignes, "\n"), "\n")
+
+pub def peindre_entete(e: Ecran, largeur: Int) -> String:
+    let f = reglages.fournisseur(e.reglages)
+    let modele = fournisseurs.nom_court(reglages.modele(e.reglages, f))
+    let titre = concat("ChatIA · ", concat(modele, concat(" · ", f.nom)))
+    let droite = "? aide  m IA  c conversations  s réglages  ^C quitter"
+    let reste = largeur - rendu.largeur_texte(titre) - rendu.largeur_texte(droite)
+    return concat(rendu.sequence("1m"), concat(titre, concat(rendu.sequence("0m"),
+        concat(espaces(borne(reste, 1)), concat(rendu.sequence("2m"),
+        concat(droite, rendu.sequence("0m")))))))
+
+pure def borne(v: Int, mini: Int) -> Int:
+    if v < mini:
+        return mini
+    return v
+
+pub def cadre_saisie(e: Ecran, largeur: Int) -> String:
+    let titre = "message"
+    return concat(rendu.sequence("2m"), concat(concat("─ ", titre),
+        concat(" ", concat(repeat_caractere(largeur - 4 - byte_len(titre), "─"), rendu.sequence("0m")))))
+
+pub def repeat_caractere(n: Int, c: String) -> String:
+    let mut out = ""
+    let mut i = 0
+    while i < n:
+        out = concat(out, c)
+        i = i + 1
+    return out
+
+pub def peindre_saisie(e: Ecran, largeur: Int) -> String:
+    let texte = tampon_texte.texte_complet(e.saisie)
+    let l = chaines.joint(chaines.lignes(texte), " ⏎ ")
+    let visible = tronque_fin(l, largeur - 4)
+    return concat(rendu.sequence("1m"), concat("▷ ", concat(visible, rendu.sequence("0m"))))
+
+pure def tronque_fin(s: String, largeur: Int) -> String:
+    let l = rendu.largeur_texte(s)
+    if l <= largeur:
+        return s
+    let cs = rendu.caracteres(s)
+    let mut out = ""
+    let mut i = l - largeur
+    while i < array_len[String](cs):
+        out = concat(out, cs[i])
+        i = i + 1
+    return out
+
+pub def peindre_statut(e: Ecran, largeur: Int) -> String:
+    let mut texte = e.message
+    if texte == "":
+        texte = etat_texte(e)
+    if e.message_action != "":
+        texte = concat(texte, concat("   ·   [Entrée] ", e.message_action))
+    return concat(rendu.sequence("2m"), concat(tronque_fin(texte, largeur), rendu.sequence("0m")))
+
+pub def etat_texte(e: Ecran) -> String:
+    if e.en_cours:
+        return concat("réponse en cours… (^C pour arrêter) ", chaines.nombre(conversation.nombre_messages(e.conversation)))
+    let f = reglages.fournisseur(e.reglages)
+    if reglages.pret(e.reglages, f):
+        return concat("prêt · ", concat(to_string(conversation.nombre_messages(e.conversation)), " messages"))
+    return concat("clé manquante pour ", concat(f.nom, " : m pour choisir une IA"))
+
+# ---------- Panneaux ----------
+
+pub def superposer(e: Ecran, lignes: Array[String], b: Bandes) -> Array[String]:
+    let contenu = lignes_du_panneau(e, b.largeur - 8)
+    let hauteur = array_len[String](contenu) + 2
+    let haut = borne((b.fil_debut + b.fil_hauteur / 2) - hauteur / 2, 1)
+    let mut out = lignes
+    let mut i = 0
+    while i < array_len[String](contenu):
+        if haut + i < array_len[String](out):
+            out = remplacer_ligne(out, haut + i, boite(contenu[i], b.largeur))
+        i = i + 1
+    return out
+
+pure def remplacer_ligne(lignes: Array[String], indice: Int, valeur: String) -> Array[String]:
+    let mut out = array_new[String]()
+    let mut i = 0
+    while i < array_len[String](lignes):
+        if i == indice:
+            out = array_push[String](out, valeur)
+        else:
+            out = array_push[String](out, lignes[i])
+        i = i + 1
+    return out
+
+# Encadre une ligne du panneau : marge à gauche, aucune à droite.
+pure def boite(contenu: String, largeur: Int) -> String:
+    return concat(espaces(4), contenu)
+
+pub def lignes_du_panneau(e: Ecran, largeur: Int) -> Array[String]:
+    match e.panneau:
+        Conversations:
+            return lignes_conversations(e, largeur)
+        ChoixIa:
+            return lignes_ia(e, largeur)
+        Reglages:
+            return lignes_reglages(e, largeur)
+        Aide:
+            return lignes_aide(largeur)
+        SaisieCle:
+            return lignes_saisie_cle(e, largeur)
+        _:
+            return array_new[String]()
+
+pub def titre_panneau(texte: String, largeur: Int) -> String:
+    return concat(rendu.sequence("1m"), concat(texte, rendu.sequence("0m")))
+
+pub def ligne_choisie(e: Ecran, indice: Int, texte: String, largeur: Int) -> String:
+    if indice == e.choix:
+        return concat(rendu.sequence("7m"), concat(concat("▸ ", texte), rendu.sequence("0m")))
+    return concat(espaces(2), texte)
+
+pub def lignes_conversations(e: Ecran, largeur: Int) -> Array[String]:
+    let mut out = array_new[String]()
+    out = array_push[String](out, titre_panneau(concat("Conversations (",
+        concat(chaines.nombre(array_len[conversation.Conversation](e.volet)),
+        ") — Entrée ouvre, n nouvelle, x supprime")), largeur))
+    if array_len[conversation.Conversation](e.volet) == 0:
+        out = array_push[String](out, "  (aucune conversation enregistrée)")
+        return out
+    let mut i = 0
+    while i < array_len[conversation.Conversation](e.volet):
+        let c = e.volet[i]
+        let titre = titre_de_conversation(c)
+        let epingle = marque_epinglee(c)
+        out = array_push[String](out, ligne_choisie(e, i, concat(epingle, titre), largeur))
+        i = i + 1
+    return out
+
+pure def marque_epinglee(c: conversation.Conversation) -> String:
+    if c.epinglee:
+        return "★ "
+    return "  "
+
+pure def titre_de_conversation(c: conversation.Conversation) -> String:
+    if c.titre == "":
+        return "(sans titre)"
+    return tronque_visible(c.titre, 60)
+
+pure def tronque_visible(s: String, maximum: Int) -> String:
+    if byte_len(s) <= maximum:
+        return s
+    return concat(chaines.sous_frontiere(s, 0, maximum), "…")
+
+pub def lignes_ia(e: Ecran, largeur: Int) -> Array[String]:
+    let mut out = array_new[String]()
+    let f = reglages.fournisseur(e.reglages)
+    out = array_push[String](out, titre_panneau(concat("Choisir une IA — fournisseur ",
+        concat(f.nom, " (Entrée choisit, k pour la clé)")), largeur))
+    let tous = fournisseurs.tous()
+    let mut i = 0
+    while i < array_len[fournisseurs.Fournisseur](tous):
+        let x = tous[i]
+        let etat = etat_fournisseur(e, x)
+        let texte = concat(x.nom, concat(" · ", concat(etat, concat(" · ",
+            tronque_visible(x.limites, 40)))))
+        out = array_push[String](out, ligne_choisie(e, i, texte, largeur))
+        i = i + 1
+    return out
+
+pure def etat_fournisseur(e: Ecran, f: fournisseurs.Fournisseur) -> String:
+    if f.id == e.reglages.fournisseur:
+        return "utilisée"
+    if reglages.pret(e.reglages, f):
+        return "prête"
+    return "clé à fournir"
+
+pub def lignes_reglages(e: Ecran, largeur: Int) -> Array[String]:
+    let mut out = array_new[String]()
+    out = array_push[String](out, titre_panneau("Réglages (Entrée change)", largeur))
+    let taille = nom_taille(e.reglages.taille)
+    let style = nom_style(e.reglages.style)
+    out = array_push[String](out, ligne_choisie(e, 0, concat("Taille du texte : ", taille), largeur))
+    out = array_push[String](out, ligne_choisie(e, 1, concat("Style des réponses : ", style), largeur))
+    out = array_push[String](out, ligne_choisie(e, 2, concat("IA et clés : ",
+        reglages.fournisseur(e.reglages).nom), largeur))
+    out = array_push[String](out, ligne_choisie(e, 3, "Tout exporter (Markdown)", largeur))
+    out = array_push[String](out, ligne_choisie(e, 4, "Tout supprimer", largeur))
+    return out
+
+pure def nom_taille(t: Int) -> String:
+    if t <= 0:
+        return "Petite"
+    if t == 1:
+        return "Normale"
+    if t == 2:
+        return "Grande"
+    return "Très grande"
+
+pure def nom_style(s: Int) -> String:
+    if s <= 0:
+        return "Précis"
+    if s == 1:
+        return "Équilibré"
+    return "Créatif"
+
+pub def lignes_aide(largeur: Int) -> Array[String]:
+    let mut out = array_new[String]()
+    out = array_push[String](out, titre_panneau("Aide — Échap ferme", largeur))
+    out = array_push[String](out, "  Entrée        envoyer (ou aller à la ligne avec Maj-Entrée impossible ici)")
+    out = array_push[String](out, "  ^C            arrêter la réponse, ou quitter si rien ne tourne")
+    out = array_push[String](out, "  ^N / ^P       message suivant / précédent")
+    out = array_push[String](out, "  c             conversations (n nouvelle, Entrée ouvre, x supprime)")
+    out = array_push[String](out, "  m             choisir l'IA ; k saisir une clé")
+    out = array_push[String](out, "  s             réglages")
+    out = array_push[String](out, "  ^L            redessiner")
+    out = array_push[String](out, "  ^D            quitter")
+    return out
+
+pub def lignes_saisie_cle(e: Ecran, largeur: Int) -> Array[String]:
+    let mut out = array_new[String]()
+    let f = reglages.fournisseur(e.reglages)
+    out = array_push[String](out, titre_panneau(concat("Clé API pour ", concat(f.nom,
+        " — Entrée enregistre, Échap annule")), largeur))
+    out = array_push[String](out, concat("  limite : ", f.limites))
+    if f.confidentialite != "":
+        out = array_push[String](out, concat("  à savoir : ", f.confidentialite))
+    let cle = tampon_texte.texte_complet(e.saisie_cle)
+    out = array_push[String](out, concat("  clé : ", masquee(cle)))
+    out = array_push[String](out, rendu.sequence("2m"))
+    out = array_push[String](out, concat("  ", concat("La clé est écrite en clair dans ",
+        "reglages.json : voir LISEZMOI (écart avec le Keystore Android).")))
+    return out
+
+pub def masquee(cle: String) -> String:
+    if cle == "":
+        return "(vide)"
+    if byte_len(cle) <= 8:
+        return repeat_caractere(byte_len(cle), "•")
+    return concat(chaines.sous(cle, 0, 4), concat(repeat_caractere(byte_len(cle) - 8, "•"),
+        chaines.depuis(cle, byte_len(cle) - 4)))
+
+pub pure def espaces(n: Int) -> String:
+    if n <= 0:
+        return ""
+    return text.repeat(" ", n)
+
+# Le flux d'attente sans connexion (aucune requête en cours).
+def reseau_vide() -> reseau.Connexion:
+    return reseau.ouvrir("", "", "")

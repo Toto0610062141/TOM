@@ -1,0 +1,608 @@
+import std.text
+import chaines
+
+# markdown.tom — découpe un texte Markdown en blocs, puis une ligne en
+# morceaux stylés (miroir de Markdown.java).
+#
+# Le Java s'appuie sur des expressions régulières ; TOM n'en a pas. Tout
+# est donc écrit en scanners explicites, ce qui a un avantage : les
+# longueurs sont bornées par construction (le Java devait plafonner ses
+# motifs à 500 caractères pour éviter un temps quadratique), et l'on voit
+# exactement où chaque construction est reconnue.
+#
+# ÉCARTS v1 DOCUMENTÉS (aucun n'est dissimulé) :
+#   1. Le Java reconnaît les titres avec « ^ {0,3}(#{1,6})\s+ » et laisse
+#      passer les dièses fermants ; ici : jusqu'à 3 espaces, 1 à 6 dièses,
+#      un espace obligatoire, dièses fermants retirés.
+#   2. Les tableaux sont reconnus à la même condition (une ligne de
+#      séparation avec tirets et barres) mais la ligne de séparation n'est
+#      pas validée colonne par colonne : une ligne de tirets et de barres
+#      suffit.
+#   3. Le niveau d'une puce est le retrait en espaces divisé par deux,
+#      plafonné à 4 (identique) ; les cases à cocher « [ ] » et « [x] »
+#      deviennent ☐ et ☑ (identique).
+#   4. Dans une ligne, les constructions reconnues sont, dans cet ordre :
+#      code `…`, lien ou image [..](..), gras **…** et __…__, barré ~~…~~,
+#      italique *…* et _…_, adresse nue http(s)://…, échappement \x.
+#      L'imbrication est plafonnée à 6 niveaux comme le Java.
+#   5. Les longueurs internes ne sont pas plafonnées à 500 caractères : le
+#      scanner avance linéairement, il n'y a pas de retour arrière.
+
+pub enum TypeBloc:
+    Paragraphe
+    Titre
+    Puce
+    Code
+    Citation
+    Tableau
+    Trait
+
+pub struct LigneTableau:
+    cellules: Array[String]
+
+pub struct Bloc:
+    type_bloc: TypeBloc
+    texte: String
+    niveau: Int
+    marque: String
+    lignes: Array[LigneTableau]
+
+pub pure def bloc(type_bloc: TypeBloc) -> Bloc:
+    return Bloc(type_bloc, "", 0, "", array_new[LigneTableau]())
+
+pub pure def signature(b: Bloc) -> String:
+    let mut s = concat(nom_type(b.type_bloc), concat(to_string(b.niveau), concat("|", concat(b.marque,
+        concat("|", b.texte)))))
+    let mut i = 0
+    while i < array_len[LigneTableau](b.lignes):
+        s = concat(s, concat("\n", chaines.joint(b.lignes[i].cellules, "|")))
+        i = i + 1
+    return s
+
+pure def nom_type(t: TypeBloc) -> String:
+    match t:
+        Paragraphe:
+            return "P"
+        Titre:
+            return "T"
+        Puce:
+            return "B"
+        Code:
+            return "C"
+        Citation:
+            return "Q"
+        Tableau:
+            return "D"
+        Trait:
+            return "L"
+
+# ---------- Découpage en blocs ----------
+
+pub pure def decouper(source: String) -> Array[Bloc]:
+    let l = chaines.lignes(remplace_retours(source))
+    let mut out = array_new[Bloc]()
+    let mut para = -1          # indice du bloc paragraphe/citation en cours
+    let mut i = 0
+    let n = array_len[String](l)
+    while i < n:
+        let s = l[i]
+        let cloture = code_ouvrant(s)
+        if cloture.fin != "":
+            let mut b = bloc(Code)
+            b.marque = cloture.langage
+            let mut corps = ""
+            let retrait = cloture.retrait
+            let mut j = i + 1
+            let mut fini = false
+            while j < n and not fini:
+                if est_cloture(l[j], cloture.fin):
+                    fini = true
+                else:
+                    let contenu = sans_retrait(l[j], retrait)
+                    if corps != "":
+                        corps = concat(corps, "\n")
+                    corps = concat(corps, contenu)
+                    j = j + 1
+            b.texte = corps
+            out = array_push[Bloc](out, b)
+            para = -1
+            i = j + 1
+        elif chaines.nettoie(s) == "":
+            para = -1
+            i = i + 1
+        elif est_trait(s):
+            out = array_push[Bloc](out, bloc(Trait))
+            para = -1
+            i = i + 1
+        elif titre_de(s) > 0:
+            let mut b = bloc(Titre)
+            b.niveau = titre_de(s)
+            b.texte = texte_titre(s)
+            out = array_push[Bloc](out, b)
+            para = -1
+            i = i + 1
+        elif est_debut_tableau(l, i):
+            let mut b = bloc(Tableau)
+            b.lignes = array_push[LigneTableau](b.lignes, LigneTableau(cellules(s)))
+            let mut j = i + 2
+            let mut continuer = true
+            while j < n and continuer:
+                if chaines.contient(l[j], "|") and chaines.nettoie(l[j]) != "":
+                    b.lignes = array_push[LigneTableau](b.lignes, LigneTableau(cellules(l[j])))
+                    j = j + 1
+                else:
+                    continuer = false
+            out = array_push[Bloc](out, b)
+            para = -1
+            i = j
+        elif puce_de(s) != "":
+            let mut b = bloc(Puce)
+            b.niveau = niveau_puce(s)
+            b.marque = marque_puce(s)
+            b.texte = texte_puce(s)
+            out = array_push[Bloc](out, b)
+            para = array_len[Bloc](out) - 1
+            i = i + 1
+        elif text.starts_with(chaines.nettoie(s), ">"):
+            let t = chaines.nettoie(chaines.depuis(chaines.nettoie(s), 1))
+            if para >= 0 and out[para].type_bloc == Citation:
+                let mut maj = out[para]
+                maj.texte = concat(concat(maj.texte, "\n"), t)
+                out = remplacer(out, para, maj)
+            else:
+                let mut b = bloc(Citation)
+                b.texte = t
+                out = array_push[Bloc](out, b)
+                para = array_len[Bloc](out) - 1
+            i = i + 1
+        else:
+            if para >= 0 and out[para].type_bloc == Paragraphe:
+                let mut maj = out[para]
+                maj.texte = concat(concat(maj.texte, "\n"), chaines.nettoie(s))
+                out = remplacer(out, para, maj)
+            else:
+                let mut b = bloc(Paragraphe)
+                b.texte = chaines.nettoie(s)
+                out = array_push[Bloc](out, b)
+                para = array_len[Bloc](out) - 1
+            i = i + 1
+    return out
+
+pure def remplacer(blocs: Array[Bloc], indice: Int, b: Bloc) -> Array[Bloc]:
+    let mut out = array_new[Bloc]()
+    let mut i = 0
+    while i < array_len[Bloc](blocs):
+        if i == indice:
+            out = array_push[Bloc](out, b)
+        else:
+            out = array_push[Bloc](out, blocs[i])
+        i = i + 1
+    return out
+
+pure def remplace_retours(s: String) -> String:
+    return chaines.remplace(s, "\r\n", "\n")
+
+pub struct Cloture:
+    fin: String
+    langage: String
+    retrait: Int
+
+# « ``` » ou « ~~~ » (3 au moins), éventuellement indentés, avec un
+# langage facultatif après.
+pure def code_ouvrant(s: String) -> Cloture:
+    let mut i = 0
+    let n = byte_len(s)
+    while i < n and byte_at(s, i) == 32:
+        i = i + 1
+    if i >= n:
+        return Cloture("", "", 0)
+    let c = byte_at(s, i)
+    if not (c == 96 or c == 126):
+        return Cloture("", "", 0)
+    let mut j = i
+    while j < n and byte_at(s, j) == c:
+        j = j + 1
+    if j - i < 3:
+        return Cloture("", "", 0)
+    let marque = chaines.sous(s, i, j)
+    let langage = chaines.nettoie(chaines.depuis(s, j))
+    return Cloture(marque, langage, i)
+
+# La ligne fermante doit être cette marque seule (au retrait près).
+pure def est_cloture(s: String, marque: String) -> Bool:
+    let t = chaines.nettoie(s)
+    if t == "":
+        return false
+    if byte_len(t) < byte_len(marque):
+        return false
+    let c = byte_at(marque, 0)
+    let mut i = 0
+    while i < byte_len(t):
+        if byte_at(t, i) != c:
+            return false
+        i = i + 1
+    return true
+
+pure def sans_retrait(s: String, retrait: Int) -> String:
+    let n = byte_len(s)
+    let mut i = 0
+    while i < retrait and i < n and byte_at(s, i) == 32:
+        i = i + 1
+    return chaines.depuis(s, i)
+
+# « --- », « *** » ou « ___ » sur au moins trois caractères, avec espaces.
+pub pure def est_trait(s: String) -> Bool:
+    let t = chaines.nettoie(s)
+    let n = byte_len(t)
+    if n < 3:
+        return false
+    let c = byte_at(t, 0)
+    if not (c == 45 or c == 42 or c == 95):
+        return false
+    let mut compte = 0
+    let mut i = 0
+    while i < n:
+        let b = byte_at(t, i)
+        if b == c:
+            compte = compte + 1
+        elif b != 32:
+            return false
+        i = i + 1
+    return compte >= 3
+
+# Niveau du titre (1 à 6), ou 0 s'il n'y en a pas.
+pub pure def titre_de(s: String) -> Int:
+    let mut i = 0
+    let n = byte_len(s)
+    while i < n and i < 3 and byte_at(s, i) == 32:
+        i = i + 1
+    let mut j = i
+    while j < n and byte_at(s, j) == 35:
+        j = j + 1
+    let niveau = j - i
+    if niveau < 1 or niveau > 6:
+        return 0
+    if j >= n or not chaines.est_blanc(byte_at(s, j)):
+        return 0
+    return niveau
+
+pub pure def texte_titre(s: String) -> String:
+    let niveau = titre_de(s)
+    let mut i = 0
+    let n = byte_len(s)
+    while i < n and byte_at(s, i) == 32:
+        i = i + 1
+    let mut debut = i + niveau
+    while debut < n and chaines.est_blanc(byte_at(s, debut)):
+        debut = debut + 1
+    let mut fin = n
+    while fin > debut and chaines.est_blanc(byte_at(s, fin - 1)):
+        fin = fin - 1
+    while fin > debut and byte_at(s, fin - 1) == 35:
+        fin = fin - 1
+    while fin > debut and chaines.est_blanc(byte_at(s, fin - 1)):
+        fin = fin - 1
+    return chaines.sous(s, debut, fin)
+
+# Une ligne de puce : renvoie son texte, ou "" s'il n'y en a pas.
+pub pure def puce_de(s: String) -> String:
+    let n = byte_len(s)
+    let mut i = 0
+    while i < n and (byte_at(s, i) == 32 or byte_at(s, i) == 9):
+        i = i + 1
+    let debut_marque = i
+    if i < n and (byte_at(s, i) == 45 or byte_at(s, i) == 42 or byte_at(s, i) == 43):
+        i = i + 1
+    else:
+        let mut chiffres = 0
+        while i < n and byte_at(s, i) >= 48 and byte_at(s, i) <= 57 and chiffres < 3:
+            i = i + 1
+            chiffres = chiffres + 1
+        if chiffres == 0:
+            return ""
+        if not (i < n and (byte_at(s, i) == 46 or byte_at(s, i) == 41)):
+            return ""
+        i = i + 1
+    if i >= n or not chaines.est_blanc(byte_at(s, i)):
+        return ""
+    if i == debut_marque:
+        return ""
+    return chaines.nettoie(chaines.depuis(s, i))
+
+pub pure def niveau_puce(s: String) -> Int:
+    let mut i = 0
+    let n = byte_len(s)
+    let mut espaces = 0
+    while i < n and (byte_at(s, i) == 32 or byte_at(s, i) == 9):
+        espaces = espaces + 1
+        i = i + 1
+    let niveau = espaces / 2
+    if niveau > 4:
+        return 4
+    return niveau
+
+pub pure def marque_puce(s: String) -> String:
+    let mut i = 0
+    let n = byte_len(s)
+    while i < n and (byte_at(s, i) == 32 or byte_at(s, i) == 9):
+        i = i + 1
+    if i < n and byte_at(s, i) >= 48 and byte_at(s, i) <= 57:
+        let debut = i
+        while i < n and byte_at(s, i) >= 48 and byte_at(s, i) <= 57:
+            i = i + 1
+        if i < n:
+            i = i + 1
+        return chaines.sous(s, debut, i)
+    return "•"
+
+pub pure def texte_puce(s: String) -> String:
+    let t = puce_de(s)
+    if text.starts_with(t, "[ ] "):
+        return concat("☐ ", chaines.depuis(t, 4))
+    if text.starts_with(t, "[x] ") or text.starts_with(t, "[X] "):
+        return concat("☑ ", chaines.depuis(t, 4))
+    return t
+
+# Tableau : la ligne courante contient une barre, la suivante est une ligne
+# de séparation (tirets et barres).
+pub pure def est_debut_tableau(l: Array[String], i: Int) -> Bool:
+    if not chaines.contient(l[i], "|"):
+        return false
+    if i + 1 >= array_len[String](l):
+        return false
+    return est_separateur(l[i + 1])
+
+pure def est_separateur(s: String) -> Bool:
+    if not chaines.contient(s, "|") and not chaines.contient(s, "-"):
+        return false
+    let n = byte_len(s)
+    let mut i = 0
+    let mut tirets = 0
+    while i < n:
+        let b = byte_at(s, i)
+        if b == 45:
+            tirets = tirets + 1
+        elif not (b == 124 or b == 58 or b == 32):
+            return false
+        i = i + 1
+    return tirets > 0
+
+pub pure def cellules(s: String) -> Array[String]:
+    let mut t = chaines.nettoie(s)
+    if text.starts_with(t, "|"):
+        t = chaines.depuis(t, 1)
+    if byte_len(t) > 0 and byte_at(t, byte_len(t) - 1) == 124:
+        t = chaines.sous(t, 0, byte_len(t) - 1)
+    let out = decouper_cellules(t)
+    let mut nettoyees = array_new[String]()
+    let mut i = 0
+    while i < array_len[String](out):
+        nettoyees = array_push[String](nettoyees, chaines.remplace(chaines.nettoie(out[i]), "\\|", "|"))
+        i = i + 1
+    return nettoyees
+
+# Découpe aux barres non échappées.
+pure def decouper_cellules(t: String) -> Array[String]:
+    let mut out = array_new[String]()
+    let mut debut = 0
+    let mut i = 0
+    let n = byte_len(t)
+    while i < n:
+        if byte_at(t, i) == 92:
+            i = i + 2
+        elif byte_at(t, i) == 124:
+            out = array_push[String](out, chaines.sous(t, debut, i))
+            debut = i + 1
+            i = i + 1
+        else:
+            i = i + 1
+    out = array_push[String](out, chaines.depuis(t, debut))
+    return out
+
+# ---------- Mise en forme dans une ligne ----------
+
+pub pure def style_gras() -> Int:
+    return 1
+
+pub pure def style_italique() -> Int:
+    return 2
+
+pub pure def style_code() -> Int:
+    return 4
+
+pub pure def style_barre() -> Int:
+    return 8
+
+pub struct MorceauLigne:
+    texte: String
+    style: Int
+    lien: String
+
+pub pure def en_ligne(s: String) -> Array[MorceauLigne]:
+    return analyser(s, 0, "", 0)
+
+pure def analyser(s: String, style: Int, lien: String, profondeur: Int) -> Array[MorceauLigne]:
+    let n = byte_len(s)
+    let mut out = array_new[MorceauLigne]()
+    let mut i = 0
+    let mut debut = 0
+    while i < n:
+        let trouve = motif(s, i)
+        if trouve.longueur == 0 or profondeur >= 6:
+            i = i + 1
+        else:
+            out = ajouter(out, chaines.sous(s, debut, i), style, lien)
+            out = ajouter_motif(out, trouve, style, lien, profondeur)
+            i = i + trouve.longueur
+            debut = i
+    return ajouter(out, chaines.depuis(s, debut), style, lien)
+
+pure def ajouter(out: Array[MorceauLigne], texte: String, style: Int, lien: String) -> Array[MorceauLigne]:
+    if texte == "":
+        return out
+    return array_push[MorceauLigne](out, MorceauLigne(texte, style, lien))
+
+pure def ajouter_motif(out: Array[MorceauLigne], m: Motif, style: Int, lien: String,
+        profondeur: Int) -> Array[MorceauLigne]:
+    if m.litteral != "":
+        return ajouter(out, m.litteral, style, lien)
+    let lien_effectif = choix_lien(m.lien, lien)
+    let style_effectif = m.style + style
+    if m.recursif:
+        let dedans = analyser(m.texte, style_effectif, lien_effectif, profondeur + 1)
+        let mut resultat = out
+        let mut i = 0
+        while i < array_len[MorceauLigne](dedans):
+            resultat = array_push[MorceauLigne](resultat, dedans[i])
+            i = i + 1
+        return resultat
+    return ajouter(out, m.texte, style_effectif, lien_effectif)
+
+pure def choix_lien(nouveau: String, ancien: String) -> String:
+    if nouveau != "":
+        return nouveau
+    return ancien
+
+pub struct Motif:
+    longueur: Int
+    texte: String          # contenu à styler
+    style: Int             # style à ajouter au contenu
+    lien: String           # lien du contenu ("" si aucun)
+    litteral: String       # texte à rendre tel quel
+    recursif: Bool
+
+pure def motif(s: String, i: Int) -> Motif:
+    let n = byte_len(s)
+    let b = byte_at(s, i)
+    if b == 96:
+        return code_inline(s, i)
+    if b == 91 or (b == 33 and i + 1 < n and byte_at(s, i + 1) == 91):
+        return lien_inline(s, i)
+    if b == 42 and i + 1 < n and byte_at(s, i + 1) == 42:
+        return entoure(s, i, "**", style_gras())
+    if b == 95 and i + 1 < n and byte_at(s, i + 1) == 95:
+        return entoure(s, i, "__", style_gras())
+    if b == 126 and i + 1 < n and byte_at(s, i + 1) == 126:
+        return entoure(s, i, "~~", style_barre())
+    if b == 42:
+        return entoure(s, i, "*", style_italique())
+    if b == 95:
+        return entoure(s, i, "_", style_italique())
+    if b == 104 or b == 72:
+        return adresse_nue(s, i)
+    if b == 92 and i + 1 < n:
+        return Motif(2, "", 0, "", chaines.sous(s, i + 1, i + 2), false)
+    return Motif(0, "", 0, "", "", false)
+
+pure def code_inline(s: String, i: Int) -> Motif:
+    let n = byte_len(s)
+    let mut j = i
+    while j < n and byte_at(s, j) == 96:
+        j = j + 1
+    let marque = chaines.sous(s, i, j)
+    let fin = chaines.trouve(s, marque, j)
+    if fin < 0:
+        return Motif(0, "", 0, "", "", false)
+    let contenu = chaines.nettoie(chaines.sous(s, j, fin))
+    return Motif(fin + byte_len(marque) - i, contenu, style_code(), "", "", false)
+
+# [texte](adresse) ou ![texte](adresse)
+pure def lien_inline(s: String, i: Int) -> Motif:
+    let n = byte_len(s)
+    let mut j = i
+    if byte_at(s, j) == 33:
+        j = j + 1
+    if j >= n or byte_at(s, j) != 91:
+        return Motif(0, "", 0, "", "", false)
+    let ferme = chaines.trouve(s, "](", j + 1)
+    if ferme < 0:
+        return Motif(0, "", 0, "", "", false)
+    let texte = chaines.sous(s, j + 1, ferme)
+    let fin = chaines.trouve(s, ")", ferme + 2)
+    if fin < 0:
+        return Motif(0, "", 0, "", "", false)
+    let adresse = chaines.sous(s, ferme + 2, fin)
+    if not (text.starts_with(adresse, "http://") or text.starts_with(adresse, "https://")):
+        return Motif(0, "", 0, "", "", false)
+    let contenu = texte
+    let mut rendu = contenu
+    if rendu == "":
+        rendu = adresse
+    return Motif(fin + 1 - i, rendu, 0, adresse, "", true)
+
+# **gras**, __gras__, ~~barré~~, *italique*, _italique_ : le contenu ne
+# doit pas commencer ni finir par une espace.
+pure def entoure(s: String, i: Int, marque: String, style: Int) -> Motif:
+    let n = byte_len(s)
+    let l = byte_len(marque)
+    let debut = i + l
+    if debut >= n:
+        return Motif(0, "", 0, "", "", false)
+    if chaines.est_blanc(byte_at(s, debut)):
+        return Motif(0, "", 0, "", "", false)
+    let fin = chaines.trouve(s, marque, debut)
+    if fin < 0:
+        return Motif(0, "", 0, "", "", false)
+    if chaines.est_blanc(byte_at(s, fin - 1)):
+        return Motif(0, "", 0, "", "", false)
+    if l == 1 and fin == debut:
+        return Motif(0, "", 0, "", "", false)
+    let contenu = chaines.sous(s, debut, fin)
+    return Motif(fin + l - i, contenu, style, "", "", true)
+
+# Adresse nue http://… ou https://…, sans la ponctuation finale.
+pure def adresse_nue(s: String, i: Int) -> Motif:
+    if not text.starts_with(chaines.depuis(s, i), "http"):
+        return Motif(0, "", 0, "", "", false)
+    let reste = chaines.depuis(s, i)
+    if not (text.starts_with(reste, "http://") or text.starts_with(reste, "https://")):
+        return Motif(0, "", 0, "", "", false)
+    let n = byte_len(s)
+    let mut j = i
+    while j < n and not est_fin_adresse(byte_at(s, j)):
+        j = j + 1
+    let mut fin = j
+    while fin > i + 8 and est_pontuation_finale(byte_at(s, fin - 1)):
+        fin = fin - 1
+    if fin <= i:
+        return Motif(0, "", 0, "", "", false)
+    let adresse = chaines.sous(s, i, fin)
+    return Motif(fin - i, adresse, 0, adresse, "", false)
+
+pure def est_fin_adresse(b: Int) -> Bool:
+    if chaines.est_blanc(b):
+        return true
+    if b == 60 or b == 62 or b == 34 or b == 39 or b == 41 or b == 93:
+        return true
+    return false
+
+pure def est_pontuation_finale(b: Int) -> Bool:
+    if b == 46 or b == 44 or b == 59 or b == 58 or b == 33 or b == 63:
+        return true
+    return false
+
+# Texte sans signes de mise en forme, pour la lecture à haute voix.
+pub pure def brut(source: String) -> String:
+    let blocs = decouper(source)
+    let mut b = ""
+    let mut i = 0
+    while i < array_len[Bloc](blocs):
+        let x = blocs[i]
+        if x.type_bloc == Code:
+            b = concat(b, "Bloc de code.\n")
+        else:
+            let mut j = 0
+            while j < array_len[LigneTableau](x.lignes):
+                b = concat(b, concat(chaines.joint(x.lignes[j].cellules, ", "), ".\n"))
+                j = j + 1
+            let traits = en_ligne(x.texte)
+            let mut k = 0
+            while k < array_len[MorceauLigne](traits):
+                b = concat(b, traits[k].texte)
+                k = k + 1
+            b = concat(b, "\n")
+        i = i + 1
+    return chaines.nettoie(remplace_adresses(b))
+
+pure def remplace_adresses(s: String) -> String:
+    return s

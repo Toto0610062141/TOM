@@ -1,0 +1,260 @@
+import std.text
+import chaines
+
+# fournisseurs.tom — catalogue des IA gratuites (miroir de Fournisseur.java).
+#
+# Toutes parlent le format OpenAI : ajouter une entrée à la fonction
+# tous() suffit pour proposer un nouveau service. Adresses et modèles
+# sont ceux de ChatIA 2.0 (vérifiés le 26 décembre 2026) ; les offres
+# gratuites bougent, d'où la liste de modèles rechargeable dans l'appli.
+
+pub struct Fournisseur:
+    id: String
+    nom: String
+    base: String
+    page_cle: String
+    prefixes: Array[String]
+    cle_requise: Bool
+    max_tokens: Int
+    max_contexte: Int
+    limites: String
+    confidentialite: String
+    modeles: Array[String]
+
+pub pure def decouverte() -> String:
+    return "pollinations"
+
+pub pure def perso() -> String:
+    return "perso"
+
+pub pure def nvidia() -> String:
+    return "nvidia"
+
+# Le catalogue, dans l'ordre d'affichage.
+pub def tous() -> Array[Fournisseur]:
+    let mut f = array_new[Fournisseur]()
+    let mut modeles_decouverte = array_new[String]()
+    modeles_decouverte = array_push[String](modeles_decouverte, "openai-fast")
+    f = array_push[Fournisseur](f, Fournisseur(decouverte(), "Découverte",
+        "https://text.pollinations.ai/openai", "", array_new[String](), false, 0, 14000,
+        "Sans clé ni compte. Une réponse toutes les 45 secondes.",
+        "Service public de Pollinations : n'y écris rien de personnel.",
+        modeles_decouverte))
+
+    let mut modeles_gemini = array_new[String]()
+    modeles_gemini = array_push[String](modeles_gemini, "gemini-3.8-flash")
+    modeles_gemini = array_push[String](modeles_gemini, "gemini-4-hydrogen")
+    modeles_gemini = array_push[String](modeles_gemini, "gemini-3.6-flash")
+    modeles_gemini = array_push[String](modeles_gemini, "gemini-3.5-flash-lite")
+    let mut prefixes_gemini = array_new[String]()
+    prefixes_gemini = array_push[String](prefixes_gemini, "AIza")
+    prefixes_gemini = array_push[String](prefixes_gemini, "AQ.")
+    f = array_push[Fournisseur](f, Fournisseur("gemini", "Google Gemini",
+        "https://generativelanguage.googleapis.com/v1beta/openai",
+        "https://aistudio.google.com/apikey", prefixes_gemini, true, 8192, 200000,
+        "Compte Google suffisant. Quota par jour, affiché dans AI Studio. Lit les images.",
+        "Offre gratuite : Google peut utiliser les échanges pour améliorer ses produits.",
+        modeles_gemini))
+
+    let mut modeles_nvidia = array_new[String]()
+    modeles_nvidia = array_push[String](modeles_nvidia, "google/gemma-3-12b-it")
+    modeles_nvidia = array_push[String](modeles_nvidia, "nvidia/nemotron-3.5-lightning-30b-a3b")
+    modeles_nvidia = array_push[String](modeles_nvidia, "nvidia/nemotron-3-ultra-550b-a55b")
+    modeles_nvidia = array_push[String](modeles_nvidia, "nvidia/nemotron-3.5-super-vl-120b-a12b")
+    modeles_nvidia = array_push[String](modeles_nvidia, "moonshotai/kimi-k3.1-pro")
+    modeles_nvidia = array_push[String](modeles_nvidia, "z-ai/glm-5.3-flash")
+    modeles_nvidia = array_push[String](modeles_nvidia, "qwen/qwen4-35b-a3b")
+    let mut prefixes_nvidia = array_new[String]()
+    prefixes_nvidia = array_push[String](prefixes_nvidia, "nvapi-")
+    f = array_push[Fournisseur](f, Fournisseur(nvidia(), "NVIDIA",
+        "https://integrate.api.nvidia.com/v1", "https://build.nvidia.com/settings/api-keys",
+        prefixes_nvidia, true, 4096, 120000,
+        "Compte NVIDIA gratuit. Environ 40 requêtes par minute.",
+        "Prévu pour l'essai et le prototypage.", modeles_nvidia))
+
+    let mut modeles_groq = array_new[String]()
+    modeles_groq = array_push[String](modeles_groq, "openai/gpt-oss-120b")
+    modeles_groq = array_push[String](modeles_groq, "openai/gpt-oss-20b")
+    modeles_groq = array_push[String](modeles_groq, "qwen/qwen3.8-27b")
+    let mut prefixes_groq = array_new[String]()
+    prefixes_groq = array_push[String](prefixes_groq, "gsk_")
+    f = array_push[Fournisseur](f, Fournisseur("groq", "Groq", "https://api.groq.com/openai/v1",
+        "https://console.groq.com/keys", prefixes_groq, true, 0, 18000,
+        "Compte gratuit. Très rapide, mais messages courts : 8 000 jetons par minute.",
+        "", modeles_groq))
+
+    let mut modeles_openrouter = array_new[String]()
+    modeles_openrouter = array_push[String](modeles_openrouter, "openrouter/free")
+    modeles_openrouter = array_push[String](modeles_openrouter, "z-ai/glm-5.3:free")
+    modeles_openrouter = array_push[String](modeles_openrouter, "nvidia/nemotron-3-ultra-550b-a55b:free")
+    modeles_openrouter = array_push[String](modeles_openrouter, "nvidia/nemotron-3.5-super-vl:free")
+    modeles_openrouter = array_push[String](modeles_openrouter, "google/gemma-4-31b-it:free")
+    let mut prefixes_openrouter = array_new[String]()
+    prefixes_openrouter = array_push[String](prefixes_openrouter, "sk-or-")
+    f = array_push[Fournisseur](f, Fournisseur("openrouter", "OpenRouter",
+        "https://openrouter.ai/api/v1", "https://openrouter.ai/settings/keys", prefixes_openrouter,
+        true, 0, 200000,
+        "Compte gratuit. 50 messages par jour, 20 par minute, sur une quinzaine de modèles.",
+        "Les règles sur les données dépendent de l'hébergeur de chaque modèle.",
+        modeles_openrouter))
+
+    let mut modeles_samba = array_new[String]()
+    modeles_samba = array_push[String](modeles_samba, "gpt-oss-120b")
+    modeles_samba = array_push[String](modeles_samba, "gemma-4-31B-it")
+    f = array_push[Fournisseur](f, Fournisseur("sambanova", "SambaNova",
+        "https://api.sambanova.ai/v1", "https://cloud.sambanova.ai/apis", array_new[String](),
+        true, 4096, 120000, "Compte gratuit, sans carte. 20 messages par jour et par modèle.",
+        "", modeles_samba))
+
+    f = array_push[Fournisseur](f, Fournisseur(perso(), "Serveur personnel", "", "",
+        array_new[String](), false, 0, 60000,
+        concat("Ollama ou LM Studio sur ton ordinateur, ou toute adresse au format OpenAI. ",
+            "Ollama doit être ouvert au réseau local : OLLAMA_HOST=0.0.0.0"),
+        "Avec une IA locale, rien ne sort de ton réseau.", array_new[String]()))
+    return f
+
+# Le fournisseur d'identifiant id, ou le premier du catalogue.
+pub def de(id: String) -> Fournisseur:
+    let liste = tous()
+    let mut i = 0
+    while i < array_len[Fournisseur](liste):
+        if liste[i].id == id:
+            return liste[i]
+        i = i + 1
+    return liste[0]
+
+# Reconnaît le fournisseur auquel appartient une clé collée, s'il y en a un.
+pub def par_cle(cle: String) -> Option[Fournisseur]:
+    let liste = tous()
+    let mut i = 0
+    while i < array_len[Fournisseur](liste):
+        let f = liste[i]
+        let mut j = 0
+        while j < array_len[String](f.prefixes):
+            if text.starts_with(cle, f.prefixes[j]):
+                return Some(f)
+            j = j + 1
+        i = i + 1
+    return None
+
+pub pure def modele_defaut(f: Fournisseur) -> String:
+    if array_len[String](f.modeles) == 0:
+        return ""
+    return f.modeles[0]
+
+# Modèles qui ne servent pas à converser (embeddings, images, audio…) :
+# même filtre que Fournisseur.PAS_DE_CHAT.
+pure def pas_de_chat(modele: String) -> Bool:
+    let m = chaines.minuscule(modele)
+    if chaines.contient(m, "embed") or chaines.contient(m, "guard") or chaines.contient(m, "whisper"):
+        return true
+    if chaines.contient(m, "tts") or chaines.contient(m, "orpheus") or chaines.contient(m, "clip"):
+        return true
+    if chaines.contient(m, "rerank") or chaines.contient(m, "riva") or chaines.contient(m, "detector"):
+        return true
+    if chaines.contient(m, "gliner") or chaines.contient(m, "transcribe") or chaines.contient(m, "imagen"):
+        return true
+    if chaines.contient(m, "-image") or chaines.contient(m, "-live") or chaines.contient(m, "aqa"):
+        return true
+    if chaines.contient(m, "starcoder") or chaines.contient(m, "native-audio") or chaines.contient(m, "robotics"):
+        return true
+    if chaines.contient(m, "toolcall") or chaines.contient(m, "computer-use") or chaines.contient(m, "deep-research"):
+        return true
+    return false
+
+# Garde les modèles de conversation et, quand c'est repérable, les gratuits.
+# Tri par insertion insensible à la casse (pas de tri de la stdlib).
+pub def filtrer(f: Fournisseur, ids: Array[String]) -> Array[String]:
+    let mut out = array_new[String]()
+    let mut i = 0
+    while i < array_len[String](ids):
+        let m = ids[i]
+        let bas = chaines.minuscule(m)
+        let mut garder = not pas_de_chat(m)
+        if f.id == "openrouter" and not text.starts_with(bas, "openrouter/free"):
+            if not finit_par(bas, ":free"):
+                garder = false
+        if f.id == "gemini":
+            if chaines.contient(bas, "-pro") or chaines.contient(bas, "carbon"):
+                garder = false
+            if chaines.contient(bas, "neon") or chaines.contient(bas, "argon"):
+                garder = false
+        if garder:
+            out = array_push[String](out, m)
+        i = i + 1
+    return trier(out)
+
+pure def finit_par(s: String, suffixe: String) -> Bool:
+    let n = byte_len(s)
+    let m = byte_len(suffixe)
+    if m > n:
+        return false
+    return chaines.sous(s, n - m, n) == suffixe
+
+# Tri par insertion, comparaison octet à octet en minuscules.
+pub def trier(morceaux: Array[String]) -> Array[String]:
+    let mut out = array_new[String]()
+    let mut i = 0
+    while i < array_len[String](morceaux):
+        out = inserer(out, morceaux[i])
+        i = i + 1
+    return out
+
+pure def inserer(trie: Array[String], valeur: String) -> Array[String]:
+    let mut out = array_new[String]()
+    let mut place = false
+    let mut i = 0
+    while i < array_len[String](trie):
+        if not place and avant(valeur, trie[i]):
+            out = array_push[String](out, valeur)
+            place = true
+        out = array_push[String](out, trie[i])
+        i = i + 1
+    if not place:
+        out = array_push[String](out, valeur)
+    return out
+
+pure def avant(a: String, b: String) -> Bool:
+    let x = chaines.minuscule(a)
+    let y = chaines.minuscule(b)
+    let nx = byte_len(x)
+    let ny = byte_len(y)
+    let mut i = 0
+    while i < nx and i < ny:
+        let bx = byte_at(x, i)
+        let by = byte_at(y, i)
+        if bx < by:
+            return true
+        if bx > by:
+            return false
+        i = i + 1
+    return nx < ny
+
+# Vrai si le nom du modèle indique qu'il sait lire une image.
+pub pure def voit_images(modele: String) -> Bool:
+    let m = chaines.minuscule(modele)
+    if text.starts_with(m, "gemini"):
+        return true
+    if chaines.contient(m, "gemma-3-") or chaines.contient(m, "gemma3"):
+        return true
+    if chaines.contient(m, "gemma-4") or chaines.contient(m, "gemma4"):
+        return true
+    if chaines.contient(m, "-vl") or chaines.contient(m, "vision") or chaines.contient(m, "omni"):
+        return true
+    if chaines.contient(m, "llava") or chaines.contient(m, "particle-1"):
+        return true
+    return m == "openrouter/free"
+
+# Nom court et lisible : « z-ai/glm-5.3:free » devient « glm-5.3 ».
+pub pure def nom_court(modele: String) -> String:
+    if modele == "openai-fast":
+        return "Nemotron 3.5 Lightning"
+    if modele == "openrouter/free":
+        return "Choix automatique"
+    let barre = chaines.trouve(modele, "/", 0)
+    let mut m = modele
+    if barre >= 0:
+        m = chaines.depuis(modele, barre + 1)
+    if finit_par(m, ":free"):
+        return chaines.sous(m, 0, byte_len(m) - 5)
+    return m

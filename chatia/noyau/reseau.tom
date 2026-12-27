@@ -1,0 +1,154 @@
+unsafe module
+
+import std.text
+
+# reseau.tom — le réseau de ChatIA, côté TOM.
+#
+# TOM 1.6 n'a pas de zêta Network : le transport vit dans
+# natif/chatia_reseau.c (C11, libcurl chargée par dlopen, un fil par
+# transfert) et ce module en donne l'accès typé. Toute la logique qui
+# compte — lecture SSE, erreurs, conversations — reste en TOM pur.
+#
+# Modèle de lecture : en TIRAGE, ligne par ligne.
+#   ouvrir            lance le transfert (POST si corps non vide, GET sinon)
+#   attendre(c, ms)   attend un octet, la fin, ou le délai
+#   ligne(c)          rend la prochaine ligne entière ("" s'il n'y en a pas)
+#   etat(c)           ETAT_EN_COURS, ETAT_FINI, ETAT_ERREUR
+#   code(c)           code HTTP (0 tant que la réponse n'a pas commencé)
+#   arreter(c)        demande l'arrêt (le bouton « Arrêter »)
+#   fermer(c)         arrête, joint le fil et libère
+#
+# Pourquoi des lignes et pas des octets : une séquence UTF-8 peut être
+# coupée entre deux paquets réseau, jamais entre deux lignes SSE ; 0x0A
+# n'apparaît pas dans une séquence multi-octets. La découpe en lignes est
+# faite en C, sous verrou, et TOM ne décode que des lignes entières.
+
+pub extern type Connexion
+
+extern def chatia_net_ouvrir(url: String, cle: String, corps: String) -> Connexion
+extern def chatia_net_ligne(c: Connexion) -> CString
+extern def chatia_net_attendre(c: Connexion, millisecondes: Int) -> Int
+extern def chatia_net_etat(c: Connexion) -> Int
+extern def chatia_net_code(c: Connexion) -> Int
+extern def chatia_net_erreur(c: Connexion) -> CString
+extern def chatia_net_arreter(c: Connexion)
+extern def chatia_net_fermer(c: Connexion)
+
+# Valeurs de chatia_net_etat (miroir des constantes du C).
+pub pure def etat_en_cours() -> Int:
+    return 0
+
+pub pure def etat_fini() -> Int:
+    return 1
+
+pub pure def etat_erreur() -> Int:
+    return 2
+
+# Ouvre un transfert. Le corps vide demande un GET (liste des modèles) ;
+# un corps JSON demande un POST (une réponse en flux). La poignée rendue
+# est toujours utilisable : un échec se lit dans etat(c) et erreur(c).
+pub def ouvrir(url: String, cle: String, corps: String) -> Connexion:
+    unsafe:
+        return chatia_net_ouvrir(url, cle, corps)
+
+# Attend des octets (ou la fin, ou l'expiration du délai, en millisecondes).
+pub def attendre(c: Connexion, millisecondes: Int) -> Int:
+    unsafe:
+        return chatia_net_attendre(c, millisecondes)
+
+# Prochaine ligne entière ; "" quand il n'y a rien à lire pour l'instant.
+pub def ligne(c: Connexion) -> String:
+    unsafe:
+        return cstr_to_string(chatia_net_ligne(c))
+
+pub def etat(c: Connexion) -> Int:
+    unsafe:
+        return chatia_net_etat(c)
+
+pub def code(c: Connexion) -> Int:
+    unsafe:
+        return chatia_net_code(c)
+
+pub def erreur(c: Connexion) -> String:
+    unsafe:
+        return cstr_to_string(chatia_net_erreur(c))
+
+pub def arreter(c: Connexion):
+    unsafe:
+        chatia_net_arreter(c)
+
+pub def fermer(c: Connexion):
+    unsafe:
+        chatia_net_fermer(c)
+
+# Adresse complète : « base » sans barre finale, plus le chemin.
+pub pure def adresse(base: String, chemin: String) -> String:
+    let b = sans_barre_finale(base)
+    return concat(b, chemin)
+
+pub pure def sans_barre_finale(base: String) -> String:
+    let n = byte_len(base)
+    if n == 0:
+        return ""
+    if byte_at(base, n - 1) == 47:
+        return text.slice(base, 0, n - 1)
+    return base
+
+# Contrôle d'adresse : http:// n'est admis que vers le réseau local, sinon
+# la clé et les messages circuleraient en clair. Miroir de
+# ClientIA.controlerAdresse.
+pub pure def controler_adresse(base: String) -> Option[String]:
+    let b = text.trim_ascii(base)
+    if b == "":
+        return Some("Adresse vide.")
+    if text.starts_with(b, "https://"):
+        return None
+    if not text.starts_with(b, "http://"):
+        return Some("L'adresse doit commencer par https:// (ou http:// sur le réseau local).")
+    let hote = hote_de(b)
+    if hote == "":
+        return Some("Adresse invalide.")
+    if hote == "localhost" or finit_par(hote, ".local"):
+        return None
+    if est_adresse_locale(hote):
+        return None
+    return Some("http:// est réservé au réseau local. Utilise https:// pour un serveur sur Internet.")
+
+pure def hote_de(url: String) -> String:
+    let debut = 7
+    let n = byte_len(url)
+    let mut fin = debut
+    while fin < n:
+        let b = byte_at(url, fin)
+        if b == 47 or b == 58:
+            fin = fin
+            let mut i = fin
+            while i < n:
+                let c = byte_at(url, i)
+                if c == 47 or c == 58:
+                    return text.slice(url, debut, i - debut)
+                i = i + 1
+            return text.slice(url, debut, n - debut)
+        fin = fin + 1
+    return ""
+
+# 127.x, 10.x, 192.168.x, 172.16..172.31 : les plages privées.
+pure def est_adresse_locale(hote: String) -> Bool:
+    if hote == "127.0.0.1":
+        return true
+    if text.starts_with(hote, "127.") or text.starts_with(hote, "10.") or text.starts_with(hote, "192.168."):
+        return true
+    if text.starts_with(hote, "172.16.") or text.starts_with(hote, "172.17.") or text.starts_with(hote, "172.18."):
+        return true
+    if text.starts_with(hote, "172.19.") or text.starts_with(hote, "172.2") or text.starts_with(hote, "172.30."):
+        return true
+    if text.starts_with(hote, "172.31."):
+        return true
+    return false
+
+pure def finit_par(s: String, suffixe: String) -> Bool:
+    let n = byte_len(s)
+    let m = byte_len(suffixe)
+    if m > n:
+        return false
+    return text.slice(s, n - m, m) == suffixe
