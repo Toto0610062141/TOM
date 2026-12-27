@@ -29,28 +29,34 @@
 #   2. CASSE — la recherche « insensible à la casse » (NSString
 #      .caseInsensitive) est approchée par un pliage ASCII + Latin-1
 #      (A-Z et À-Þ sauf ×) ; au-delà (grec, cyrillique, pliages
-#      spéciaux Unicode) ce n'est PAS porté. Conséquence : la longueur
-#      d'une correspondance vaut toujours la longueur de la requête en
-#      unités UTF-16 (pliage 1:1), alors que NSString peut rendre une
-#      longueur différente.
-#   3. MOTS — isWordUnit (CharacterSet.alphanumerics + '_' + '-') est
-#      approché : alphanumériques = ASCII + Latin-1 (0xC0-0xFF sauf
-#      0xD7 '×' et 0xF7 '÷') ; les autres scripts (CJK, arabe, etc.)
-#      ne sont PAS des unités de mot en v1.
+#      spéciaux Unicode) ce n'est PAS porté. Il n'y a PAS d'équivalence
+#      canonique : NFC et NFD ne sont pas unifiés. La correspondance garde
+#      la longueur de la requête (pliage 1:1) et la reprise utilise
+#      loc + q au lieu de found.length : si NSString rend une longueur
+#      différente, le nombre et les positions des occurrences suivantes
+#      peuvent donc diverger, pas seulement la largeur du rectangle.
+#   3. MOTS — isWordUnit (CharacterSet.alphanumerics + '_' + '-') couvre
+#      exactement ASCII et Latin-1 selon l'oracle CharacterSet de Swift
+#      (y compris ª, ², ³, µ, ¹, º, ¼, ½, ¾) ; les autres scripts
+#      (CJK, arabe, grec, etc.) ne sont PAS des unités de mot en v1.
 #   4. DICTIONNAIRES — les [Int: ...] Swift (nextAutoOffsetByBlock,
 #      cachedBlockTexts, regroupement par bloc) deviennent des tableaux
 #      linéaires documentés (EntreeAuto, EntreeCache, GroupeBloc),
 #      recherche O(n) — suffisant pour des vues virtualisées.
 #   5. CLASSE -> VALEUR — NativeTextSelection (final class mutable)
 #      devient une struct : chaque opération REND un nouvel état
-#      (même patron que etat_editeur.tom).
+#      (même patron que etat_editeur.tom). Les public var anchor, head et
+#      isDragging ont des setters definir_ancre/definir_tete/
+#      definir_glisser pour restauration par l'hôte, sans snapshot implicite.
 #   6. RESOLVER OPTIONNEL — Option[fn(...)] est refusé par le backend
 #      LLVM (TOM-BUILD-004, périmètre OD-078) : le resolveBlockText
 #      optionnel de selectedText est modélisé par DEUX points d'entrée,
 #      texte_selectionne (sans resolver) et texte_selectionne_avec
 #      (resolver fn(Int) -> Option[String]) ; sémantiquement équivalent
 #      au Swift (closure absente ou résultat nil -> repli sur les
-#      lignes visibles puis sur le cache).
+#      lignes visibles puis sur le cache). Les lambdas TOM à captures
+#      FIGÉES sont acceptées ; une capture mutable évoluant comme en
+#      Swift n'est pas reproduite.
 #   7. maxBlocks: Int? -> Option[Int] (None = aucun plafond).
 #   8. beginDrag rend un Bool en Swift ; ici l'état rendu porte
 #      en_glisser (false = point manqué, la sélection ayant été effacée
@@ -644,6 +650,24 @@ pub def tete_de(e: SelectionNative) -> Option[AncreSelection]:
 pub def est_en_glisser(e: SelectionNative) -> Bool:
     return e.en_glisser
 
+# Setters des public var Swift anchor/head/isDragging. Ils ne font aucun
+# snapshot et ne vident pas le cache : l'hôte restaure l'état explicitement,
+# puis appelle s'il le faut maj_glisser/fin_glisser ou une opération de drag.
+pub def definir_ancre(e: SelectionNative, ancre: Option[AncreSelection]) -> SelectionNative:
+    let mut e2 = e
+    e2.ancre = ancre
+    return e2
+
+pub def definir_tete(e: SelectionNative, tete: Option[AncreSelection]) -> SelectionNative:
+    let mut e2 = e
+    e2.tete = tete
+    return e2
+
+pub def definir_glisser(e: SelectionNative, actif: Bool) -> SelectionNative:
+    let mut e2 = e
+    e2.en_glisser = actif
+    return e2
+
 pub def requete_recherche_de(e: SelectionNative) -> String:
     return e.requete_recherche
 
@@ -767,8 +791,9 @@ pub def fin_glisser(e: SelectionNative) -> SelectionNative:
 # Mots (wordAt / selectWord)
 # ---------------------------------------------------------------------------
 # Unité UTF-16 « de mot » (miroir de isWordUnit : alphanumériques + '_'
-# (95) + '-' (45)). Approximation v1 documentée (écart 3) : ASCII +
-# Latin-1 (0xC0-0xFF sauf 0xD7 et 0xF7) ; autres scripts non portant.
+# (95) + '-' (45)). ASCII et Latin-1 suivent les plages exactes de
+# CharacterSet.alphanumerics relevées avec Swift (écart 3 pour les autres
+# scripts) : AA, B2..B3, B5, B9..BA, BC..BE, C0..D6, D8..F6, F8..FF.
 def est_unite_mot(u: UInt) -> Bool:
     if u >= int_to_uint(48) and u <= int_to_uint(57):
         return true
@@ -779,6 +804,16 @@ def est_unite_mot(u: UInt) -> Bool:
     if u == int_to_uint(95):
         return true
     if u == int_to_uint(45):
+        return true
+    if u == int_to_uint(170):
+        return true
+    if u >= int_to_uint(178) and u <= int_to_uint(179):
+        return true
+    if u == int_to_uint(181):
+        return true
+    if u >= int_to_uint(185) and u <= int_to_uint(186):
+        return true
+    if u >= int_to_uint(188) and u <= int_to_uint(190):
         return true
     if u >= int_to_uint(192) and u <= int_to_uint(255):
         if u != int_to_uint(215) and u != int_to_uint(247):

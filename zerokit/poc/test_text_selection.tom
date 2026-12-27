@@ -36,6 +36,11 @@ def res_vide(b: Int) -> Option[String]:
 def res_tout(b: Int) -> Option[String]:
     return Some("Q")
 
+def res_prefixe(b: Int, prefixe: String) -> Option[String]:
+    if b == 1:
+        return Some(prefixe)
+    return None
+
 # Fabrique de ligne de test : rect x=0, largeur 500, hauteur 20, rôle
 # régulier, taille 10.0 (avance 6.0 pt par unité UTF-16).
 def ligne_bloc(id: String, index_bloc: Int, ordinal: Int, debut: Option[Int], texte: String, y: Float, jointure: text_selection.JointureLigne) -> text_selection.LigneSelectable:
@@ -185,6 +190,19 @@ def main() -> Int:
     let eh6 = text_selection.maj_glisser(eh, text_selection.point(7.0, 10.0))
     verifier(not text_selection.a_selection(eh6), "G4 : maj sans drag sans effet")
     verifier(not text_selection.est_en_glisser(eh6), "G4 : maj sans drag : pas de glisser")
+    # Pendant un drag actif, un point manqué conserve ancre, tête et dragging.
+    let eh6b = text_selection.maj_glisser(eh2, text_selection.point(600.0, 500.0))
+    match text_selection.ancre_de(eh6b):
+        Some(a):
+            verifier(a == text_selection.AncreSelection(0, 4), "G4 : miss en drag conserve l'ancre")
+        None:
+            verifier(false, "G4 : ancre perdue sur miss en drag")
+    match text_selection.tete_de(eh6b):
+        Some(t):
+            verifier(t == text_selection.AncreSelection(0, 1), "G4 : miss en drag conserve la tete")
+        None:
+            verifier(false, "G4 : tete perdue sur miss en drag")
+    verifier(text_selection.est_en_glisser(eh6b), "G4 : miss en drag conserve le glisser")
     # fin_glisser conserve la selection et termine le glisser.
     let eh7 = text_selection.fin_glisser(eh2)
     verifier(not text_selection.est_en_glisser(eh7), "G4 : fin -> glisser termine")
@@ -212,8 +230,8 @@ def main() -> Int:
         None:
             let _u3 = 0
     match text_selection.hit_ancre(eh, text_selection.point(1.0, 21.0)):
-        Some(_):
-            let _u4 = 0
+        Some(a):
+            verifier(a == text_selection.AncreSelection(0, 0), "G4 : hit y=21 -> offset 0")
         None:
             verifier(false, "G4 : y=21 dans la marge elargie")
     match text_selection.hit_ancre(eh, text_selection.point(1.0, 22.0)):
@@ -349,6 +367,48 @@ def main() -> Int:
         None:
             let _u9 = 0
     verifier(not text_selection.a_selection(rsm2.etat), "G5 : selectWord sans mot : etat inchange")
+    # Sans mot sur une sélection DÉJÀ présente : le Swift conserve tout.
+    let rsm3 = text_selection.selectionner_mot(rsm.etat, text_selection.point(3.0, 50.0))
+    match rsm3.trouve:
+        Some(_):
+            verifier(false, "G5 : selectWord sans mot sur selection -> None")
+        None:
+            let _u11 = 0
+    match text_selection.ancre_de(rsm3.etat):
+        Some(a):
+            verifier(a == text_selection.AncreSelection(0, 12), "G5 : selectWord sans mot conserve l'ancre")
+        None:
+            verifier(false, "G5 : ancre perdue sans mot")
+    match text_selection.tete_de(rsm3.etat):
+        Some(t):
+            verifier(t == text_selection.AncreSelection(0, 15), "G5 : selectWord sans mot conserve la tete")
+        None:
+            verifier(false, "G5 : tete perdue sans mot")
+    verifier(text_selection.texte_selectionne(rsm3.etat, None) == "qux", "G5 : selection existante conservee")
+    # Plages Latin-1 alphanumériques relevées avec CharacterSet Swift :
+    # ª, µ, ², ³, ¹, ¼, ½, ¾ forment ici un seul mot de 8 unités.
+    let mut elatin = text_selection.selection_neuve()
+    elatin = text_selection.enregistrer_ligne(elatin, ligne_bloc("b0", 0, 0, None, "ªµ²³¹¼½¾", 0.0, text_selection.jointure_saut()))
+    match text_selection.mot_a(elatin, text_selection.point(0.0, 10.0)):
+        Some(m):
+            verifier(m.mot == "ªµ²³¹¼½¾", "G5 : mot Latin-1 etendu")
+            verifier(m.ancre == text_selection.AncreSelection(0, 0), "G5 : ancre Latin-1")
+            verifier(m.tete == text_selection.AncreSelection(0, 8), "G5 : tete Latin-1 = 8")
+            verifier(rect_egal(m.rect_pt, 0.0, 0.0, 48.0, 20.0), "G5 : rect Latin-1 = 48")
+        None:
+            verifier(false, "G5 : mot Latin-1 attendu")
+    # Une ligne vide est sautée par wordAt ; la ligne suivante reste trouvable
+    # dans leur marge commune. Son offset auto vaut 1 (separateur de la vide).
+    let mut evide = text_selection.selection_neuve()
+    evide = text_selection.enregistrer_ligne(evide, ligne_bloc("b0", 0, 0, None, "", 0.0, text_selection.jointure_saut()))
+    evide = text_selection.enregistrer_ligne(evide, ligne_bloc("b0", 0, 1, None, "ok", 20.0, text_selection.jointure_saut()))
+    match text_selection.mot_a(evide, text_selection.point(0.0, 20.0)):
+        Some(m):
+            verifier(m.mot == "ok", "G5 : wordAt saute la ligne vide")
+            verifier(m.ancre == text_selection.AncreSelection(0, 1), "G5 : offset apres ligne vide")
+            verifier(m.tete == text_selection.AncreSelection(0, 3), "G5 : tete apres ligne vide")
+        None:
+            verifier(false, "G5 : mot apres ligne vide attendu")
     let _c6 = stdout_write("G5 mots/_-selectWord : OK\n")
     # ---- G6b : mot_a avec runs styles (ligne "abcd" de G6a, rect x=100).
     let mut eg = text_selection.selection_neuve()
@@ -397,6 +457,7 @@ def main() -> Int:
     verifier(text_selection.texte_selectionne(eb2, Some(2)) == "a\nbb\ncc dd", "G7 : maxBlocks 2 -> blocs 0..1")
     verifier(text_selection.texte_selectionne(eb2, Some(1)) == "a\nbb", "G7 : maxBlocks 1 -> bloc 0 seul")
     verifier(text_selection.texte_selectionne(eb2, Some(0)) == "a\nbb", "G7 : maxBlocks 0 -> bloc 0 seul")
+    verifier(text_selection.texte_selectionne(eb2, Some(-2)) == "a\nbb", "G7 : maxBlocks negatif -> bloc 0 seul")
     # Meme plage en sens inverse : ancre (2,1), tete (0,1), puis normalisation
     # identique avant application du plafond (y compris cap = 0).
     let ebr1 = text_selection.debut_glisser(eb, text_selection.point(7.0, 90.0))
@@ -406,6 +467,9 @@ def main() -> Int:
     verifier(text_selection.texte_selectionne(ebr2, Some(0)) == "a\nbb", "G7 : maxBlocks 0 en inverse")
     # Resolveurs : Some l'emporte, None replie sur visible puis cache.
     verifier(text_selection.texte_selectionne_avec(eb2, res_xyz, None) == "a\nbb\nXYZ\ne", "G7 : resolver XYZ sur bloc 1")
+    let prefixe = "XYZ"
+    let res_capture = (b: Int) => res_prefixe(b, prefixe)
+    verifier(text_selection.texte_selectionne_avec(eb2, res_capture, None) == "a\nbb\nXYZ\ne", "G7 : resolver lambda a capture figee")
     verifier(text_selection.texte_selectionne_avec(eb2, res_vide, None) == "a\nbb\ne", "G7 : resolver vide -> bloc saute")
     # Resolver "Q" (1 unite) partout : bloc 0 s=1 f=1 -> saute ; blocs 1 et 2 -> "Q".
     verifier(text_selection.texte_selectionne_avec(eb2, res_tout, None) == "Q\nQ", "G7 : resolver court borne les tranches")
@@ -426,6 +490,21 @@ def main() -> Int:
     eb5 = text_selection.enregistrer_ligne(eb5, ligne_bloc("b0", 0, 0, None, "ZZ", 0.0, text_selection.jointure_saut()))
     eb5 = text_selection.enregistrer_ligne(eb5, ligne_bloc("b0", 0, 1, None, "bb", 20.0, text_selection.jointure_saut()))
     verifier(text_selection.texte_selectionne(eb5, None) == "Z\nbb\ncc dd\ne", "G7 : visible prime sur le cache")
+    # Setters publics anchor/head/isDragging et tri stable à offsets égaux :
+    # deux lignes avec debut explicite 0 restent dans l'ordre A puis B.
+    let mut est = text_selection.selection_neuve()
+    est = text_selection.enregistrer_ligne(est, ligne_bloc("b0", 0, 0, Some(0), "A", 0.0, text_selection.jointure_saut()))
+    est = text_selection.enregistrer_ligne(est, ligne_bloc("b0", 0, 1, Some(0), "B", 20.0, text_selection.jointure_vide()))
+    let est1 = text_selection.definir_ancre(est, Some(text_selection.AncreSelection(0, 0)))
+    let est2 = text_selection.definir_tete(est1, Some(text_selection.AncreSelection(0, 2)))
+    let est3 = text_selection.definir_glisser(est2, true)
+    verifier(text_selection.est_en_glisser(est3), "G7 : setter isDragging true")
+    verifier(text_selection.a_selection(est3), "G7 : setters ancre/tete restaurent la selection")
+    verifier(text_selection.texte_selectionne(est3, None) == "A\n", "G7 : tri stable a offsets égaux")
+    let est4 = text_selection.definir_glisser(est3, false)
+    verifier(not text_selection.est_en_glisser(est4), "G7 : setter isDragging false")
+    let est5 = text_selection.definir_ancre(est4, None)
+    verifier(not text_selection.a_selection(est5), "G7 : setter ancre None")
     # effacer : plus de selection, ancre effacee.
     let eb6 = text_selection.effacer(eb2)
     verifier(not text_selection.a_selection(eb6), "G7 : effacer sans selection")
@@ -542,6 +621,20 @@ def main() -> Int:
     let rr7 = text_selection.rects_recherche(eg3)
     verifier(array_len[flex_layout.Rect](rr7) == 1, "G9 : bc runs -> 1 occurrence")
     verifier(rect_egal(rr7[0], 111.0, 60.0, 15.0, 20.0), "G9 : bc runs = (111,60,15,20)")
+    # ÉCART 2 : pas d'équivalence canonique. La chaîne ci-dessous est NFD
+    # (U+0065 U+0301), la requête est NFC (U+00E9) : aucun match en v1.
+    let mut enfd = text_selection.selection_neuve()
+    enfd = text_selection.enregistrer_ligne(enfd, ligne_bloc("b0", 0, 0, None, "é", 0.0, text_selection.jointure_saut()))
+    let enfd1 = text_selection.definir_recherche(enfd, "é")
+    verifier(array_len[flex_layout.Rect](text_selection.rects_recherche(enfd1)) == 0, "G9 : NFD non unifie avec NFC")
+    # Reprise sans chevauchement, comme le Swift : "ll" dans "lll" ne trouve
+    # que la position 0, puis repart à 2 où il ne reste qu'une unité.
+    let mut echev = text_selection.selection_neuve()
+    echev = text_selection.enregistrer_ligne(echev, ligne_bloc("b0", 0, 0, None, "lll", 0.0, text_selection.jointure_saut()))
+    let echev1 = text_selection.definir_recherche(echev, "ll")
+    let rchev = text_selection.rects_recherche(echev1)
+    verifier(array_len[flex_layout.Rect](rchev) == 1, "G9 : recherche sans chevauchement")
+    verifier(rect_egal(rchev[0], 0.0, 0.0, 12.0, 20.0), "G9 : chevauchement rect position 0")
     let _c10 = stdout_write("G9 recherche/casse : OK\n")
     let _fin = stdout_write("test_text_selection : 10 groupes OK\n")
     return 0
