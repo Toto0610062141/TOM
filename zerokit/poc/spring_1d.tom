@@ -1,13 +1,23 @@
 # spring_1d.tom — Port TOM de ZeroKit Spring1D (ZeroKitCore/Physics/SpringPhysics.swift)
 #
 # Ressort harmonique amorti interrompible (F = -k(x - cible) - c*v),
-# intégration semi-implicite d'Euler sous-pasée (<= 2 ms par sous-pas) en
-# Float (binary64 chez TOM — miroir exact du Double de ZeroKitCore).
-# Sémantique du source Swift :
-#   - est_stable : |pos - cible| <= tol_pos et |v| <= tol_pos * 10,
-#     tol_pos = max(epsilon, |cible| * 1e-6) ; snap exact à la cible.
-#   - step : dt borné [1/240, 1/20], sous-pas = max(1, ceil(dt / 0.002)),
-#     h = dt / sous-pas, vitesse puis position mises à jour dans cet ordre.
+# intégration semi-implicite d'Euler sous-pasée en Float binary64 TOM.
+#
+# ress_init/est_stable/ress_step sont l'API HISTORIQUE du premier PoC, avec
+# son bornage dt [1/240, 1/20], conservée pour ses trois tests de régression.
+# Ce n'est PAS le step du SpringPhysics.swift actuel.
+#
+# Pour ZeroKitOverlayManager (SpringPhysics.swift, commit d1960d9),
+# ress_apple/ress_animer/ress_snap/ress_step_reference portent l'API réellement
+# utilisée par le manager : dt fini > 0 borné seulement à 0.25, sous-pas de
+# 2 ms, et Bool « encore actif ». Le Swift stocke le ressort en Double mais
+# convertit paramètres et getters en Float32. La fonction float32 ci-dessous
+# reproduit ces conversions en TOM pur (arrondi au plus proche, liens vers le
+# pair, subnormaux et débordement) afin de préserver aussi les branchements
+# discrets : nombre de sous-pas, settling et seuil de suppression à 0.01.
+# Le mode geste public du Swift n'est pas porté (écart v1).
+
+import std.math
 
 pub struct Ressort:
     position: Float
@@ -31,6 +41,58 @@ def fmin(a: Float, b: Float) -> Float:
     if a < b:
         return a
     return b
+
+# Conversion Float64 -> Float32 -> Float64, en TOM pur. Le calcul utilise
+# l'exposant binaire et un pas de 2^(e-23) (ou 2^-149 en subnormal), puis
+# arrondit la mantisse au plus proche avec égalité vers le bit pair. Les
+# puissances de deux rendues par pow sont exactes ; la division par ce pas ne
+# change que l'exposant. Cela reproduit les frontières Float32 du Swift sans
+# FFI et évite les divergences discrètes de sous-pas/seuils.
+pub def float32(x: Float) -> Float:
+    if math.is_nan(x):
+        return x
+    if math.is_inf(x):
+        return x
+    if x == 0.0:
+        return x
+    let negatif = x < 0.0
+    let mut ax = x
+    if negatif:
+        ax = -x
+    let infini = pow(10.0, 400.0)
+    # Seuil de débordement : 2^128 - 2^103. À égalité, le résultat pair est
+    # l'infini, pas la mantisse Float32 maximale (tous ses bits sont à 1).
+    let seuil_inf = pow(2.0, 128.0) - pow(2.0, 103.0)
+    if ax >= seuil_inf:
+        if negatif:
+            return -infini
+        return infini
+    let min_normal = pow(2.0, -126.0)
+    let mut pas = pow(2.0, -149.0)
+    if ax >= min_normal:
+        let estimation = float_to_int(floor(log(ax) / log(2.0)))
+        let mut e = estimation
+        let mut puissance = pow(2.0, int_to_float(e))
+        while puissance > ax:
+            e = e - 1
+            puissance = pow(2.0, int_to_float(e))
+        while pow(2.0, int_to_float(e + 1)) <= ax:
+            e = e + 1
+        pas = pow(2.0, int_to_float(e - 23))
+    let scaled = ax / pas
+    let plancher = floor(scaled)
+    let base = float_to_int(plancher)
+    let fraction = scaled - plancher
+    let mut mantisse = base
+    if fraction > 0.5:
+        mantisse = base + 1
+    if fraction == 0.5:
+        if base % 2 != 0:
+            mantisse = base + 1
+    let arrondi = int_to_float(mantisse) * pas
+    if negatif:
+        return -arrondi
+    return arrondi
 
 pub def ress_init(position: Float, cible: Float, raideur: Float, amortissement: Float, epsilon: Float) -> Ressort:
     return Ressort(position, 0.0, cible, raideur, amortissement, epsilon)
@@ -60,6 +122,66 @@ pub def ress_step(s: Ressort, dt_brut: Float) -> Ressort:
     if est_stable(apres):
         return Ressort(s.cible, 0.0, s.cible, s.raideur, s.amortissement, s.epsilon)
     return apres
+
+# Résultat de ress_step_reference : le Bool du Swift step(dt:) est conservé
+# dans une struct, avec le nouvel état valeur du ressort.
+pub struct RessortStep:
+    ressort: Ressort
+    actif: Bool
+
+def est_stable_reference(s: Ressort) -> Bool:
+    let tol_pos = fmax(float32(s.epsilon), fabs(s.cible) * 0.000001)
+    return fabs(s.position - s.cible) <= tol_pos and fabs(s.vitesse) <= tol_pos * 10.0
+
+# Miroir de Spring1D.apple(response:dampingFraction:initial:epsilon:),
+# y compris les conversions Float32 des arguments puis de k/c avant stockage
+# en Double.
+pub def ress_apple(response: Float, damping_fraction: Float, initial: Float, epsilon: Float) -> Ressort:
+    let r = float32(response)
+    let d = float32(damping_fraction)
+    let i = float32(initial)
+    let eps = float32(epsilon)
+    let omega = (2.0 * math.pi()) / fmax(r, 0.05)
+    let k = float32(omega * omega)
+    let c = float32(2.0 * d * omega)
+    return Ressort(i, 0.0, i, k, c, eps)
+
+# Miroir de animate(to:) sans impulseVelocity (non utilisé par OverlayManager).
+pub def ress_animer(s: Ressort, nouvelle_cible: Float) -> Ressort:
+    return Ressort(s.position, s.vitesse, float32(nouvelle_cible), s.raideur, s.amortissement, s.epsilon)
+
+# Miroir de snap(to:).
+pub def ress_snap(s: Ressort, valeur: Float) -> Ressort:
+    let v = float32(valeur)
+    return Ressort(v, 0.0, v, s.raideur, s.amortissement, s.epsilon)
+
+# Miroir de Spring1D.step(dt:) du commit d1960d9. À ne pas confondre avec
+# ress_step, qui conserve le bornage dt historique du premier PoC.
+pub def ress_step_reference(s: Ressort, dt_brut: Float) -> RessortStep:
+    if est_stable_reference(s):
+        let repos = Ressort(s.cible, 0.0, s.cible, s.raideur, s.amortissement, s.epsilon)
+        return RessortStep(repos, false)
+    let brut = float32(dt_brut)
+    if math.is_finite(brut) == false:
+        return RessortStep(s, true)
+    if brut <= 0.0:
+        return RessortStep(s, true)
+    let dt = fmin(0.25, brut)
+    let n = fmax(1.0, ceil(dt / 0.002))
+    let h = dt / n
+    let mut position = s.position
+    let mut vitesse = s.vitesse
+    let mut i = 0
+    while i < float_to_int(n):
+        let force = -s.raideur * (position - s.cible) - s.amortissement * vitesse
+        vitesse = vitesse + force * h
+        position = position + vitesse * h
+        i = i + 1
+    let apres = Ressort(position, vitesse, s.cible, s.raideur, s.amortissement, s.epsilon)
+    if est_stable_reference(apres):
+        let repos = Ressort(s.cible, 0.0, s.cible, s.raideur, s.amortissement, s.epsilon)
+        return RessortStep(repos, false)
+    return RessortStep(apres, true)
 
 def main() -> Int:
     # Test 1 : ressort sous-amorti (k=280, c=28 — c_crit ~ 33.5), cible 100.

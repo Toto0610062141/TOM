@@ -1,0 +1,399 @@
+# test_overlay.tom — oracles d'OverlayManager calculés depuis le Swift
+# (commit d1960d9), puis confirmés par l'exécutable /tmp/zero-overlay-oracle.
+# spring_1d.float32 reproduit les conversions Float32 du Swift : les
+# trajectoires du ressort et ses branchements discrets sont exigés exacts.
+# La tolérance 1e-6 des helpers géométriques ne sert qu'aux comparaisons de
+# rectangles ; les seuils Float32 et les comptes de pas sont testés à zéro.
+import std.math
+import flex_layout
+import overlay_manager
+import selection
+import spring_1d
+
+def verifier(cond: Bool, msg: String) -> Bool:
+    assert(cond, msg)
+    return true
+
+def proche(a: Float, b: Float, tolerance: Float) -> Bool:
+    let d = a - b
+    if d < 0.0:
+        return -d <= tolerance
+    return d <= tolerance
+
+def rect_egal(r: flex_layout.Rect, x: Float, y: Float, l: Float, h: Float) -> Bool:
+    if proche(r.x, x, 0.000001) == false:
+        return false
+    if proche(r.y, y, 0.000001) == false:
+        return false
+    if proche(r.larg, l, 0.000001) == false:
+        return false
+    return proche(r.haut, h, 0.000001)
+
+def placement_egal(p: overlay_manager.Placement, edge: Int, rx: Float, ry: Float, rw: Float, rh: Float, ax: Float, ay: Float, aw: Float, ah: Float) -> Bool:
+    if p.resolved_edge != edge:
+        return false
+    if rect_egal(p.rect, rx, ry, rw, rh) == false:
+        return false
+    if proche(p.arrow_tip.x, ax, 0.000001) == false:
+        return false
+    if proche(p.arrow_tip.y, ay, 0.000001) == false:
+        return false
+    if proche(p.available_size.larg, aw, 0.000001) == false:
+        return false
+    return proche(p.available_size.haut, ah, 0.000001)
+
+def entree_de(m: overlay_manager.OverlayManager, id: String) -> overlay_manager.EntreeOverlay:
+    match overlay_manager.entree_id(m, id):
+        Some(e):
+            return e
+        None:
+            assert(false, concat("entree absente : ", id))
+            return overlay_manager.entree_neuve(id, 0, 0, false, false, false, flex_layout.Rect(0.0, 0.0, 0.0, 0.0), None, false)
+
+def top_active_id(m: overlay_manager.OverlayManager) -> String:
+    match overlay_manager.top_active(m):
+        Some(e):
+            return e.id
+        None:
+            return ""
+
+def top_modal_id(m: overlay_manager.OverlayManager) -> String:
+    match overlay_manager.top_modal(m):
+        Some(e):
+            return e.id
+        None:
+            return ""
+
+def min_z(m: overlay_manager.OverlayManager) -> Int:
+    match overlay_manager.active_modal_min_z_order(m):
+        Some(z):
+            return z
+        None:
+            return -1
+
+def focus_egal(o: Option[String], attendu: String) -> Bool:
+    match o:
+        Some(v):
+            return v == attendu
+        None:
+            return false
+
+def focus_vide(o: Option[String]) -> Bool:
+    match o:
+        Some(_):
+            return false
+        None:
+            return true
+
+def id_egal(o: Option[String], attendu: String) -> Bool:
+    return focus_egal(o, attendu)
+
+def entree_manuelle(id: String, z: Int, focus: Option[String], dismissing: Bool) -> overlay_manager.EntreeOverlay:
+    let ressort = spring_1d.Ressort(1.0, 0.0, 1.0, 815.6697998046875, 50.26548385620117, 0.0005)
+    return overlay_manager.EntreeOverlay(id, overlay_manager.KIND_MODAL(), z, true, true, true, flex_layout.Rect(0.0, 0.0, 0.0, 0.0), focus, ressort, dismissing)
+
+def main() -> Int:
+    # G1 — défauts de present, Z-order et accesseurs (oracle Swift 1).
+    let g1a = overlay_manager.presenter_defaut(overlay_manager.manager_neuf(), "p", overlay_manager.KIND_POPOVER(), None, false)
+    let g1b = overlay_manager.presenter_defaut(g1a.manager, "d", overlay_manager.KIND_DIALOG(), Some("btn"), false)
+    let g1c = overlay_manager.presenter_defaut(g1b.manager, "t", overlay_manager.KIND_TOAST(), None, false)
+    let g1m = g1c.manager
+    verifier(g1a.entry.base_z == 2000, "G1 : z popover = 2000")
+    verifier(g1b.entry.base_z == 2200, "G1 : z dialog = 2200")
+    verifier(g1c.entry.base_z == 2400, "G1 : z toast = 2400")
+    verifier(g1a.entry.dismiss_outside and g1a.entry.dismiss_escape and g1a.entry.traps_focus, "G1 : défauts popover V/V/V")
+    verifier(g1b.entry.dismiss_outside == false and g1b.entry.dismiss_escape and g1b.entry.traps_focus, "G1 : défauts dialog F/V/V")
+    verifier(g1c.entry.dismiss_outside == false and g1c.entry.dismiss_escape == false and g1c.entry.traps_focus == false, "G1 : défauts toast F/F/F")
+    verifier(proche(overlay_manager.progress(g1a.entry), 1.0, 0.0), "G1 : non animé progress = 1")
+    verifier(overlay_manager.has_any_overlay(g1m), "G1 : hasAnyOverlay")
+    verifier(overlay_manager.has_active_modal(g1m), "G1 : hasActiveModal")
+    verifier(top_active_id(g1m) == "t", "G1 : topActive = toast")
+    verifier(top_modal_id(g1m) == "d", "G1 : topModal = dialog")
+    verifier(min_z(g1m) == 2200, "G1 : activeModalMinZOrder = 2200")
+    verifier(overlay_manager.contient_id(g1m, "t"), "G1 : contains toast")
+    let _g1 = stdout_write("G1 défauts/Z-order : OK\n")
+
+    # G2 — re-presentation : retrait/insertion, conservation rect/focus/options.
+    let g2a = overlay_manager.presenter_defaut(overlay_manager.manager_neuf(), "p", overlay_manager.KIND_POPOVER(), Some("f"), false)
+    let g2r = overlay_manager.mettre_a_jour_rect(g2a.manager, "p", flex_layout.Rect(1.0, 2.0, 3.0, 4.0))
+    let g2b = overlay_manager.presenter_defaut(g2r, "d", overlay_manager.KIND_DIALOG(), None, false)
+    let g2c = overlay_manager.presenter(g2b.manager, "p", overlay_manager.KIND_SHEET(), None, None, None, None, false)
+    let g2m = g2c.manager
+    verifier(array_len[overlay_manager.EntreeOverlay](g2m.stack) == 2, "G2 : deux entries")
+    verifier(g2m.stack[0].id == "d" and g2m.stack[1].id == "p", "G2 : ordre [d,p]")
+    verifier(g2c.entry.base_z == 2400, "G2 : z recalculé sans l'ancien = 2400")
+    verifier(g2c.entry.kind == overlay_manager.KIND_SHEET(), "G2 : kind remplacé")
+    verifier(rect_egal(g2c.entry.content_rect, 1.0, 2.0, 3.0, 4.0), "G2 : contentRect conservé")
+    verifier(focus_egal(g2c.entry.saved_focus, "f"), "G2 : focus conservé si None")
+    verifier(g2c.entry.dismiss_outside and g2c.entry.dismiss_escape and g2c.entry.traps_focus, "G2 : options conservées")
+    verifier(top_active_id(g2m) == "p" and top_modal_id(g2m) == "p" and min_z(g2m) == 2400, "G2 : p au sommet")
+    let g2d = overlay_manager.presenter_defaut(g2m, "p", overlay_manager.KIND_SHEET(), None, false)
+    verifier(focus_egal(g2d.entry.saved_focus, "f"), "G2 : None ne peut pas effacer le focus")
+    let _g2 = stdout_write("G2 ré-présentation : OK\n")
+
+    # G3 — pointer : intérieur, extérieur animé, rect vide et bords CGRect.
+    let g3a = overlay_manager.presenter(overlay_manager.manager_neuf(), "d", overlay_manager.KIND_DIALOG(), Some("btn"), Some(true), None, None, false)
+    let g3r = overlay_manager.mettre_a_jour_rect(g3a.manager, "d", flex_layout.Rect(400.0, 250.0, 480.0, 320.0))
+    let g3in = overlay_manager.pointe_enfonce(g3r, selection.Point(500.0, 300.0), true)
+    verifier(g3in.consumed == false and focus_vide(g3in.dismissed_id), "G3 : clic intérieur non consommé")
+    let g3out = overlay_manager.pointe_enfonce(g3r, selection.Point(10.0, 10.0), true)
+    verifier(g3out.consumed and id_egal(g3out.dismissed_id, "d"), "G3 : clic extérieur consommé + dismiss")
+    verifier(focus_egal(g3out.focus, "btn"), "G3 : focus rendu au top modal")
+    verifier(overlay_manager.contient_id(g3out.manager, "d") == false, "G3 : contains exclut dismissing")
+    verifier(overlay_manager.has_any_overlay(g3out.manager), "G3 : hasAny inclut dismissing")
+    verifier(overlay_manager.has_active_modal(g3out.manager) == false, "G3 : plus de modal actif")
+    verifier(top_active_id(g3out.manager) == "", "G3 : topActive vide")
+    let g3e = entree_de(g3out.manager, "d")
+    verifier(g3e.is_dismissing and proche(g3e.spring.position, 1.0, 0.0) and proche(g3e.spring.cible, 0.0, 0.0), "G3 : dismiss animé position 1 cible 0")
+    let g3b = overlay_manager.presenter(overlay_manager.manager_neuf(), "m", overlay_manager.KIND_MODAL(), Some("champ"), None, None, None, false)
+    let g3br = overlay_manager.mettre_a_jour_rect(g3b.manager, "m", flex_layout.Rect(10.0, 20.0, 100.0, 40.0))
+    let g3min = overlay_manager.pointe_enfonce(g3br, selection.Point(10.0, 20.0), false)
+    verifier(g3min.consumed == false, "G3 : bord min inclus")
+    let g3maxx = overlay_manager.pointe_enfonce(g3br, selection.Point(110.0, 20.0), false)
+    verifier(g3maxx.consumed and id_egal(g3maxx.dismissed_id, "m"), "G3 : bord max X exclu")
+    let g3maxy = overlay_manager.pointe_enfonce(g3br, selection.Point(10.0, 60.0), false)
+    verifier(g3maxy.consumed and id_egal(g3maxy.dismissed_id, "m"), "G3 : bord max Y exclu")
+    let g3near = overlay_manager.pointe_enfonce(g3br, selection.Point(109.999, 59.999), false)
+    verifier(g3near.consumed == false, "G3 : point juste avant max inclus")
+    let g3empty0 = overlay_manager.presenter_defaut(overlay_manager.manager_neuf(), "empty", overlay_manager.KIND_MODAL(), None, false)
+    let g3empty = overlay_manager.pointe_enfonce(g3empty0.manager, selection.Point(0.0, 0.0), false)
+    verifier(g3empty.consumed and id_egal(g3empty.dismissed_id, "empty"), "G3 : rect vide = extérieur")
+    # CoreGraphics standardise les dimensions négatives : elles ne sont pas
+    # vides et contains utilise min/max standardisés (oracle Swift ajouté).
+    let g3neg0 = overlay_manager.presenter_defaut(overlay_manager.manager_neuf(), "neg", overlay_manager.KIND_MODAL(), None, false)
+    let g3negw = overlay_manager.mettre_a_jour_rect(g3neg0.manager, "neg", flex_layout.Rect(110.0, 20.0, -100.0, 40.0))
+    let g3negwi = overlay_manager.pointe_enfonce(g3negw, selection.Point(20.0, 30.0), false)
+    verifier(g3negwi.consumed == false, "G3 : largeur négative standardisée, intérieur")
+    let g3negh = overlay_manager.mettre_a_jour_rect(g3neg0.manager, "neg", flex_layout.Rect(10.0, 60.0, 100.0, -40.0))
+    let g3neghi = overlay_manager.pointe_enfonce(g3negh, selection.Point(20.0, 30.0), false)
+    verifier(g3neghi.consumed == false, "G3 : hauteur négative standardisée, intérieur")
+    let g3negout = overlay_manager.pointe_enfonce(g3negw, selection.Point(200.0, 200.0), false)
+    verifier(g3negout.consumed and id_egal(g3negout.dismissed_id, "neg"), "G3 : rectangle signé, extérieur")
+    # Un dialog refuse le dismiss extérieur mais consomme quand même le clic.
+    let g3no0 = overlay_manager.presenter_defaut(overlay_manager.manager_neuf(), "no", overlay_manager.KIND_DIALOG(), None, false)
+    let g3no = overlay_manager.pointe_enfonce(g3no0.manager, selection.Point(5.0, 5.0), false)
+    verifier(g3no.consumed and focus_vide(g3no.dismissed_id), "G3 : outside=false consomme sans fermer")
+    verifier(array_len[overlay_manager.EntreeOverlay](g3no.manager.stack) == 1, "G3 : outside=false conserve l'entry")
+    let _g3 = stdout_write("G3 pointeur/CGRect : OK\n")
+
+    # G4 — transfert de focus lors d'un dismiss sous un modal supérieur.
+    let g4a = overlay_manager.presenter_defaut(overlay_manager.manager_neuf(), "lower", overlay_manager.KIND_MODAL(), Some("root_btn"), false)
+    let g4b = overlay_manager.presenter(g4a.manager, "upper", overlay_manager.KIND_DIALOG(), Some("inside_A"), None, Some(false), Some(true), false)
+    let g4d1 = overlay_manager.fermer(g4b.manager, "lower", false)
+    verifier(g4d1.trouve and focus_vide(g4d1.focus), "G4 : dismiss inférieur ne rend pas le focus")
+    verifier(focus_egal(entree_de(g4d1.manager, "upper").saved_focus, "root_btn"), "G4 : focus transféré au modal au-dessus")
+    let g4d2 = overlay_manager.fermer(g4d1.manager, "upper", false)
+    verifier(focus_egal(g4d2.focus, "root_btn"), "G4 : chaîne de focus restaurée")
+    verifier(array_len[overlay_manager.EntreeOverlay](g4d2.manager.stack) == 0, "G4 : pile finale vide")
+    # Transfert animé : sauter le toast et l'entry déjà dismissing entre la
+    # lower et le prochain modal actif au-dessus.
+    let g4x0 = overlay_manager.presenter_defaut(overlay_manager.manager_neuf(), "lower", overlay_manager.KIND_MODAL(), Some("root"), false)
+    let g4x1 = overlay_manager.presenter_defaut(g4x0.manager, "toast", overlay_manager.KIND_TOAST(), None, false)
+    let g4x2 = overlay_manager.presenter_defaut(g4x1.manager, "old", overlay_manager.KIND_MODAL(), Some("old"), false)
+    let g4x3 = overlay_manager.fermer(g4x2.manager, "old", true)
+    let g4x4 = overlay_manager.presenter_defaut(g4x3.manager, "upper", overlay_manager.KIND_MODAL(), Some("upper"), false)
+    let g4x5 = overlay_manager.fermer(g4x4.manager, "lower", true)
+    verifier(focus_vide(g4x5.focus), "G4 : dismiss animé inférieur ne rend pas le focus")
+    verifier(focus_egal(entree_de(g4x5.manager, "upper").saved_focus, "root"), "G4 : transfert animé saute toast/dismissing")
+    verifier(entree_de(g4x5.manager, "lower").is_dismissing, "G4 : lower reste dismissing après transfert")
+    let _g4 = stdout_write("G4 transfert de focus : OK\n")
+
+    # G5 — Escape protégé, ré-override, toast sauté puis dismissTop.
+    let g5a = overlay_manager.presenter(overlay_manager.manager_neuf(), "lower", overlay_manager.KIND_MODAL(), Some("bas"), None, Some(true), None, false)
+    let g5b = overlay_manager.presenter(g5a.manager, "upper", overlay_manager.KIND_MODAL(), Some("haut"), None, Some(false), Some(true), false)
+    let g5protected = overlay_manager.echap(g5b.manager, false)
+    verifier(g5protected.handled and focus_vide(g5protected.dismissed_id), "G5 : modal protégé consomme Escape")
+    verifier(array_len[overlay_manager.EntreeOverlay](g5protected.manager.stack) == 2, "G5 : niveaux inférieurs protégés")
+    let g5c = overlay_manager.presenter(g5b.manager, "upper", overlay_manager.KIND_MODAL(), None, None, Some(true), None, false)
+    let g5dismiss = overlay_manager.echap(g5c.manager, false)
+    verifier(g5dismiss.handled and id_egal(g5dismiss.dismissed_id, "upper"), "G5 : Escape dismiss l'upper")
+    verifier(focus_egal(g5dismiss.focus, "haut"), "G5 : focus upper rendu")
+    verifier(array_len[overlay_manager.EntreeOverlay](g5dismiss.manager.stack) == 1 and g5dismiss.manager.stack[0].id == "lower", "G5 : lower conservé")
+    let g5t0 = overlay_manager.presenter_defaut(overlay_manager.manager_neuf(), "modalA", overlay_manager.KIND_MODAL(), Some("root"), false)
+    let g5t1 = overlay_manager.presenter_defaut(g5t0.manager, "t", overlay_manager.KIND_TOAST(), None, false)
+    let g5skip = overlay_manager.echap(g5t1.manager, false)
+    verifier(g5skip.handled and id_egal(g5skip.dismissed_id, "modalA"), "G5 : Escape saute le toast")
+    verifier(focus_egal(g5skip.focus, "root"), "G5 : focus modalA")
+    let g5top = overlay_manager.fermer_top(g5skip.manager, false)
+    verifier(g5top.trouve and g5top.id == "t" and focus_vide(g5top.focus), "G5 : dismissTop vise le toast")
+    verifier(array_len[overlay_manager.EntreeOverlay](g5top.manager.stack) == 0, "G5 : pile vide après dismissTop")
+    let _g5 = stdout_write("G5 Escape/dismissTop : OK\n")
+
+    # G6 — dismissAll et reduceMotion.
+    let g6a = overlay_manager.presenter_defaut(overlay_manager.manager_neuf(), "a", overlay_manager.KIND_MODAL(), None, true)
+    let g6b = overlay_manager.presenter_defaut(g6a.manager, "b", overlay_manager.KIND_TOAST(), None, true)
+    let g6s1 = overlay_manager.avancer(g6b.manager, 0.001, true)
+    verifier(g6s1.actif == false, "G6 : reduceMotion rend false")
+    verifier(array_len[overlay_manager.EntreeOverlay](g6s1.manager.stack) == 2, "G6 : ouvre sans supprimer")
+    verifier(proche(g6s1.manager.stack[0].spring.position, 1.0, 0.0) and proche(g6s1.manager.stack[1].spring.position, 1.0, 0.0), "G6 : snap ouvert à 1")
+    let g6all = overlay_manager.fermer_tout(g6s1.manager, true)
+    verifier(g6all.stack[0].is_dismissing and g6all.stack[1].is_dismissing, "G6 : dismissAll marque tout")
+    verifier(proche(g6all.stack[0].spring.cible, 0.0, 0.0) and proche(g6all.stack[1].spring.cible, 0.0, 0.0), "G6 : dismissAll cible 0")
+    verifier(overlay_manager.contient_id(g6all, "a") == false and overlay_manager.contient_id(g6all, "b") == false, "G6 : contains exclut tout")
+    let g6s2 = overlay_manager.avancer(g6all, 0.001, true)
+    verifier(g6s2.actif == false and array_len[overlay_manager.EntreeOverlay](g6s2.manager.stack) == 0, "G6 : reduceMotion supprime les dismissing")
+    let g6empty = overlay_manager.fermer_tout(g6b.manager, false)
+    verifier(array_len[overlay_manager.EntreeOverlay](g6empty.stack) == 0, "G6 : dismissAll false vide aussitôt")
+    let _g6 = stdout_write("G6 dismissAll/reduceMotion : OK\n")
+
+    # G7 — ressort réel : oracle Swift positionD/velocityD après 1/120 s.
+    let g7a = overlay_manager.presenter_defaut(overlay_manager.manager_neuf(), "anim", overlay_manager.KIND_MODAL(), None, true)
+    verifier(proche(g7a.entry.spring.position, 0.0, 0.0) and proche(g7a.entry.spring.cible, 1.0, 0.0), "G7 : départ animé 0 -> 1")
+    let g7s1 = overlay_manager.avancer(g7a.manager, 1.0 / 120.0, false)
+    verifier(g7s1.actif, "G7 : actif après un pas")
+    verifier(proche(g7s1.manager.stack[0].spring.position, 0.030258536240458805, 0.0), "G7 : positionD oracle Swift")
+    verifier(proche(g7s1.manager.stack[0].spring.vitesse, 5.695730898982739, 0.0), "G7 : velocityD oracle Swift")
+    verifier(proche(overlay_manager.progress(g7s1.manager.stack[0]), 0.03025853633880615234375, 0.0), "G7 : progress passe par le getter Float32")
+    let g7s0 = overlay_manager.avancer(g7s1.manager, 0.0, false)
+    verifier(g7s0.actif, "G7 : dt=0 reste actif")
+    verifier(g7s0.manager.stack[0].spring.position == g7s1.manager.stack[0].spring.position and g7s0.manager.stack[0].spring.vitesse == g7s1.manager.stack[0].spring.vitesse, "G7 : dt=0 ne change rien")
+    let mut g7m = g7s1.manager
+    let mut g7frames = 1
+    let mut g7continuing = true
+    while g7continuing and g7frames < 1000:
+        let g7sx = overlay_manager.avancer(g7m, 1.0 / 120.0, false)
+        g7m = g7sx.manager
+        g7continuing = g7sx.actif
+        if g7continuing:
+            g7frames = g7frames + 1
+    verifier(g7frames == 43, "G7 : 43 retours actifs avant settle (oracle Swift)")
+    verifier(proche(g7m.stack[0].spring.position, 1.0, 0.0) and proche(g7m.stack[0].spring.vitesse, 0.0, 0.0), "G7 : snap final à la cible")
+    let g7d = overlay_manager.fermer(g7m, "anim", true)
+    let mut g7dm = g7d.manager
+    let mut g7dismiss_frames = 0
+    let mut g7dismiss_active = true
+    while g7dismiss_active and g7dismiss_frames < 1000:
+        let g7ds = overlay_manager.avancer(g7dm, 1.0 / 120.0, false)
+        g7dm = g7ds.manager
+        g7dismiss_active = g7ds.actif
+        g7dismiss_frames = g7dismiss_frames + 1
+    verifier(g7dismiss_frames == 22, "G7 : 22 pas de dismiss (oracle Swift)")
+    verifier(g7dismiss_active == false and array_len[overlay_manager.EntreeOverlay](g7dm.stack) == 0, "G7 : entry supprimée à position <= 0.01")
+    let g7pa = overlay_manager.presenter_defaut(overlay_manager.manager_neuf(), "same", overlay_manager.KIND_MODAL(), None, true)
+    let g7ps = overlay_manager.avancer(g7pa.manager, 1.0 / 120.0, false)
+    let g7before = g7ps.manager.stack[0].spring.position
+    let g7velocity_before = g7ps.manager.stack[0].spring.vitesse
+    let g7pr = overlay_manager.presenter_defaut(g7ps.manager, "same", overlay_manager.KIND_MODAL(), None, true)
+    verifier(proche(g7pr.entry.spring.position, g7before, 0.0), "G7 : re-present animé conserve la position")
+    verifier(proche(g7pr.entry.spring.vitesse, g7velocity_before, 0.0), "G7 : re-present animé conserve la vitesse")
+    verifier(proche(g7pr.entry.spring.cible, 1.0, 0.0) and g7pr.entry.is_dismissing == false, "G7 : re-present animé cible 1 actif")
+    let _g7 = stdout_write("G7 ressort numérique : OK\n")
+
+    # G8 — placements simples, flipping et alignements (oracles Swift 8/9).
+    let g8bottom = overlay_manager.popover_ancre_defaut(flex_layout.Rect(100.0, 100.0, 40.0, 20.0), flex_layout.Paire(80.0, 40.0), flex_layout.Paire(300.0, 300.0))
+    verifier(placement_egal(g8bottom, overlay_manager.EDGE_BOTTOM(), 80.0, 128.0, 80.0, 40.0, 120.0, 128.0, 276.0, 160.0), "G8 : bottom center")
+    let g8top = overlay_manager.popover_ancre_defaut(flex_layout.Rect(100.0, 250.0, 40.0, 20.0), flex_layout.Paire(80.0, 40.0), flex_layout.Paire(300.0, 300.0))
+    verifier(placement_egal(g8top, overlay_manager.EDGE_TOP(), 80.0, 202.0, 80.0, 40.0, 120.0, 242.0, 276.0, 230.0), "G8 : flip top")
+    let g8leading = overlay_manager.popover_ancre(flex_layout.Rect(250.0, 100.0, 40.0, 20.0), flex_layout.Paire(80.0, 40.0), flex_layout.Paire(300.0, 300.0), overlay_manager.EDGE_TRAILING(), overlay_manager.ALIGN_CENTER(), 8.0, 12.0, true)
+    verifier(placement_egal(g8leading, overlay_manager.EDGE_LEADING(), 162.0, 90.0, 80.0, 40.0, 242.0, 110.0, 230.0, 276.0), "G8 : trailing -> leading")
+    let g8start = overlay_manager.popover_ancre(flex_layout.Rect(100.0, 100.0, 40.0, 20.0), flex_layout.Paire(80.0, 40.0), flex_layout.Paire(300.0, 300.0), overlay_manager.EDGE_BOTTOM(), overlay_manager.ALIGN_START(), 8.0, 12.0, true)
+    verifier(placement_egal(g8start, overlay_manager.EDGE_BOTTOM(), 100.0, 128.0, 80.0, 40.0, 120.0, 128.0, 276.0, 160.0), "G8 : alignment start")
+    let g8end = overlay_manager.popover_ancre(flex_layout.Rect(100.0, 100.0, 40.0, 20.0), flex_layout.Paire(80.0, 40.0), flex_layout.Paire(300.0, 300.0), overlay_manager.EDGE_BOTTOM(), overlay_manager.ALIGN_END(), 8.0, 12.0, true)
+    verifier(placement_egal(g8end, overlay_manager.EDGE_BOTTOM(), 60.0, 128.0, 80.0, 40.0, 120.0, 128.0, 276.0, 160.0), "G8 : alignment end")
+    let _g8 = stdout_write("G8 placement/flipping : OK\n")
+
+    # G9 — aucun fit : égalité de scores, shrink, plancher et clamp.
+    let g9tie = overlay_manager.popover_ancre_defaut(flex_layout.Rect(130.0, 130.0, 40.0, 40.0), flex_layout.Paire(200.0, 200.0), flex_layout.Paire(300.0, 300.0))
+    verifier(placement_egal(g9tie, overlay_manager.EDGE_BOTTOM(), 50.0, 178.0, 200.0, 110.0, 150.0, 178.0, 276.0, 110.0), "G9 : égalité conserve le premier edge bottom")
+    verifier(proche(g9tie.available_size.larg, g9tie.rect.larg, 0.0) == false, "G9 : availableSize distinct de rect.size")
+    let g9nosh = overlay_manager.popover_ancre(flex_layout.Rect(130.0, 130.0, 40.0, 40.0), flex_layout.Paire(200.0, 200.0), flex_layout.Paire(300.0, 300.0), overlay_manager.EDGE_BOTTOM(), overlay_manager.ALIGN_CENTER(), 8.0, 12.0, false)
+    verifier(placement_egal(g9nosh, overlay_manager.EDGE_BOTTOM(), 50.0, 88.0, 200.0, 200.0, 150.0, 88.0, 276.0, 110.0), "G9 : shrinkToFit=false clamp origines seulement")
+    let g9floor = overlay_manager.popover_ancre_defaut(flex_layout.Rect(140.0, 140.0, 20.0, 20.0), flex_layout.Paire(200.0, 200.0), flex_layout.Paire(300.0, 300.0))
+    verifier(placement_egal(g9floor, overlay_manager.EDGE_BOTTOM(), 50.0, 168.0, 200.0, 120.0, 150.0, 168.0, 276.0, 120.0), "G9 : shrink et clamp final")
+    let g9floor48 = overlay_manager.popover_ancre_defaut(flex_layout.Rect(12.0, 12.0, 276.0, 276.0), flex_layout.Paire(200.0, 200.0), flex_layout.Paire(300.0, 300.0))
+    verifier(placement_egal(g9floor48, overlay_manager.EDGE_BOTTOM(), 50.0, 240.0, 200.0, 48.0, 150.0, 240.0, 276.0, 1.0), "G9 : plancher 48 avec disponible = 1")
+    let _g9 = stdout_write("G9 shrink/égalité/clamp : OK\n")
+
+    # G10 — grands oracles Swift supplémentaires et init availableSize nil.
+    let g10a = overlay_manager.popover_ancre_defaut(flex_layout.Rect(100.0, 100.0, 40.0, 20.0), flex_layout.Paire(80.0, 40.0), flex_layout.Paire(400.0, 300.0))
+    verifier(placement_egal(g10a, overlay_manager.EDGE_BOTTOM(), 80.0, 128.0, 80.0, 40.0, 120.0, 128.0, 376.0, 160.0), "G10 : viewport 400x300")
+    let g10b = overlay_manager.popover_ancre_defaut(flex_layout.Rect(1180.0, 780.0, 80.0, 30.0), flex_layout.Paire(240.0, 140.0), flex_layout.Paire(1280.0, 820.0))
+    verifier(placement_egal(g10b, overlay_manager.EDGE_TOP(), 1028.0, 632.0, 240.0, 140.0, 1220.0, 772.0, 1256.0, 760.0), "G10 : grand flip top")
+    let g10c = overlay_manager.popover_ancre(flex_layout.Rect(181.0, 140.0, 40.0, 24.0), flex_layout.Paire(600.0, 400.0), flex_layout.Paire(400.0, 300.0), overlay_manager.EDGE_BOTTOM(), overlay_manager.ALIGN_START(), 8.0, 12.0, true)
+    verifier(placement_egal(g10c, overlay_manager.EDGE_LEADING(), 12.0, 12.0, 161.0, 276.0, 173.0, 152.0, 161.0, 276.0), "G10 : meilleur axe leading")
+    let g10d = overlay_manager.popover_ancre(flex_layout.Rect(20.0, 80.0, 30.0, 20.0), flex_layout.Paire(50.0, 60.0), flex_layout.Paire(200.0, 150.0), overlay_manager.EDGE_TRAILING(), overlay_manager.ALIGN_END(), 5.0, 10.0, true)
+    verifier(placement_egal(g10d, overlay_manager.EDGE_TRAILING(), 55.0, 40.0, 50.0, 60.0, 55.0, 87.5, 135.0, 130.0), "G10 : trailing/end/gap5/inset10")
+    let g10signed = overlay_manager.popover_ancre_defaut(flex_layout.Rect(100.0, 100.0, -40.0, 20.0), flex_layout.Paire(80.0, 40.0), flex_layout.Paire(300.0, 300.0))
+    verifier(placement_egal(g10signed, overlay_manager.EDGE_BOTTOM(), 40.0, 128.0, 80.0, 40.0, 80.0, 128.0, 276.0, 160.0), "G10 : ancre de largeur négative standardisée")
+    let g10init = overlay_manager.placement_init(flex_layout.Rect(1.0, 2.0, 3.0, 4.0), overlay_manager.EDGE_TOP(), selection.Point(5.0, 6.0), None)
+    verifier(proche(g10init.available_size.larg, 3.0, 0.0) and proche(g10init.available_size.haut, 4.0, 0.0), "G10 : availableSize nil = rect.size")
+    let _g10 = stdout_write("G10 grands oracles : OK\n")
+
+    # G11 — frontières Float32 et branchements discrets de la revue.
+    verifier(spring_1d.float32(0.002) == 0.0020000000949949026, "G11 : float32(0.002)")
+    verifier(spring_1d.float32(0.01) == 0.009999999776482582, "G11 : float32(0.01)")
+    verifier(spring_1d.float32(0.0100000001) == 0.009999999776482582, "G11 : float32 au-dessus du seuil")
+    verifier(spring_1d.float32(0.22) == 0.2199999988079071, "G11 : float32(0.22)")
+    verifier(spring_1d.float32(0.88) == 0.8799999952316284, "G11 : float32(0.88)")
+    verifier(spring_1d.float32(1.0 / 120.0) == 0.008333333767950535, "G11 : float32(1/120)")
+    verifier(spring_1d.float32(1.000000059604644775390625) == 1.0, "G11 : tie vers le pair inférieur")
+    verifier(spring_1d.float32(1.000000178813934326171875) == 1.000000238418579, "G11 : tie vers le pair supérieur")
+    verifier(spring_1d.float32(pow(2.0, -149.0)) == pow(2.0, -149.0), "G11 : plus petit subnormal")
+    verifier(spring_1d.float32(pow(2.0, -150.0)) == 0.0, "G11 : sous-subnormal tie vers zéro pair")
+    verifier(spring_1d.float32(3.0 * pow(2.0, -150.0)) == pow(2.0, -148.0), "G11 : subnormal tie vers le pair")
+    verifier(math.is_inf(spring_1d.float32(pow(2.0, 128.0) - pow(2.0, 103.0))), "G11 : seuil de débordement vers inf")
+    verifier(spring_1d.float32(3.4028235677973362e38) == 3.4028234663852886e38, "G11 : juste sous le seuil -> Float32 max fini")
+    verifier(spring_1d.float32(-3.4028235677973366e38) == -pow(10.0, 400.0), "G11 : débordement négatif -> -inf")
+    verifier(spring_1d.float32(1.1754943508222874e-38) == 1.1754943508222875e-38, "G11 : transition subnormal/normal")
+    let g11zero_neg = spring_1d.float32(-pow(2.0, -150.0))
+    verifier(g11zero_neg == 0.0 and 1.0 / g11zero_neg == -pow(10.0, 400.0), "G11 : underflow négatif -> zéro signé")
+    verifier(math.is_nan(spring_1d.float32(sqrt(-1.0))), "G11 : NaN préservé")
+    verifier(math.is_inf(spring_1d.float32(pow(10.0, 400.0))), "G11 : infini préservé")
+    # À dt=0.002, le Float32 Swift vaut 0.0020000000949949026 : ceil impose
+    # deux sous-pas. Un calcul binary64 direct en ferait un seul.
+    let g11base = spring_1d.ress_animer(spring_1d.ress_apple(0.22, 0.88, 0.0, 0.0005), 1.0)
+    let g11dt = spring_1d.ress_step_reference(g11base, 0.002)
+    verifier(g11dt.actif, "G11 : dt=0.002 reste actif")
+    verifier(proche(g11dt.ressort.position, 0.0024053442715225052, 0.0), "G11 : trajectory à deux sous-pas, positionD")
+    verifier(proche(g11dt.ressort.vitesse, 1.5896743187278641, 0.0), "G11 : trajectory à deux sous-pas, velocityD")
+    let g11neg = spring_1d.ress_step_reference(g11base, -1.0)
+    verifier(g11neg.actif and g11neg.ressort.position == g11base.position and g11neg.ressort.vitesse == g11base.vitesse, "G11 : dt négatif sans avance")
+    let g11nan = spring_1d.ress_step_reference(g11base, sqrt(-1.0))
+    verifier(g11nan.actif and g11nan.ressort.position == g11base.position and g11nan.ressort.vitesse == g11base.vitesse, "G11 : dt NaN sans avance")
+    let g11long = spring_1d.ress_step_reference(g11base, 1.0)
+    let g11quarter = spring_1d.ress_step_reference(g11base, 0.25)
+    verifier(g11long.ressort.position == g11quarter.ressort.position and g11long.ressort.vitesse == g11quarter.ressort.vitesse, "G11 : dt borné à 0.25")
+    let g11settled = spring_1d.ress_snap(g11base, 1.0)
+    let g11settled_step = spring_1d.ress_step_reference(g11settled, sqrt(-1.0))
+    verifier(g11settled_step.actif == false and g11settled_step.ressort.position == 1.0, "G11 : settled prime sur dt NaN")
+    let g11tol = spring_1d.float32(0.0005)
+    let g11eq_pos = spring_1d.Ressort(g11tol, 0.0, 0.0, 280.0, 28.0, 0.0005)
+    let g11eq_pos_step = spring_1d.ress_step_reference(g11eq_pos, 0.0)
+    verifier(g11eq_pos_step.actif == false and g11eq_pos_step.ressort.position == 0.0, "G11 : |position-cible| == tol_pos est settled")
+    let g11outside_pos = spring_1d.Ressort(g11tol + 0.000000000001, 0.0, 0.0, 280.0, 28.0, 0.0005)
+    let g11outside_pos_step = spring_1d.ress_step_reference(g11outside_pos, 0.0)
+    verifier(g11outside_pos_step.actif, "G11 : position juste au-delà de tol_pos non settled")
+    let g11eq_vel = spring_1d.Ressort(0.0, 10.0 * g11tol, 0.0, 280.0, 28.0, 0.0005)
+    let g11eq_vel_step = spring_1d.ress_step_reference(g11eq_vel, 0.0)
+    verifier(g11eq_vel_step.actif == false and g11eq_vel_step.ressort.vitesse == 0.0, "G11 : |vitesse| == 10*tol_pos est settled")
+    let g11outside_vel = spring_1d.Ressort(0.0, 10.0 * g11tol + 0.000000000001, 0.0, 280.0, 28.0, 0.0005)
+    let g11outside_vel_step = spring_1d.ress_step_reference(g11outside_vel, 0.0)
+    verifier(g11outside_vel_step.actif, "G11 : vitesse juste au-delà de 10*tol_pos non settled")
+    # positionD=0.0100000001 est au-dessus de 0.01 en binary64, mais son
+    # getter Float32 vaut 0.009999999776482582 : Swift supprime. dt=0 rend
+    # actif=true avant suppression, donc le résultat actif avec pile vide est
+    # intentionnel et couvre aussi ce quirk de step.
+    let g11threshold_spring = spring_1d.Ressort(0.0100000001, 1.0, 1.0, 815.6697998046875, 50.26548385620117, 0.0005)
+    let g11threshold_entry = overlay_manager.EntreeOverlay("seuil", overlay_manager.KIND_MODAL(), 2000, true, true, true, flex_layout.Rect(0.0, 0.0, 0.0, 0.0), None, g11threshold_spring, true)
+    let mut g11threshold_stack = array_new[overlay_manager.EntreeOverlay]()
+    g11threshold_stack = array_push[overlay_manager.EntreeOverlay](g11threshold_stack, g11threshold_entry)
+    let g11threshold = overlay_manager.avancer(overlay_manager.OverlayManager(g11threshold_stack), 0.0, false)
+    verifier(g11threshold.actif, "G11 : actif=true avant suppression")
+    verifier(array_len[overlay_manager.EntreeOverlay](g11threshold.manager.stack) == 0, "G11 : seuil Float32 supprime l'entry")
+    # stack est public en TOM : fermer_top doit fermer l'index actif choisi,
+    # pas rechercher à nouveau le dernier ID dupliqué.
+    let mut g11dup_stack = array_new[overlay_manager.EntreeOverlay]()
+    g11dup_stack = array_push[overlay_manager.EntreeOverlay](g11dup_stack, entree_manuelle("x", 2000, Some("first"), false))
+    g11dup_stack = array_push[overlay_manager.EntreeOverlay](g11dup_stack, entree_manuelle("x", 2200, Some("second"), true))
+    let g11dup = overlay_manager.fermer_top(overlay_manager.OverlayManager(g11dup_stack), false)
+    verifier(g11dup.trouve and focus_egal(g11dup.focus, "first"), "G11 : duplicate fermé par index et focus exact")
+    verifier(array_len[overlay_manager.EntreeOverlay](g11dup.manager.stack) == 1 and g11dup.manager.stack[0].is_dismissing, "G11 : duplicate dismissing conservé")
+    verifier(focus_egal(g11dup.manager.stack[0].saved_focus, "second"), "G11 : focus du duplicate conservé")
+    # Formule Swift sur pile non vide : max(baseZOrder)+200, même si max<1800.
+    let mut g11z_stack = array_new[overlay_manager.EntreeOverlay]()
+    g11z_stack = array_push[overlay_manager.EntreeOverlay](g11z_stack, entree_manuelle("low", 0, None, false))
+    let g11z = overlay_manager.presenter_defaut(overlay_manager.OverlayManager(g11z_stack), "new", overlay_manager.KIND_TOAST(), None, false)
+    verifier(g11z.entry.base_z == 200, "G11 : prochain Z = max(0)+200 sur pile manuelle")
+    let _g11 = stdout_write("G11 Float32/branchements discrets : OK\n")
+    let _fin = stdout_write("test_overlay : 11 groupes OK\n")
+    return 0
