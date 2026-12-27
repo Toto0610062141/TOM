@@ -1,0 +1,39 @@
+# ansi.tom — retire les séquences d'échappement ANSI d'une chaîne.
+#
+# Le mode texte peint avec des séquences (« ESC [ 1 m » pour le gras, « 7 m »
+# pour l'inverse) ; la fenêtre, elle, veut le texte nu et le style à part. Ce
+# module isole cette conversion, pour qu'elle se teste sans réseau ni écran.
+
+import std.text
+
+# Retire les séquences ANSI (« ESC [ … lettre ») d'une ligne du mode texte.
+# Les frontières de coupe sont toujours des octets ASCII (ESC, lettre), donc
+# la copie par plages ne peut pas casser un caractère UTF-8 — ce qu'une copie
+# octet par octet faisait (« ê » redevenait deux octets isolés).
+pub pure def sans_sequences(s: String) -> String:
+    let n = byte_len(s)
+    let mut out = ""
+    let mut debut = 0
+    let mut i = 0
+    while i < n:
+        if byte_at(s, i) == 27:
+            if i > debut:
+                out = concat(out, text.slice(s, debut, i - debut))
+            let mut j = i + 1
+            if j < n and byte_at(s, j) == 91:
+                j = j + 1
+                let mut fini = false
+                while j < n and not fini:
+                    let d = byte_at(s, j)
+                    if (d >= 65 and d <= 90) or (d >= 97 and d <= 122):
+                        fini = true
+                    j = j + 1
+                i = j
+            else:
+                i = j
+            debut = i
+        else:
+            i = i + 1
+    if debut < n:
+        out = concat(out, text.slice(s, debut, n - debut))
+    return out

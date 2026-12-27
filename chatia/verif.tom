@@ -21,6 +21,11 @@ import noyau.magasin
 import noyau.reglages
 import noyau.client
 import noyau.reseau
+import affichage.ecran
+import affichage.ordre
+import affichage.palette
+import affichage.peintre
+import affichage.rendu
 
 pub struct Bilan:
     controles: Int
@@ -371,6 +376,7 @@ def main() -> Int:
     b = fusionner(b, groupe_magasin(racine))
     b = fusionner(b, groupe_reglages(racine))
     b = fusionner(b, groupe_client())
+    b = verifier_peinture(b)
     if port != "":
         b = fusionner(b, groupe_reseau(port))
     else:
@@ -389,6 +395,31 @@ def contient_id(ids: Array[String], valeur: String) -> Bool:
             return true
         i = i + 1
     return false
+
+# ---------- Peinture de la fenêtre ----------
+
+# L'image de l'écran est une liste d'ordres pure : on la vérifie sans écran,
+# puis on en écrit un PNG (avec l'hôte Cocoa) pour la regarder.
+def verifier_peinture(entrant: Bilan) -> Bilan:
+    let mut b = entrant
+    let e = ecran.nouvel_ecran("/tmp/chatia-verif-peinture")
+    let ordres = peintre.presentation(e, 80, 24)
+    b = verifier(b, array_len[ordre.Ordre](ordres) > 6, "ordres de peinture produits")
+    let fond = ordres[0]
+    b = verifier(b, fond.genre == ordre.RECTANGLE(), "le fond est peint d'abord")
+    b = verifier(b, fond.largeur == 80.0 and fond.hauteur == 24.0, "fond à la taille de l'écran")
+    b = verifier(b, peintre.couleur("⚠ attention", rendu.STYLE_GRAS()) == palette.ERREUR(),
+        "avertissement en rouge")
+    b = verifier(b, peintre.couleur("corps", rendu.STYLE_NORMAL()) == palette.TEXTE(),
+        "corps de texte clair")
+    let bandes = ecran.bandes_pour(80, 24)
+    b = verifier(b, bandes.entete + bandes.fil_hauteur <= 24, "bandes dans l'écran")
+    b = verifier(b, bandes.saisie >= bandes.fil_debut, "saisie sous le fil")
+    let petit = ecran.bandes_pour(40, 12)
+    b = verifier(b, petit.entete + petit.fil_hauteur <= 12, "bandes d'un petit écran")
+    let entete = peintre.titre(e)
+    b = verifier(b, chaines.contient(entete, "ChatIA"), "titre présent")
+    return b
 
 def fusionner(a: Bilan, c: Bilan) -> Bilan:
     return Bilan(a.controles + c.controles, a.echecs + c.echecs)

@@ -1,0 +1,36 @@
+# palette.tom — les couleurs de la fenêtre, en 0xRRGGBB.
+#
+# Une seule palette, sombre, lisible de jour comme de nuit : contrastes AA sur
+# le fond. Le mode texte n'en a pas besoin (le terminal impose ses couleurs) ;
+# la fenêtre, elle, choisit les siennes ici, pour que tout hôte graphique
+# peigne exactement les mêmes teintes.
+
+pub pure def FOND() -> Int:
+    return 725021   # 0x0B101D
+
+pub pure def SURFACE() -> Int:
+    return 1449000   # 0x161C28
+
+pub pure def SURFACE_HAUTE() -> Int:
+    return 1975860   # 0x1E2634
+
+pub pure def TRAIT() -> Int:
+    return 3357770   # 0x333C4A
+
+pub pure def TEXTE() -> Int:
+    return 15262938   # 0xE8E4DA
+
+pub pure def DISCRET() -> Int:
+    return 9081766   # 0x8A93A6
+
+pub pure def ACCENT() -> Int:
+    return 15049018   # 0xE5A13A
+
+pub pure def ERREUR() -> Int:
+    return 15037558   # 0xE57476
+
+pub pure def CODE_FOND() -> Int:
+    return 1053983   # 0x10151F
+
+pub pure def SELECTION() -> Int:
+    return 2898510   # 0x2C3A4E

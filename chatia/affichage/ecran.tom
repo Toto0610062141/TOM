@@ -86,16 +86,22 @@ pub struct Bandes:
     hauteur: Int
 
 pub def bandes() -> Bandes:
-    let l = terminal.largeur()
-    let h = terminal.hauteur()
+    return bandes_pour(terminal.largeur(), terminal.hauteur())
+
+# Mêmes bandes pour une taille donnée : le rendu graphique ne dépend ainsi
+# pas du terminal, et la géométrie se vérifie hors écran.
+pub def bandes_pour(l: Int, h: Int) -> Bandes:
     let interligne = 2
     let racine = racine_layout()
     let resolu = flex_layout.calculer(racine, int_to_float(l) * POINTS_PAR_COLONNE(),
         int_to_float(h) * POINTS_PAR_COLONNE(), false)
     let entete = ligne_de(resolu, 0.0)
+    let haut_entete = hauteur_de(resolu, 0.0)
     let fil = hauteur_de(resolu, 1.0)
     let bas = ligne_de(resolu, 2.0)
-    return Bandes(entete, entete + fil, fil, bas, h - 1, l, h - 1 + interligne - 1)
+    # Le fil commence sous l'en-tête, pas à la fin de sa propre hauteur : le
+    # cadre résolu donne la taille du fil, pas sa position.
+    return Bandes(entete, entete + haut_entete, fil, bas, h - 1, l, h - 1 + interligne - 1)
 
 # La bande verticale : en-tête (1 ligne), fil (le reste), bas (3 lignes).
 def racine_layout() -> flex_layout.Boite:
@@ -436,14 +442,15 @@ pure def nom_style(s: Int) -> String:
 pub def lignes_aide(largeur: Int) -> Array[String]:
     let mut out = array_new[String]()
     out = array_push[String](out, titre_panneau("Aide — Échap ferme", largeur))
-    out = array_push[String](out, "  Entrée        envoyer (ou aller à la ligne avec Maj-Entrée impossible ici)")
+    out = array_push[String](out, "  Entrée        envoyer")
     out = array_push[String](out, "  ^C            arrêter la réponse, ou quitter si rien ne tourne")
     out = array_push[String](out, "  ^N / ^P       message suivant / précédent")
     out = array_push[String](out, "  c             conversations (n nouvelle, Entrée ouvre, x supprime)")
     out = array_push[String](out, "  m             choisir l'IA ; k saisir une clé")
     out = array_push[String](out, "  s             réglages")
     out = array_push[String](out, "  ^L            redessiner")
-    out = array_push[String](out, "  ^D            quitter")
+    out = array_push[String](out, "  ^D            quitter (dans la fenêtre : ⌘Q)")
+    out = array_push[String](out, "  molette       faire défiler le fil")
     return out
 
 pub def lignes_saisie_cle(e: Ecran, largeur: Int) -> Array[String]:

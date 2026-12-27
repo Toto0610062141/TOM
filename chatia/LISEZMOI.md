@@ -42,6 +42,58 @@ Prérequis : le C du dépôt compile avec clang (macOS ou Linux) ; libcurl est
 chargée à l'exécution (`dlopen`), donc **aucune option de liaison
 supplémentaire** n'est nécessaire.
 
+## La fenêtre (rendu graphique)
+
+ChatIA a deux écrans pour le même état : le terminal (par défaut) et une
+fenêtre Cocoa dessinée avec CoreText et Core Graphics.
+
+![Aperçu de la fenêtre](apercu-fenetre.png)
+
+```sh
+# la fenêtre : Objective-C de l'hôte + Cocoa
+TOM_CC="clang -framework Cocoa" ../build/tomc build main.tom \
+    --link natif/chatia_reseau.c --link natif/chatia_terminal.c \
+    --link natif/chatia_fenetre.m -o /tmp/chatia-fen
+/tmp/chatia-fen --fenetre
+```
+
+L'architecture tient en trois marches, et c'est ce qui rend le rendu
+portable :
+
+1. **l'état** (`affichage/ecran.tom`) est commun, géométrie comprise : les
+   bandes (en-tête, fil, saisie, statut) viennent de ZeroKit `flex_layout`
+   via `ecran.bandes_pour(largeur, hauteur)` — le terminal et la fenêtre
+   calculent donc la même mise en page ;
+2. **la liste d'ordres** (`affichage/ordre.tom`, remplie par
+   `affichage/peintre.tom`) est pure : rectangles, arrondis, textes stylés,
+   curseur, en unités de cellule. Elle se teste hors écran ;
+3. **l'hôte** (`natif/chatia_fenetre.m`) exécute ces ordres. Un hôte Windows
+   (Win32/GDI) peindrait la même liste à l'identique : le rendu ne dépend
+   plus de la plateforme, seulement du peintre.
+
+L'hôte mesure une police **à chasse fixe** (13 pt, `monospacedSystemFont`) :
+une cellule = une avance de caractère, donc la géométrie en colonnes de
+ZeroKit tombe exactement, sans mesure de texte à chaque image. Il fournit
+aussi le clavier (mêmes codes que `affichage/terminal.tom`, si bien que
+`main.tom` traite les deux écrans avec le même code), la molette, le
+redimensionnement, ⌘V, ⌘Q, et un curseur qui clignote.
+
+Deux chemins de vérification, sans écran et sans permission de capture :
+
+```sh
+/tmp/chatia-fen --dossier /tmp/x --image ecran.png      # ordres -> PNG
+/tmp/chatia-fen --dossier /tmp/x --fenetre --capture f.png   # la vraie vue
+/tmp/chatia-fen --dossier /tmp/x --essai-fenetre        # 9 correspondances
+```
+
+`--image` accepte `--panneau c|m|s|?`, `--brouillon "texte"`, `--colonnes`,
+`--lignes` : c'est ainsi que les captures du `LISEZMOI` ont été faites.
+
+Limites de la première version : pas d'IME (les langues à composition ne
+sont pas saisissables), sélection de texte et copie non implémentées, pas
+de thème clair, et le texte est à chasse fixe (le Markdown gras/italique
+change de graisse, pas de famille).
+
 ## Faire un DMG tout prêt
 
 ```sh
@@ -88,6 +140,8 @@ réponse en flux réelle.
 | Fichier | Rôle | Original Java |
 |---|---|---|
 | `empaqueter.sh` · `outils/icone.py` | DMG installable : binaire universel, `ChatIA.app`, icône | (absent de l'original) |
+| `affichage/ordre.tom` · `affichage/palette.tom` · `affichage/peintre.tom` | liste d'ordres de peinture, couleurs, peinture de l'écran | `VueMessage.java`, `RenduMarkdown.java`, `Ui.java` |
+| `affichage/fenetre.tom` · `natif/chatia_fenetre.m` | hôte Cocoa : fenêtre, CoreText, clavier, molette, capture | `MainActivity.java` (vue) |
 | `noyau/arguments.tom` | lecture des `--drapeaux` de la ligne de commande | (lecture d'`argv` dans `MainActivity`) |
 | `noyau/chaines.tom` | lignes, remplacement, coupes UTF-8 sûres | (outils dispersés) |
 | `noyau/fournisseurs.tom` | catalogue des IA gratuites, filtres, noms courts | `Fournisseur.java` |

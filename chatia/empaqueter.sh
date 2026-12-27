@@ -5,10 +5,12 @@
 #   ./empaqueter.sh 3.1          → dist/ChatIA-3.1-universal.dmg
 #
 # Le DMG contient « ChatIA.app », à glisser dans Applications : double-clic,
-# et l'écran de ChatIA s'ouvre dans une fenêtre Terminal (ChatIA est un
-# programme en mode texte ; le Terminal est son écran, il n'a pas de fenêtre
-# Cocoa). Le binaire est universel (arm64 + x86_64) : Mac Intel comme Mac
-# Apple silicon. libcurl est chargée à l'exécution, rien d'autre à installer.
+# et ChatIA s'ouvre dans une vraie fenêtre (Cocoa, rendu CoreText). Le binaire
+# est universel (arm64 + x86_64) : Mac Intel comme Mac Apple silicon. libcurl
+# est chargée à l'exécution, rien d'autre à installer.
+#
+# Le mode texte reste disponible : « ChatIA.app/Contents/MacOS/chatia-bin
+# --texte » (utile par ssh, ou pour les copies d'écran de terminal).
 #
 # Limite connue : la signature est ad hoc, sans notarisation. Au premier
 # lancement d'un DMG téléchargé, macOS demande une confirmation (clic droit →
@@ -39,8 +41,9 @@ mkdir -p "$travail" "$dist"
 
 echo "1/6 · compilation arm64 et x86_64"
 for arch in arm64 x86_64; do
-    TOM_CC="clang -arch $arch" "$tomc" build main.tom --backend c11 \
+    TOM_CC="clang -arch $arch -framework Cocoa" "$tomc" build main.tom --backend c11 \
         --link natif/chatia_reseau.c --link natif/chatia_terminal.c \
+        --link natif/chatia_fenetre.m \
         -o "$travail/chatia-$arch" >/dev/null
 done
 
@@ -53,13 +56,13 @@ app="$travail/ChatIA.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 mv "$travail/chatia-bin" "$app/Contents/MacOS/chatia-bin"
 
-# Le lanceur ouvre une fenêtre Terminal sur le binaire. « open -a » ne
-# demande aucune autorisation d'automatisation, contrairement à osascript.
+# Le lanceur ouvre ChatIA dans sa fenêtre. « open -a » ne demande aucune
+# autorisation d'automatisation, contrairement à osascript.
 cat > "$app/Contents/MacOS/ChatIA" <<'LANCEUR'
 #!/bin/sh
-# ChatIA.app — ouvre ChatIA dans une fenêtre Terminal.
+# ChatIA.app — ouvre ChatIA dans sa fenêtre Cocoa.
 ici=$(cd "$(dirname "$0")" && pwd)
-exec /usr/bin/open -a Terminal "$ici/chatia-bin"
+exec "$ici/chatia-bin" --fenetre
 LANCEUR
 chmod +x "$app/Contents/MacOS/ChatIA"
 
@@ -121,12 +124,13 @@ mkdir -p "$etape"
 cp -R "$app" "$etape/ChatIA.app"
 ln -s /Applications "$etape/Applications"
 cat > "$etape/Lisez-moi.txt" <<'NOTE'
-ChatIA — application en mode texte
-==================================
+ChatIA — application macOS
+==========================
 
 Installer : glisser ChatIA.app dans le dossier Applications, puis ouvrir
-l'application. Une fenêtre Terminal s'ouvre sur ChatIA : l'écran de ChatIA
-est le Terminal, le programme n'a pas de fenêtre Cocoa.
+l'application. ChatIA s'ouvre dans sa propre fenêtre : fil des messages à
+bulles, saisie, panneaux (IA, conversations, réglages, aide), défilement à
+la molette, redimensionnement.
 
 Premier lancement : l'application est signée ad hoc, sans notarisation.
 macOS peut refuser de l'ouvrir (« développeur non identifié »). Deux
@@ -134,9 +138,10 @@ clics droit → « Ouvrir », ou bien dans le Terminal :
 
     xattr -dr com.apple.quarantine /Applications/ChatIA.app
 
-Touches : Entrée envoie ; ^C arrête une réponse en cours, puis quitte ;
-^D quitte ; ^L efface l'écran ; « m » change d'IA ; « c » conversations ;
-« s » réglages ; « ? » aide.
+Fenêtre : Entrée envoie ; ^C arrête une réponse en cours, puis quitte ;
+⌘Q quitte ; ⌘V colle ; molette fait défiler ; « m » change d'IA ;
+« c » conversations ; « s » réglages ; « ? » aide.
+Mode texte (par ssh) : chatia-bin --texte
 
 Sans clé, le fournisseur « Découverte » répond déjà. Les conversations
 sont écrites dans ~/.chatia, en JSON lisible.

@@ -11,6 +11,9 @@ import noyau.roles
 import affichage.rendu
 import affichage.terminal
 import affichage.ecran
+import affichage.fenetre
+import affichage.ordre
+import affichage.peintre
 
 import zerokit.poc.tampon_texte
 
@@ -31,6 +34,179 @@ import zerokit.poc.tampon_texte
 def ecrire_tout(texte: String):
     let _r = terminal.ecrire(texte)
 
+
+# ---------- Contrôle du clavier de la fenêtre ----------
+
+# Fait passer des frappes par le vrai chemin (NSEvent -> keyDown:) et vérifie
+# les codes rendus : ce que main.traiter attend, exactement.
+def essai_fenetre() -> Int:
+    let _ouvert = fenetre.ouvrir("ChatIA — contrôle", 60, 12)
+    let mut echecs = 0
+    echecs = attendre_touche(115, 1, 0, "lettre « s »")
+    echecs = echecs + attendre_touche(13, 1008, 0, "Entrée")
+    echecs = echecs + attendre_touche(9, 1009, 0, "Tabulation")
+    echecs = echecs + attendre_touche(127, 1010, 0, "Effacer")
+    echecs = echecs + attendre_touche(27, 1012, 0, "Échap")
+    echecs = echecs + attendre_touche(3, 1013, 0, "Ctrl-C")
+    echecs = echecs + attendre_touche(63232, 1000, 0, "Flèche haut")
+    echecs = echecs + attendre_touche(63233, 1001, 0, "Flèche bas")
+    echecs = echecs + attendre_touche(113, 2004, 1048576, "⌘Q")
+    let _r = stdout_write(concat(concat("contrôles clavier : ", chaines.nombre(9 - echecs)),
+        " sur 9\n"))
+    fenetre.fermer()
+    if echecs == 0:
+        return 0
+    return 1
+
+def attendre_touche(point: Int, attendu: Int, drapeaux: Int, etiquette: String) -> Int:
+    let recu = fenetre.simuler(point, drapeaux)
+    let _r = stdout_write(concat(concat("  ", etiquette), concat(" → ",
+        chaines.nombre(recu))))
+    if recu == attendu:
+        let _n = stdout_write("  ok\n")
+        return 0
+    let _n = stdout_write(concat(concat("  ÉCHEC (attendu ", chaines.nombre(attendu)), ")\n"))
+    return 1
+
+# ---------- Mode fenêtre ----------
+
+# Empreinte de l'état : identique ⇒ rien à repeindre. Peindre à chaque tour
+# coûterait 10 images par seconde pour rien.
+def empreinte(e: ecran.Ecran, colonnes: Int, lignes: Int) -> String:
+    let n = conversation.nombre_messages(e.conversation)
+    let mut fin = ""
+    if n > 0:
+        fin = e.conversation.messages[n - 1].texte
+    let mut morceaux = array_new[String]()
+    morceaux = array_push[String](morceaux, chaines.nombre(n))
+    morceaux = array_push[String](morceaux, chaines.nombre(byte_len(fin)))
+    morceaux = array_push[String](morceaux, chaines.nombre(e.defilement))
+    morceaux = array_push[String](morceaux, drapeau(e.suivi))
+    morceaux = array_push[String](morceaux, chaines.nombre(e.curseur))
+    morceaux = array_push[String](morceaux,
+        chaines.nombre(byte_len(tampon_texte.texte_complet(e.saisie))))
+    morceaux = array_push[String](morceaux, code_panneau(e.panneau))
+    morceaux = array_push[String](morceaux, chaines.nombre(e.choix))
+    morceaux = array_push[String](morceaux, chaines.nombre(colonnes))
+    morceaux = array_push[String](morceaux, chaines.nombre(lignes))
+    morceaux = array_push[String](morceaux, drapeau(e.en_cours))
+    morceaux = array_push[String](morceaux, e.message)
+    morceaux = array_push[String](morceaux, e.message_action)
+    return chaines.joint(morceaux, "|")
+
+pure def drapeau(v: Bool) -> String:
+    if v:
+        return "1"
+    return "0"
+
+pure def code_panneau(p: ecran.Panneau) -> String:
+    match p:
+        Conversations:
+            return "c"
+        ChoixIa:
+            return "m"
+        Reglages:
+            return "s"
+        Aide:
+            return "?"
+        SaisieCle:
+            return "k"
+        _:
+            return "-"
+
+# Une image de l'écran dans un PNG : vérification sans écran.
+def rendre_image(e0: ecran.Ecran, chemin: String) -> Int:
+    let mut e = e0
+    # La conversation la plus récente du dossier, pour photographier du vrai.
+    let toutes = magasin.trier(magasin.toutes(e.magasin))
+    if array_len[conversation.Conversation](toutes) > 0:
+        e.conversation = toutes[0]
+    let panneau = argument_de("--panneau", "")
+    if panneau != "":
+        e = commande(e, panneau)
+    let brouillon = argument_de("--brouillon", "")
+    if brouillon != "":
+        e.saisie = tampon_texte.tampon_initial(brouillon)
+        e.curseur = tampon_texte.longueur_utf16(e.saisie)
+    let colonnes = nombre_argument("--colonnes", 104)
+    let lignes = nombre_argument("--lignes", 32)
+    let ordres = peintre.presentation(e, colonnes, lignes)
+    if a_un_argument("--ordres"):
+        let mut i = 0
+        while i < array_len[ordre.Ordre](ordres):
+            let o = ordres[i]
+            let _d = stdout_write(concat(concat(to_string(o.genre), " x="),
+                concat(float_to_string(o.x), concat(" y=", concat(float_to_string(o.y),
+                concat(" l=", concat(float_to_string(o.largeur), concat(" h=",
+                concat(float_to_string(o.hauteur), concat(" : ", o.texte))))))))))
+            let _n = stdout_write("\n")
+            i = i + 1
+    let ok = fenetre.rendre_png(ordres, chemin, colonnes, lignes, 2)
+    if not ok:
+        let _r = stdout_write(concat(concat("impossible d'écrire ", chemin), "\n"))
+        return 1
+    let _r = stdout_write(concat(concat("image écrite : ", chemin), "\n"))
+    return 0
+
+def nombre_argument(quoi: String, defaut: Int) -> Int:
+    let brut = argument_de(quoi, "")
+    if brut == "":
+        return defaut
+    match parse_int(brut):
+        Ok(v):
+            return v
+        Err(_):
+            return defaut
+
+# La boucle de la fenêtre : mêmes états, mêmes touches que le terminal, mais
+# les événements viennent de Cocoa et la peinture passe par le peintre.
+# Reprend la conversation la plus récente : une fenêtre qui s'ouvre sur un
+# fil vide alors que le disque en contient serait une régression par rapport
+# au terminal, où l'on retrouve ses échanges par le panneau « c ».
+def reprendre(e0: ecran.Ecran) -> ecran.Ecran:
+    let mut e = e0
+    let toutes = magasin.trier(magasin.toutes(e.magasin))
+    if array_len[conversation.Conversation](toutes) > 0:
+        e.conversation = toutes[0]
+    return e
+
+def boucle_fenetre(e0: ecran.Ecran) -> Int:
+    let _ouvert = fenetre.ouvrir("ChatIA", 104, 32)
+    let mut e = reprendre(e0)
+    let mut vue = "<rien>"
+    let mut vivant = true
+    while vivant:
+        let colonnes = fenetre.colonnes()
+        let lignes = fenetre.lignes()
+        let marque = empreinte(e, colonnes, lignes)
+        if marque != vue:
+            fenetre.jouer(peintre.presentation(e, colonnes, lignes))
+            vue = marque
+        let capture = argument_de("--capture", "")
+        if capture != "" and marque != "":
+            let ok = fenetre.capturer(capture)
+            if ok:
+                let _r = stdout_write(concat("fenêtre capturée : ", capture))
+                let _n = stdout_write("\n")
+            vivant = false
+            vue = marque
+            let _c = capture
+        let evenement = fenetre.sonder()
+        if evenement == fenetre.MOLETTE():
+            e = defiler(e, -fenetre.molette())
+        elif evenement == fenetre.FERMETURE() or evenement == fenetre.QUITTER():
+            vivant = false
+        elif evenement != fenetre.RIEN() and evenement != fenetre.REDIMENSION():
+            let sortie = traiter(e, evenement, fenetre.texte())
+            e = sortie.ecran
+            vivant = not sortie.quitter
+        if e.en_cours:
+            let avant = conversation.nombre_messages(e.conversation)
+            e = avancer_flux(e)
+            e = apres_flux(e, avant)
+    fenetre.fermer()
+    return 0
+
 def main() -> Int:
     if demande_verif():
         let _r = stdout_write("Utilise verif.tom pour la vérification (voir LISEZMOI).\n")
@@ -39,6 +215,12 @@ def main() -> Int:
     let racine = dossier_donnees(dossier)
     let _cree = create_dir(racine)
     let mut e = ecran.nouvel_ecran(racine)
+    if a_un_argument("--essai-fenetre"):
+        return essai_fenetre()
+    if a_un_argument("--fenetre"):
+        return boucle_fenetre(e)
+    if argument_de("--image", "") != "":
+        return rendre_image(e, argument_de("--image", ""))
     terminal.mode_brut()
     terminal.curseur_visible(false)
     let mut precedent = ""
@@ -51,7 +233,7 @@ def main() -> Int:
             precedent = rendu
         let touche = terminal.lire()
         if touche != terminal.RIEN():
-            let sortie = traiter(e, touche)
+            let sortie = traiter(e, touche, terminal.dernier_caractere())
             e = sortie.ecran
             vivant = not sortie.quitter
         if e.en_cours:
@@ -96,7 +278,7 @@ def base_essai() -> String:
 
 # ---------- Touches ----------
 
-def traiter(e: ecran.Ecran, touche: Int) -> Sortie:
+def traiter(e: ecran.Ecran, touche: Int, caractere: String) -> Sortie:
     if touche == terminal.FIN_ENTREE():
         if e.en_cours:
             return rester(e)
@@ -112,21 +294,21 @@ def traiter(e: ecran.Ecran, touche: Int) -> Sortie:
         return rester(fermer_panneau(e))
     match e.panneau:
         SaisieCle:
-            return rester(traiter_saisie_cle(e, touche))
+            return rester(traiter_saisie_cle(e, touche, caractere))
         Conversations:
-            return rester(traiter_conversations(e, touche))
+            return rester(traiter_conversations(e, touche, caractere))
         ChoixIa:
-            return rester(traiter_ia(e, touche))
+            return rester(traiter_ia(e, touche, caractere))
         Reglages:
-            return rester(traiter_reglages(e, touche))
+            return rester(traiter_reglages(e, touche, caractere))
         Aide:
             if touche == terminal.ENTREE():
                 return rester(fermer_panneau(e))
             return rester(e)
         _:
-            return sortie_defaut(e, touche)
+            return sortie_defaut(e, touche, caractere)
 
-def sortie_defaut(e: ecran.Ecran, touche: Int) -> Sortie:
+def sortie_defaut(e: ecran.Ecran, touche: Int, caractere: String) -> Sortie:
     if touche == terminal.CTRL_C():
         if e.en_cours:
             return rester(arreter(e))
@@ -150,7 +332,7 @@ def sortie_defaut(e: ecran.Ecran, touche: Int) -> Sortie:
     if touche == terminal.CTRL_P():
         return rester(defiler(e, -1))
     if touche == terminal.CARACTERE():
-        return rester(saisir(e, terminal.dernier_caractere()))
+        return rester(saisir(e, caractere))
     return rester(e)
 
 # ---------- Saisie ----------
@@ -257,7 +439,7 @@ def deplacer_choix(e: ecran.Ecran, pas: Int, maximum: Int) -> ecran.Ecran:
     out.choix = c
     return out
 
-def traiter_conversations(e: ecran.Ecran, touche: Int) -> ecran.Ecran:
+def traiter_conversations(e: ecran.Ecran, touche: Int, caractere: String) -> ecran.Ecran:
     if touche == terminal.HAUT():
         return deplacer_choix(e, -1, array_len[conversation.Conversation](e.volet) - 1)
     if touche == terminal.BAS():
@@ -265,7 +447,7 @@ def traiter_conversations(e: ecran.Ecran, touche: Int) -> ecran.Ecran:
     if touche == terminal.ENTREE():
         return ouvrir_conversation(e)
     if touche == terminal.CARACTERE():
-        let t = terminal.dernier_caractere()
+        let t = caractere
         if t == "n":
             return nouvelle_conversation(fermer_panneau(e))
         if t == "x":
@@ -295,7 +477,7 @@ def supprimer_conversation(e: ecran.Ecran) -> ecran.Ecran:
         out.conversation = conversation.neuve(ecran.identifiant_neuf(), e.reglages.fournisseur)
     return out
 
-def traiter_ia(e: ecran.Ecran, touche: Int) -> ecran.Ecran:
+def traiter_ia(e: ecran.Ecran, touche: Int, caractere: String) -> ecran.Ecran:
     let tous = fournisseurs.tous()
     let maximum = array_len[fournisseurs.Fournisseur](tous) - 1
     if touche == terminal.HAUT():
@@ -313,7 +495,7 @@ def traiter_ia(e: ecran.Ecran, touche: Int) -> ecran.Ecran:
         let _enr = reglages.enregistrer(out.reglages, out.magasin.racine)
         return out
     if touche == terminal.CARACTERE():
-        if terminal.dernier_caractere() == "k":
+        if caractere == "k":
             let mut out = e
             out.panneau = ecran.SaisieCle
             out.saisie_cle = tampon_texte.tampon_initial(reglages.cle(e.reglages,
@@ -321,7 +503,7 @@ def traiter_ia(e: ecran.Ecran, touche: Int) -> ecran.Ecran:
             return out
     return e
 
-def traiter_reglages(e: ecran.Ecran, touche: Int) -> ecran.Ecran:
+def traiter_reglages(e: ecran.Ecran, touche: Int, caractere: String) -> ecran.Ecran:
     if touche == terminal.HAUT():
         return deplacer_choix(e, -1, 4)
     if touche == terminal.BAS():
@@ -378,7 +560,7 @@ def exporter_tout(e: ecran.Ecran) -> ecran.Ecran:
             out.message = "Export impossible à cet emplacement."
     return out
 
-def traiter_saisie_cle(e: ecran.Ecran, touche: Int) -> ecran.Ecran:
+def traiter_saisie_cle(e: ecran.Ecran, touche: Int, caractere: String) -> ecran.Ecran:
     let mut out = e
     if touche == terminal.ENTREE():
         let cle = chaines.nettoie(tampon_texte.texte_complet(e.saisie_cle))
@@ -393,7 +575,7 @@ def traiter_saisie_cle(e: ecran.Ecran, touche: Int) -> ecran.Ecran:
         out.saisie_cle = t
         return out
     if touche == terminal.CARACTERE():
-        out.saisie_cle = tampon_texte.inserer(e.saisie_cle, terminal.dernier_caractere(),
+        out.saisie_cle = tampon_texte.inserer(e.saisie_cle, caractere,
             tampon_texte.longueur_utf16(e.saisie_cle), true)
     return out
 

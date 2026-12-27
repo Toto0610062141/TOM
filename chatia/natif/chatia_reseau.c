@@ -57,6 +57,8 @@ enum {
     CURLOPT_WRITEDATA = 10001,
     CURLOPT_URL = 10002,
     CURLOPT_WRITEFUNCTION = 20011,
+    CURLOPT_HEADERFUNCTION = 20079,
+    CURLOPT_HEADERDATA = 10029,
     CURLOPT_HTTPHEADER = 10023,
     CURLOPT_POSTFIELDS = 10015,
     CURLOPT_POSTFIELDSIZE_LARGE = 30120,
@@ -148,6 +150,29 @@ static int tampon_ajoute(struct impl_connexion *c, const unsigned char *octets, 
 
 /* Rappel d'écriture de libcurl : on accumule sous verrou et on réveille
  * le lecteur. Rendre 0 annule le transfert (bouton « Arrêter »). */
+/* Entêtes : le code HTTP est noté dès la première ligne de réponse. Sans
+ * cela il n'était connu qu'à la fin du transfert, et un flux terminé par
+ * « data: [DONE] » pouvait encore annoncer le code 0. */
+static size_t sur_entete(char *donnees, size_t taille, size_t nmemb, void *ctx) {
+    struct impl_connexion *c = (struct impl_connexion *)ctx;
+    size_t n = taille * nmemb;
+    if (c == NULL) return n;
+    if (n > 5 && strncmp(donnees, "HTTP/", 5) == 0) {
+        size_t i = 0;
+        while (i < n && donnees[i] != ' ') i++;
+        if (i + 3 < n) {
+            int code = (donnees[i + 1] - '0') * 100 + (donnees[i + 2] - '0') * 10
+                     + (donnees[i + 3] - '0');
+            if (code >= 100 && code <= 599) {
+                pthread_mutex_lock(&c->verrou);
+                c->code_http = code;
+                pthread_mutex_unlock(&c->verrou);
+            }
+        }
+    }
+    return n;
+}
+
 static size_t sur_octets(char *donnees, size_t taille, size_t nmemb, void *ctx) {
     struct impl_connexion *c = ctx;
     size_t n = taille * nmemb;
@@ -196,6 +221,8 @@ static void *transfert(void *arg) {
     g_curl.easy_setopt(e, CURLOPT_HTTPHEADER, entetes);
     g_curl.easy_setopt(e, CURLOPT_WRITEFUNCTION, sur_octets);
     g_curl.easy_setopt(e, CURLOPT_WRITEDATA, c);
+    g_curl.easy_setopt(e, CURLOPT_HEADERFUNCTION, sur_entete);
+    g_curl.easy_setopt(e, CURLOPT_HEADERDATA, c);
     g_curl.easy_setopt(e, CURLOPT_NOSIGNAL, 1L);
     g_curl.easy_setopt(e, CURLOPT_FOLLOWLOCATION, 0L); /* la clé ne suit pas une redirection */
     g_curl.easy_setopt(e, CURLOPT_CONNECTTIMEOUT, 20L);

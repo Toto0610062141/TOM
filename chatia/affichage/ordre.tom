@@ -1,0 +1,56 @@
+# ordre.tom — liste d'affichage : ce qu'il faut peindre, sans savoir sur quoi.
+#
+# Le peintre (affichage/peintre.tom) transforme l'état de l'écran en une suite
+# d'ordres ; l'hôte (natif/chatia_fenetre.m) les exécute dans une fenêtre
+# Cocoa. Les ordres ne contiennent que des nombres et des chaînes : ils se
+# testent sans écran, et un autre hôte (Win32, GDI…) les peindrait à
+# l'identique — c'est là que se joue le « même rendu partout ».
+#
+# Unités : la cellule de texte (une colonne, une ligne). L'hôte multiplie par
+# la largeur d'un caractère et la hauteur d'une ligne de sa police ; c'est la
+# même grille que celle du terminal, donc la même géométrie qu'en mode texte.
+
+pub pure def RECTANGLE() -> Int:
+    return 0
+
+pub pure def TEXTE() -> Int:
+    return 1
+
+pub pure def CURSEUR() -> Int:
+    return 2
+
+# Une couleur absente (0x7FFFFFFF) laisse voir ce qui est dessous.
+pub pure def AUCUNE() -> Int:
+    return 2147483647
+
+pub struct Ordre:
+    genre: Int
+    x: Float
+    y: Float
+    largeur: Float
+    hauteur: Float
+    couleur: Int
+    rayon: Float
+    taille: Float      # multiple de la taille de corps (1.0 = corps)
+    style: Int         # styles de rendu (affichage/rendu.tom)
+    texte: String
+
+pub pure def rectangle(x: Float, y: Float, largeur: Float, hauteur: Float,
+                       couleur: Int) -> Ordre:
+    return Ordre(RECTANGLE(), x, y, largeur, hauteur, couleur, 0.0, 1.0, 0, "")
+
+pub pure def arrondi(x: Float, y: Float, largeur: Float, hauteur: Float,
+                     rayon: Float, couleur: Int) -> Ordre:
+    return Ordre(RECTANGLE(), x, y, largeur, hauteur, couleur, rayon, 1.0, 0, "")
+
+# Texte posé à (x, y) ; y est le haut de la ligne.
+pub pure def texte(x: Float, y: Float, taille: Float, style: Int, couleur: Int,
+                   contenu: String) -> Ordre:
+    return Ordre(TEXTE(), x, y, 0.0, 0.0, couleur, 0.0, taille, style, contenu)
+
+# Barre du curseur de saisie.
+pub pure def curseur(x: Float, y: Float, hauteur: Float, couleur: Int) -> Ordre:
+    return Ordre(CURSEUR(), x, y, 1.0, hauteur, couleur, 0.0, 1.0, 0, "")
+
+pub pure def est_texte(o: Ordre) -> Bool:
+    return o.genre == TEXTE()

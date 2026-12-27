@@ -1,3 +1,5 @@
+import affichage.ansi
+import affichage.rendu
 import noyau.arguments
 import noyau.chaines
 import noyau.sse
@@ -108,3 +110,16 @@ pub def test_arguments_valeur_ambigue():
     let a = ["--dossier", "--essai", "1"]
     assert(arguments.valeur(a, "--dossier", "") == "--essai", "valeur brute")
     assert(arguments.valeur(a, "--essai", "") == "1", "couple suivant")
+
+pub def test_ansi_sans_sequences():
+    # Les accents traversent la découpe intacts : la copie se fait par plages
+    # d'octets, jamais octet par octet (sinon « ê » devient deux octets nus).
+    let brut = concat(rendu.sequence("2m"), concat("prêt · 0 messages", rendu.sequence("0m")))
+    assert(ansi.sans_sequences(brut) == "prêt · 0 messages", "accents préservés")
+    assert(ansi.sans_sequences("") == "", "vide")
+    assert(ansi.sans_sequences("sans séquence") == "sans séquence", "inchangé")
+    let choisi = concat(rendu.sequence("7m"), concat("▸ ligne", rendu.sequence("0m")))
+    assert(ansi.sans_sequences(choisi) == "▸ ligne", "ligne choisie")
+    # Séquence tronquée en fin de ligne : l'échappement seul disparaît.
+    let isole = concat("a", concat(rendu.echappement(), "b"))
+    assert(ansi.sans_sequences(isole) == "ab", "échappement isolé retiré")
