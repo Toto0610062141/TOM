@@ -1,0 +1,10 @@
+# Oracle runtime : INT64_MIN / -1 déborde -> TOM-RUN-001, code 101.
+# L'IR défaut conserve idiv vérifié (pas idivn) et la constante INT64_MIN.
+def minimum() -> Int:
+    return -9223372036854775807 - 1
+
+def diviser(a: Int) -> Int:
+    return a / -1
+
+def main() -> Int:
+    return diviser(minimum())

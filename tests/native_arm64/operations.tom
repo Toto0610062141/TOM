@@ -2,7 +2,7 @@
 # calculer(20, 4) : ((20-4)*2)/3 = 10, 10%5 = 0, -0 = 0 -> 1.
 # calculer(20, 6) : ((20-6)*2)/3 = 9, 9%5 = 4, -4 < 0 -> 9.
 # main : 1 + 9 = 10. Couvre aussi eq, not, idivn/imodn/inegn en PGO
-# et un Bool mutable (alloc/store/load Bool) dans le mode vérifié.
+# et des Bool mutables/copiés (alloc/store/load, eq et != sur Bool).
 def calculer(a: Int, b: Int) -> Int:
     let mut r = a - b
     r = r * 2
@@ -18,6 +18,11 @@ def calculer(a: Int, b: Int) -> Int:
 def main() -> Int:
     let mut drapeau = true
     drapeau = false
+    let identique = drapeau
     if drapeau:
         return 99
-    return calculer(20, 4) + calculer(20, 6)
+    if identique != drapeau:
+        return 96
+    if identique == drapeau:
+        return calculer(20, 4) + calculer(20, 6)
+    return 97

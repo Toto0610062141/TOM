@@ -43,6 +43,7 @@ typedef struct {
     char params[J3_MAX_PARAMS][J3_NAME_CAP];
     size_t nparams;
     size_t locals;
+    size_t cbr_index;
 } J3Func;
 
 static void j3_fail(J3Func *f, const char *text) {
@@ -259,6 +260,10 @@ static bool parse_header(J3Func *f) {
         if (p < rp && *p == ',') {
             p++;
             skip_ws(&p);
+            if (p == rp) {
+                j3_fail(f, header);
+                return false;
+            }
         } else if (p != rp) {
             j3_fail(f, header);
             return false;
@@ -387,10 +392,20 @@ static void emit_arithmetic(J3Func *f, const char *lhs, const char *rhs, size_t 
     store_slot(f, lhs, "x0");
 }
 
-static bool function_exists(J3Func *f, const char *target) {
+static const TomIrFunc *find_function(J3Func *f, const char *target) {
     for (size_t i = 0; i < f->module->nfuncs; i++)
-        if (strcmp(f->module->funcs[i].name, target) == 0) return true;
-    return false;
+        if (strcmp(f->module->funcs[i].name, target) == 0) return &f->module->funcs[i];
+    return NULL;
+}
+
+static bool call_signature_matches(const TomIrFunc *target, size_t nargs) {
+    J3Func signature;
+    memset(&signature, 0, sizeof signature);
+    signature.func = target;
+    signature.entry = "";
+    signature.current = target->header;
+    if (!parse_header(&signature)) return false;
+    return signature.nparams == nargs;
 }
 
 static void emit_call(J3Func *f, const char *lhs, const char *rhs) {
@@ -411,7 +426,8 @@ static void emit_call(J3Func *f, const char *lhs, const char *rhs) {
     char target[J3_TARGET_CAP];
     memcpy(target, start, target_len);
     target[target_len] = '\0';
-    if (!function_exists(f, target)) {
+    const TomIrFunc *target_func = find_function(f, target);
+    if (!target_func) {
         j3_fail(f, "appel direct hors des fonctions TOM du socle J3");
         return;
     }
@@ -449,6 +465,10 @@ static void emit_call(J3Func *f, const char *lhs, const char *rhs) {
     long line = 0, col = 0;
     if (!parse_colon_type(&p, "Int") || !parse_position(&p, &line, &col, true)) {
         j3_fail(f, f->current);
+        return;
+    }
+    if (!call_signature_matches(target_func, nargs)) {
+        j3_fail(f, "arité ou signature Int invalide dans un appel J3");
         return;
     }
     static const char *const arg_regs[J3_MAX_PARAMS] = {
@@ -499,8 +519,25 @@ static void emit_comparison(J3Func *f, const char *lhs, const char *rhs, bool eq
     }
     p++;
     skip_ws(&p);
-    if (!parse_name(&p, b) || !parse_colon_type(&p, "Int") || !parse_bool_result(&p)) {
-        j3_fail(f, "comparaison J3 limitée à Int -> Bool");
+    if (!parse_name(&p, b)) {
+        j3_fail(f, f->current);
+        return;
+    }
+    skip_ws(&p);
+    if (*p != ':') {
+        j3_fail(f, f->current);
+        return;
+    }
+    p++;
+    bool bool_operands = false;
+    if (parse_word(&p, "Int")) bool_operands = false;
+    else if (parse_word(&p, "Bool")) bool_operands = true;
+    else {
+        j3_fail(f, "comparaison J3 limitée à Int et Bool");
+        return;
+    }
+    if (!parse_bool_result(&p) || (!equality && bool_operands)) {
+        j3_fail(f, "cmp ordonné limité à Int ; eq accepte Int et Bool");
         return;
     }
     load_slot(f, a, "x0");
@@ -676,10 +713,13 @@ static void emit_cbr(J3Func *f, const char *rhs) {
         return;
     }
     load_slot(f, cond, "x0");
-    fputs("\tcbz x0, ", f->out);
-    block_label(f->out, f->func_index, no_index);
-    fputc('\n', f->out);
+    /* cbz a une portée d'environ 1 Mio : il ne vise que ce trampoline
+     * local. Les blocs lointains sont atteints par b (portée ±128 Mio). */
+    size_t skip = f->cbr_index++;
+    fprintf(f->out, "\tcbz x0, Ltom_j3_skip_f%zu_c%zu\n", f->func_index, skip);
     emit_branch(f->out, "b", f->func_index, yes_index);
+    fprintf(f->out, "Ltom_j3_skip_f%zu_c%zu:\n", f->func_index, skip);
+    emit_branch(f->out, "b", f->func_index, no_index);
 }
 
 static void emit_return(J3Func *f, const char *rhs) {

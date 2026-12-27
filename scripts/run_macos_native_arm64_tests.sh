@@ -122,8 +122,11 @@ check_case retour 42 ""
 check_case appels 36 ""
 check_case controle 6 ""
 check_case operations 10 ""
+check_case division_signee 8 ""
 check_case recursif 55 ""
 check_case debordement 101 TOM-RUN-001
+check_case min_div 101 TOM-RUN-001
+check_case min_mod 0 ""
 check_case sortie_hors_domaine 101 TOM-RUN-004
 
 # Hors socle : refus explicite, jamais de repli silencieux.
@@ -162,7 +165,7 @@ if ! cmp -s "$TMP/det.a" "$TMP/det.b"; then
     det_ok=0
 fi
 if ! grep -Fq 'stp x29, x30, [sp, #-16]!' "$TMP/det.a.s" || \
-   ! grep -Fq 'cbz x0, Ltom_j3_' "$TMP/det.a.s" || \
+   ! grep -Fq 'cbz x0, Ltom_j3_skip_' "$TMP/det.a.s" || \
    ! grep -Fq 'adrp x2, _tom_j3_source_path@PAGE' "$TMP/det.a.s"; then
     echo "FAIL determinisme : patron AArch64/Mach-O attendu absent"
     det_ok=0
@@ -170,6 +173,19 @@ fi
 if [ "$det_ok" -eq 1 ]; then
     pass=$((pass + 1)); echo "PASS determinisme_et_patrons"
 else
+    fail=$((fail + 1))
+fi
+
+# Gardes malformed-IR impossibles à produire depuis une source TOM valide.
+if cc -std=c11 -Wall -Wextra -Wpedantic -Werror -Wshadow -Wconversion \
+        -Wno-sign-conversion -Wstrict-prototypes -Wmissing-prototypes -I"$ROOT" \
+        tests/native_arm64/gardes.c compiler/backend_native/nativegen_arm64.c \
+        -o "$TMP/gardes" >"$TMP/gardes.log" 2>&1 && \
+   "$TMP/gardes" >>"$TMP/gardes.log" 2>&1; then
+    pass=$((pass + 1)); echo "PASS gardes_ir"
+else
+    echo "FAIL gardes_ir"
+    head -n 12 "$TMP/gardes.log"
     fail=$((fail + 1))
 fi
 

@@ -5,7 +5,7 @@ Révision 2026-12-27 (J3 « socle natif macOS arm64 » implémenté :
 jusqu'à huit paramètres, les emplacements Int/Bool, les appels directs,
 l'arithmétique vérifiée ou prouvée PGO, les comparaisons et les
 branchements ; les formes hors socle sont refusées par TOM-BUILD-006 ;
-`make test` complet exit 0 et harnais macOS dédié 9/9 verts ; aucun
+`make test` complet exit 0 et harnais macOS dédié 13/13 verts ; aucun
 changement du langage TOM 1.6 ;
 rapport `docs/milestones/native-arm64-j3.md`) ;
 révision antérieure 2026-12-27 (OD-102 « LLVM macOS ARM64 » implémenté :
@@ -1086,15 +1086,16 @@ compilateur : **1.0.0**. Critère central atteint et prouvé :
   `adrp`/`add @PAGEOFF`.
 - **Refus explicite** : types utilisateur, agrégats, chaînes, UInt/Float,
   FFI, exports, fermetures et retain/release sont hors J3 et produisent
-  TOM-BUILD-006. Maximum de 256 emplacements par fonction et huit paramètres ;
-  aucun repli silencieux vers C11/LLVM.
+  TOM-BUILD-006. Maximum de 256 emplacements et huit paramètres par fonction,
+  127 caractères par nom de cible d'appel ; aucun repli silencieux vers C11/LLVM.
 - **Validation** : `make test` complet exit 0 ;
-  `scripts/run_macos_native_arm64_tests.sh` — 9 PASS, 0 FAIL. Sept programmes
+  `scripts/run_macos_native_arm64_tests.sh` — 13 PASS, 0 FAIL. Dix programmes
   comparés à C11 et LLVM en mode par défaut et `--no-pgo --no-opt` (codes,
-  stdout, stderr), refus d'une chaîne hors socle, déterminisme de l'assembleur
-  et du binaire, patrons Mach-O/AArch64. Le harnais est branché dans `make test`
-  et ignoré hors macOS arm64 ou sans LLVM 18 Homebrew. Rapport
-  `docs/milestones/native-arm64-j3.md`.
+  stdout, stderr), dont eq/!= Bool, divisions négatives et bornes INT64_MIN ;
+  refus d'une chaîne hors socle, déterminisme de l'assembleur et du binaire,
+  patrons Mach-O/AArch64 et trois gardes C sur les IR malformés. Le harnais est
+  branché dans `make test` et ignoré hors macOS arm64 ou sans LLVM 18 Homebrew.
+  Rapport `docs/milestones/native-arm64-j3.md`.
 - **Limites** : J4-J5 restent à faire pour les agrégats et le reste du langage ;
   aucune mesure de performance du backend natif arm64 n'est revendiquée à J3.
 

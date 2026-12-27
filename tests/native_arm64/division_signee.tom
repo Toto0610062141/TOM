@@ -1,0 +1,9 @@
+# Oracle manuel C : -20 / 2 = -10 et -20 % 3 = -2, somme -12.
+# main ajoute 20 -> 8. Le défaut PGO émet idivn/imodn signés.
+def division(a: Int) -> Int:
+    let q = a / 2
+    let r = a % 3
+    return q + r
+
+def main() -> Int:
+    return division(0 - 20) + 20

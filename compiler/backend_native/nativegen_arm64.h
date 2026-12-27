@@ -3,7 +3,13 @@
  * Consomme le même module TOM-IR que nativegen.c et llvmgen.c, mais émet
  * uniquement le socle AArch64 validé par le jalon J3 : fonctions Int,
  * constantes et emplacements Int/Bool, appels directs, arithmétique Int,
- * comparaisons, branchements et point d'entrée C Mach-O.
+ * cmp ordonné sur Int, eq sur Int/Bool, branchements et point d'entrée C
+ * Mach-O.
+ *
+ * Limites assumées du socle : 256 emplacements et huit paramètres par
+ * fonction, nom de cible de 127 caractères maximum. Les branchements
+ * conditionnels passent par des trampolines locaux ; les blocs sont atteints
+ * par b (portée ±128 Mio).
  *
  * Ce générateur est volontairement distinct du générateur x86-64. Toute
  * forme hors de ce périmètre (agrégats, chaînes, flottants, FFI, fermetures,

@@ -1,0 +1,10 @@
+# Oracle runtime : INT64_MIN % -1 = 0, sans débordement.
+# L'IR défaut conserve imod vérifié et la constante INT64_MIN.
+def minimum() -> Int:
+    return -9223372036854775807 - 1
+
+def modulo(a: Int) -> Int:
+    return a % -1
+
+def main() -> Int:
+    return modulo(minimum())
