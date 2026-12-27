@@ -31,8 +31,9 @@ ZeroKit se découpe en trois couches de portabilité très inégales :
 | Layout/FlexLayout.swift | 1104 | **TOM pur** | Fait — `flex_layout.tom` + `test_flex.tom` (11/11), grille auto et RTL compris. Le fichier contient aussi les deux layouts ci-dessous. |
 | Layout/FlexLayout.swift — MasonryLayout (l. 968-1104) | 137 | **TOM pur** | Fait — `maconnerie.tom`, placement en colonnes et tri fusion. |
 | Layout/FlexLayout.swift — VirtualListLayout (l. 884-967) | 84 | **TOM pur** | Fait — `liste_virtuelle.tom` + `test_virtuel.tom` (13/13), culling O(log N). |
-| Layout/ZeroKitSnapEngine.swift | 205 | **TOM pur** | Magnétisme de scroll : appelle Spring1D, déjà porté ; module non commencé. |
-| Layout/ZeroKitSplitLayout.swift + ZeroKitCanvasCamera.swift | 517 | **TOM pur** | Géométrie/transformations 2D : Doubles purs ; modules non commencés. |
+| Layout/ZeroKitSnapEngine.swift | 205 | **TOM pur** | Fait — `snap_engine.tom` + `test_snap.tom` (10 groupes, 24 scénarios et 201 valeurs d’oracle) : snapMove sur deux axes, grille, guides et snapEdge ; écarts v1 documentés. |
+| Layout/ZeroKitSplitLayout.swift | 182 | **TOM pur** | Fait — `split_layout.tom` + `test_split.tom` (12 groupes) : resolve, drag/double-clic, collapse animé et caches de hit-test, avec oracles Swift ; écarts v1 documentés. |
+| Layout/ZeroKitCanvasCamera.swift | 335 | **TOM pur** | Géométrie/transformations 2D : module non commencé. |
 | Typography/ZeroKitTextBuffer.swift | 627 | **TOM pur** | Fait — `tampon_texte.tom` (piece-table UTF-16, codecs et undo/redo) + `etat_editeur.tom` ; `test_tampon.tom` 15 groupes et `test_editeur.tom` 13 groupes. |
 | Typography/GlyphAtlas.swift | 1616 | mixte | Atlas logique = TOM pur ; remplissage CGGlyph/CoreText = FFI Mac ; module non commencé. |
 | Compositor/Compositor.swift | 1947 | différé | File de rendu : logique portable mais entrelacée avec MTLCommandBuffer. Extraire le noyau de tri/batching en TOM, garder les appels Metal en FFI. |
@@ -77,9 +78,9 @@ tests d'intégration.
 6. **Backend Mac** : LLVM arm64 natif validé sur la branche séparée
    `vibe/llvm18-consolidation`. Restent le shim FFI Metal
    (MTLDevice/MTLCommandQueue), le Compositor et les hôtes NSView/UIView.
-7. **Extension du catalogue** : Spring2D, ZeroKitMorph, SnapEngine, SplitLayout,
-   CanvasCamera, GlyphAtlas, etc. ne sont pas commencés ; leur ordre est à
-   arbitrer explicitement avant d'élargir le périmètre.
+7. **Extension du catalogue** : SnapEngine et SplitLayout sont désormais portés
+   (section 6). Spring2D, ZeroKitMorph, CanvasCamera, GlyphAtlas, etc. ne sont pas
+   commencés ; leur ordre est à arbitrer explicitement avant d'élargir le périmètre.
 
 ## 5. Risques
 
@@ -111,9 +112,11 @@ et **LLVM arm64 natif** :
 | `test_overlay.tom` | 11 groupes OK |
 | `test_oklab.tom` | 12 groupes, 138 assertions OK |
 | `test_msl.tom` | 5 groupes OK |
+| `test_split.tom` | 12 groupes OK |
+| `test_snap.tom` | 10 groupes, 24 scénarios et 201 valeurs d’oracle OK |
 
-**Total : 20/20 exécutions vertes.** Les sorties C11 et LLVM sont identiques
-pour neuf harnais ; pour `test_msl.tom`, seules les mesures de temps affichées
+**Total : 24/24 exécutions vertes.** Les sorties C11 et LLVM sont identiques
+pour onze harnais ; pour `test_msl.tom`, seules les mesures de temps affichées
 diffèrent, les longueurs, hashs et contrôles sont identiques.
 
 Contrôles MSL supplémentaires :
