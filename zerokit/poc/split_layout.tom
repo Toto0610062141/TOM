@@ -1,0 +1,270 @@
+# split_layout.tom — port TOM pur de ZeroKitSplitLayout.swift
+# Référence : OskarGroth/ZeroKit, Sources/ZeroKitCore/Layout/ZeroKitSplitLayout.swift,
+# commit d1960d9f5560425f554ef22cd322b2258c946773.
+#
+# Périmètre v1 : init et clamps, leading/defaultLeading, collapse animé ou
+# immédiat, step/reduceMotion, resolve horizontal/vertical, drag du divider,
+# double-clic et hit-test sur le dernier resolve. Le ressort est celui de
+# spring_1d.tom (ress_apple/ress_step_reference/ress_snap/float32).
+#
+# Adaptations et écarts v1 :
+#  1. SplitAxis est représenté par AXE_HORIZONTAL()/AXE_VERTICAL() (Int). Toute
+#     autre valeur est hors contrat. L'init complet et split_init_defaut sont
+#     publics ; toute autre combinaison d'arguments Swift par défaut appelle
+#     split_init avec toutes les valeurs. Les autres defaults ont des enveloppes
+#     *_defaut explicites.
+#  2. Les méthodes mutatingSwift deviennent des fonctions qui rendent une copie.
+#     resolve/step/pointerDown rendent une struct contenant le nouvel état ET
+#     les frames/le Bool, car TOM n'a pas de tuple ni de mutation de paramètre.
+#  3. TOM n'a pas public private(set) ni private : les champs restent lisibles
+#     et techniquement modifiables sur une copie mut. TOUTES les écritures
+#     directes d'état sont hors contrat v1 par choix d'API, y compris axis,
+#     is_collapsed et is_dragging_divider qui sont publics en Swift. Pour
+#     is_collapsed, cela évite notamment de contourner son didSet.
+#     split_set_collapsed_defaut(s, collapsed) équivaut à l'affectation publique
+#     Swift isCollapsed = collapsed (animated=true). La forme animated=false
+#     correspond à setCollapsed et AJOUTE le snap absent d'une simple affectation.
+#  4. CGRect est flex_layout.Rect et CGPoint selection.Point. min/max
+#     standardisent les dimensions signées ; contains inclut le bord min et
+#     exclut le bord max. midX/midY suivent l'oracle CoreGraphics
+#     origin + size * 0.5, qui diffère parfois de (min + max) * 0.5 au dernier
+#     bit. CGRect.null, NaN/infinis, zéros signés et bounds de largeur/hauteur
+#     négatives sont HORS CONTRAT v1. Seuls les cas finis explicitement figés
+#     dans les trois oracles sont couverts, sans extrapolation.
+#  5. Le mode gesture de Spring1D, Sendable et Equatable ne sont pas portés.
+#     Les quirks du source sont conservés : bornes incohérentes non normalisées,
+#     resolve sans write-back de leading_pt, caches potentiellement stale,
+#     double-clic sans clamp et drag sans nouveau hit-test.
+import flex_layout
+import selection
+import spring_1d
+import std.math
+
+pub def AXE_HORIZONTAL() -> Int:
+    return 0
+
+pub def AXE_VERTICAL() -> Int:
+    return 1
+
+pub struct SplitLayout:
+    axis: Int
+    default_leading_pt: Float
+    min_leading_pt: Float
+    max_leading_pt: Float
+    min_trailing_pt: Float
+    divider_thickness_pt: Float
+    divider_hit_slop_pt: Float
+    is_collapsed: Bool
+    leading_pt: Float
+    is_dragging_divider: Bool
+    drag_start_coord: Float
+    drag_start_leading_pt: Float
+    collapse_spring: spring_1d.Ressort
+    last_divider_hit_rect: flex_layout.Rect
+    last_container_span: Float
+
+pub struct SplitFrames:
+    leading_rect: flex_layout.Rect
+    trailing_rect: flex_layout.Rect
+    divider_line_rect: flex_layout.Rect
+    divider_hit_rect: flex_layout.Rect
+    effective_leading_extent_pt: Float
+
+pub struct SplitResolveResult:
+    layout: SplitLayout
+    frames: SplitFrames
+
+pub struct SplitStepResult:
+    layout: SplitLayout
+    actif: Bool
+
+pub struct SplitPointerResult:
+    layout: SplitLayout
+    claimed: Bool
+
+# ---- Aides numériques et CGRect ------------------------------------------------
+def fmin(a: Float, b: Float) -> Float:
+    if a < b:
+        return a
+    return b
+
+def fmax(a: Float, b: Float) -> Float:
+    if a > b:
+        return a
+    return b
+
+def clamp(v: Float, lo: Float, hi: Float) -> Float:
+    return fmax(lo, fmin(hi, v))
+
+def rect_zero() -> flex_layout.Rect:
+    return flex_layout.Rect(0.0, 0.0, 0.0, 0.0)
+
+def min_x(r: flex_layout.Rect) -> Float:
+    return fmin(r.x, r.x + r.larg)
+
+def max_x(r: flex_layout.Rect) -> Float:
+    return fmax(r.x, r.x + r.larg)
+
+def min_y(r: flex_layout.Rect) -> Float:
+    return fmin(r.y, r.y + r.haut)
+
+def max_y(r: flex_layout.Rect) -> Float:
+    return fmax(r.y, r.y + r.haut)
+
+def mid_x(r: flex_layout.Rect) -> Float:
+    # Oracle CoreGraphics : origin + size * 0.5, pas (min + max) * 0.5.
+    return r.x + r.larg * 0.5
+
+def mid_y(r: flex_layout.Rect) -> Float:
+    return r.y + r.haut * 0.5
+
+def rect_vide(r: flex_layout.Rect) -> Bool:
+    if r.larg == 0.0:
+        return true
+    if r.haut == 0.0:
+        return true
+    return false
+
+def rect_contient(r: flex_layout.Rect, p: selection.Point) -> Bool:
+    if p.x < min_x(r):
+        return false
+    if p.x >= max_x(r):
+        return false
+    if p.y < min_y(r):
+        return false
+    if p.y >= max_y(r):
+        return false
+    return true
+
+def cible_collapse(collapsed: Bool) -> Float:
+    if collapsed:
+        return 0.0
+    return 1.0
+
+# ---- Construction --------------------------------------------------------------
+pub def split_init(axis: Int, initial_leading_pt: Float, min_leading_pt: Float, max_leading_pt: Float, min_trailing_pt: Float, divider_thickness_pt: Float, divider_hit_slop_pt: Float) -> SplitLayout:
+    # L'ordre et les paramètres bruts reproduisent le Swift, y compris le cas
+    # min stocké > max stocké lorsque les bornes initiales sont incohérentes.
+    let clamped_init = fmax(min_leading_pt, fmin(max_leading_pt, initial_leading_pt))
+    let spring = spring_1d.ress_apple(0.24, 0.90, 1.0, 0.004)
+    return SplitLayout(axis, clamped_init, fmax(0.0, min_leading_pt), fmax(min_leading_pt, max_leading_pt), fmax(0.0, min_trailing_pt), fmax(0.5, divider_thickness_pt), fmax(2.0, divider_hit_slop_pt), false, clamped_init, false, 0.0, 0.0, spring, rect_zero(), 0.0)
+
+pub def split_init_defaut() -> SplitLayout:
+    return split_init(AXE_HORIZONTAL(), 260.0, 160.0, 520.0, 200.0, 1.0, 5.0)
+
+# ---- Mutateurs valeur ----------------------------------------------------------
+pub def split_set_leading(s: SplitLayout, value: Float) -> SplitLayout:
+    let mut n = s
+    n.leading_pt = fmax(s.min_leading_pt, fmin(s.max_leading_pt, value))
+    return n
+
+pub def split_set_collapsed(s: SplitLayout, collapsed: Bool, animated: Bool) -> SplitLayout:
+    let mut n = s
+    n.is_collapsed = collapsed
+    # didSet Swift : uniquement lorsque la valeur change. Le snap animated=false
+    # est en revanche inconditionnel, même si le Bool ne change pas.
+    if s.is_collapsed != collapsed:
+        n.collapse_spring = spring_1d.ress_animer(n.collapse_spring, cible_collapse(collapsed))
+        if collapsed:
+            n.is_dragging_divider = false
+    if animated == false:
+        n.collapse_spring = spring_1d.ress_snap(n.collapse_spring, cible_collapse(collapsed))
+    return n
+
+pub def split_set_collapsed_defaut(s: SplitLayout, collapsed: Bool) -> SplitLayout:
+    return split_set_collapsed(s, collapsed, true)
+
+pub def split_step(s: SplitLayout, dt: Float, reduce_motion: Bool) -> SplitStepResult:
+    let mut n = s
+    if reduce_motion:
+        n.collapse_spring = spring_1d.ress_snap(n.collapse_spring, n.collapse_spring.cible)
+        return SplitStepResult(n, false)
+    let st = spring_1d.ress_step_reference(n.collapse_spring, dt)
+    n.collapse_spring = st.ressort
+    return SplitStepResult(n, st.actif)
+
+pub def split_step_defaut(s: SplitLayout, dt: Float) -> SplitStepResult:
+    return split_step(s, dt, false)
+
+# ---- Resolve -------------------------------------------------------------------
+def clamped_leading(s: SplitLayout, span: Float) -> Float:
+    let max_allowed = fmax(s.min_leading_pt, fmin(s.max_leading_pt, span - s.min_trailing_pt - s.divider_thickness_pt))
+    return fmax(s.min_leading_pt, fmin(max_allowed, s.leading_pt))
+
+pub def split_resolve(s: SplitLayout, bounds: flex_layout.Rect) -> SplitResolveResult:
+    let mut span = bounds.larg
+    if s.axis == AXE_VERTICAL():
+        span = bounds.haut
+    let x0 = min_x(bounds)
+    let x1 = max_x(bounds)
+    let y0 = min_y(bounds)
+    let y1 = max_y(bounds)
+    let target_lead = clamped_leading(s, span)
+    # Getter Float32 Swift avant conversion en CGFloat, puis clamp.
+    let open_factor = clamp(spring_1d.float32(s.collapse_spring.position), 0.0, 1.0)
+    let eff_lead = fmin(span, target_lead * open_factor)
+    let mut div_extent = 0.0
+    if open_factor > 0.02:
+        div_extent = s.divider_thickness_pt
+    let mut n = s
+    n.last_container_span = fmax(1.0, span)
+    if s.axis == AXE_HORIZONTAL():
+        let lead = flex_layout.Rect(x0, y0, eff_lead, bounds.haut)
+        let line = flex_layout.Rect(x0 + eff_lead, y0, div_extent, bounds.haut)
+        let mut hit = rect_zero()
+        if open_factor > 0.05:
+            hit = flex_layout.Rect(mid_x(line) - s.divider_hit_slop_pt, y0, s.divider_hit_slop_pt * 2.0, bounds.haut)
+        let trail_x = x0 + eff_lead + div_extent
+        let trail = flex_layout.Rect(trail_x, y0, fmax(0.0, x1 - trail_x), bounds.haut)
+        n.last_divider_hit_rect = hit
+        return SplitResolveResult(n, SplitFrames(lead, trail, line, hit, eff_lead))
+    let lead = flex_layout.Rect(x0, y0, bounds.larg, eff_lead)
+    let line = flex_layout.Rect(x0, y0 + eff_lead, bounds.larg, div_extent)
+    let mut hit = rect_zero()
+    if open_factor > 0.05:
+        hit = flex_layout.Rect(x0, mid_y(line) - s.divider_hit_slop_pt, bounds.larg, s.divider_hit_slop_pt * 2.0)
+    let trail_y = y0 + eff_lead + div_extent
+    let trail = flex_layout.Rect(x0, trail_y, bounds.larg, fmax(0.0, y1 - trail_y))
+    n.last_divider_hit_rect = hit
+    return SplitResolveResult(n, SplitFrames(lead, trail, line, hit, eff_lead))
+
+# ---- Pointeur ------------------------------------------------------------------
+pub def split_pointer_down(s: SplitLayout, p: selection.Point, click_count: Int) -> SplitPointerResult:
+    if s.is_collapsed:
+        return SplitPointerResult(s, false)
+    if rect_vide(s.last_divider_hit_rect):
+        return SplitPointerResult(s, false)
+    if rect_contient(s.last_divider_hit_rect, p) == false:
+        return SplitPointerResult(s, false)
+    let mut n = s
+    if click_count >= 2:
+        # Affectation directe Swift, volontairement sans clamp.
+        n.leading_pt = n.default_leading_pt
+        n.is_dragging_divider = false
+        return SplitPointerResult(n, true)
+    n.is_dragging_divider = true
+    n.drag_start_coord = p.x
+    if s.axis == AXE_VERTICAL():
+        n.drag_start_coord = p.y
+    n.drag_start_leading_pt = clamped_leading(s, s.last_container_span)
+    return SplitPointerResult(n, true)
+
+pub def split_pointer_down_defaut(s: SplitLayout, p: selection.Point) -> SplitPointerResult:
+    return split_pointer_down(s, p, 1)
+
+pub def split_pointer_drag(s: SplitLayout, p: selection.Point) -> SplitLayout:
+    if s.is_dragging_divider == false:
+        return s
+    let mut n = s
+    let mut cur = p.x
+    if s.axis == AXE_VERTICAL():
+        cur = p.y
+    let next = s.drag_start_leading_pt + (cur - s.drag_start_coord)
+    let max_allowed = fmax(s.min_leading_pt, fmin(s.max_leading_pt, s.last_container_span - s.min_trailing_pt - s.divider_thickness_pt))
+    n.leading_pt = fmax(s.min_leading_pt, fmin(max_allowed, next))
+    return n
+
+pub def split_pointer_up(s: SplitLayout) -> SplitLayout:
+    let mut n = s
+    n.is_dragging_divider = false
+    return n
