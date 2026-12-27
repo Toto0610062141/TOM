@@ -1,0 +1,156 @@
+{
+    "name": "tom-lang",
+    "displayName": "TOM (TOM 1.6 / tomc 2.0)",
+    "description": "Support du langage TOM dans VSCode : coloration, autocomplétion, compilation et exécution via tomc.",
+    "version": "0.1.0",
+    "publisher": "neonissart",
+    "license": "MIT",
+    "icon": "media/icon.svg",
+    "engines": {
+        "vscode": "^1.80.0"
+    },
+    "categories": [
+        "Programming Languages",
+        "Snippets"
+    ],
+    "activationEvents": [
+        "onLanguage:tom"
+    ],
+    "main": "./out/extension.js",
+    "contributes": {
+        "languages": [
+            {
+                "id": "tom",
+                "aliases": [
+                    "TOM"
+                ],
+                "extensions": [
+                    ".tom"
+                ],
+                "configuration": "./language-configuration.json",
+                "icon": {
+                    "light": "./media/tom-file.svg",
+                    "dark": "./media/tom-file.svg"
+                }
+            }
+        ],
+        "grammars": [
+            {
+                "language": "tom",
+                "scopeName": "source.tom",
+                "path": "./syntaxes/tom.tmLanguage.json"
+            }
+        ],
+        "snippets": [
+            {
+                "language": "tom",
+                "path": "./snippets/tom.json"
+            }
+        ],
+        "commands": [
+            {
+                "command": "tom.buildFile",
+                "title": "TOM : compiler le fichier courant",
+                "category": "TOM"
+            },
+            {
+                "command": "tom.runFile",
+                "title": "TOM : exécuter le fichier courant",
+                "category": "TOM"
+            },
+            {
+                "command": "tom.checkFile",
+                "title": "TOM : vérifier le fichier courant (tomc check)",
+                "category": "TOM"
+            },
+            {
+                "command": "tom.formatFile",
+                "title": "TOM : formater le fichier courant (tomc fmt)",
+                "category": "TOM"
+            },
+            {
+                "command": "tom.explainDiagnostic",
+                "title": "TOM : expliquer un diagnostic (tomc explain)",
+                "category": "TOM"
+            }
+        ],
+        "menus": {
+            "commandPalette": [
+                {
+                    "command": "tom.buildFile",
+                    "when": "resourceLangId == tom"
+                },
+                {
+                    "command": "tom.runFile",
+                    "when": "resourceLangId == tom"
+                },
+                {
+                    "command": "tom.checkFile",
+                    "when": "resourceLangId == tom"
+                },
+                {
+                    "command": "tom.formatFile",
+                    "when": "resourceLangId == tom"
+                }
+            ]
+        },
+        "configuration": {
+            "title": "TOM",
+            "properties": {
+                "tom.tomcPath": {
+                    "type": "string",
+                    "default": "tomc",
+                    "markdownDescription": "Chemin de l'exécutable `tomc` (sur le PATH par défaut)."
+                },
+                "tom.backend": {
+                    "type": "string",
+                    "enum": [
+                        "c11",
+                        "llvm",
+                        "native"
+                    ],
+                    "default": "c11",
+                    "markdownDescription": "Backend utilisé par les commandes de compilation et d'exécution (`--backend`)."
+                },
+                "tom.checkOnSave": {
+                    "type": "boolean",
+                    "default": true,
+                    "markdownDescription": "Lancer `tomc check --format json` à l'enregistrement et à l'ouverture d'un fichier .tom pour afficher les diagnostics (soulignements, panneau Problèmes)."
+                },
+                "tom.buildArgs": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "default": [],
+                    "markdownDescription": "Arguments supplémentaires passés à `tomc build` (ex. `--emit-c`, `--link fichier.c`)."
+                },
+                "tom.runArgs": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "default": [],
+                    "markdownDescription": "Arguments supplémentaires passés à `tomc run` avant les arguments du programme."
+                }
+            }
+        }
+    },
+    "scripts": {
+        "vscode:prepublish": "npm run compile",
+        "compile": "tsc -b",
+        "watch": "tsc -b -w",
+        "package": "vsce package"
+    },
+    "dependencies": {
+        "vscode-languageclient": "^9.0.1",
+        "vscode-languageserver": "^9.0.1",
+        "vscode-languageserver-textdocument": "^1.0.12"
+    },
+    "devDependencies": {
+        "@types/node": "^20.14.0",
+        "@types/vscode": "^1.80.0",
+        "typescript": "^5.5.0",
+        "@vscode/vsce": "^3.0.0"
+    }
+}

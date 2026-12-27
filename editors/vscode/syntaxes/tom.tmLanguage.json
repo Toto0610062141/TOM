@@ -1,0 +1,102 @@
+{
+    "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+    "name": "TOM",
+    "scopeName": "source.tom",
+    "patterns": [
+        { "include": "#comment" },
+        {
+            "comment": "« unsafe module » : seule ligne où « module » est reconnu (OD-079)",
+            "match": "^unsafe module\\b.*$",
+            "name": "keyword.declaration.unsafe-module.tom"
+        },
+        { "include": "#string" },
+        { "include": "#number" },
+        { "include": "#keywords" },
+        { "include": "#types" },
+        { "include": "#reserved" },
+        { "include": "#function-call" },
+        { "include": "#operators" },
+        { "include": "#identifier" }
+    ],
+    "repository": {
+        "comment": {
+            "name": "comment.line.number-sign.tom",
+            "match": "#.*$"
+        },
+        "string": {
+            "name": "string.quoted.double.tom",
+            "begin": "\"",
+            "end": "\"",
+            "patterns": [
+                {
+                    "name": "constant.character.escape.tom",
+                    "match": "\\\\(u[0-9a-fA-F]{4}|.)"
+                }
+            ]
+        },
+        "number": {
+            "patterns": [
+                {
+                    "name": "constant.numeric.hex.tom",
+                    "match": "\\b0[xX][0-9a-fA-F]+\\b"
+                },
+                {
+                    "name": "constant.numeric.float.tom",
+                    "match": "\\b[0-9]+\\.[0-9]+([eE][+-]?[0-9]+)?\\b"
+                },
+                {
+                    "name": "constant.numeric.integer.tom",
+                    "match": "\\b[0-9]+\\b"
+                }
+            ]
+        },
+        "keywords": {
+            "patterns": [
+                {
+                    "name": "keyword.control.tom",
+                    "match": "\\b(if|elif|else|while|for|in|break|continue|return|match)\\b"
+                },
+                {
+                    "name": "keyword.declaration.tom",
+                    "match": "\\b(def|pub|pure|let|mut|enum|struct|trait|impl|fn|Self|requires|ensures)\\b"
+                },
+                {
+                    "name": "keyword.other.module.tom",
+                    "match": "\\b(import|unsafe|extern|export)\\b"
+                },
+                {
+                    "name": "keyword.other.zeta.tom",
+                    "match": "\\b(zeta|context|effects|chain)\\b"
+                },
+                {
+                    "name": "keyword.operator.logical.tom",
+                    "match": "\\b(and|or|not)\\b"
+                },
+                {
+                    "name": "constant.language.tom",
+                    "match": "\\b(true|false)\\b"
+                }
+            ]
+        },
+        "types": {
+            "name": "support.type.tom",
+            "match": "\\b(Int|UInt|Float|Bool|String|Byte|Unit|Array|Map|Option|Result)\\b"
+        },
+        "reserved": {
+            "name": "invalid.illegal.reserved.tom",
+            "match": "\\b(function|type|class|interface|module|const|case|do|try|catch|finally|throw|is|as|extends|override|final|abstract|sealed|private|public|protected|require|ensure|self)\\b"
+        },
+        "function-call": {
+            "name": "support.function.call.tom",
+            "match": "\\b([A-Za-z_][A-Za-z0-9_]*)(\\[[^\\]\\[]*\\])?(?=\\()"
+        },
+        "operators": {
+            "name": "keyword.operator.tom",
+            "match": "==|!=|<=|>=|<|>|=>|>>\\?|>>|=|\\+|-|\\*|/|%|\\.|\\?|:|,"
+        },
+        "identifier": {
+            "name": "meta.identifier.tom",
+            "match": "[A-Za-z_][A-Za-z0-9_]*"
+        }
+    }
+}

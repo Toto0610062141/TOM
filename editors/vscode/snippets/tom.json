@@ -1,0 +1,77 @@
+{
+    "main": {
+        "prefix": "main",
+        "body": [
+            "def main() -> Int:",
+            "    ${0:// corps du programme}",
+            "    return 0"
+        ],
+        "description": "Point d'entrée obligatoire d'un programme TOM (0 = succès)"
+    },
+    "def": {
+        "prefix": "def",
+        "body": [
+            "def ${1:nom}(${2:params}) -> ${3:Retour}:",
+            "    ${0:// corps}"
+        ],
+        "description": "Définition de fonction"
+    },
+    "pure def": {
+        "prefix": "pure def",
+        "body": [
+            "pure def ${1:nom}(${2:params}) -> ${3:Retour}:",
+            "    ${0:// corps sans effet}"
+        ],
+        "description": "Fonction pure (aucune E/S, aucun effet)"
+    },
+    "match option": {
+        "prefix": "match option",
+        "body": [
+            "match ${1:opt}",
+            "    Some(x):",
+            "        ${2:// valeur}",
+            "    None:",
+            "        ${0:// absence}"
+        ],
+        "description": "Match exhaustif sur Option[T]"
+    },
+    "match result": {
+        "prefix": "match result",
+        "body": [
+            "match ${1:res}",
+            "    Ok(v):",
+            "        ${2:// succès}",
+            "    Err(e):",
+            "        ${0:// erreur}"
+        ],
+        "description": "Match exhaustif sur Result[T, E]"
+    },
+    "while": {
+        "prefix": "while",
+        "body": [
+            "let mut ${1:i} = ${2:0}",
+            "while ${1:i} < ${3:n}",
+            "    ${0:// corps}",
+            "    ${1:i} = ${1:i} + 1"
+        ],
+        "description": "Boucle par indice (let mut + compteur)"
+    },
+    "for": {
+        "prefix": "for",
+        "body": [
+            "for x in ${1:tableau}",
+            "    ${0:// corps}"
+        ],
+        "description": "Parcours d'un Array"
+    },
+    "array push": {
+        "prefix": "array push",
+        "body": ["${1:a} = array_push[${2:T}](${1:a}, ${3:x})"],
+        "description": "array_push rend un NOUVEAU tableau : réaffecter"
+    },
+    "import std": {
+        "prefix": "import std",
+        "body": ["import std.${1|text,collections,io,time,math,json,path,fs,encoding,flow|}"],
+        "description": "Import d'un module standard"
+    }
+}
