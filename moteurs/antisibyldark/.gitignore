@@ -1,0 +1,3 @@
+# Binaires construits localement
+*.exe
+__pycache__/
