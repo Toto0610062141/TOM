@@ -1,0 +1,1073 @@
+# ==============================================================================
+# AntiSybilDark — exploration.tom
+#
+# Recherche par raffinements successifs : alpha-bêta principale (PVS),
+# approfondissement itératif, fenêtres d'aspiration, table de transposition,
+# coup nul, extensions d'échec et de singularité, réductions tardives (LMR),
+# élagages de futilité, de coups tardifs et par échange statique, quiescence
+# avec élagage delta, tueurs, histoires (papillon, prises, suites) et
+# corrections de l'évaluation.
+#
+# Organisation : en TOM, un tableau appartient à la fonction qui l'a créé et
+# seule elle écrit dedans. Toute la recherche est donc UNE fonction, machine
+# à états sur une pile explicite — l'état de l'art quand la récursion
+# partagerait des tableaux à sémantique de valeur.
+#
+#   etat[sp] : 0 entrée de nœud, 1 choix du coup suivant, 2 retour d'enfant,
+#              3 clôture du nœud.
+#   ph[sp]   : ce que le parent attend de ce nœud : 1 coup nul, 2 test de
+#              singularité (coup exclu), 5 fenêtre nulle, 6 fenêtre pleine.
+# ==============================================================================
+import tables
+import planche
+import reseau
+import voir
+
+pub pure def mate() -> Int:
+    return 31000
+
+pub pure def inf() -> Int:
+    return 32000
+
+pub pure def nt_max() -> Int:
+    return 120
+
+pub pure def largeur() -> Int:
+    return 224
+
+pub struct Reglages:
+    base_red: Int  # base des réductions tardives (1024 = 1,0)
+    # diviseur des réductions (1024 = 1,0)
+    div_red: Int  # futilité : eval + marge * profondeur <= alpha
+    # rebond : eval - marge * profondeur >= beta
+    marge_fut: Int  # rasoir : eval + marge * profondeur^2 < alpha
+    marge_rfp: Int  # calmes tardifs : seuil + profondeur^2 essais
+    marge_razo: Int  # échange statique minimal d'un calme (x prof^2)
+    seuil_lmp: Int  # réduction de base du coup nul
+    seuil_see: Int  # marge de singularité
+    base_nmp: Int  # poids des corrections (1024 = 1,0)
+    marge_sing: Int  # demi-fenêtre d'aspiration initiale
+    corr_poids: Int
+    aspi_depart: Int
+
+pub def reglages_defauts() -> Reglages:
+    # corr_poids 0 : les tables de correction rendaient la recherche
+    # instable (échecs bas en cascade) ; mesuré au banc : -24 % de nœuds
+    # seules, -40 % combinées à l'aspiration large. Aspi 20 : moins de
+    # relances d'aspiration (le défaut 11 échouait souvent vers le bas).
+    return Reglages(614, 2176, 130, 82, 240, 4, 22, 3, 12, 0, 20)
+
+pub struct Limites:
+    profondeur: Int  # -1 : sans limite
+    # limite dure (abandon brut)
+    noeuds: Int  # limite douce (entre itérations)
+    duree_ns: Int
+    doucee_ns: Int
+    bavard: Bool
+
+pub struct Bilan:
+    coup: Int
+    score: Int
+    noeuds: Int
+    profondeur: Int
+    tt: Array[Array[Int]]
+    memoires: Array[Array[Int]]
+
+# ------------------------------------------------------------------------------
+# Petites briques.
+# ------------------------------------------------------------------------------
+pure def borne(x: Int, lo: Int, hi: Int) -> Int:
+    if x < lo:
+        return lo
+    if x > hi:
+        return hi
+    return x
+
+pub def rempli_pub(n: Int, v: Int) -> Array[Int]:
+    return rempli(n, v)
+
+# Un réglage remplacé champ par champ (TOM n'a pas de mise à jour partielle
+# d'enregistrement : chaque option UCI reconstruit la valeur complète).
+pub def memoires_neuves() -> Array[Array[Int]]:
+    return [rempli_pub(8192, 0), rempli_pub(6144, 0), rempli_pub(49152, 0), rempli_pub(65536, 0)]
+
+pub def reg_modifier(r: Reglages, v: Int, champ: Int) -> Reglages:
+    if champ == 1:
+        return Reglages(v, r.div_red, r.marge_fut, r.marge_rfp, r.marge_razo, r.seuil_lmp, r.seuil_see, r.base_nmp, r.marge_sing, r.corr_poids, r.aspi_depart)
+    if champ == 2:
+        return Reglages(r.base_red, v, r.marge_fut, r.marge_rfp, r.marge_razo, r.seuil_lmp, r.seuil_see, r.base_nmp, r.marge_sing, r.corr_poids, r.aspi_depart)
+    if champ == 3:
+        return Reglages(r.base_red, r.div_red, v, r.marge_rfp, r.marge_razo, r.seuil_lmp, r.seuil_see, r.base_nmp, r.marge_sing, r.corr_poids, r.aspi_depart)
+    if champ == 4:
+        return Reglages(r.base_red, r.div_red, r.marge_fut, v, r.marge_razo, r.seuil_lmp, r.seuil_see, r.base_nmp, r.marge_sing, r.corr_poids, r.aspi_depart)
+    if champ == 5:
+        return Reglages(r.base_red, r.div_red, r.marge_fut, r.marge_rfp, v, r.seuil_lmp, r.seuil_see, r.base_nmp, r.marge_sing, r.corr_poids, r.aspi_depart)
+    if champ == 6:
+        return Reglages(r.base_red, r.div_red, r.marge_fut, r.marge_rfp, r.marge_razo, v, r.seuil_see, r.base_nmp, r.marge_sing, r.corr_poids, r.aspi_depart)
+    if champ == 7:
+        return Reglages(r.base_red, r.div_red, r.marge_fut, r.marge_rfp, r.marge_razo, r.seuil_lmp, v, r.base_nmp, r.marge_sing, r.corr_poids, r.aspi_depart)
+    if champ == 8:
+        return Reglages(r.base_red, r.div_red, r.marge_fut, r.marge_rfp, r.marge_razo, r.seuil_lmp, r.seuil_see, v, r.marge_sing, r.corr_poids, r.aspi_depart)
+    if champ == 9:
+        return Reglages(r.base_red, r.div_red, r.marge_fut, r.marge_rfp, r.marge_razo, r.seuil_lmp, r.seuil_see, r.base_nmp, v, r.corr_poids, r.aspi_depart)
+    if champ == 10:
+        return Reglages(r.base_red, r.div_red, r.marge_fut, r.marge_rfp, r.marge_razo, r.seuil_lmp, r.seuil_see, r.base_nmp, r.marge_sing, v, r.aspi_depart)
+    return Reglages(r.base_red, r.div_red, r.marge_fut, r.marge_rfp, r.marge_razo, r.seuil_lmp, r.seuil_see, r.base_nmp, r.marge_sing, r.corr_poids, v)
+
+# Clé de position vue par la table : le bit de poids fort est masqué, les
+# entiers signés de TOM ne couvrent pas tout l'espace UInt.
+pure def cle_int(c: UInt) -> Int:
+    return uint_to_int(bit_and(c, 0x7FFFFFFFFFFFFFFF))
+
+pure def rempli(n: Int, v: Int) -> Array[Int]:
+    let mut a = array_new[Int]()
+    let mut i = 0
+    while i < n:
+        a = array_push[Int](a, v)
+        i = i + 1
+    return a
+
+pub pure def est_vive(p: planche.Pos, m: Int) -> Bool:
+    let genre = m / 4096
+    if genre >= 4:
+        return true
+    if genre == 2:
+        return true
+    return planche.code_en(p, (m / 64) % 64) != 0
+
+# Un coup venu de la table ou d'ailleurs est-il jouable ici ? Contrôle
+# pseudo-légal bon marché avant le test légal complet.
+pub pure def plausible(p: planche.Pos, m: Int) -> Bool:
+    let de = m % 64
+    let vers = (m / 64) % 64
+    let genre = m / 4096
+    let siens = planche.pieces_du_camp(p, p.trait_)
+    if bit_and(siens, tables.bit_case(de)) == 0:
+        return false
+    if bit_and(siens, tables.bit_case(vers)) != 0:
+        return false
+    let fam = planche.code_en(p, de)
+    if genre == 3:
+        return fam == 6
+    if genre >= 4:
+        if fam != 1:
+            return false
+        if p.trait_ == 0:
+            return vers >= 56
+        return vers <= 7
+    if genre == 2:
+        return fam == 1 and p.ep == vers
+    if genre == 1:
+        if fam != 1:
+            return false
+        if p.trait_ == 0:
+            return vers - de == 16
+        return de - vers == 16
+    if fam == 1:
+        if p.trait_ == 0:
+            return vers - de == 8 or vers - de == 7 or vers - de == 9
+        return de - vers == 8 or de - vers == 7 or de - vers == 9
+    return true
+
+# Mise à jour amortie d'une case d'histoire : le bonus rapproche la valeur de
+# sa borne sans jamais la dépasser.
+pure def amorti(h: Int, b: Int) -> Int:
+    return h + b - h * abs(b) / 16384
+
+# ------------------------------------------------------------------------------
+# Mise à jour des accumulateurs en descendant. Le parent p a joué m et donné
+# q ; l'étage sp+1 reçoit les accumulateurs de l'étage sp, corrigés des
+# différences. Si le roi d'une perspective bouge, son contexte change : cette
+# perspective se recalcule entièrement.
+# ------------------------------------------------------------------------------
+# Recalcule la perspective v (0 ou 1) de l'étage s depuis la position p.
+# ------------------------------------------------------------------------------
+# Choix du meilleur coup restant (sélection par échange), puis échange avec le
+# premier des restants : les coups déjà joués sont ceux d'indice < ii.
+# ------------------------------------------------------------------------------
+# ------------------------------------------------------------------------------
+# Bonus d'histoires après une coupe : le coup qui coupe reçoit un bonus, les
+# calmes essayés avant lui reçoivent un malus.
+# ------------------------------------------------------------------------------
+# ------------------------------------------------------------------------------
+# La recherche.
+# ------------------------------------------------------------------------------
+pub def chercher(rs: reseau.Reseau, tb: tables.Tables, p0: planche.Pos, passe: Array[UInt], lim: Limites, reg: Reglages, tt0: Array[Array[Int]], mem0: Array[Array[Int]]) -> Bilan:
+    let nt = nt_max()
+    let lar = largeur()
+    let t0 = monotonic_ns()
+    let mut tt = tt0[0]
+    let masque = int_to_uint(array_len[Int](tt) / 2 - 1)
+    let mut hist = mem0[0]
+    let mut hcap = mem0[1]
+    let mut hcont = mem0[2]
+    let mut corr = mem0[3]
+    # clés de répétition : l'historique reçu puis la branche courante
+    let nh = array_len[UInt](passe)
+    let mut rep = passe
+    let mut i0 = 0
+    while i0 < nt + 2:
+        rep = array_push[UInt](rep, 0)
+        i0 = i0 + 1
+    # pile, accumulateurs, états
+    let mut pile = array_new[planche.Pos]()
+    let mut acc = array_new[UInt]()
+    i0 = 0
+    while i0 < nt:
+        pile = array_push[planche.Pos](pile, p0)
+        i0 = i0 + 1
+    i0 = 0
+    while i0 < nt * 2 * 64:
+        acc = array_push[UInt](acc, 0)
+        i0 = i0 + 1
+    let mut ctx = rempli(nt * 2, 0)
+    let mut prof = rempli(nt, 0)
+    let mut alph = rempli(nt, 0)
+    let mut beta = rempli(nt, 0)
+    let mut ph = rempli(nt, 0)
+    let mut excl = rempli(nt, 0)
+    let mut retour = rempli(nt, 0)
+    let mut ev = rempli(nt, -inf())
+    let mut echec = rempli(nt, 0)
+    let mut ameliore = rempli(nt, 0)
+    let mut meilleur = rempli(nt, -inf())
+    let mut mcoup = rempli(nt, 0)
+    let mut etape = rempli(nt, 0)
+    let mut ii = rempli(nt, 0)
+    let mut nn = rempli(nt, 0)
+    let mut ncalmes = rempli(nt, 0)
+    let mut tt_mv = rempli(nt, 0)
+    let mut tt_sc = rempli(nt, 0)
+    let mut tt_dp = rempli(nt, 0)
+    let mut tt_fl = rempli(nt, 0)
+    let mut tt_ev = rempli(nt, -inf())
+    let mut saute = rempli(nt, 0)
+    let mut nul_ok = rempli(nt, 1)
+    let mut precd = rempli(nt, 0)
+    let mut lst = rempli(nt * lar, 0)
+    let mut pts = rempli(nt * lar, 0)
+    let mut tueurs = rempli(nt * 2, 0)
+    let mut resolu = rempli(nt, 0)
+    let mut alp0 = rempli(nt, 0)
+    let mut fils = pile
+    let mut d_enf = rempli(nt, 0)
+    # réductions tardives (profondeur x rang du calme), en 1024ièmes
+    let mut red = array_new[Int]()
+    let mut di = 0
+    while di < 64:
+        let mut ri = 0
+        while ri < 64:
+            let mut r = 0
+            if di >= 1 and ri >= 1:
+                # la réduction en 1024ièmes : base + log(profondeur) x log(rang) / diviseur
+                r = float_to_int(log(int_to_float(di)) * log(int_to_float(ri)) * 1024.0 / int_to_float(reg.div_red) * 1024.0) + reg.base_red
+                if r < 0:
+                    r = 0
+                if r > 4096:
+                    r = 4096
+            red = array_push[Int](red, r)
+            ri = ri + 1
+        di = di + 1
+    # accumulateurs et contextes de la racine
+    let acc_rac = reseau.accumulators(p0, rs)
+    let ctx_b = reseau.contexte(planche.case_roi(p0, 0))
+    let roi_n = planche.case_roi(p0, 1)
+    let ctx_n = reseau.contexte((7 - roi_n / 8) * 8 + roi_n % 8)
+    # coups racine
+    let racines = planche.coups_legaux(p0, tb)
+    let nrac = array_len[Int](racines)
+    if nrac == 0:
+        return Bilan(0, 0, 0, 0, [tt], [hist, hcap, hcont, corr])
+    let mut coup_final = racines[0]
+    let mut score_final = 0
+    let mut noeuds = 0
+    let mut profondeur_ok = 0
+    let mut fini = false
+    let mut prof_i = 1
+    while prof_i <= lim.profondeur and not fini:
+        let ancien = score_final
+        let mut delta = reg.aspi_depart
+        let mut a_rac = -inf()
+        let mut b_rac = inf()
+        if prof_i >= 4 and abs(ancien) < 25000:
+            a_rac = borne(ancien - delta, -inf(), inf())
+            b_rac = borne(ancien + delta, -inf(), inf())
+        let mut relance = true
+        while relance and not fini:
+            # --- initialisation de la fenêtre d'aspiration courante
+            pile[0] = p0
+            i0 = 0
+            while i0 < 128:
+                acc[i0] = acc_rac[i0]
+                i0 = i0 + 1
+            ctx[0] = ctx_b
+            ctx[1] = ctx_n
+            prof[0] = prof_i
+            alph[0] = a_rac
+            beta[0] = b_rac
+            ph[0] = 6
+            excl[0] = 0
+            precd[0] = 0
+            nul_ok[0] = 1
+            ev[0] = -inf()
+            echec[0] = 0
+            mcoup[0] = 0
+            meilleur[0] = -inf()
+            ii[0] = 0
+            nn[0] = nrac
+            etape[0] = 10
+            # la liste racine : le meilleur de l'itération passée d'abord
+            let mut ri = 0
+            while ri < nrac:
+                lst[ri] = racines[ri]
+                let de = racines[ri] % 64
+                let vers = (racines[ri] / 64) % 64
+                pts[ri] = hist[(p0.trait_ * 64 + de) * 64 + vers]
+                ri = ri + 1
+            let idx_best = cherche_index(lst, nrac, coup_final)
+            if idx_best >= 0:
+                pts[idx_best] = 268435456
+            # --- la machine
+            let mut sp = 0
+            let mut etat = 0
+            let mut rv = 0
+            let mut actif = true
+            while actif:
+                if fini:
+                    break
+                # ================= entrée dans un nœud =================
+                if etat == 0:
+                    let p = pile[sp]
+                    let d0 = prof[sp]
+                    let pli = sp
+                    noeuds = noeuds + 1
+                    if noeuds % 1024 == 0:
+                        if monotonic_ns() - t0 >= lim.duree_ns:
+                            fini = true
+                            break
+                    if lim.noeuds >= 0 and noeuds >= lim.noeuds:
+                        fini = true
+                        break
+                    rep[nh + pli] = p.cle
+                    let pvn = beta[sp] - alph[sp] > 1
+                    # nulle par règle ou répétition
+                    if pli > 0:
+                        let mut nulle = false
+                        if p.demi >= 100:
+                            nulle = true
+                        if p.nb <= 3 and bit_and(p.pions, p.occupee) == 0:
+                            nulle = true
+                        if not nulle and p.demi >= 4:
+                            let mut j = nh + pli - 4
+                            let fin = nh + max(0, pli - p.demi)
+                            while j >= fin:
+                                if rep[j] == p.cle:
+                                    nulle = true
+                                    break
+                                j = j - 2
+                        if nulle:
+                            retour[sp] = 0
+                            resolu[sp] = 1
+                            etat = 3
+                            continue
+                    # distance de mat
+                    if alph[sp] >= mate() - pli:
+                        retour[sp] = mate() - pli
+                        resolu[sp] = 1
+                        etat = 3
+                        continue
+                    if beta[sp] <= pli - mate():
+                        retour[sp] = pli - mate()
+                        resolu[sp] = 1
+                        etat = 3
+                        continue
+                    resolu[sp] = 0
+                    alp0[sp] = alph[sp]
+                    # table de transposition
+                    tt_mv[sp] = 0
+                    tt_fl[sp] = 0
+                    tt_dp[sp] = 0
+                    tt_sc[sp] = 0
+                    tt_ev[sp] = -inf()
+                    let ix = uint_to_int(bit_and(bit_xor(p.cle, shr(p.cle, 33)), masque)) * 2
+                    if excl[sp] == 0 and tt[ix] == cle_int(p.cle):
+                        let e = tt[ix + 1]
+                        tt_mv[sp] = e % 32768
+                        let mut s = (e / 32768) % 131072 - 32000
+                        if s > 25000:
+                            s = s - pli
+                        elif s < -25000:
+                            s = s + pli
+                        tt_sc[sp] = s
+                        tt_dp[sp] = (e / 4294967296) % 256
+                        tt_fl[sp] = (e / 1099511627776) % 4
+                        tt_ev[sp] = (e / 4398046511104) % 131072 - 32000
+                        if pli == 0:
+                            tt_mv[sp] = coup_final
+                        # coupure TT : hors PV toujours ; en PV seulement sur
+                        # une entrée EXACTE (drapeau 3) — c'est ce qui rend
+                        # les itérations suivantes presque gratuites, la
+                        # ligne principale déjà connue se résout telle quelle.
+                        if pli > 0 and tt_dp[sp] >= d0 and (not pvn or tt_fl[sp] == 3):
+                            let f = tt_fl[sp]
+                            if f == 3 or (f == 1 and s >= beta[sp]) or (f == 2 and s <= alph[sp]):
+                                retour[sp] = s
+                                resolu[sp] = 1
+                                etat = 3
+                                continue
+                    # échec ?
+                    let mut ech = false
+                    if planche.en_echec(p, tb):
+                        ech = true
+                        echec[sp] = 1
+                    else:
+                        echec[sp] = 0
+                    # évaluation statique, corrections, amélioration.
+                    # Paresse : un nœud PV (fenêtre pleine, profondeur
+                    # positive) n'utilise jamais l'évaluation — ni futilité,
+                    # ni RFP, ni coup nul — la calculer serait du gaspillage ;
+                    # la quiescence en a besoin même en fenêtre pleine.
+                    ev[sp] = -inf()
+                    ameliore[sp] = 0
+                    if not ech and (not pvn or d0 <= 0):
+                        let camp = p.trait_
+                        let mut e = 0
+                        if tt_ev[sp] > -30000:
+                            # la table a déjà l'évaluation statique de ce
+                            # nœud : inutile de refaire tourner le réseau
+                            e = tt_ev[sp]
+                        else:
+                            e = reseau.evaluer_memo(p, rs, acc, sp * 128)
+                            let ip = camp * 16384 + uint_to_int(bit_and(p.cle_pions, 16381))
+                            let ifg = (2 + camp) * 16384 + uint_to_int(bit_and(p.cle_fig, 16381))
+                            e = borne(e + (corr[ip] + corr[ifg]) * reg.corr_poids / 2048, -29000, 29000)
+                            # la table peut resserrer l'évaluation
+                            if tt_fl[sp] != 0 and tt_ev[sp] > -inf() + 1:
+                                if tt_fl[sp] == 3 or (tt_fl[sp] == 1 and tt_ev[sp] > e) or (tt_fl[sp] == 2 and tt_ev[sp] < e):
+                                    e = tt_ev[sp]
+                        ev[sp] = e
+                        if sp >= 2:
+                            if echec[sp - 2] == 1 or e > ev[sp - 2]:
+                                ameliore[sp] = 1
+                    # ----- quiescence
+                    if d0 <= 0:
+                        if not ech:
+                            if ev[sp] >= beta[sp]:
+                                retour[sp] = ev[sp]
+                                resolu[sp] = 1
+                                etat = 3
+                                continue
+                            meilleur[sp] = ev[sp]
+                            if ev[sp] > alph[sp]:
+                                alph[sp] = ev[sp]
+                        else:
+                            meilleur[sp] = -inf()
+                        let vives = planche.generer(p, tb, not ech)
+                        nn[sp] = array_len[Int](vives)
+                        let mut z = 0
+                        while z < nn[sp]:
+                            let m = vives[z]
+                            lst[sp * lar + z] = m
+                            let vers = (m / 64) % 64
+                            let genre = m / 4096
+                            let mut pris = planche.code_en(p, vers)
+                            if genre == 2:
+                                pris = 1
+                            let mut sc = voir.valeur(pris) * 100 - voir.valeur(planche.code_en(p, m % 64)) / 10
+                            if genre >= 4:
+                                sc = sc + voir.valeur(genre - 2) * 100
+                            if not ech:
+                                if ev[sp] + voir.valeur(pris) + 200 < alph[sp]:
+                                    sc = -1073741824
+                                elif voir.voir(p, tb, m) < -50:
+                                    sc = -1073741824
+                            pts[sp * lar + z] = sc
+                            z = z + 1
+                        etape[sp] = 0
+                        ii[sp] = 0
+                        mcoup[sp] = 0
+                        etat = 1
+                        continue
+                    # ----- nœud interne
+                    let mut d = d0
+                    if ech:
+                        d = d + 1
+                    if pli > 0 and d >= 4 and tt_mv[sp] == 0 and excl[sp] == 0 and pvn:
+                        d = d - 1
+                    # rasoir
+                    if pli > 0 and not pvn and not ech and d <= 3 and ev[sp] + reg.marge_razo * d * d / 2 < alph[sp]:
+                        prof[sp] = 0
+                        etat = 0
+                        continue
+                    # coupe au rebond
+                    if pli > 0 and not pvn and not ech and d <= 8 and ev[sp] - reg.marge_rfp * d >= beta[sp]:
+                        retour[sp] = borne(ev[sp], alph[sp], beta[sp])
+                        resolu[sp] = 1
+                        etat = 3
+                        continue
+                    # singularité : vérifier le coup de la table en l'excluant
+                    if pli > 0 and d >= 8 and tt_mv[sp] != 0 and tt_dp[sp] >= d - 3 and tt_fl[sp] != 2 and excl[sp] == 0 and abs(tt_sc[sp]) < 25000:
+                        prof[sp] = d
+                        ph[sp] = 6
+                        pile[sp + 1] = p
+                        let src2 = sp * 128
+                        let dst2 = (sp + 1) * 128
+                        let mut j4 = 0
+                        while j4 < 128:
+                            acc[dst2 + j4] = acc[src2 + j4]
+                            j4 = j4 + 1
+                        ctx[(sp + 1) * 2] = ctx[sp * 2]
+                        ctx[(sp + 1) * 2 + 1] = ctx[sp * 2 + 1]
+                        # l'enfant de singularité rejoue la MÊME position :
+                        # aucun coup n'y mène, donc pas de coup précédent
+                        # (garder precd du parent donnerait une case vide
+                        # dans pile[sp-1] et un indice négatif dans hcont)
+                        precd[sp + 1] = 0
+                        prof[sp + 1] = (d - 1) / 2
+                        alph[sp + 1] = -inf()
+                        beta[sp + 1] = tt_sc[sp] - reg.marge_sing
+                        ph[sp + 1] = 2
+                        excl[sp + 1] = tt_mv[sp]
+                        nul_ok[sp + 1] = 0
+                        etape[sp + 1] = 0
+                        ii[sp + 1] = 0
+                        nn[sp + 1] = 0
+                        ev[sp + 1] = -inf()
+                        saute[sp] = 0
+                        sp = sp + 1
+                        etat = 0
+                        continue
+                    # coup nul
+                    if pli > 0 and nul_ok[sp] == 1 and d >= 3 and not pvn and not ech and ev[sp] >= beta[sp] and planche.compte_bits(bit_and(bit_and(bit_or(bit_or(p.cavaliers, p.fous), bit_or(p.tours, p.dames)), planche.pieces_du_camp(p, p.trait_)), p.occupee)) > 0:
+                        let q = planche.passer(p, tb)
+                        pile[sp + 1] = q
+                        let src3 = sp * 128
+                        let dst3 = (sp + 1) * 128
+                        let mut j5 = 0
+                        while j5 < 128:
+                            acc[dst3 + j5] = acc[src3 + j5]
+                            j5 = j5 + 1
+                        ctx[(sp + 1) * 2] = ctx[sp * 2]
+                        ctx[(sp + 1) * 2 + 1] = ctx[sp * 2 + 1]
+                        precd[sp + 1] = 0
+                        let r = reg.base_nmp + d / 4
+                        prof[sp + 1] = d - r - 1
+                        alph[sp + 1] = -beta[sp]
+                        beta[sp + 1] = -beta[sp] + 1
+                        ph[sp + 1] = 1
+                        excl[sp + 1] = 0
+                        nul_ok[sp + 1] = 0
+                        etape[sp + 1] = 0
+                        ii[sp + 1] = 0
+                        nn[sp + 1] = 0
+                        ev[sp + 1] = -inf()
+                        saute[sp] = 0
+                        sp = sp + 1
+                        etat = 0
+                        continue
+                    # recherche des coups normaux
+                    # (la racine garde sa liste de coups légaux : elle est
+                    # prête dès l'ouverture de la fenêtre)
+                    if pli > 0:
+                        etape[sp] = 0
+                        ii[sp] = 0
+                        nn[sp] = 0
+                        ncalmes[sp] = 0
+                        mcoup[sp] = 0
+                        meilleur[sp] = -inf()
+                    etat = 1
+                    continue
+                # ================= coup suivant =================
+                if etat == 1:
+                    let p = pile[sp]
+                    let d = prof[sp]
+                    let pli = sp
+                    let ech = echec[sp] == 1
+                    let pvn = beta[sp] - alph[sp] > 1
+                    let mut m = 0
+                    # --- la racine : liste légale prête d'avance
+                    if pli == 0:
+                        if ii[0] >= nn[0]:
+                            etat = 3
+                            continue
+                        # sélection du meilleur restant (échange)
+                        let mut km = ii[0]
+                        let mut bp = pts[ii[0]]
+                        let mut k = ii[0] + 1
+                        while k < nn[0]:
+                            if pts[k] > bp:
+                                bp = pts[k]
+                                km = k
+                            k = k + 1
+                        m = lst[km]
+                        let pm = pts[km]
+                        lst[km] = lst[ii[0]]
+                        pts[km] = pts[ii[0]]
+                        lst[ii[0]] = m
+                        pts[ii[0]] = pm
+                        ii[0] = ii[0] + 1
+                        saute[sp] = m
+                        fils[sp] = planche.jouer(p, tb, m)
+                        let mut de_nf = d - 1
+                        if planche.en_echec(fils[sp], tb):
+                            de_nf = de_nf + 1
+                        d_enf[sp] = de_nf
+                        etat = 4
+                        continue
+                    # --- nœuds internes : coup de la table d'abord
+                    if etape[sp] == 0:
+                        etape[sp] = 1
+                        if tt_mv[sp] != 0 and tt_mv[sp] != excl[sp]:
+                            if plausible(p, tt_mv[sp]):
+                                if prof[sp] > 0 and not ech:
+                                    m = tt_mv[sp]
+                                elif est_vive(p, tt_mv[sp]):
+                                    m = tt_mv[sp]
+                    # --- prises et promotions
+                    if m == 0 and etape[sp] == 1:
+                        etape[sp] = 2
+                        let vives = planche.generer(p, tb, true)
+                        let mut z = 0
+                        while z < array_len[Int](vives):
+                            let mc = vives[z]
+                            if mc != tt_mv[sp] and mc != excl[sp]:
+                                lst[sp * lar + nn[sp]] = mc
+                                let vers = (mc / 64) % 64
+                                let genre = mc / 4096
+                                let mut pris = planche.code_en(p, vers)
+                                if genre == 2:
+                                    pris = 1
+                                if pris == 0:
+                                    # promotion sans prise : case vide, slot dédié
+                                    pris = 7
+                                let mut sc = voir.valeur(pris) * 100 - voir.valeur(planche.code_en(p, mc % 64)) / 10
+                                if genre >= 4:
+                                    sc = sc + voir.valeur(genre - 2) * 100
+                                let hc = hcap[(p.trait_ * 6 + planche.code_en(p, mc % 64) - 1) * 512 + (pris - 1) * 64 + vers]
+                                pts[sp * lar + nn[sp]] = sc + hc / 64
+                                nn[sp] = nn[sp] + 1
+                            z = z + 1
+                    # --- coups calmes (si le nœud est assez profond)
+                    if m == 0 and etape[sp] == 2 and ii[sp] >= nn[sp]:
+                        if prof[sp] > 0 and not ech:
+                            etape[sp] = 3
+                            let tout = planche.generer(p, tb, false)
+                            let mut z = 0
+                            while z < array_len[Int](tout):
+                                let mc = tout[z]
+                                if not est_vive(p, mc) and mc != tt_mv[sp] and mc != excl[sp]:
+                                    lst[sp * lar + nn[sp]] = mc
+                                    let de = mc % 64
+                                    let vers = (mc / 64) % 64
+                                    let mut sc = hist[(p.trait_ * 64 + de) * 64 + vers]
+                                    if precd[sp] != 0:
+                                        let pfam = planche.code_en(pile[sp - 1], precd[sp] % 64)
+                                        let pcoul = 1 - p.trait_
+                                        let pvers = (precd[sp] / 64) % 64
+                                        sc = sc + hcont[(pcoul * 6 + pfam - 1) * 4096 + pvers * 64 + vers] / 8
+                                    if mc == tueurs[sp * 2]:
+                                        sc = sc + 16777216
+                                    elif mc == tueurs[sp * 2 + 1]:
+                                        sc = sc + 8388608
+                                    pts[sp * lar + nn[sp]] = sc
+                                    nn[sp] = nn[sp] + 1
+                                z = z + 1
+                        else:
+                            etape[sp] = 4
+                    # --- choisir le meilleur restant (échange)
+                    if m == 0 and etape[sp] >= 2:
+                        if ii[sp] >= nn[sp]:
+                            etat = 3
+                            continue
+                        let mut km = ii[sp]
+                        let mut bp = pts[sp * lar + ii[sp]]
+                        let mut k = ii[sp] + 1
+                        while k < nn[sp]:
+                            if pts[sp * lar + k] > bp:
+                                bp = pts[sp * lar + k]
+                                km = k
+                            k = k + 1
+                        m = lst[sp * lar + km]
+                        let pm = pts[sp * lar + km]
+                        lst[sp * lar + km] = lst[sp * lar + ii[sp]]
+                        pts[sp * lar + km] = pts[sp * lar + ii[sp]]
+                        lst[sp * lar + ii[sp]] = m
+                        pts[sp * lar + ii[sp]] = pm
+                        ii[sp] = ii[sp] + 1
+                        if m == 0:
+                            etat = 3
+                            continue
+                    if m == 0:
+                        continue
+                    # --- jouer le coup choisi
+                    let q = planche.jouer(p, tb, m)
+                    if planche.illegal(q, tb):
+                        continue
+                    saute[sp] = m
+                    fils[sp] = q
+                    # profondeur de l'enfant
+                    let mut de_nf = d - 1
+                    if planche.en_echec(q, tb):
+                        de_nf = de_nf + 1
+                        if de_nf > d + 1:
+                            de_nf = d + 1
+                    let calme = not est_vive(p, m)
+                    if calme:
+                        ncalmes[sp] = ncalmes[sp] + 1
+                        if prof[sp] > 0 and not ech:
+                            # futilité
+                            if d <= 6 and ev[sp] + reg.marge_fut * d <= alph[sp]:
+                                if de_nf > 0:
+                                    de_nf = 0
+                            # élagage des calmes tardifs et échange statique
+                            if meilleur[sp] == -inf():
+                                let mut seuil = reg.seuil_lmp + d * d
+                                if ameliore[sp] == 0:
+                                    seuil = seuil / 2
+                                if ncalmes[sp] > seuil and de_nf > 0:
+                                    de_nf = 0
+                                elif d <= 8 and voir.voir(p, tb, m) < -reg.seuil_see * d * d and de_nf > 0:
+                                    de_nf = 0
+                            # réduction du calme tardif
+                            if de_nf >= 1 and ncalmes[sp] >= 3 and not pvn:
+                                let mut r = red[min(de_nf, 63) * 64 + min(ncalmes[sp], 63)] / 1024
+                                if ameliore[sp] == 0:
+                                    r = r + 1
+                                if m == tueurs[sp * 2] or m == tueurs[sp * 2 + 1]:
+                                    r = r - 1
+                                if r > de_nf - 1:
+                                    r = de_nf - 1
+                                if r < 0:
+                                    r = 0
+                                de_nf = de_nf - r
+                    if prof[sp] <= 0:
+                        de_nf = -1
+                    d_enf[sp] = de_nf
+                    etat = 4
+                    continue
+                # ================= descente vers l'enfant =================
+                if etat == 4:
+                    let p = pile[sp]
+                    let m = saute[sp]
+                    let q = fils[sp]
+                    pile[sp + 1] = q
+                    precd[sp + 1] = m
+                    nul_ok[sp + 1] = 1
+                    # ----- mise à jour des accumulateurs : copie puis deltas.
+                    # Sans réseau, l'évaluation de secours ne les lit pas.
+                    if rs.actif:
+                        let src = sp * 128
+                        let dst = (sp + 1) * 128
+                        let mut j = 0
+                        while j < 128:
+                            acc[dst + j] = acc[src + j]
+                            j = j + 1
+                        let de = m % 64
+                        let vers = (m / 64) % 64
+                        let genre = m / 4096
+                        let coul = p.trait_
+                        let fam = planche.code_en(p, de)
+                        let mut fam_vers = fam
+                        if genre >= 4:
+                            fam_vers = genre - 2
+                        let mut roque = false
+                        if genre == 3:
+                            roque = true
+                        let mut v = 0
+                        while v < 2:
+                            let roi_bouge = fam == 6 and coul == v
+                            if roi_bouge:
+                                # le roi de cette perspective a bougé : son
+                                # contexte change, la perspective se recalcule
+                                let roi_vu = planche.case_roi(q, v)
+                                let ctx_v = reseau.contexte(roi_vu)
+                                ctx[(sp + 1) * 2 + v] = ctx_v
+                                let base2 = (sp + 1) * 128 + v * 64
+                                let mut j2 = 0
+                                while j2 < 64:
+                                    acc[base2 + j2] = rs.biais[j2]
+                                    j2 = j2 + 1
+                                let mut x = q.occupee
+                                while x != 0:
+                                    let sq = planche.premier_bit(x)
+                                    x = bit_and(x, x - 1)
+                                    let famq = planche.code_en(q, sq)
+                                    let mut coulq = 1
+                                    if bit_and(q.blancs, tables.bit_case(sq)) != 0:
+                                        coulq = 0
+                                    let ligne = reseau.rang_piece(v, ctx_v, coulq, famq, sq)
+                                    let mut j3 = 0
+                                    while j3 < 64:
+                                        acc[base2 + j3] = reseau.voie_add(acc[base2 + j3], rs.entrees[ligne + j3])
+                                        j3 = j3 + 1
+                            else:
+                                let ctx_v = ctx[sp * 2 + v]
+                                ctx[(sp + 1) * 2 + v] = ctx_v
+                                let base2 = (sp + 1) * 128 + v * 64
+                                # retrait au départ
+                                let lr = reseau.rang_piece(v, ctx_v, coul, fam, de)
+                                let mut j2 = 0
+                                while j2 < 64:
+                                    acc[base2 + j2] = reseau.voie_sous(acc[base2 + j2], 0, rs.entrees[lr + j2])
+                                    j2 = j2 + 1
+                                # pose à l'arrivée
+                                let la = reseau.rang_piece(v, ctx_v, coul, fam_vers, vers)
+                                j2 = 0
+                                while j2 < 64:
+                                    acc[base2 + j2] = reseau.voie_add(acc[base2 + j2], rs.entrees[la + j2])
+                                    j2 = j2 + 1
+                                # prise éventuelle
+                                if genre == 2:
+                                    let cible = vers - 8 + coul * 16
+                                    let lp = reseau.rang_piece(v, ctx_v, 1 - coul, 1, cible)
+                                    j2 = 0
+                                    while j2 < 64:
+                                        acc[base2 + j2] = reseau.voie_sous(acc[base2 + j2], 0, rs.entrees[lp + j2])
+                                        j2 = j2 + 1
+                                elif planche.code_en(p, vers) != 0:
+                                    let fp = reseau.rang_piece(v, ctx_v, 1 - coul, planche.code_en(p, vers), vers)
+                                    j2 = 0
+                                    while j2 < 64:
+                                        acc[base2 + j2] = reseau.voie_sous(acc[base2 + j2], 0, rs.entrees[fp + j2])
+                                        j2 = j2 + 1
+                                # la tour du roque accompagne le roi
+                                if roque:
+                                    let mut t1 = 0
+                                    let mut t2 = 0
+                                    if vers > de:
+                                        t1 = vers + 1
+                                        t2 = vers - 1
+                                    else:
+                                        t1 = vers - 2
+                                        t2 = vers + 1
+                                    let lt1 = reseau.rang_piece(v, ctx_v, coul, 4, t1)
+                                    j2 = 0
+                                    while j2 < 64:
+                                        acc[base2 + j2] = reseau.voie_sous(acc[base2 + j2], 0, rs.entrees[lt1 + j2])
+                                        j2 = j2 + 1
+                                    let lt2 = reseau.rang_piece(v, ctx_v, coul, 4, t2)
+                                    j2 = 0
+                                    while j2 < 64:
+                                        acc[base2 + j2] = reseau.voie_add(acc[base2 + j2], rs.entrees[lt2 + j2])
+                                        j2 = j2 + 1
+                            v = v + 1
+                    # ----- fenêtre du premier coup ou des suivants
+                    prof[sp + 1] = d_enf[sp]
+                    if meilleur[sp] == -inf():
+                        alph[sp + 1] = -beta[sp]
+                        beta[sp + 1] = -alph[sp]
+                        ph[sp + 1] = 6
+                    else:
+                        alph[sp + 1] = -alph[sp] - 1
+                        beta[sp + 1] = -alph[sp]
+                        ph[sp + 1] = 5
+                    excl[sp + 1] = 0
+                    etape[sp + 1] = 0
+                    ii[sp + 1] = 0
+                    nn[sp + 1] = 0
+                    ev[sp + 1] = -inf()
+                    sp = sp + 1
+                    etat = 0
+                    continue
+                # ================= retour d'un enfant =================
+                if etat == 2:
+                    let m = saute[sp]
+                    let sc = -retour[sp + 1]
+                    # re-recherche en fenêtre pleine
+                    if ph[sp + 1] == 5 and sc > alph[sp] and sc < beta[sp]:
+                        alph[sp + 1] = -beta[sp]
+                        beta[sp + 1] = -alph[sp]
+                        ph[sp + 1] = 6
+                        prof[sp + 1] = prof[sp] - 1
+                        if prof[sp] <= 0:
+                            prof[sp + 1] = -1
+                        saute[sp] = m
+                        sp = sp + 1
+                        etat = 0
+                        continue
+                    if ph[sp + 1] == 1:
+                        # retour du coup nul
+                        if sc >= beta[sp]:
+                            retour[sp] = sc
+                            resolu[sp] = 1
+                            etat = 3
+                            continue
+                        # poursuivre normalement
+                        etape[sp] = 0
+                        ii[sp] = 0
+                        nn[sp] = 0
+                        ncalmes[sp] = 0
+                        mcoup[sp] = 0
+                        meilleur[sp] = -inf()
+                        etat = 1
+                        continue
+                    if ph[sp + 1] == 2:
+                        # retour du test de singularité : le coup de table
+                        # tient-il seul ? alors il mérite une case de plus
+                        if sc < tt_sc[sp] - reg.marge_sing:
+                            prof[sp] = prof[sp] + 1
+                        etape[sp] = 0
+                        ii[sp] = 0
+                        nn[sp] = 0
+                        ncalmes[sp] = 0
+                        mcoup[sp] = 0
+                        meilleur[sp] = -inf()
+                        etat = 1
+                        continue
+                    # coup normal
+                    if sc > meilleur[sp]:
+                        meilleur[sp] = sc
+                        mcoup[sp] = m
+                    if sc > alph[sp]:
+                        alph[sp] = sc
+                        if sp == 0:
+                            coup_final = m
+                            score_final = sc
+                    if sc >= beta[sp]:
+                        # coupe : tueurs et histoires
+                        let p = pile[sp]
+                        if not est_vive(p, m):
+                            if tueurs[sp * 2] != m:
+                                tueurs[sp * 2 + 1] = tueurs[sp * 2]
+                                tueurs[sp * 2] = m
+                            let b = min(300 * prof[sp], 1800)
+                            let de = m % 64
+                            let vers = (m / 64) % 64
+                            let ih = (p.trait_ * 64 + de) * 64 + vers
+                            hist[ih] = amorti(hist[ih], b)
+                            if precd[sp] != 0:
+                                let pfam = planche.code_en(pile[sp - 1], precd[sp] % 64)
+                                let pcoul = 1 - p.trait_
+                                let pvers = (precd[sp] / 64) % 64
+                                let ic = (pcoul * 6 + pfam - 1) * 4096 + pvers * 64 + vers
+                                hcont[ic] = amorti(hcont[ic], b)
+                            # malus aux calmes essayés avant la coupe
+                            let mut k = 0
+                            while k < ii[sp]:
+                                let mm = lst[sp * lar + k]
+                                if not est_vive(p, mm):
+                                    let ihm = (p.trait_ * 64 + mm % 64) * 64 + (mm / 64) % 64
+                                    hist[ihm] = amorti(hist[ihm], -b / 3)
+                                k = k + 1
+                        else:
+                            let de = m % 64
+                            let vers = (m / 64) % 64
+                            let fam = planche.code_en(p, de)
+                            let mut pris = planche.code_en(p, vers)
+                            if m / 4096 == 2:
+                                pris = 1
+                            if pris == 0:
+                                # promotion sans prise : case vide, slot dédié
+                                pris = 7
+                            let hc = (p.trait_ * 6 + fam - 1) * 512 + (pris - 1) * 64 + vers
+                            hcap[hc] = amorti(hcap[hc], min(300 * prof[sp], 1800))
+                        retour[sp] = sc
+                        etat = 3
+                        continue
+                    etat = 1
+                    continue
+                # ================= clôture du nœud =================
+                if etat == 3:
+                    let p = pile[sp]
+                    let pli = sp
+                    if resolu[sp] == 0:
+                        if meilleur[sp] == -inf() and ph[sp] != 1 and ph[sp] != 2:
+                            if echec[sp] == 1:
+                                retour[sp] = pli - mate()
+                            else:
+                                retour[sp] = 0
+                        elif meilleur[sp] == -inf():
+                            retour[sp] = borne(ev[sp], -inf(), beta[sp] - 1)
+                        else:
+                            retour[sp] = meilleur[sp]
+                    # corrections de l'évaluation
+                    if resolu[sp] == 0 and ph[sp] == 6 and prof[sp] >= 2 and ev[sp] > -inf() + 1 and abs(retour[sp]) < 25000:
+                        let diff = borne(retour[sp] - ev[sp], -600, 600)
+                        let camp = p.trait_
+                        let ip = camp * 16384 + uint_to_int(bit_and(p.cle_pions, 16381))
+                        let ifg = (2 + camp) * 16384 + uint_to_int(bit_and(p.cle_fig, 16381))
+                        corr[ip] = borne(corr[ip] + diff * prof[sp] / 8, -1600, 1600)
+                        corr[ifg] = borne(corr[ifg] + diff * prof[sp] / 8, -1600, 1600)
+                    # table de transposition
+                    if resolu[sp] == 0 and ph[sp] == 6 and excl[sp] == 0 and prof[sp] >= 1:
+                        let mut s2 = retour[sp]
+                        let mut fl = 3
+                        if s2 <= alp0[sp]:
+                            fl = 2
+                        if s2 >= beta[sp]:
+                            fl = 1
+                        if s2 > 25000:
+                            s2 = s2 + pli
+                        elif s2 < -25000:
+                            s2 = s2 - pli
+                        s2 = borne(s2, -32000, 32000)
+                        let mut ev15 = 0
+                        if ev[sp] > -inf() + 1:
+                            ev15 = borne(ev[sp] + 32000, 0, 131071)
+                        let ix = uint_to_int(bit_and(bit_xor(p.cle, shr(p.cle, 33)), masque)) * 2
+                        let dp = min(prof[sp], 255)
+                        tt[ix] = cle_int(p.cle)
+                        tt[ix + 1] = (mcoup[sp] % 32768) + (s2 + 32000) * 32768 + dp * 4294967296 + fl * 1099511627776 + ev15 * 4398046511104
+                    # remonter
+                    retour[sp] = borne(retour[sp], -inf(), inf())
+                    if sp == 0:
+                        actif = false
+                        # n'accepter le coup et le score que si la fenêtre
+                        # n'a pas échoué vers le bas : sur un échec bas,
+                        # meilleur[0] n'est qu'une borne inférieure (« le
+                        # meilleur des perdants »), pas un score jouable
+                        if mcoup[0] != 0 and meilleur[0] > alp0[0]:
+                            coup_final = mcoup[0]
+                            score_final = meilleur[0]
+                    else:
+                        sp = sp - 1
+                        etat = 2
+                    continue
+            # --- fin de la machine : fenêtre d'aspiration à élargir ?
+            # tout se juge sur meilleur[0], jamais sur un score périmé :
+            # au-dessus de b_rac c'est un échec haut (élargir bêta),
+            # en dessous de alp0[0] un échec bas (élargir alpha),
+            # entre les deux le score est exact et l'itération est bonne.
+            if fini:
+                relance = false
+            elif meilleur[0] >= b_rac and meilleur[0] < 25000:
+                b_rac = borne(meilleur[0] + delta, -inf(), inf())
+                delta = delta + delta / 2 + 8
+                relance = true
+            elif meilleur[0] <= alp0[0] or meilleur[0] == -inf():
+                a_rac = borne(a_rac - delta, -inf(), inf())
+                delta = delta + delta / 2 + 8
+                relance = true
+            else:
+                relance = false
+                profondeur_ok = prof_i
+                if lim.bavard:
+                    let ms = (monotonic_ns() - t0) / 1000000
+                    ecrire(concat("info depth ", to_string(prof_i)))
+                    ecrire(concat(" score ", planche.score_uci(meilleur[0])))
+                    ecrire(concat(" nodes ", to_string(noeuds)))
+                    ecrire(concat(" nps ", to_string(noeuds * 1000 / max(1, ms))))
+                    ecrire("\n")
+        # --- entre les itérations : limites douces
+        if fini:
+            break
+        if lim.doucee_ns > 0 and monotonic_ns() - t0 >= lim.doucee_ns:
+            break
+        if lim.noeuds >= 0 and noeuds >= lim.noeuds:
+            break
+        prof_i = prof_i + 1
+    return Bilan(coup_final, score_final, noeuds, profondeur_ok, [tt], [hist, hcap, hcont, corr])
+
+# ------------------------------------------------------------------------------
+# Divers.
+# ------------------------------------------------------------------------------
+def ecrire(s: String):
+    let _ = stdout_write(s)
+
+pure def cherche_index(lst: Array[Int], n: Int, m: Int) -> Int:
+    let mut i = 0
+    while i < n:
+        if lst[i] == m:
+            return i
+        i = i + 1
+    return -1

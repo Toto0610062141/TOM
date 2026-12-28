@@ -1,0 +1,595 @@
+# ==============================================================================
+# AntiSybilDark — planche.tom
+#
+# La position est un enregistrement de valeur : jouer un coup rend une NOUVELLE
+# position, rien ne se défait. La représentation est « une famille de pièces par
+# plan de bits, les deux couleurs confondues, plus un plan de couleur » : sept
+# mots couvrent l'échiquier et chaque question usuelle (pions blancs, fous
+# noirs, occupées) est un seul et logique.
+#
+#   pions, cavaliers, fous, tours, dames, rois : familles, toutes couleurs ;
+#   blancs : cases des Blancs ; occupee : toute occupation.
+#
+# Les coups sont des entiers : depart + 64 * arrivee + 4096 * genre.
+# Genres : 0 normal, 1 double pas, 2 en passant, 3 roque,
+#          4..7 promotion cavalier, fou, tour, dame.
+# ==============================================================================
+import tables
+
+pub struct Pos:
+    pions: UInt
+    cavaliers: UInt
+    fous: UInt
+    tours: UInt
+    dames: UInt
+    rois: UInt
+    blancs: UInt
+    occupee: UInt
+    cle: UInt
+    cle_pions: UInt
+    cle_fig: UInt
+    trait_: Int
+    roques: Int
+    ep: Int
+    demi: Int
+    nb: Int
+
+# ------------------------------------------------------------------------------
+# Primitives de bits.
+# ------------------------------------------------------------------------------
+# Primitives de bits déléguées aux tables (un seul lieu de définition).
+pub pure def bit_case(sq: Int) -> UInt:
+    return tables.bit_case(sq)
+
+pub pure def premier_bit(x0: UInt) -> Int:
+    return tables.premier_bit(x0)
+
+pub pure def compte_bits(x0: UInt) -> Int:
+    return tables.compte_bits(x0)
+
+# ------------------------------------------------------------------------------
+# Lectures élémentaires de la position.
+# ------------------------------------------------------------------------------
+pub pure def pieces_du_camp(p: Pos, camp: Int) -> UInt:
+    if camp == 0:
+        return p.blancs
+    return bit_and(p.occupee, bit_not(p.blancs))
+
+pub pure def code_en(p: Pos, sq: Int) -> Int:
+    let b = bit_case(sq)
+    if bit_and(p.pions, b) != 0:
+        return 1
+    if bit_and(p.cavaliers, b) != 0:
+        return 2
+    if bit_and(p.fous, b) != 0:
+        return 3
+    if bit_and(p.tours, b) != 0:
+        return 4
+    if bit_and(p.dames, b) != 0:
+        return 5
+    if bit_and(p.rois, b) != 0:
+        return 6
+    return 0
+
+pub pure def case_roi(p: Pos, camp: Int) -> Int:
+    return premier_bit(bit_and(p.rois, pieces_du_camp(p, camp)))
+
+# Le camp « camp » attaque-t-il la case sq ?
+# Un pion blanc place sur s frappe s+7 et s+9 : les pions blancs qui attaquent
+# sq se trouvent donc sur les cases de frappe_n[sq] (symétrie exacte, et
+# réciproquement pour les Noirs).
+pub pure def attaquee(p: Pos, tb: tables.Tables, sq: Int, camp: Int) -> Bool:
+    let siens = pieces_du_camp(p, camp)
+    if camp == 0:
+        if bit_and(tables.frappe_n(tb, sq), bit_and(p.pions, siens)) != 0:
+            return true
+    else:
+        if bit_and(tables.frappe_b(tb, sq), bit_and(p.pions, siens)) != 0:
+            return true
+    if bit_and(tables.cav(tb, sq), bit_and(p.cavaliers, siens)) != 0:
+        return true
+    if bit_and(tables.roi(tb, sq), bit_and(p.rois, siens)) != 0:
+        return true
+    let fl = tables.frappe_fou(tb, sq, p.occupee)
+    if bit_and(fl, bit_and(bit_or(p.fous, p.dames), siens)) != 0:
+        return true
+    let tl = tables.frappe_tour(tb, sq, p.occupee)
+    if bit_and(tl, bit_and(bit_or(p.tours, p.dames), siens)) != 0:
+        return true
+    return false
+
+pub pure def en_echec(p: Pos, tb: tables.Tables) -> Bool:
+    return attaquee(p, tb, case_roi(p, p.trait_), 1 - p.trait_)
+
+# ------------------------------------------------------------------------------
+# Application des coups. bascule place ou retire (ou exclusif) la pièce de
+# famille fam du camp coul en s, en maintenant les trois clés.
+# ------------------------------------------------------------------------------
+pure def bascule(p0: Pos, tb: tables.Tables, coul: Int, fam: Int, s: Int) -> Pos:
+    let b = bit_case(s)
+    let k = (coul * 6 + fam - 1) * 64 + s
+    let mut p = p0
+    if fam == 1:
+        p.pions = bit_xor(p.pions, b)
+        p.cle_pions = bit_xor(p.cle_pions, tables.piece(tb, k))
+    elif fam == 2:
+        p.cavaliers = bit_xor(p.cavaliers, b)
+        p.cle_fig = bit_xor(p.cle_fig, tables.piece(tb, k))
+    elif fam == 3:
+        p.fous = bit_xor(p.fous, b)
+        p.cle_fig = bit_xor(p.cle_fig, tables.piece(tb, k))
+    elif fam == 4:
+        p.tours = bit_xor(p.tours, b)
+        p.cle_fig = bit_xor(p.cle_fig, tables.piece(tb, k))
+    elif fam == 5:
+        p.dames = bit_xor(p.dames, b)
+        p.cle_fig = bit_xor(p.cle_fig, tables.piece(tb, k))
+    else:
+        p.rois = bit_xor(p.rois, b)
+        p.cle_fig = bit_xor(p.cle_fig, tables.piece(tb, k))
+    if coul == 0:
+        p.blancs = bit_xor(p.blancs, b)
+    p.occupee = bit_xor(p.occupee, b)
+    p.cle = bit_xor(p.cle, tables.piece(tb, k))
+    return p
+
+pub pure def jouer(p0: Pos, tb: tables.Tables, m: Int) -> Pos:
+    let de = m % 64
+    let vers = (m / 64) % 64
+    let genre = m / 4096
+    let n = p0.trait_
+    let k = code_en(p0, de)
+    let mut pris = code_en(p0, vers)
+    let mut cible = vers
+    if genre == 2:
+        pris = 1
+        cible = vers - 8 + n * 16
+    let mut p = p0
+    p.demi = p.demi + 1
+    if pris != 0:
+        p = bascule(p, tb, 1 - n, pris, cible)
+        p.nb = p.nb - 1
+        p.demi = 0
+    p = bascule(p, tb, n, k, de)
+    if genre >= 4:
+        p = bascule(p, tb, n, genre - 2, vers)
+    else:
+        p = bascule(p, tb, n, k, vers)
+    if k == 1:
+        p.demi = 0
+    if genre == 3:
+        # la tour accompagne le roi
+        if vers > de:
+            p = bascule(p, tb, n, 4, vers + 1)
+            p = bascule(p, tb, n, 4, vers - 1)
+        else:
+            p = bascule(p, tb, n, 4, vers - 2)
+            p = bascule(p, tb, n, 4, vers + 1)
+    if p0.ep >= 0:
+        p.cle = bit_xor(p.cle, tables.ep(tb, p0.ep % 8))
+    p.ep = -1
+    if genre == 1:
+        p.ep = (de + vers) / 2
+        p.cle = bit_xor(p.cle, tables.ep(tb, p.ep % 8))
+    if p.roques != 0:
+        let r = uint_to_int(bit_and(bit_and(int_to_uint(p.roques), int_to_uint(tables.garder(tb, de))), int_to_uint(tables.garder(tb, vers))))
+        if r != p.roques:
+            p.cle = bit_xor(bit_xor(p.cle, tables.roque(tb, p.roques)), tables.roque(tb, r))
+            p.roques = r
+    p.trait_ = 1 - n
+    p.cle = bit_xor(p.cle, tables.cle_trait(tb))
+    return p
+
+# Coup nul : le camp au trait passe.
+pub pure def passer(p0: Pos, tb: tables.Tables) -> Pos:
+    let mut p = p0
+    if p.ep >= 0:
+        p.cle = bit_xor(p.cle, tables.ep(tb, p.ep % 8))
+        p.ep = -1
+    p.trait_ = 1 - p.trait_
+    p.demi = p.demi + 1
+    p.cle = bit_xor(p.cle, tables.cle_trait(tb))
+    return p
+
+# Le camp qui vient de jouer a-t-il laissé son roi en prise ?
+pub pure def illegal(p: Pos, tb: tables.Tables) -> Bool:
+    return attaquee(p, tb, case_roi(p, 1 - p.trait_), p.trait_)
+
+pub pure def legal(p: Pos, tb: tables.Tables, m: Int) -> Bool:
+    return not illegal(jouer(p, tb, m), tb)
+
+# ------------------------------------------------------------------------------
+# Génération pseudo-légale. vives = vrai : prises, en passant et promotions
+# seulement (la quiescence) ; faux : tout, roques compris.
+# ------------------------------------------------------------------------------
+# Empile un coup de pion si la quiescence l'accepte : les promotions dame et
+# cavalier sont toujours vives, les autres uniquement hors quiescence.
+pure def empile_pion(out0: Array[Int], de: Int, vers: Int, vives: Bool, promo: Bool, genre: Int, prise: Bool) -> Array[Int]:
+    let mut out = out0
+    if promo:
+        let mut g = 7
+        while g >= 4:
+            if not vives or g == 7 or g == 4:
+                out = array_push[Int](out, de + 64 * vers + 4096 * g)
+            g = g - 1
+    # une prise ordinaire a genre 0 comme un calme : le drapeau prise
+    # la distingue, sinon le mode « vives » supprimerait les captures
+    # de pions (et les rois en échec n'auraient plus d'évasions)
+    else:
+        if not vives or prise or genre != 0:
+            out = array_push[Int](out, de + 64 * vers + 4096 * genre)
+    return out
+
+pub pure def generer(p: Pos, tb: tables.Tables, vives: Bool) -> Array[Int]:
+    let camp = p.trait_
+    let siens = pieces_du_camp(p, camp)
+    let adv = bit_and(p.occupee, bit_not(siens))
+    let libre = bit_not(p.occupee)
+    let mut out = array_new[Int]()
+    # ---- pions
+    if camp == 0:
+        let pb = bit_and(p.pions, p.blancs)
+        # avances simples, hors promotions (rang 8)
+        let une = bit_and(shl(pb, 8), bit_and(libre, bit_not(0xFF00000000000000)))
+        let mut x = une
+        while x != 0:
+            let vers = premier_bit(x)
+            x = bit_and(x, x - 1)
+            out = empile_pion(out, vers - 8, vers, vives, false, 0, false)
+        # avances doubles depuis le rang 2
+        if not vives:
+            let deux = bit_and(shl(bit_and(une, 0xFF0000), 8), libre)
+            let mut x2 = deux
+            while x2 != 0:
+                let vers = premier_bit(x2)
+                x2 = bit_and(x2, x2 - 1)
+                out = array_push[Int](out, (vers - 16) + 64 * vers + 4096)
+        # promotions par avance simple
+        let xp = bit_and(shl(pb, 8), bit_and(libre, 0xFF00000000000000))
+        let mut x3 = xp
+        while x3 != 0:
+            let vers = premier_bit(x3)
+            x3 = bit_and(x3, x3 - 1)
+            out = empile_pion(out, vers - 8, vers, vives, true, 0, false)
+        # prises et en passant
+        let mut xa = pb
+        while xa != 0:
+            let de = premier_bit(xa)
+            xa = bit_and(xa, xa - 1)
+            let cibles = bit_and(tables.frappe_b(tb, de), adv)
+            let mut xc = cibles
+            while xc != 0:
+                let vers = premier_bit(xc)
+                xc = bit_and(xc, xc - 1)
+                out = empile_pion(out, de, vers, vives, vers >= 56, 0, true)
+            if p.ep >= 0:
+                if bit_and(tables.frappe_b(tb, de), bit_case(p.ep)) != 0:
+                    out = array_push[Int](out, de + 64 * p.ep + 4096 * 2)
+    else:
+        let pn = bit_and(p.pions, bit_not(p.blancs))
+        let une = bit_and(shr(pn, 8), bit_and(libre, bit_not(0xFF)))
+        let mut x = une
+        while x != 0:
+            let vers = premier_bit(x)
+            x = bit_and(x, x - 1)
+            out = empile_pion(out, vers + 8, vers, vives, false, 0, false)
+        if not vives:
+            let deux = bit_and(shr(bit_and(une, 0xFF0000000000), 8), libre)
+            let mut x2 = deux
+            while x2 != 0:
+                let vers = premier_bit(x2)
+                x2 = bit_and(x2, x2 - 1)
+                out = array_push[Int](out, (vers + 16) + 64 * vers + 4096)
+        let xp = bit_and(shr(pn, 8), bit_and(libre, 0xFF))
+        let mut x3 = xp
+        while x3 != 0:
+            let vers = premier_bit(x3)
+            x3 = bit_and(x3, x3 - 1)
+            out = empile_pion(out, vers + 8, vers, vives, true, 0, false)
+        let mut xa = pn
+        while xa != 0:
+            let de = premier_bit(xa)
+            xa = bit_and(xa, xa - 1)
+            let cibles = bit_and(tables.frappe_n(tb, de), adv)
+            let mut xc = cibles
+            while xc != 0:
+                let vers = premier_bit(xc)
+                xc = bit_and(xc, xc - 1)
+                out = empile_pion(out, de, vers, vives, vers <= 7, 0, true)
+            if p.ep >= 0:
+                if bit_and(tables.frappe_n(tb, de), bit_case(p.ep)) != 0:
+                    out = array_push[Int](out, de + 64 * p.ep + 4096 * 2)
+    # ---- cavaliers
+    let mut x = bit_and(p.cavaliers, siens)
+    while x != 0:
+        let de = premier_bit(x)
+        x = bit_and(x, x - 1)
+        let cibles = bit_and(tables.cav(tb, de), bit_not(siens))
+        let mut xc = cibles
+        while xc != 0:
+            let vers = premier_bit(xc)
+            xc = bit_and(xc, xc - 1)
+            if not vives or bit_and(adv, bit_case(vers)) != 0:
+                out = array_push[Int](out, de + 64 * vers)
+    # ---- fous et dames (diagonales)
+    let mut xd = bit_and(bit_or(p.fous, p.dames), siens)
+    while xd != 0:
+        let de = premier_bit(xd)
+        xd = bit_and(xd, xd - 1)
+        let cibles = bit_and(tables.frappe_fou(tb, de, p.occupee), bit_not(siens))
+        let mut xc = cibles
+        while xc != 0:
+            let vers = premier_bit(xc)
+            xc = bit_and(xc, xc - 1)
+            if not vives or bit_and(adv, bit_case(vers)) != 0:
+                out = array_push[Int](out, de + 64 * vers)
+    # ---- tours et dames (lignes)
+    let mut xt = bit_and(bit_or(p.tours, p.dames), siens)
+    while xt != 0:
+        let de = premier_bit(xt)
+        xt = bit_and(xt, xt - 1)
+        let cibles = bit_and(tables.frappe_tour(tb, de, p.occupee), bit_not(siens))
+        let mut xc = cibles
+        while xc != 0:
+            let vers = premier_bit(xc)
+            xc = bit_and(xc, xc - 1)
+            if not vives or bit_and(adv, bit_case(vers)) != 0:
+                out = array_push[Int](out, de + 64 * vers)
+    # ---- roi
+    let xr = bit_and(p.rois, siens)
+    if xr != 0:
+        let de = premier_bit(xr)
+        let cibles = bit_and(tables.roi(tb, de), bit_not(siens))
+        let mut xc = cibles
+        while xc != 0:
+            let vers = premier_bit(xc)
+            xc = bit_and(xc, xc - 1)
+            if not vives or bit_and(adv, bit_case(vers)) != 0:
+                out = array_push[Int](out, de + 64 * vers)
+    # ---- roques (jamais en quiescence)
+    if not vives:
+        if camp == 0:
+            if p.roques % 2 == 1 and bit_and(p.occupee, 0x60) == 0 and bit_and(p.tours, bit_case(7)) != 0:
+                if not attaquee(p, tb, 4, 1) and not attaquee(p, tb, 5, 1):
+                    out = array_push[Int](out, 4 + 64 * 6 + 4096 * 3)
+            if (p.roques / 2) % 2 == 1 and bit_and(p.occupee, 0xE) == 0 and bit_and(p.tours, bit_case(0)) != 0:
+                if not attaquee(p, tb, 4, 1) and not attaquee(p, tb, 3, 1):
+                    out = array_push[Int](out, 4 + 64 * 2 + 4096 * 3)
+        else:
+            if (p.roques / 4) % 2 == 1 and bit_and(p.occupee, 0x6000000000000000) == 0 and bit_and(p.tours, bit_case(63)) != 0:
+                if not attaquee(p, tb, 60, 0) and not attaquee(p, tb, 61, 0):
+                    out = array_push[Int](out, 60 + 64 * 62 + 4096 * 3)
+            if (p.roques / 8) % 2 == 1 and bit_and(p.occupee, 0xE00000000000000) == 0 and bit_and(p.tours, bit_case(56)) != 0:
+                if not attaquee(p, tb, 60, 0) and not attaquee(p, tb, 59, 0):
+                    out = array_push[Int](out, 60 + 64 * 58 + 4096 * 3)
+    return out
+
+pub pure def coups_legaux(p: Pos, tb: tables.Tables) -> Array[Int]:
+    let mut out = array_new[Int]()
+    let bruts = generer(p, tb, false)
+    let mut i = 0
+    while i < array_len[Int](bruts):
+        if legal(p, tb, bruts[i]):
+            out = array_push[Int](out, bruts[i])
+        i = i + 1
+    return out
+
+# ------------------------------------------------------------------------------
+# Perft : comptage exact des feuilles de l'arbre légal.
+# ------------------------------------------------------------------------------
+pub def perft(p: Pos, tb: tables.Tables, d: Int) -> Int:
+    if d == 0:
+        return 1
+    let bruts = generer(p, tb, false)
+    let mut total = 0
+    let mut i = 0
+    while i < array_len[Int](bruts):
+        let m = bruts[i]
+        let q = jouer(p, tb, m)
+        if not illegal(q, tb):
+            if d == 1:
+                total = total + 1
+            else:
+                total = total + perft(q, tb, d - 1)
+        i = i + 1
+    return total
+
+# ------------------------------------------------------------------------------
+# FEN.
+# ------------------------------------------------------------------------------
+def famille_octet(o0: UInt) -> Int:
+    let mut o = o0
+    if o >= 97:
+        o = o - 32
+    if o == 80:
+        return 1
+    if o == 78:
+        return 2
+    if o == 66:
+        return 3
+    if o == 82:
+        return 4
+    if o == 81:
+        return 5
+    return 6
+
+pub def position_initiale(tb: tables.Tables) -> Pos:
+    return lire_fen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", tb)
+
+pub def lire_fen(f: String, tb: tables.Tables) -> Pos:
+    let octets = string_bytes(f)
+    let n = byte_len(f)
+    let mut p = Pos(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1, 0, 0)
+    let mut i = 0
+    let mut rang = 7
+    let mut col = 0
+    # placement
+    while i < n:
+        let o = octets[i]
+        if o == 47:
+            rang = rang - 1
+            col = 0
+        elif o >= 49 and o <= 56:
+            col = col + uint_to_int(o) - 48
+        elif o == 32:
+            break
+        else:
+            let fam = famille_octet(o)
+            let s = rang * 8 + col
+            if o < 97:
+                p = bascule(p, tb, 0, fam, s)
+            else:
+                p = bascule(p, tb, 1, fam, s)
+            col = col + 1
+        i = i + 1
+    p.nb = compte_bits(p.occupee)
+    # camp au trait
+    i = i + 1
+    if i < n and octets[i] == 98:
+        p.trait_ = 1
+    p.cle = bit_xor(p.cle, tables.cle_trait(tb))
+    i = i + 2
+    # droits de roque
+    if i < n:
+        while i < n and octets[i] != 32:
+            let o = octets[i]
+            if o == 75:
+                p.roques = p.roques + 1
+            elif o == 81:
+                p.roques = p.roques + 2
+            elif o == 107:
+                p.roques = p.roques + 4
+            elif o == 113:
+                p.roques = p.roques + 8
+            i = i + 1
+    p.cle = bit_xor(p.cle, tables.roque(tb, p.roques))
+    i = i + 1
+    # case en passant
+    if i + 1 < n and octets[i] != 45:
+        let cc = uint_to_int(octets[i]) - 97
+        let cr = uint_to_int(octets[i + 1]) - 49
+        p.ep = cr * 8 + cc
+        p.cle = bit_xor(p.cle, tables.ep(tb, cc))
+    # demi-coups (facultatif)
+    while i < n and octets[i] != 32:
+        i = i + 1
+    i = i + 1
+    let mut demi = 0
+    let mut actif = false
+    while i < n and octets[i] >= 48 and octets[i] <= 57:
+        actif = true
+        demi = demi * 10 + uint_to_int(octets[i]) - 48
+        i = i + 1
+    if actif:
+        p.demi = demi
+    return p
+
+def lettre_famille(fam: Int, coul: Int) -> UInt:
+    let mut c: UInt = 80
+    if fam == 2:
+        c = 78
+    elif fam == 3:
+        c = 66
+    elif fam == 4:
+        c = 82
+    elif fam == 5:
+        c = 81
+    elif fam == 6:
+        c = 75
+    if coul == 1:
+        c = c + 32
+    return c
+
+pub def ecrire_fen(p: Pos) -> String:
+    let mut octets = array_new[UInt]()
+    let mut rang = 7
+    while rang >= 0:
+        let mut vides = 0
+        let mut col = 0
+        while col < 8:
+            let s = rang * 8 + col
+            let fam = code_en(p, s)
+            if fam == 0:
+                vides = vides + 1
+            else:
+                if vides > 0:
+                    octets = array_push[UInt](octets, int_to_uint(48 + vides))
+                    vides = 0
+                let mut coul = 1
+                if bit_and(p.blancs, bit_case(s)) != 0:
+                    coul = 0
+                octets = array_push[UInt](octets, lettre_famille(fam, coul))
+            col = col + 1
+        if vides > 0:
+            octets = array_push[UInt](octets, int_to_uint(48 + vides))
+        if rang > 0:
+            octets = array_push[UInt](octets, 47)
+        rang = rang - 1
+    octets = array_push[UInt](octets, 32)
+    if p.trait_ == 0:
+        octets = array_push[UInt](octets, 119)
+    else:
+        octets = array_push[UInt](octets, 98)
+    octets = array_push[UInt](octets, 32)
+    if p.roques == 0:
+        octets = array_push[UInt](octets, 45)
+    else:
+        if p.roques % 2 == 1:
+            octets = array_push[UInt](octets, 75)
+        if (p.roques / 2) % 2 == 1:
+            octets = array_push[UInt](octets, 81)
+        if (p.roques / 4) % 2 == 1:
+            octets = array_push[UInt](octets, 107)
+        if (p.roques / 8) % 2 == 1:
+            octets = array_push[UInt](octets, 113)
+    octets = array_push[UInt](octets, 32)
+    if p.ep >= 0:
+        octets = array_push[UInt](octets, int_to_uint(97 + p.ep % 8))
+        octets = array_push[UInt](octets, int_to_uint(49 + p.ep / 8))
+    else:
+        octets = array_push[UInt](octets, 45)
+    match string_from_bytes(octets):
+        Ok(s):
+            return s
+        Err(_):
+            return "?"
+
+# ------------------------------------------------------------------------------
+# Coups en texte UCI.
+# ------------------------------------------------------------------------------
+# Score au format UCI : cp <n>, mate <n> ou mate -<n>.
+pub pure def score_uci(s: Int) -> String:
+    if s >= 30000:
+        return concat("mate ", to_string((31000 - s + 1) / 2))
+    if s <= -30000:
+        return concat("mate -", to_string((31000 + s + 1) / 2))
+    return concat("cp ", to_string(s))
+
+pub pure def ecrire_coup(m: Int) -> String:
+    let de = m % 64
+    let vers = (m / 64) % 64
+    let g = m / 4096
+    let mut o = [int_to_uint(97 + de % 8), int_to_uint(49 + de / 8), int_to_uint(97 + vers % 8), int_to_uint(49 + vers / 8)]
+    if g >= 4:
+        let mut l: UInt = 110
+        if g == 5:
+            l = 98
+        elif g == 6:
+            l = 114
+        elif g == 7:
+            l = 113
+        o = array_push[UInt](o, l)
+    match string_from_bytes(o):
+        Ok(s):
+            return s
+        Err(_):
+            return "0000"
+
+pub pure def lire_coup(t: String, p: Pos, tb: tables.Tables) -> Option[Int]:
+    let bruts = coups_legaux(p, tb)
+    let mut i = 0
+    while i < array_len[Int](bruts):
+        if ecrire_coup(bruts[i]) == t:
+            return Some(bruts[i])
+        i = i + 1
+    return None

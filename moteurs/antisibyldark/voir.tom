@@ -1,0 +1,124 @@
+# ==============================================================================
+# AntiSybilDark — voir.tom
+#
+# Échange statique (SEE) : la valeur matérielle d'une prise, en supposant que
+# chaque camp ne reprend que si c'est rentable. L'algorithme est celui de la
+# « riposte récursive » : sur la case cible, le camp adverse choisit son
+# attaquant le moins cher, la pièce qui prend devient la cible, et ainsi de
+# suite ; chaque camp peut s'arrêter (rendre 0), donc le résultat est la
+# valeur garantie de la prise. Les rayons X s'ouvrent naturellement : à
+# chaque reprise, l'occupation perd la case de départ de l'attaquant et les
+# attaquants sont recalculés.
+# ==============================================================================
+import tables
+import planche
+
+# Valeurs matérielles pour le SEE : le roi vaut assez pour que le prendre
+# soit toujours absurde.
+pub pure def valeur(fam: Int) -> Int:
+    if fam == 1:
+        return 100
+    if fam == 2:
+        return 310
+    if fam == 3:
+        return 320
+    if fam == 4:
+        return 500
+    if fam == 5:
+        return 900
+    return 20000
+
+# Toutes les pièces (des deux camps, sur l'occupation occ) qui attaquent t.
+pub pure def attaquants_vers(p: planche.Pos, tb: tables.Tables, t: Int, occ: UInt) -> UInt:
+    let blanches = bit_and(p.blancs, occ)
+    let noires = bit_and(bit_not(p.blancs), occ)
+    let mut a = bit_and(bit_and(tables.frappe_n(tb, t), p.pions), blanches)
+    a = bit_or(a, bit_and(bit_and(tables.frappe_b(tb, t), p.pions), noires))
+    a = bit_or(a, bit_and(tables.cav(tb, t), bit_and(p.cavaliers, occ)))
+    a = bit_or(a, bit_and(tables.roi(tb, t), bit_and(p.rois, occ)))
+    a = bit_or(a, bit_and(tables.frappe_fou(tb, t, occ), bit_and(bit_or(p.fous, p.dames), occ)))
+    a = bit_or(a, bit_and(tables.frappe_tour(tb, t, occ), bit_and(bit_or(p.tours, p.dames), occ)))
+    return a
+
+# L'attaquant le moins cher du camp coul parmi les attaquants a : rend la
+# case et la famille, ou -1 s'il n'y en a pas.
+pub pure def moins_cher(p: planche.Pos, a: UInt, coul: Int) -> Int:
+    let mut camp = a
+    if coul == 1:
+        camp = bit_and(a, bit_not(p.blancs))
+    else:
+        camp = bit_and(a, p.blancs)
+    if bit_and(camp, p.pions) != 0:
+        return 1
+    if bit_and(camp, p.cavaliers) != 0:
+        return 2
+    if bit_and(camp, p.fous) != 0:
+        return 3
+    if bit_and(camp, p.tours) != 0:
+        return 4
+    if bit_and(camp, p.dames) != 0:
+        return 5
+    if bit_and(camp, p.rois) != 0:
+        return 6
+    return 0
+
+# Première case d'un camp dans le plan : sert à retirer l'attaquant choisi.
+pub pure def case_attaquant(p: planche.Pos, a: UInt, coul: Int, fam: Int) -> Int:
+    let mut camp = bit_and(a, p.blancs)
+    if coul == 1:
+        camp = bit_and(a, bit_not(p.blancs))
+    if fam == 1:
+        camp = bit_and(camp, p.pions)
+    elif fam == 2:
+        camp = bit_and(camp, p.cavaliers)
+    elif fam == 3:
+        camp = bit_and(camp, p.fous)
+    elif fam == 4:
+        camp = bit_and(camp, p.tours)
+    elif fam == 5:
+        camp = bit_and(camp, p.dames)
+    else:
+        camp = bit_and(camp, p.rois)
+    return planche.premier_bit(camp)
+
+# Gain du camp coul en reprenant sur t, où se trouve une pièce adverse de
+# valeur val_posee. rend 0 si reprendre ne paie pas : chaque camp peut
+# s'arrêter quand il veut.
+pub pure def riposte(p: planche.Pos, tb: tables.Tables, t: Int, occ0: UInt, coul: Int, val_posee: Int, reste: Int) -> Int:
+    if reste <= 0:
+        return 0
+    let att = bit_and(attaquants_vers(p, tb, t, occ0), occ0)
+    let fam = moins_cher(p, att, coul)
+    if fam == 0:
+        return 0
+    let s = case_attaquant(p, att, coul, fam)
+    # l'attaquant quitte sa case (révélant les rayons X) et prend la place
+    let occ = bit_xor(occ0, tables.bit_case(s))
+    let gain = val_posee - riposte(p, tb, t, occ, 1 - coul, valeur(fam), reste - 1)
+    if gain < 0:
+        return 0
+    return gain
+
+# Valeur d'échange du coup m : ce que la prise rapporte au camp au trait.
+pub pure def voir(p: planche.Pos, tb: tables.Tables, m: Int) -> Int:
+    let de = m % 64
+    let vers = (m / 64) % 64
+    let genre = m / 4096
+    if genre == 3:
+        return 0
+    let mut t = vers
+    let mut fam_pris = planche.code_en(p, vers)
+    if genre == 2:
+        fam_pris = 1
+        t = vers - 8 + p.trait_ * 16
+    if fam_pris == 0:
+        return 0
+    let fam_cible = valeur(fam_pris)
+    # l'attaquant arrive : sa case se vide
+    let occ = bit_xor(p.occupee, tables.bit_case(de))
+    let gain = fam_cible - riposte(p, tb, t, occ, 1 - p.trait_, valeur(planche.code_en(p, de)), 30)
+    if genre >= 4:
+        # promotion : la pièce posée vaut davantage que le pion parti
+        let gain_promo = valeur(genre - 2) - 100
+        return gain + gain_promo
+    return gain

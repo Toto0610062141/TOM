@@ -1,0 +1,293 @@
+# ==============================================================================
+# AntiSybilDark — reseau.tom
+#
+# Inférence du réseau de neurones quantifié (reseau_tom.bin) : couche d'entrée
+# creuse 768 x 4 seaux de roi, couche cachée de 256 neurones, couche de sortie
+# à huit seaux selon le nombre de pièces. Le fichier est une donnée du projet
+# (entraînée sur des évaluations Lichess) ; ce module en est une lecture et une
+# exécution originales.
+#
+# Semantique du réseau (à reproduire exactement) :
+#   caché[j]  = clip(b1[j] + Σ entrées W1[e][j], 0, 255) ;
+#   sortie    = Σ_j caché_stm[j]² × O_stm[seau][j]
+#             + Σ_j caché_opp[j]² × O_opp[seau][j] + b2[seau] ;
+#   centipions = sortie * 360 / 4161600 + b2[seau] * 360 / 4096.
+#
+# Les 256 neurones tiennent en 64 mots UInt (quatre voies de 15 bits par
+# mot, pas 16 : un et logique après chaque addition suffit alors à garder les
+# voies indépendantes, sans retenue d'une voie sur l'autre). Les accumulateurs
+# vivent dans l'arithmétique modulaire 2^15, biaisés de +16384 : un caché
+# pré-activation nul se représente par la voie 16384.
+# ==============================================================================
+import tables
+import planche
+
+pub struct Reseau:
+    actif: Bool  # 3072 rangées x 64 mots (15 bits par voie)
+    entrees: Array[UInt]  # 64 mots (voies +16384)
+    biais: Array[UInt]  # 128 rangées x 64 mots (12 bits par voie, +1024)
+    sortie_poids: Array[UInt]  # 8
+    sortie_biais: Array[Int]
+
+pub def reseau_inactif() -> Reseau:
+    return Reseau(false, array_new[UInt](), array_new[UInt](), array_new[UInt](), array_new[Int]())
+
+# ------------------------------------------------------------------------------
+# Lecture du fichier : entiers 16 bits petit-boutistes, regions
+# [W1 : 3072 x 256] [b1 : 256] [W2 : 8 x 512] [b2 : 8].
+# ------------------------------------------------------------------------------
+pure def mot16(octets: Array[UInt], i: Int) -> Int:
+    let v = uint_to_int(octets[i]) + 256 * uint_to_int(octets[i + 1])
+    if v >= 32768:
+        return v - 65536
+    return v
+
+# Un mot UInt = quatre entiers 16 bits consécutifs, chacun ramené dans
+# l'intervalle [0, 32768) après ajout de decal (0 pour W1, 16384 pour b1).
+pure def emballer4(octets: Array[UInt], base: Int, decal: Int) -> UInt:
+    let mut r: UInt = 0
+    let mut k = 3
+    while k >= 0:
+        let voie = (mot16(octets, base + k * 2) + decal + 32768) % 32768
+        r = bit_or(shl(r, 16), int_to_uint(voie))
+        k = k - 1
+    return r
+
+# Huit mots = une rangée de 32 neurones ; base est en octets.
+pure def emballer32(octets: Array[UInt], base: Int, decal: Int) -> Array[UInt]:
+    let mut r = array_new[UInt]()
+    let mut j = 0
+    while j < 8:
+        r = array_push[UInt](r, emballer4(octets, base + j * 8, decal))
+        j = j + 1
+    return r
+
+pub def charger(chemin: String) -> Reseau:
+    match read_file(chemin):
+        Err(_):
+            return reseau_inactif()
+        Ok(octets):
+            if array_len[UInt](octets) != (3072 * 256 + 256 + 4096 + 8) * 2:
+                return reseau_inactif()
+            let mut entrees = array_new[UInt]()
+            let mut i = 0
+            while i < 3072:
+                let mut c = 0
+                while c < 8:
+                    let rang = emballer32(octets, i * 512 + c * 64, 0)
+                    let mut j = 0
+                    while j < 8:
+                        entrees = array_push[UInt](entrees, rang[j])
+                        j = j + 1
+                    c = c + 1
+                i = i + 1
+            let mut biais = array_new[UInt]()
+            let base_b1 = 3072 * 512
+            let mut cb = 0
+            while cb < 8:
+                let rang_b = emballer32(octets, base_b1 + cb * 64, 16384)
+                let mut jb = 0
+                while jb < 8:
+                    biais = array_push[UInt](biais, rang_b[jb])
+                    jb = jb + 1
+                cb = cb + 1
+            let mut sortie_poids = array_new[UInt]()
+            let base_w2 = base_b1 + 512
+            let mut r = 0
+            while r < 128:
+                let rang2 = emballer32(octets, base_w2 + r * 64, 1024)
+                let mut j2 = 0
+                while j2 < 8:
+                    sortie_poids = array_push[UInt](sortie_poids, rang2[j2])
+                    j2 = j2 + 1
+                r = r + 1
+            let base_b2 = base_w2 + 8192
+            let mut sortie_biais = array_new[Int]()
+            let mut k = 0
+            while k < 8:
+                sortie_biais = array_push[Int](sortie_biais, mot16(octets, base_b2 + k * 2))
+                k = k + 1
+            return Reseau(true, entrees, biais, sortie_poids, sortie_biais)
+
+# ------------------------------------------------------------------------------
+# Arithmétique SIMD-dans-un-mot (SWAR) : quatre voies de 15 bits par UInt.
+# ------------------------------------------------------------------------------
+pub pure def m15() -> UInt:
+    return 0x7FFF7FFF7FFF7FFF
+
+# Addition voie à voie, modulo 2^15.
+pub pure def voie_add(x: UInt, w: UInt) -> UInt:
+    return bit_and(bit_and(bit_and(x, m15()) + bit_and(w, m15()), m15()), m15())
+
+# Soustraction voie à voie : le complément à deux 15 bits de r s'écrit
+# (r xor masque) + 1 par voie ; l'addition de 0x0001 par voie tient dans
+# l'espace laissé libre (les voies valent au plus 0x7FFE + 0x8000 < 0x10000).
+pub pure def voie_sous(x: UInt, w: UInt, r: UInt) -> UInt:
+    let comp = bit_xor(bit_and(r, m15()), m15())
+    return bit_and(voie_add(x, w) + comp + 0x0001000100010001, m15())
+
+# Écrêtage : une voie représente (pré-activation + 16384) mod 2^15 ; la
+# bit 14 distingue les pré-activations negatives (voie < 16384) des
+# positives ; puis la valeur, une fois ramenée dans [0, 16383], est coupée
+# à 255 si elle dépasse.
+pub pure def voie_sature(x: UInt) -> UInt:
+    let porteur = bit_and(shr(x, 14), 0x0001000100010001)
+    let v = bit_and(x, porteur * 0x3FFF)
+    let gros = bit_and(shr(bit_and(v, 0x3F003F003F003F00) + 0x3FFF3FFF3FFF3FFF, 14), 0x0001000100010001)
+    return bit_and(bit_or(v, gros * 0xFF), 0x00FF00FF00FF00FF)
+
+# Produit d'un mot d'activations écrêtées (quatre voies de 8 bits, pas 16)
+# par un mot de poids de sortie (quatre voies de 12 bits, décalées de +1024) :
+# Σ voie activation² x poids. Les quantités restent très en deçà de 2^63.
+pub pure def voie_pdt(v: UInt, w: UInt) -> Int:
+    let a = uint_to_int(bit_and(v, 0xFF))
+    let b = uint_to_int(bit_and(shr(v, 16), 0xFF))
+    let c = uint_to_int(bit_and(shr(v, 32), 0xFF))
+    let d = uint_to_int(shr(v, 48))
+    let aa = a * a
+    let bb = b * b
+    let cc = c * c
+    let dd = d * d
+    let p0 = uint_to_int(bit_and(w, 0xFFF)) - 1024
+    let p1 = uint_to_int(bit_and(shr(w, 16), 0xFFF)) - 1024
+    let p2 = uint_to_int(bit_and(shr(w, 32), 0xFFF)) - 1024
+    let p3 = uint_to_int(shr(w, 48)) - 1024
+    return aa * p0 + bb * p1 + cc * p2 + dd * p3
+
+# ------------------------------------------------------------------------------
+# Indexation des caractéristiques. Le contexte d'une perspective code le
+# seau du roi et le miroir : seau 0..3 (rangées 1, 2, puis le reste, la
+# colonne du roi ramenée à gauche comptant pour moitié), miroir si le roi
+# est à droite. La case est vue du camp : verticale retournée pour les
+# Noirs, puis horizontale si le contexte est mirroir. Le camp vaut 0 pour
+# les pièces du camp qui regarde, 1 pour les autres.
+# ------------------------------------------------------------------------------
+pub pure def contexte(roi: Int) -> Int:
+    let mut f = roi % 8
+    let mut mir = 0
+    if f > 3:
+        f = 7 - f
+        mir = 1
+    let r = roi / 8
+    let mut seau = 3
+    if r == 0:
+        seau = f / 2
+    elif r == 1:
+        seau = 2
+    return seau * 2 + mir
+
+# Rangée d'entrée (index de mot UInt) d'une pièce : 64 mots par caractéristique.
+pub pure def rang_piece(vue: Int, ctx: Int, coul: Int, fam: Int, case_e: Int) -> Int:
+    let mut c = case_e
+    if vue == 1:
+        c = (7 - case_e / 8) * 8 + case_e % 8
+    if ctx % 2 == 1:
+        c = (c / 8) * 8 + 7 - c % 8
+    let mut camp = 1
+    if coul == vue:
+        camp = 0
+    return ((ctx / 2) * 768 + camp * 384 + (fam - 1) * 64 + c) * 64
+
+# Seau de sortie selon le nombre de pièces (rois compris).
+pub pure def seau_sortie(nb: Int) -> Int:
+    let s = (nb - 2) / 4
+    if s > 7:
+        return 7
+    return s
+
+# ------------------------------------------------------------------------------
+# Accumulateurs : un accumulateur = 64 mots UInt (256 neurones), les deux
+# perspectives à la suite. Les tableaux vivent et meurent dans la fonction
+# qui les crée : en TOM, seule la fonction propriétaire écrit en place.
+# ------------------------------------------------------------------------------
+# Recalcul complet des deux perspectives depuis la position ; rend le
+# tableau de 128 mots et les deux contextes empaquetés (ctx0 * 100 + ctx1).
+pub def accumulators(p: planche.Pos, rs: Reseau) -> Array[UInt]:
+    let mut memo = array_new[UInt]()
+    if not rs.actif:
+        let mut z = 0
+        while z < 128:
+            memo = array_push[UInt](memo, 0)
+            z = z + 1
+        return memo
+    let mut i = 0
+    while i < 128:
+        memo = array_push[UInt](memo, 0)
+        i = i + 1
+    let roi_b = planche.case_roi(p, 0)
+    let roi_n = planche.case_roi(p, 1)
+    let ctx0 = contexte(roi_b)
+    # le roi noir se voit depuis son camp : case retournée verticalement
+    let roi_n_vu = (7 - roi_n / 8) * 8 + roi_n % 8
+    let ctx1 = contexte(roi_n_vu)
+    let mut v = 0
+    while v < 2:
+        let mut j = 0
+        while j < 64:
+            memo[v * 64 + j] = rs.biais[j]
+            j = j + 1
+        v = v + 1
+    let mut x = p.occupee
+    while x != 0:
+        let s = planche.premier_bit(x)
+        x = bit_and(x, x - 1)
+        let fam = planche.code_en(p, s)
+        let mut coul = 1
+        if bit_and(p.blancs, tables.bit_case(s)) != 0:
+            coul = 0
+        let l0 = rang_piece(0, ctx0, coul, fam, s)
+        let l1 = rang_piece(1, ctx1, coul, fam, s)
+        let mut j2 = 0
+        while j2 < 64:
+            memo[j2] = voie_add(memo[j2], rs.entrees[l0 + j2])
+            memo[64 + j2] = voie_add(memo[64 + j2], rs.entrees[l1 + j2])
+            j2 = j2 + 1
+    return memo
+
+# ------------------------------------------------------------------------------
+# Évaluation : couche de sortie et mise à l'échelle en centipions, du point
+# de vue du camp au trait.
+# ------------------------------------------------------------------------------
+pub pure def evaluer_memo(p: planche.Pos, rs: Reseau, memo: Array[UInt], base: Int) -> Int:
+    if not rs.actif:
+        return eval_secours(p)
+    let seau = seau_sortie(p.nb)
+    let wbase = seau * 128
+    let stm = p.trait_
+    let vue_stm = stm
+    let vue_opp = 1 - stm
+    let mut som = 0
+    # moitié « camp au trait » : rangées 0..7 du seau
+    let mut k = 0
+    while k < 8:
+        let mut j = 0
+        while j < 8:
+            som = som + voie_pdt(voie_sature(memo[base + vue_stm * 64 + k * 8 + j]), rs.sortie_poids[wbase + k * 8 + j])
+            j = j + 1
+        k = k + 1
+    # moitié adverse : rangées 8..15
+    let mut k2 = 0
+    while k2 < 8:
+        let mut j = 0
+        while j < 8:
+            som = som + voie_pdt(voie_sature(memo[base + vue_opp * 64 + k2 * 8 + j]), rs.sortie_poids[wbase + 64 + k2 * 8 + j])
+            j = j + 1
+        k2 = k2 + 1
+    let b2 = rs.sortie_biais[seau]
+    return som * 360 / 4161600 + b2 * 360 / 4096
+
+# Évaluation de secours si le réseau est absent : matériel seul.
+pub pure def eval_secours(p: planche.Pos) -> Int:
+    let bl = bit_and(p.blancs, p.occupee)
+    let no = bit_and(bit_not(p.blancs), p.occupee)
+    let som_blanc = 100 * tables.compte_bits(bit_and(p.pions, bl)) + 320 * tables.compte_bits(bit_and(p.cavaliers, bl)) + 330 * tables.compte_bits(bit_and(p.fous, bl)) + 500 * tables.compte_bits(bit_and(p.tours, bl)) + 900 * tables.compte_bits(bit_and(p.dames, bl))
+    let som_noir = 100 * tables.compte_bits(bit_and(p.pions, no)) + 320 * tables.compte_bits(bit_and(p.cavaliers, no)) + 330 * tables.compte_bits(bit_and(p.fous, no)) + 500 * tables.compte_bits(bit_and(p.tours, no)) + 900 * tables.compte_bits(bit_and(p.dames, no))
+    let d = som_blanc - som_noir
+    if p.trait_ == 0:
+        return d
+    return -d
+
+# Évaluation directe (recalcul complet) : pour les tests et le mode éval.
+pub def evaluer(p: planche.Pos, rs: Reseau) -> Int:
+    let memo = accumulators(p, rs)
+    return evaluer_memo(p, rs, memo, 0)
