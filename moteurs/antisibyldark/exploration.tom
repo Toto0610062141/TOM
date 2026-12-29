@@ -52,10 +52,11 @@ pub struct Reglages:
 
 pub def reglages_defauts() -> Reglages:
     # corr_poids 0 : les tables de correction rendaient la recherche
-    # instable (échecs bas en cascade) ; mesuré au banc : -24 % de nœuds
-    # seules, -40 % combinées à l'aspiration large. Aspi 20 : moins de
-    # relances d'aspiration (le défaut 11 échouait souvent vers le bas).
-    return Reglages(614, 2176, 130, 82, 240, 4, 22, 3, 12, 0, 20)
+    # instable (échecs bas en cascade). RFPMargin 300 / LMRBase 2048 /
+    # Aspi 40 : profilés par matchs A/B en chaîne (20 parties à 400+100 ms
+    # contre chaque réglage précédent, 6 rounds) — à ce cadence c'est
+    # l'efficacité en nœuds qui gagne, et ces trois réglages la maximisent.
+    return Reglages(2048, 2176, 130, 300, 240, 4, 22, 3, 12, 0, 40)
 
 pub struct Limites:
     profondeur: Int  # -1 : sans limite

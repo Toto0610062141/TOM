@@ -252,30 +252,9 @@ pub def accumulators(p: planche.Pos, rs: Reseau) -> Array[UInt]:
 pub def evaluer_memo(p: planche.Pos, rs: Reseau, memo: Array[UInt], base: Int) -> Int:
     if not rs.actif:
         return eval_secours(p)
-    let seau = seau_sortie(p.nb)
-    let wbase = seau * 128
-    let stm = p.trait_
-    let vue_stm = stm
-    let vue_opp = 1 - stm
-    let mut som = 0
-    # moitié « camp au trait » : rangées 0..7 du seau
-    let mut k = 0
-    while k < 8:
-        let mut j = 0
-        while j < 8:
-            som = som + accel.sortie_lane(memo[base + vue_stm * 64 + k * 8 + j], rs.sortie_poids[wbase + k * 8 + j])
-            j = j + 1
-        k = k + 1
-    # moitié adverse : rangées 8..15
-    let mut k2 = 0
-    while k2 < 8:
-        let mut j = 0
-        while j < 8:
-            som = som + accel.sortie_lane(memo[base + vue_opp * 64 + k2 * 8 + j], rs.sortie_poids[wbase + 64 + k2 * 8 + j])
-            j = j + 1
-        k2 = k2 + 1
-    let b2 = rs.sortie_biais[seau]
-    return som * 360 / 4161600 + b2 * 360 / 4096
+    # Couche de sortie entière déléguée au C (accel.eval_sortie) : une
+    # traversée native remplace 32 appels FFI + 64 indexations vérifiées.
+    return accel.eval_sortie(memo, rs.sortie_poids, rs.sortie_biais, seau_sortie(p.nb), base, p.trait_)
 
 # Évaluation de secours si le réseau est absent : matériel seul.
 pub def eval_secours(p: planche.Pos) -> Int:

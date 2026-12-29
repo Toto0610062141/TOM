@@ -99,17 +99,17 @@ def main() -> Int:
     option_spin("Hash", 16, 1, 1024)
     ecrire("option name OwnBook type check default true")
     ecrire("option name NoyauLivre type check default true")
-    option_spin("LMRBase", 614, 0, 2048)
+    option_spin("LMRBase", 2048, 0, 2048)
     option_spin("LMRDiv", 2176, 1024, 4096)
     option_spin("FutMargin", 130, 0, 400)
-    option_spin("RFPMargin", 82, 0, 300)
+    option_spin("RFPMargin", 300, 0, 300)
     option_spin("RazorMargin", 240, 0, 600)
     option_spin("LMPBase", 4, 0, 16)
     option_spin("SEESeuil", 22, 0, 80)
     option_spin("NMPBase", 3, 1, 6)
     option_spin("SingularMargin", 12, 0, 40)
     option_spin("CorrPoids", 0, 0, 2048)
-    option_spin("Aspi", 20, 4, 40)
+    option_spin("Aspi", 40, 4, 40)
     ecrire("uciok")
     let mut actif = true
     while actif:
@@ -147,13 +147,13 @@ def main() -> Int:
                         elif nom == "OwnBook" or nom == "NoyauLivre":
                             livre_actif = valeur == "true"
                         elif nom == "LMRBase":
-                            reglages = exploration.reg_modifier(reglages, opt_int(valeur, 614), 1)
+                            reglages = exploration.reg_modifier(reglages, opt_int(valeur, 2048), 1)
                         elif nom == "LMRDiv":
                             reglages = exploration.reg_modifier(reglages, opt_int(valeur, 2176), 2)
                         elif nom == "FutMargin":
                             reglages = exploration.reg_modifier(reglages, opt_int(valeur, 130), 3)
                         elif nom == "RFPMargin":
-                            reglages = exploration.reg_modifier(reglages, opt_int(valeur, 82), 4)
+                            reglages = exploration.reg_modifier(reglages, opt_int(valeur, 300), 4)
                         elif nom == "RazorMargin":
                             reglages = exploration.reg_modifier(reglages, opt_int(valeur, 240), 5)
                         elif nom == "LMPBase":
@@ -167,7 +167,7 @@ def main() -> Int:
                         elif nom == "CorrPoids":
                             reglages = exploration.reg_modifier(reglages, opt_int(valeur, 0), 10)
                         elif nom == "Aspi":
-                            reglages = exploration.reg_modifier(reglages, opt_int(valeur, 20), 11)
+                            reglages = exploration.reg_modifier(reglages, opt_int(valeur, 40), 11)
                 elif tete == "position":
                     # position [fen ...] [startpos] [moves ...]
                     pos = planche.position_initiale(tb)

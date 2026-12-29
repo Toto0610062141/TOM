@@ -169,3 +169,31 @@ int64_t c_sortie_lane(uint64_t x, uint64_t w) {
     int64_t p3 = (int64_t)(w >> 48) - 1024;
     return a * a * p0 + b * b * p1 + c * c * p2 + d * d * p3;
 }
+
+/* ==========================================================================
+ * Couche de sortie complète du réseau (fusion de toute la boucle
+ * d'evaluer_memo de reseau.tom) : 32 produits de lanes + mise à l'échelle
+ * en centipions. Les tableaux TOM passent en lecture seule (ptr, len) ;
+ * une seule traversée C remplace 32 appels FFI + 64 indexations vérifiées.
+ * Sémantique identique : voies stm (rangées 0..7 du seau) puis voies
+ * adverses (rangées 8..15), puis som * 360 / 4161600 + b2 * 360 / 4096
+ * (divisions entières tronquées vers zéro, comme en TOM).
+ * ========================================================================== */
+int64_t c_eval_sortie(const uint64_t *memo, int64_t memo_len,
+                      const uint64_t *poids, int64_t poids_len,
+                      const int64_t *biais, int64_t biais_len,
+                      int64_t seau, int64_t base, int64_t stm) {
+    (void)memo_len; (void)poids_len; (void)biais_len;
+    int64_t wbase = seau * 128;
+    int64_t som = 0;
+    for (int64_t k = 0; k < 8; k++) {
+        for (int64_t j = 0; j < 8; j++) {
+            som += c_sortie_lane(memo[base + stm * 64 + k * 8 + j],
+                                 poids[wbase + k * 8 + j]);
+            som += c_sortie_lane(memo[base + (1 - stm) * 64 + k * 8 + j],
+                                 poids[wbase + 64 + k * 8 + j]);
+        }
+    }
+    int64_t b2 = biais[seau];
+    return som * 360 / 4161600 + b2 * 360 / 4096;
+}

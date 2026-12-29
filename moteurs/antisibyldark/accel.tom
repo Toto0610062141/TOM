@@ -19,6 +19,7 @@ extern def c_popcnt(x: UInt) -> UInt
 extern def c_lzcnt(x: UInt) -> Int
 extern def c_ctz(x: UInt) -> Int
 extern def c_sortie_lane(x: UInt, w: UInt) -> Int
+extern def c_eval_sortie(memo: Array[UInt], poids: Array[UInt], biais: Array[Int], seau: Int, base: Int, stm: Int) -> Int
 
 # pext : extrait les bits de a aux positions de m, tassés vers le bas.
 pub def pext(a: UInt, m: UInt) -> UInt:
@@ -51,3 +52,8 @@ pub def ctz(x: UInt) -> Int:
 pub def sortie_lane(x: UInt, w: UInt) -> Int:
     unsafe:
         return c_sortie_lane(x, w)
+
+# Couche de sortie complète du réseau (32 produits de voies + échelle cp).
+pub def eval_sortie(memo: Array[UInt], poids: Array[UInt], biais: Array[Int], seau: Int, base: Int, stm: Int) -> Int:
+    unsafe:
+        return c_eval_sortie(memo, poids, biais, seau, base, stm)
