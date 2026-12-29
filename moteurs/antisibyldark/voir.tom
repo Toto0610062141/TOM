@@ -15,7 +15,7 @@ import planche
 
 # Valeurs matérielles pour le SEE : le roi vaut assez pour que le prendre
 # soit toujours absurde.
-pub pure def valeur(fam: Int) -> Int:
+pub def valeur(fam: Int) -> Int:
     if fam == 1:
         return 100
     if fam == 2:
@@ -29,7 +29,7 @@ pub pure def valeur(fam: Int) -> Int:
     return 20000
 
 # Toutes les pièces (des deux camps, sur l'occupation occ) qui attaquent t.
-pub pure def attaquants_vers(p: planche.Pos, tb: tables.Tables, t: Int, occ: UInt) -> UInt:
+pub def attaquants_vers(p: planche.Pos, tb: tables.Tables, t: Int, occ: UInt) -> UInt:
     let blanches = bit_and(p.blancs, occ)
     let noires = bit_and(bit_not(p.blancs), occ)
     let mut a = bit_and(bit_and(tables.frappe_n(tb, t), p.pions), blanches)
@@ -42,7 +42,7 @@ pub pure def attaquants_vers(p: planche.Pos, tb: tables.Tables, t: Int, occ: UIn
 
 # L'attaquant le moins cher du camp coul parmi les attaquants a : rend la
 # case et la famille, ou -1 s'il n'y en a pas.
-pub pure def moins_cher(p: planche.Pos, a: UInt, coul: Int) -> Int:
+pub def moins_cher(p: planche.Pos, a: UInt, coul: Int) -> Int:
     let mut camp = a
     if coul == 1:
         camp = bit_and(a, bit_not(p.blancs))
@@ -63,7 +63,7 @@ pub pure def moins_cher(p: planche.Pos, a: UInt, coul: Int) -> Int:
     return 0
 
 # Première case d'un camp dans le plan : sert à retirer l'attaquant choisi.
-pub pure def case_attaquant(p: planche.Pos, a: UInt, coul: Int, fam: Int) -> Int:
+pub def case_attaquant(p: planche.Pos, a: UInt, coul: Int, fam: Int) -> Int:
     let mut camp = bit_and(a, p.blancs)
     if coul == 1:
         camp = bit_and(a, bit_not(p.blancs))
@@ -84,7 +84,7 @@ pub pure def case_attaquant(p: planche.Pos, a: UInt, coul: Int, fam: Int) -> Int
 # Gain du camp coul en reprenant sur t, où se trouve une pièce adverse de
 # valeur val_posee. rend 0 si reprendre ne paie pas : chaque camp peut
 # s'arrêter quand il veut.
-pub pure def riposte(p: planche.Pos, tb: tables.Tables, t: Int, occ0: UInt, coul: Int, val_posee: Int, reste: Int) -> Int:
+pub def riposte(p: planche.Pos, tb: tables.Tables, t: Int, occ0: UInt, coul: Int, val_posee: Int, reste: Int) -> Int:
     if reste <= 0:
         return 0
     let att = bit_and(attaquants_vers(p, tb, t, occ0), occ0)
@@ -100,7 +100,7 @@ pub pure def riposte(p: planche.Pos, tb: tables.Tables, t: Int, occ0: UInt, coul
     return gain
 
 # Valeur d'échange du coup m : ce que la prise rapporte au camp au trait.
-pub pure def voir(p: planche.Pos, tb: tables.Tables, m: Int) -> Int:
+pub def voir(p: planche.Pos, tb: tables.Tables, m: Int) -> Int:
     let de = m % 64
     let vers = (m / 64) % 64
     let genre = m / 4096

@@ -38,24 +38,24 @@ pub struct Pos:
 # Primitives de bits.
 # ------------------------------------------------------------------------------
 # Primitives de bits déléguées aux tables (un seul lieu de définition).
-pub pure def bit_case(sq: Int) -> UInt:
+pub def bit_case(sq: Int) -> UInt:
     return tables.bit_case(sq)
 
-pub pure def premier_bit(x0: UInt) -> Int:
+pub def premier_bit(x0: UInt) -> Int:
     return tables.premier_bit(x0)
 
-pub pure def compte_bits(x0: UInt) -> Int:
+pub def compte_bits(x0: UInt) -> Int:
     return tables.compte_bits(x0)
 
 # ------------------------------------------------------------------------------
 # Lectures élémentaires de la position.
 # ------------------------------------------------------------------------------
-pub pure def pieces_du_camp(p: Pos, camp: Int) -> UInt:
+pub def pieces_du_camp(p: Pos, camp: Int) -> UInt:
     if camp == 0:
         return p.blancs
     return bit_and(p.occupee, bit_not(p.blancs))
 
-pub pure def code_en(p: Pos, sq: Int) -> Int:
+pub def code_en(p: Pos, sq: Int) -> Int:
     let b = bit_case(sq)
     if bit_and(p.pions, b) != 0:
         return 1
@@ -71,14 +71,14 @@ pub pure def code_en(p: Pos, sq: Int) -> Int:
         return 6
     return 0
 
-pub pure def case_roi(p: Pos, camp: Int) -> Int:
+pub def case_roi(p: Pos, camp: Int) -> Int:
     return premier_bit(bit_and(p.rois, pieces_du_camp(p, camp)))
 
 # Le camp « camp » attaque-t-il la case sq ?
 # Un pion blanc place sur s frappe s+7 et s+9 : les pions blancs qui attaquent
 # sq se trouvent donc sur les cases de frappe_n[sq] (symétrie exacte, et
 # réciproquement pour les Noirs).
-pub pure def attaquee(p: Pos, tb: tables.Tables, sq: Int, camp: Int) -> Bool:
+pub def attaquee(p: Pos, tb: tables.Tables, sq: Int, camp: Int) -> Bool:
     let siens = pieces_du_camp(p, camp)
     if camp == 0:
         if bit_and(tables.frappe_n(tb, sq), bit_and(p.pions, siens)) != 0:
@@ -98,14 +98,14 @@ pub pure def attaquee(p: Pos, tb: tables.Tables, sq: Int, camp: Int) -> Bool:
         return true
     return false
 
-pub pure def en_echec(p: Pos, tb: tables.Tables) -> Bool:
+pub def en_echec(p: Pos, tb: tables.Tables) -> Bool:
     return attaquee(p, tb, case_roi(p, p.trait_), 1 - p.trait_)
 
 # ------------------------------------------------------------------------------
 # Application des coups. bascule place ou retire (ou exclusif) la pièce de
 # famille fam du camp coul en s, en maintenant les trois clés.
 # ------------------------------------------------------------------------------
-pure def bascule(p0: Pos, tb: tables.Tables, coul: Int, fam: Int, s: Int) -> Pos:
+def bascule(p0: Pos, tb: tables.Tables, coul: Int, fam: Int, s: Int) -> Pos:
     let b = bit_case(s)
     let k = (coul * 6 + fam - 1) * 64 + s
     let mut p = p0
@@ -133,7 +133,7 @@ pure def bascule(p0: Pos, tb: tables.Tables, coul: Int, fam: Int, s: Int) -> Pos
     p.cle = bit_xor(p.cle, tables.piece(tb, k))
     return p
 
-pub pure def jouer(p0: Pos, tb: tables.Tables, m: Int) -> Pos:
+pub def jouer(p0: Pos, tb: tables.Tables, m: Int) -> Pos:
     let de = m % 64
     let vers = (m / 64) % 64
     let genre = m / 4096
@@ -181,7 +181,7 @@ pub pure def jouer(p0: Pos, tb: tables.Tables, m: Int) -> Pos:
     return p
 
 # Coup nul : le camp au trait passe.
-pub pure def passer(p0: Pos, tb: tables.Tables) -> Pos:
+pub def passer(p0: Pos, tb: tables.Tables) -> Pos:
     let mut p = p0
     if p.ep >= 0:
         p.cle = bit_xor(p.cle, tables.ep(tb, p.ep % 8))
@@ -192,10 +192,10 @@ pub pure def passer(p0: Pos, tb: tables.Tables) -> Pos:
     return p
 
 # Le camp qui vient de jouer a-t-il laissé son roi en prise ?
-pub pure def illegal(p: Pos, tb: tables.Tables) -> Bool:
+pub def illegal(p: Pos, tb: tables.Tables) -> Bool:
     return attaquee(p, tb, case_roi(p, 1 - p.trait_), p.trait_)
 
-pub pure def legal(p: Pos, tb: tables.Tables, m: Int) -> Bool:
+pub def legal(p: Pos, tb: tables.Tables, m: Int) -> Bool:
     return not illegal(jouer(p, tb, m), tb)
 
 # ------------------------------------------------------------------------------
@@ -204,7 +204,7 @@ pub pure def legal(p: Pos, tb: tables.Tables, m: Int) -> Bool:
 # ------------------------------------------------------------------------------
 # Empile un coup de pion si la quiescence l'accepte : les promotions dame et
 # cavalier sont toujours vives, les autres uniquement hors quiescence.
-pure def empile_pion(out0: Array[Int], de: Int, vers: Int, vives: Bool, promo: Bool, genre: Int, prise: Bool) -> Array[Int]:
+def empile_pion(out0: Array[Int], de: Int, vers: Int, vives: Bool, promo: Bool, genre: Int, prise: Bool) -> Array[Int]:
     let mut out = out0
     if promo:
         let mut g = 7
@@ -220,7 +220,7 @@ pure def empile_pion(out0: Array[Int], de: Int, vers: Int, vives: Bool, promo: B
             out = array_push[Int](out, de + 64 * vers + 4096 * genre)
     return out
 
-pub pure def generer(p: Pos, tb: tables.Tables, vives: Bool) -> Array[Int]:
+pub def generer(p: Pos, tb: tables.Tables, vives: Bool) -> Array[Int]:
     let camp = p.trait_
     let siens = pieces_du_camp(p, camp)
     let adv = bit_and(p.occupee, bit_not(siens))
@@ -364,7 +364,7 @@ pub pure def generer(p: Pos, tb: tables.Tables, vives: Bool) -> Array[Int]:
                     out = array_push[Int](out, 60 + 64 * 58 + 4096 * 3)
     return out
 
-pub pure def coups_legaux(p: Pos, tb: tables.Tables) -> Array[Int]:
+pub def coups_legaux(p: Pos, tb: tables.Tables) -> Array[Int]:
     let mut out = array_new[Int]()
     let bruts = generer(p, tb, false)
     let mut i = 0
@@ -558,14 +558,14 @@ pub def ecrire_fen(p: Pos) -> String:
 # Coups en texte UCI.
 # ------------------------------------------------------------------------------
 # Score au format UCI : cp <n>, mate <n> ou mate -<n>.
-pub pure def score_uci(s: Int) -> String:
+pub def score_uci(s: Int) -> String:
     if s >= 30000:
         return concat("mate ", to_string((31000 - s + 1) / 2))
     if s <= -30000:
         return concat("mate -", to_string((31000 + s + 1) / 2))
     return concat("cp ", to_string(s))
 
-pub pure def ecrire_coup(m: Int) -> String:
+pub def ecrire_coup(m: Int) -> String:
     let de = m % 64
     let vers = (m / 64) % 64
     let g = m / 4096
@@ -585,7 +585,7 @@ pub pure def ecrire_coup(m: Int) -> String:
         Err(_):
             return "0000"
 
-pub pure def lire_coup(t: String, p: Pos, tb: tables.Tables) -> Option[Int]:
+pub def lire_coup(t: String, p: Pos, tb: tables.Tables) -> Option[Int]:
     let bruts = coups_legaux(p, tb)
     let mut i = 0
     while i < array_len[Int](bruts):

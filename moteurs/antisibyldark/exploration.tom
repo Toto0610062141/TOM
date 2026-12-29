@@ -127,7 +127,7 @@ pure def rempli(n: Int, v: Int) -> Array[Int]:
         i = i + 1
     return a
 
-pub pure def est_vive(p: planche.Pos, m: Int) -> Bool:
+pub def est_vive(p: planche.Pos, m: Int) -> Bool:
     let genre = m / 4096
     if genre >= 4:
         return true
@@ -137,7 +137,7 @@ pub pure def est_vive(p: planche.Pos, m: Int) -> Bool:
 
 # Un coup venu de la table ou d'ailleurs est-il jouable ici ? Contrôle
 # pseudo-légal bon marché avant le test légal complet.
-pub pure def plausible(p: planche.Pos, m: Int) -> Bool:
+pub def plausible(p: planche.Pos, m: Int) -> Bool:
     let de = m % 64
     let vers = (m / 64) % 64
     let genre = m / 4096

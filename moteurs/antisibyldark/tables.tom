@@ -30,7 +30,15 @@
 #   frappe_b : d[1440 + sq]      cases frappées par un pion blanc placé ici
 #   frappe_n : d[1504 + sq]      cases frappées par un pion noir placé ici
 #   garder   : d[1568 + sq]      droits de roque conservés si case touchée
+#   mt       : d[1632 + sq]      masque d'occupation pertinente des tours
+#   mf       : d[1696 + sq]      masque d'occupation pertinente des fous
+#   at       : d[1760 + sq*4096 + pext(occ, mt[sq])]   attaques de tour
+#   af       : d[263904 + sq*1024 + pext(occ, mf[sq])]  attaques de fou
+#   taille totale : 329440 entrées (les zones mt/mf/at/af sont construites
+#   une fois au démarrage par construire(), pdep venant du C via accel)
 # ==============================================================================
+import accel
+
 pub struct Tables:
     d: Array[UInt]  # la table plate unique (voir offsets ci-dessus)
 
@@ -67,6 +75,12 @@ pub pure def frappe_n(t: Tables, sq: Int) -> UInt:
 
 pub pure def garder(t: Tables, sq: Int) -> Int:
     return uint_to_int(t.d[1568 + sq])
+
+pub pure def masque_tour(t: Tables, sq: Int) -> UInt:
+    return t.d[1632 + sq]
+
+pub pure def masque_fou(t: Tables, sq: Int) -> UInt:
+    return t.d[1696 + sq]
 
 # ------------------------------------------------------------------------------
 # Générateur pseudo-aléatoire déterministe (xorshift64*) pour les clés Zobrist.
@@ -247,96 +261,142 @@ pub def construire() -> Tables:
     while z < 64:
         d = array_push[UInt](d, zone_garder[z])
         z = z + 1
+    # zones glissantes PEXT : construites ici, une fois au démarrage.
+    # pdep (C) énumère les sous-ensembles du masque ; l'attaque de chaque
+    # sous-ensemble est calculée directement. ~328k poussées amorties (~4 ms)
+    # plus ~103k attaques, mesure : démarrage < 100 ms.
+    let mut zone_mt = array_new[UInt]()
+    let mut zone_mf = array_new[UInt]()
+    let mut zone_at = array_new[UInt]()
+    let mut zone_af = array_new[UInt]()
+    let mut sq2 = 0
+    while sq2 < 64:
+        let mt = masque_glissant(sq2, 0)
+        let mf = masque_glissant(sq2, 4)
+        zone_mt = array_push[UInt](zone_mt, mt)
+        zone_mf = array_push[UInt](zone_mf, mf)
+        let nt = accel.popcnt(mt)
+        let nf = accel.popcnt(mf)
+        let lt = uint_to_int(shl(int_to_uint(1), int_to_uint(nt)))
+        let lf = uint_to_int(shl(int_to_uint(1), int_to_uint(nf)))
+        let mut i = 0
+        while i < lt:
+            let occ_i = accel.pdep(int_to_uint(i), mt)
+            zone_at = array_push[UInt](zone_at, attaque_glissante(sq2, occ_i, 0))
+            i = i + 1
+        # stride fixe 4096 par case (les dernières entrées restent à 0)
+        while i < 4096:
+            zone_at = array_push[UInt](zone_at, 0)
+            i = i + 1
+        let mut j = 0
+        while j < lf:
+            let occ_j = accel.pdep(int_to_uint(j), mf)
+            zone_af = array_push[UInt](zone_af, attaque_glissante(sq2, occ_j, 4))
+            j = j + 1
+        while j < 1024:
+            zone_af = array_push[UInt](zone_af, 0)
+            j = j + 1
+        sq2 = sq2 + 1
+    z = 0
+    while z < 64:
+        d = array_push[UInt](d, zone_mt[z])
+        z = z + 1
+    z = 0
+    while z < 64:
+        d = array_push[UInt](d, zone_mf[z])
+        z = z + 1
+    z = 0
+    while z < 262144:
+        d = array_push[UInt](d, zone_at[z])
+        z = z + 1
+    z = 0
+    while z < 65536:
+        d = array_push[UInt](d, zone_af[z])
+        z = z + 1
     return Tables(d)
 
 # ------------------------------------------------------------------------------
 # Primitives de bits partagées (planche s'en sert par délégation).
+# Déléguées au C (accel / bitops.c) : une instruction matérielle (ctz,
+# lzcnt, popcnt) remplace ici ~15 opérations SWAR. Ces fonctions sont donc
+# impures (un extern est toujours impur) ; les « pure def » appelantes ont
+# perdu leur annotation le long de la cascade (planche, voir, reseau).
 # ------------------------------------------------------------------------------
 pub pure def bit_case(sq: Int) -> UInt:
     return shl(int_to_uint(1), int_to_uint(sq))
 
-pub pure def premier_bit(x0: UInt) -> Int:
+# Index du plus petit bit à 1 (0 si x0 == 0, comme l'ancien SWAR).
+pub def premier_bit(x0: UInt) -> Int:
     if x0 == 0:
         return 0
-    let mut x = bit_and(x0, bit_not(x0) + 1)
-    let mut r = 0
-    if bit_and(x, 0xFFFFFFFF00000000) != 0:
-        r = r + 32
-        x = shr(x, 32)
-    if bit_and(x, 0xFFFF0000) != 0:
-        r = r + 16
-        x = shr(x, 16)
-    if bit_and(x, 0xFF00) != 0:
-        r = r + 8
-        x = shr(x, 8)
-    if bit_and(x, 0xF0) != 0:
-        r = r + 4
-        x = shr(x, 4)
-    if bit_and(x, 0xC) != 0:
-        r = r + 2
-        x = shr(x, 2)
-    if bit_and(x, 0x2) != 0:
-        r = r + 1
-    return r
+    return accel.ctz(x0)
 
-# Plus haute case mise (miroir exact de premier_bit).
-pub pure def dernier_bit(x0: UInt) -> Int:
-    let mut x = x0
-    let mut r = 0
-    if bit_and(x, 0xFFFFFFFF00000000) != 0:
-        r = r + 32
-        x = shr(x, 32)
-    if bit_and(x, 0xFFFF0000) != 0:
-        r = r + 16
-        x = shr(x, 16)
-    if bit_and(x, 0xFF00) != 0:
-        r = r + 8
-        x = shr(x, 8)
-    if bit_and(x, 0xF0) != 0:
-        r = r + 4
-        x = shr(x, 4)
-    if bit_and(x, 0xC) != 0:
-        r = r + 2
-        x = shr(x, 2)
-    if bit_and(x, 0x2) != 0:
-        r = r + 1
-    return r
+# Index du plus grand bit à 1 (0 si x0 == 0).
+pub def dernier_bit(x0: UInt) -> Int:
+    if x0 == 0:
+        return 0
+    return 63 - accel.lzcnt(x0)
 
-pub pure def compte_bits(x0: UInt) -> Int:
-    let mut x = x0
-    x = x - bit_and(shr(x, 1), 0x5555555555555555)
-    x = bit_and(x, 0x3333333333333333) + bit_and(shr(x, 2), 0x3333333333333333)
-    x = bit_and(x + shr(x, 4), 0x0F0F0F0F0F0F0F0F)
-    x = bit_and(x + shr(x, 8), 0x00FF00FF00FF00FF)
-    x = bit_and(x + shr(x, 16), 0x0000FFFF0000FFFF)
-    return uint_to_int(bit_and(x + shr(x, 32), 0x00000000FFFFFFFF))
+# Nombre de bits à 1.
+pub def compte_bits(x0: UInt) -> Int:
+    return accel.popcnt(x0)
 
 # ------------------------------------------------------------------------------
-# Attaques de lignes. Chaque rayon se résout par son premier bloqueur : dans
-# les directions croissantes c'est la plus petite case occupée du rayon,
-# dans les décroissantes la plus grande ; l'attaque va de l'origine au
-# bloqueur inclus, ou couvre tout le rayon s'il n'y en a pas.
+# Attaques glissantes par tables PEXT : une seule instruction pext (C)
+# indexe directement la table d'attaques construite au démarrage (zones
+# at/af), au lieu de quatre rayons + balayages SWAR par appel.
 # ------------------------------------------------------------------------------
-# directions croissantes (numéros de case qui augmentent)
-pure def croissant(d: Int) -> Bool:
-    return d == 0 or d == 2 or d == 4 or d == 5
+# Masque d'occupation pertinente d'une pièce glissante : toutes les cases
+# de ses rayons SAUF la dernière (celle du bord) — au-delà du premier
+# bloqueur, l'attaque ne change plus. debut = 0 pour la tour (N S E W),
+# 4 pour le fou (diagonales).
+def masque_glissant(sq: Int, debut: Int) -> UInt:
+    let dr = [1, -1, 0, 0, 1, 1, -1, -1]
+    let dc = [0, 0, 1, -1, 1, -1, 1, -1]
+    let mut m: UInt = 0
+    let mut k = debut
+    while k < debut + 4:
+        let mut nr = sq / 8 + dr[k]
+        let mut nc = sq % 8 + dc[k]
+        while nr >= 0 and nr < 8 and nc >= 0 and nc < 8:
+            let nnr = nr + dr[k]
+            let nnc = nc + dc[k]
+            # dernière case du rayon (le bord) : on l'exclut et on s'arrête
+            if nnr < 0 or nnr > 7 or nnc < 0 or nnc > 7:
+                nr = 99
+                nc = 99
+            else:
+                m = bit_or(m, bit_case(nr * 8 + nc))
+                nr = nnr
+                nc = nnc
+        k = k + 1
+    return m
 
-pure def rayon_attaque(t: Tables, idx: Int, occ: UInt) -> UInt:
-    let ray = rayon(t, idx)
-    let tout = bit_and(occ, ray)
-    if tout == 0:
-        return ray
-    if croissant(idx % 8):
-        let b = premier_bit(tout)
-        return bit_and(ray, bit_or(bit_case(b), bit_case(b) - 1))
-    let b = dernier_bit(tout)
-    return bit_and(ray, bit_not(bit_case(b) - 1))
+# Attaque glissante : on avance dans chaque direction jusqu'au premier
+# bloqueur (inclus) ou au bord de l'échiquier.
+def attaque_glissante(sq: Int, occ: UInt, debut: Int) -> UInt:
+    let dr = [1, -1, 0, 0, 1, 1, -1, -1]
+    let dc = [0, 0, 1, -1, 1, -1, 1, -1]
+    let mut a: UInt = 0
+    let mut k = debut
+    while k < debut + 4:
+        let mut nr = sq / 8 + dr[k]
+        let mut nc = sq % 8 + dc[k]
+        let mut bloque = false
+        while nr >= 0 and nr < 8 and nc >= 0 and nc < 8 and not bloque:
+            let b = bit_case(nr * 8 + nc)
+            a = bit_or(a, b)
+            if bit_and(occ, b) != 0:
+                bloque = true
+            nr = nr + dr[k]
+            nc = nc + dc[k]
+        k = k + 1
+    return a
 
-# Les quatre directions d'une tour, puis celles d'un fou.
-pub pure def frappe_tour(t: Tables, sq: Int, occ: UInt) -> UInt:
-    let b = sq * 8
-    return bit_or(bit_or(rayon_attaque(t, b, occ), rayon_attaque(t, b + 1, occ)), bit_or(rayon_attaque(t, b + 2, occ), rayon_attaque(t, b + 3, occ)))
+pub def frappe_tour(t: Tables, sq: Int, occ: UInt) -> UInt:
+    let idx = accel.pext(occ, masque_tour(t, sq))
+    return t.d[1760 + sq * 4096 + uint_to_int(idx)]
 
-pub pure def frappe_fou(t: Tables, sq: Int, occ: UInt) -> UInt:
-    let b = sq * 8 + 4
-    return bit_or(bit_or(rayon_attaque(t, b, occ), rayon_attaque(t, b + 1, occ)), bit_or(rayon_attaque(t, b + 2, occ), rayon_attaque(t, b + 3, occ)))
+pub def frappe_fou(t: Tables, sq: Int, occ: UInt) -> UInt:
+    let idx = accel.pext(occ, masque_fou(t, sq))
+    return t.d[263904 + sq * 1024 + uint_to_int(idx)]

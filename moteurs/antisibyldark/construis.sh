@@ -23,5 +23,5 @@ else
 fi
 
 "$TOMC" check main.tom
-TOM_CC="$TOM_CC" "$TOMC" build main.tom -o "$OUT"
+TOM_CC="$TOM_CC" "$TOMC" build main.tom -o "$OUT" --link bitops.c
 echo "BUILD OK : $OUT"

@@ -1,0 +1,53 @@
+# ==============================================================================
+# AntiSybilDark — accel.tom
+#
+# Module non sûr : c'est la seule passerelle vers le C (bitops.c, lié avec
+# « --link bitops.c »). Les extern def correspondent exactement aux symboles
+# de bitops.c (FFI-D-01 : UInt = uint64_t, Int = int64_t) ; les appels ne
+# se font que dans des blocs « unsafe: », encapsulés ici dans de petites
+# fonctions impures appelables depuis le reste du moteur (qui reste sûr).
+#
+# Chaque primitive C fait son dispatch à l'exécution (BMI2 / POPCNT / LZCNT
+# matériels si le CPU les a, boucle logicielle sinon) : le moteur reste
+# correct partout et rapide sur tout x86_64 récent.
+# ==============================================================================
+unsafe module
+
+extern def c_pext(a: UInt, m: UInt) -> UInt
+extern def c_pdep(i: UInt, m: UInt) -> UInt
+extern def c_popcnt(x: UInt) -> UInt
+extern def c_lzcnt(x: UInt) -> Int
+extern def c_ctz(x: UInt) -> Int
+extern def c_sortie_lane(x: UInt, w: UInt) -> Int
+
+# pext : extrait les bits de a aux positions de m, tassés vers le bas.
+pub def pext(a: UInt, m: UInt) -> UInt:
+    unsafe:
+        return c_pext(a, m)
+
+# pdep : répartit les bits de i aux positions de m.
+pub def pdep(i: UInt, m: UInt) -> UInt:
+    unsafe:
+        return c_pdep(i, m)
+
+# popcnt : nombre de bits à 1.
+pub def popcnt(x: UInt) -> Int:
+    unsafe:
+        return uint_to_int(c_popcnt(x))
+
+# lzcnt : nombre de zéros de tête (64 si x == 0).
+pub def lzcnt(x: UInt) -> Int:
+    unsafe:
+        return c_lzcnt(x)
+
+# ctz : index du premier bit à 1 (64 si x == 0).
+pub def ctz(x: UInt) -> Int:
+    unsafe:
+        return c_ctz(x)
+
+# Couche de sortie du réseau : saturation SWAR 15 bits puis produit
+# scalaire des quatre voies 8 bits au carré par les poids 12 bits centrés
+# (fusion de voie_sature + voie_pdt, en natif non vérifié).
+pub def sortie_lane(x: UInt, w: UInt) -> Int:
+    unsafe:
+        return c_sortie_lane(x, w)

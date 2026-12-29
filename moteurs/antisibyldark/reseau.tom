@@ -21,6 +21,7 @@
 # ==============================================================================
 import tables
 import planche
+import accel
 
 pub struct Reseau:
     actif: Bool  # 3072 rangées x 64 mots (15 bits par voie)
@@ -248,7 +249,7 @@ pub def accumulators(p: planche.Pos, rs: Reseau) -> Array[UInt]:
 # Évaluation : couche de sortie et mise à l'échelle en centipions, du point
 # de vue du camp au trait.
 # ------------------------------------------------------------------------------
-pub pure def evaluer_memo(p: planche.Pos, rs: Reseau, memo: Array[UInt], base: Int) -> Int:
+pub def evaluer_memo(p: planche.Pos, rs: Reseau, memo: Array[UInt], base: Int) -> Int:
     if not rs.actif:
         return eval_secours(p)
     let seau = seau_sortie(p.nb)
@@ -262,7 +263,7 @@ pub pure def evaluer_memo(p: planche.Pos, rs: Reseau, memo: Array[UInt], base: I
     while k < 8:
         let mut j = 0
         while j < 8:
-            som = som + voie_pdt(voie_sature(memo[base + vue_stm * 64 + k * 8 + j]), rs.sortie_poids[wbase + k * 8 + j])
+            som = som + accel.sortie_lane(memo[base + vue_stm * 64 + k * 8 + j], rs.sortie_poids[wbase + k * 8 + j])
             j = j + 1
         k = k + 1
     # moitié adverse : rangées 8..15
@@ -270,14 +271,14 @@ pub pure def evaluer_memo(p: planche.Pos, rs: Reseau, memo: Array[UInt], base: I
     while k2 < 8:
         let mut j = 0
         while j < 8:
-            som = som + voie_pdt(voie_sature(memo[base + vue_opp * 64 + k2 * 8 + j]), rs.sortie_poids[wbase + 64 + k2 * 8 + j])
+            som = som + accel.sortie_lane(memo[base + vue_opp * 64 + k2 * 8 + j], rs.sortie_poids[wbase + 64 + k2 * 8 + j])
             j = j + 1
         k2 = k2 + 1
     let b2 = rs.sortie_biais[seau]
     return som * 360 / 4161600 + b2 * 360 / 4096
 
 # Évaluation de secours si le réseau est absent : matériel seul.
-pub pure def eval_secours(p: planche.Pos) -> Int:
+pub def eval_secours(p: planche.Pos) -> Int:
     let bl = bit_and(p.blancs, p.occupee)
     let no = bit_and(bit_not(p.blancs), p.occupee)
     let som_blanc = 100 * tables.compte_bits(bit_and(p.pions, bl)) + 320 * tables.compte_bits(bit_and(p.cavaliers, bl)) + 330 * tables.compte_bits(bit_and(p.fous, bl)) + 500 * tables.compte_bits(bit_and(p.tours, bl)) + 900 * tables.compte_bits(bit_and(p.dames, bl))
