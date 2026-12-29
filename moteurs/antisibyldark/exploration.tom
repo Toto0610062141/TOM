@@ -20,6 +20,8 @@
 # ==============================================================================
 import tables
 import planche
+import profil
+import style
 import reseau
 import voir
 
@@ -35,28 +37,6 @@ pub pure def nt_max() -> Int:
 pub pure def largeur() -> Int:
     return 224
 
-pub struct Reglages:
-    base_red: Int  # base des réductions tardives (1024 = 1,0)
-    # diviseur des réductions (1024 = 1,0)
-    div_red: Int  # futilité : eval + marge * profondeur <= alpha
-    # rebond : eval - marge * profondeur >= beta
-    marge_fut: Int  # rasoir : eval + marge * profondeur^2 < alpha
-    marge_rfp: Int  # calmes tardifs : seuil + profondeur^2 essais
-    marge_razo: Int  # échange statique minimal d'un calme (x prof^2)
-    seuil_lmp: Int  # réduction de base du coup nul
-    seuil_see: Int  # marge de singularité
-    base_nmp: Int  # poids des corrections (1024 = 1,0)
-    marge_sing: Int  # demi-fenêtre d'aspiration initiale
-    corr_poids: Int
-    aspi_depart: Int
-
-pub def reglages_defauts() -> Reglages:
-    # corr_poids 0 : les tables de correction rendaient la recherche
-    # instable (échecs bas en cascade). RFPMargin 300 / LMRBase 2048 /
-    # Aspi 40 : profilés par matchs A/B en chaîne (20 parties à 400+100 ms
-    # contre chaque réglage précédent, 6 rounds) — à ce cadence c'est
-    # l'efficacité en nœuds qui gagne, et ces trois réglages la maximisent.
-    return Reglages(2048, 2176, 130, 300, 240, 4, 22, 3, 12, 0, 40)
 
 pub struct Limites:
     profondeur: Int  # -1 : sans limite
@@ -87,33 +67,6 @@ pure def borne(x: Int, lo: Int, hi: Int) -> Int:
 pub def rempli_pub(n: Int, v: Int) -> Array[Int]:
     return rempli(n, v)
 
-# Un réglage remplacé champ par champ (TOM n'a pas de mise à jour partielle
-# d'enregistrement : chaque option UCI reconstruit la valeur complète).
-pub def memoires_neuves() -> Array[Array[Int]]:
-    return [rempli_pub(8192, 0), rempli_pub(6144, 0), rempli_pub(49152, 0), rempli_pub(65536, 0)]
-
-pub def reg_modifier(r: Reglages, v: Int, champ: Int) -> Reglages:
-    if champ == 1:
-        return Reglages(v, r.div_red, r.marge_fut, r.marge_rfp, r.marge_razo, r.seuil_lmp, r.seuil_see, r.base_nmp, r.marge_sing, r.corr_poids, r.aspi_depart)
-    if champ == 2:
-        return Reglages(r.base_red, v, r.marge_fut, r.marge_rfp, r.marge_razo, r.seuil_lmp, r.seuil_see, r.base_nmp, r.marge_sing, r.corr_poids, r.aspi_depart)
-    if champ == 3:
-        return Reglages(r.base_red, r.div_red, v, r.marge_rfp, r.marge_razo, r.seuil_lmp, r.seuil_see, r.base_nmp, r.marge_sing, r.corr_poids, r.aspi_depart)
-    if champ == 4:
-        return Reglages(r.base_red, r.div_red, r.marge_fut, v, r.marge_razo, r.seuil_lmp, r.seuil_see, r.base_nmp, r.marge_sing, r.corr_poids, r.aspi_depart)
-    if champ == 5:
-        return Reglages(r.base_red, r.div_red, r.marge_fut, r.marge_rfp, v, r.seuil_lmp, r.seuil_see, r.base_nmp, r.marge_sing, r.corr_poids, r.aspi_depart)
-    if champ == 6:
-        return Reglages(r.base_red, r.div_red, r.marge_fut, r.marge_rfp, r.marge_razo, v, r.seuil_see, r.base_nmp, r.marge_sing, r.corr_poids, r.aspi_depart)
-    if champ == 7:
-        return Reglages(r.base_red, r.div_red, r.marge_fut, r.marge_rfp, r.marge_razo, r.seuil_lmp, v, r.base_nmp, r.marge_sing, r.corr_poids, r.aspi_depart)
-    if champ == 8:
-        return Reglages(r.base_red, r.div_red, r.marge_fut, r.marge_rfp, r.marge_razo, r.seuil_lmp, r.seuil_see, v, r.marge_sing, r.corr_poids, r.aspi_depart)
-    if champ == 9:
-        return Reglages(r.base_red, r.div_red, r.marge_fut, r.marge_rfp, r.marge_razo, r.seuil_lmp, r.seuil_see, r.base_nmp, v, r.corr_poids, r.aspi_depart)
-    if champ == 10:
-        return Reglages(r.base_red, r.div_red, r.marge_fut, r.marge_rfp, r.marge_razo, r.seuil_lmp, r.seuil_see, r.base_nmp, r.marge_sing, v, r.aspi_depart)
-    return Reglages(r.base_red, r.div_red, r.marge_fut, r.marge_rfp, r.marge_razo, r.seuil_lmp, r.seuil_see, r.base_nmp, r.marge_sing, r.corr_poids, v)
 
 # Clé de position vue par la table : le bit de poids fort est masqué, les
 # entiers signés de TOM ne couvrent pas tout l'espace UInt.
@@ -193,7 +146,7 @@ pure def amorti(h: Int, b: Int) -> Int:
 # ------------------------------------------------------------------------------
 # La recherche.
 # ------------------------------------------------------------------------------
-pub def chercher(rs: reseau.Reseau, tb: tables.Tables, p0: planche.Pos, passe: Array[UInt], lim: Limites, reg: Reglages, tt0: Array[Array[Int]], mem0: Array[Array[Int]]) -> Bilan:
+pub def chercher(rs: reseau.Reseau, tb: tables.Tables, p0: planche.Pos, passe: Array[UInt], lim: Limites, pro: profil.Profil, tt0: Array[Array[Int]], mem0: Array[Array[Int]]) -> Bilan:
     let nt = nt_max()
     let lar = largeur()
     let t0 = monotonic_ns()
@@ -261,7 +214,7 @@ pub def chercher(rs: reseau.Reseau, tb: tables.Tables, p0: planche.Pos, passe: A
             let mut r = 0
             if di >= 1 and ri >= 1:
                 # la réduction en 1024ièmes : base + log(profondeur) x log(rang) / diviseur
-                r = float_to_int(log(int_to_float(di)) * log(int_to_float(ri)) * 1024.0 / int_to_float(reg.div_red) * 1024.0) + reg.base_red
+                r = float_to_int(log(int_to_float(di)) * log(int_to_float(ri)) * 1024.0 / int_to_float(pro.reg.div_red) * 1024.0) + pro.reg.base_red
                 if r < 0:
                     r = 0
                 if r > 4096:
@@ -287,7 +240,7 @@ pub def chercher(rs: reseau.Reseau, tb: tables.Tables, p0: planche.Pos, passe: A
     let mut prof_i = 1
     while prof_i <= lim.profondeur and not fini:
         let ancien = score_final
-        let mut delta = reg.aspi_depart
+        let mut delta = pro.reg.aspi_depart
         let mut a_rac = -inf()
         let mut b_rac = inf()
         if prof_i >= 4 and abs(ancien) < 25000:
@@ -441,12 +394,12 @@ pub def chercher(rs: reseau.Reseau, tb: tables.Tables, p0: planche.Pos, passe: A
                             e = reseau.evaluer_memo(p, rs, acc, sp * 128)
                             let ip = camp * 16384 + uint_to_int(bit_and(p.cle_pions, 16381))
                             let ifg = (2 + camp) * 16384 + uint_to_int(bit_and(p.cle_fig, 16381))
-                            e = borne(e + (corr[ip] + corr[ifg]) * reg.corr_poids / 2048, -29000, 29000)
+                            e = borne(e + (corr[ip] + corr[ifg]) * pro.reg.corr_poids / 2048, -29000, 29000)
                             # la table peut resserrer l'évaluation
                             if tt_fl[sp] != 0 and tt_ev[sp] > -inf() + 1:
                                 if tt_fl[sp] == 3 or (tt_fl[sp] == 1 and tt_ev[sp] > e) or (tt_fl[sp] == 2 and tt_ev[sp] < e):
                                     e = tt_ev[sp]
-                        ev[sp] = e
+                        ev[sp] = e + style.bonus(pro, p, tb, e)
                         if sp >= 2:
                             if echec[sp - 2] == 1 or e > ev[sp - 2]:
                                 ameliore[sp] = 1
@@ -496,12 +449,12 @@ pub def chercher(rs: reseau.Reseau, tb: tables.Tables, p0: planche.Pos, passe: A
                     if pli > 0 and d >= 4 and tt_mv[sp] == 0 and excl[sp] == 0 and pvn:
                         d = d - 1
                     # rasoir
-                    if pli > 0 and not pvn and not ech and d <= 3 and ev[sp] + reg.marge_razo * d * d / 2 < alph[sp]:
+                    if pli > 0 and not pvn and not ech and d <= 3 and ev[sp] + pro.reg.marge_razo * d * d / 2 < alph[sp]:
                         prof[sp] = 0
                         etat = 0
                         continue
                     # coupe au rebond
-                    if pli > 0 and not pvn and not ech and d <= 8 and ev[sp] - reg.marge_rfp * d >= beta[sp]:
+                    if pli > 0 and not pvn and not ech and d <= 8 and ev[sp] - pro.reg.marge_rfp * d >= beta[sp]:
                         retour[sp] = borne(ev[sp], alph[sp], beta[sp])
                         resolu[sp] = 1
                         etat = 3
@@ -526,7 +479,7 @@ pub def chercher(rs: reseau.Reseau, tb: tables.Tables, p0: planche.Pos, passe: A
                         precd[sp + 1] = 0
                         prof[sp + 1] = (d - 1) / 2
                         alph[sp + 1] = -inf()
-                        beta[sp + 1] = tt_sc[sp] - reg.marge_sing
+                        beta[sp + 1] = tt_sc[sp] - pro.reg.marge_sing
                         ph[sp + 1] = 2
                         excl[sp + 1] = tt_mv[sp]
                         nul_ok[sp + 1] = 0
@@ -551,7 +504,7 @@ pub def chercher(rs: reseau.Reseau, tb: tables.Tables, p0: planche.Pos, passe: A
                         ctx[(sp + 1) * 2] = ctx[sp * 2]
                         ctx[(sp + 1) * 2 + 1] = ctx[sp * 2 + 1]
                         precd[sp + 1] = 0
-                        let r = reg.base_nmp + d / 4
+                        let r = pro.reg.base_nmp + d / 4
                         prof[sp + 1] = d - r - 1
                         alph[sp + 1] = -beta[sp]
                         beta[sp + 1] = -beta[sp] + 1
@@ -717,17 +670,17 @@ pub def chercher(rs: reseau.Reseau, tb: tables.Tables, p0: planche.Pos, passe: A
                         ncalmes[sp] = ncalmes[sp] + 1
                         if prof[sp] > 0 and not ech:
                             # futilité
-                            if d <= 6 and ev[sp] + reg.marge_fut * d <= alph[sp]:
+                            if d <= 6 and ev[sp] + pro.reg.marge_fut * d <= alph[sp]:
                                 if de_nf > 0:
                                     de_nf = 0
                             # élagage des calmes tardifs et échange statique
                             if meilleur[sp] == -inf():
-                                let mut seuil = reg.seuil_lmp + d * d
+                                let mut seuil = pro.reg.seuil_lmp + d * d
                                 if ameliore[sp] == 0:
                                     seuil = seuil / 2
                                 if ncalmes[sp] > seuil and de_nf > 0:
                                     de_nf = 0
-                                elif d <= 8 and voir.voir(p, tb, m) < -reg.seuil_see * d * d and de_nf > 0:
+                                elif d <= 8 and voir.voir(p, tb, m) < -pro.reg.seuil_see * d * d and de_nf > 0:
                                     de_nf = 0
                             # réduction du calme tardif
                             if de_nf >= 1 and ncalmes[sp] >= 3 and not pvn:
@@ -905,7 +858,7 @@ pub def chercher(rs: reseau.Reseau, tb: tables.Tables, p0: planche.Pos, passe: A
                     if ph[sp + 1] == 2:
                         # retour du test de singularité : le coup de table
                         # tient-il seul ? alors il mérite une case de plus
-                        if sc < tt_sc[sp] - reg.marge_sing:
+                        if sc < tt_sc[sp] - pro.reg.marge_sing:
                             prof[sp] = prof[sp] + 1
                         etape[sp] = 0
                         ii[sp] = 0
