@@ -7713,10 +7713,19 @@ static void translate_func(Gen *g, const TomIrFunc *tf, int fnidx) {
             r->zones[i].disp = c.vals[i].disp;
             r->zones[i].size = type_size(g, c.vals[i].ty);
         }
+#ifdef TOM_NATWIN
+        /* Win64 : tout retour non flottant tient dans %rax (le
+         * pointeur caché des retours par sret y est aussi rendu) ;
+         * seul Float revient dans %xmm0. Le classifieur System V
+         * donnerait 0 pour un agrégat de 8 octets contenant un
+         * flottant, que Win64 rend pourtant dans %rax. */
+        r->retregs = fi->ret->kind == TK_FLOAT ? 0 : 1;
+#else
         int cls[2], n8 = c.ret_sret || fi->ret->kind == TK_UNIT ? 1 : classify(g, fi->ret, cls);
         r->retregs = c.ret_sret || fi->ret->kind == TK_UNIT ? 1 : 0;
         if (!r->retregs)
             for (int k = 0; k < n8; k++) if (cls[k] != CLS_SSE) r->retregs++;
+#endif
     }
     for (int i = 0; i < c.nvals; i++) free(c.vals[i].name);
     free(c.vals);
