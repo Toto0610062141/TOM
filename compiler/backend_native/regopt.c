@@ -259,15 +259,18 @@ static unsigned phys_writes(const Ins *i) {
 }
 /* Écritures physiques implicites que writes() ne rend pas : mulq et
  * divq/idivq écrivent %rdx (moitié haute du produit, reste de la
- * division) en plus de %rax. Une valeur physique logée dans %rax ou
- * %rdx ne survit donc pas à ces instructions, et aucun déplacement
- * d'instruction ne doit la faire traverser. */
+ * division) en plus de %rax ; un décalage à compte en registre met
+ * son compte dans %rcx à la génération. Une valeur physique logée
+ * dans un de ces registres ne survit donc pas à ces instructions, et
+ * aucun déplacement d'instruction ne doit la faire traverser. */
 static unsigned implicit_writes(const Ins *i) {
     switch (i->op) {
     case O_UMUL: case O_UMULH: case O_QUO: case O_REM:
         return M(RAX) | M(RDX);
-    default: return 0;
+    default: break;
     }
+    if (is_shift(i->op) && i->b.k == K_REG) return M(RCX);
+    return 0;
 }
 /* L'opérande cite-t-il un registre physique du masque ? */
 static bool opd_mentions_phys(const Opd *o, unsigned mask) {
@@ -2207,11 +2210,11 @@ static bool available(Fn *f) {
             }
             if (phys_writes(i))
                 for (int r = 0; r < NPHYS; r++) if (CALLER_SAVED & M(r)) tab_kill_reg(t, r);
-            /* mulq/divq écrasent %rax et %rdx sans destination modélisée :
-             * un fait « valeur dans %rax/%rdx » ne leur survit pas. */
+            /* Écritures implicites (mulq/divq : %rax et %rdx ; décalage à
+             * compte en registre : %rcx) : un fait « valeur dans ce
+             * registre » ne leur survit pas. */
             unsigned iw = implicit_writes(i);
-            if (iw & M(RAX)) tab_kill_reg(t, RAX);
-            if (iw & M(RDX)) tab_kill_reg(t, RDX);
+            for (int r = 0; r < NPHYS; r++) if (iw & M(r)) tab_kill_reg(t, r);
         }
     }
     for (int b = 0; b < c.nb; b++) free(pl[b]);
