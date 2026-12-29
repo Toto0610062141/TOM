@@ -1,0 +1,39 @@
+# Une lecture de tableau consommée par un « et » dont l'autre opérande
+# est un décalage à compte en registre : replier la charge dans le
+# « et » ne doit pas la faire traverser le décalage, dont la génération
+# met le compte dans %rcx — le même registre que la base du tableau
+# mise en place pour le contrôle de bornes. Régression Win64 : la
+# charge lisait à l'adresse (rang + indice) au lieu du tableau
+# (faute de page sous Wine).
+pure def bit_and7(sq: Int) -> Int:
+    return uint_to_int(bit_and(int_to_uint(sq), 63))
+
+pure def att_tour(t: Array[UInt], sq: Int, occ: UInt) -> UInt:
+    let s = int_to_uint(bit_and7(sq))
+    let f = bit_and(s, 7)
+    let r8 = bit_and(s, 56)
+    let ir = bit_and(shr(occ, r8 + 1), 63)
+    let ic = shr(bit_and(shr(occ, f), 0x0001010101010100) % 127, 1)
+    let h = bit_and(t[256 + uint_to_int(f * 64 + ir)], shl(0xff, r8))
+    return bit_or(h, shl(t[768 + uint_to_int(r8 * 8 + ic)], f))
+
+pure def attaques1(t: Array[UInt], sq: Int, occ: UInt) -> UInt:
+    return bit_or(att_tour(t, sq, occ), att_tour(t, sq + 1, occ))
+
+pure def attaques2(t: Array[UInt], sq: Int, occ: UInt) -> UInt:
+    return bit_or(att_tour(t, sq, occ), att_tour(t, sq + 2, occ))
+
+def main() -> Int:
+    let mut t = array_new[UInt]()
+    let mut i = 0
+    while i < 1472:
+        t = array_push[UInt](t, int_to_uint(i * 3 + 1))
+        i = i + 1
+    let mut somme = 0
+    let mut sq = 0
+    while sq < 64:
+        somme = somme + uint_to_int(att_tour(t, sq, 16777215))
+        somme = somme + uint_to_int(att_tour(t, sq, 1099511627775))
+        sq = sq + 1
+    let _p = stdout_write(concat("somme=", concat(to_string(somme), "\n")))
+    return 0
