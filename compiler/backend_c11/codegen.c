@@ -207,6 +207,18 @@ struct Gen {
         size_t count;
     } scopes[64];
     int nscopes;
+    /* Temporaires de construction vivants à travers un corps (itérable
+     * de « for », scrutateur de « match ») : leur libération normale est
+     * émise après la construction ; un « return » dans le corps doit
+     * l'émettre à leur place, à la bonne profondeur (voir
+     * release_all_live_ct). « depth » est le nombre de portées ouvertes
+     * à l'entrée de la construction. */
+    struct {
+        unsigned tmp;
+        TomType type;
+        int depth;
+    } ctemps[64];
+    int nctemps;
     /* File de travail des spécialisations (monomorphisation), partagée
      * entre unités (0.5) : chaque entrée porte son unité propriétaire. */
     struct {
@@ -817,10 +829,17 @@ static void scope_pop(Gen *g) {
     g->nscopes--;
 }
 
-/* Libère toutes les variables nommées vivantes (au retour de fonction),
- * sans dépiler les portées (la fonction se termine). */
-static void release_all_live(Gen *g) {
-    for (int i = g->nscopes - 1; i >= 0; i--) scope_release(g, i);
+/* Enregistre un temporaire de construction (voir le champ ctemps). */
+static void ctemp_push(Gen *g, unsigned tmp, TomType t) {
+    if (g->nctemps >= 64) exit(70);
+    g->ctemps[g->nctemps].tmp = tmp;
+    g->ctemps[g->nctemps].type = t;
+    g->ctemps[g->nctemps].depth = g->nscopes;
+    g->nctemps++;
+}
+
+static void ctemp_pop(Gen *g) {
+    g->nctemps--;
 }
 
 /* ------------------------------------------------------------------ */
@@ -2233,6 +2252,35 @@ static void release_tmp(Gen *g, TomType t, unsigned tmp) {
     char tb[16];
     snprintf(tb, sizeof tb, "t%u", tmp);
     emit_release_lv(g, t, tb);
+}
+
+/* Libère toutes les valeurs vivantes avant un « return », de
+ * l'intérieur vers l'extérieur, sans dépiler les portées (la génération
+ * se poursuit après l'instruction) : les portées nommées, entrelacées
+ * avec les temporaires de construction — chacun libéré après les
+ * portées poussées à l'intérieur de sa construction (la variable de
+ * boucle et les liaisons de motif retiennent des valeurs issues du
+ * temporaire) et avant les portées extérieures. Sans cet entrelacement,
+ * un retour à l'intérieur d'un « for » ou d'un bras de « match » fuyait
+ * l'itérable ou le scrutateur : leur libération normale, émise après la
+ * construction, n'est jamais atteinte sur ce chemin. */
+static void release_all_live_ct(Gen *g) {
+    int ci = g->nctemps - 1;
+    while (ci >= 0 && g->ctemps[ci].depth >= g->nscopes) {
+        release_tmp(g, g->ctemps[ci].type, g->ctemps[ci].tmp);
+        ci--;
+    }
+    for (int i = g->nscopes - 1; i >= 0; i--) {
+        scope_release(g, i);
+        while (ci >= 0 && g->ctemps[ci].depth == i) {
+            release_tmp(g, g->ctemps[ci].type, g->ctemps[ci].tmp);
+            ci--;
+        }
+    }
+    while (ci >= 0) {
+        release_tmp(g, g->ctemps[ci].type, g->ctemps[ci].tmp);
+        ci--;
+    }
 }
 
 /* Les builtins d'opérations fonctionnelles (0.6) ont des helpers dont
@@ -3839,6 +3887,7 @@ static void gen_if(Gen *g, const TomNode *n, size_t i) {
 static void gen_match(Gen *g, const TomNode *n) {
     unsigned sv = expr(g, n->a);
     TomType scrut = type_of(g, n->a);
+    ctemp_push(g, sv, scrut);
     char svname[16];
     snprintf(svname, sizeof svname, "t%u", sv);
     for (size_t i = 0; i < n->list.count; i++) {
@@ -3877,9 +3926,11 @@ static void gen_match(Gen *g, const TomNode *n) {
         patbinds_free(&binds);
     }
     /* Le scrutateur a été consommé par les bras (les liaisons ont
-     * retenu leurs charges) : sa référence est libérée. Les bras qui
-     * rendent avant terme laissent fuiter la leur — borné. */
+     * retenu leurs charges) : sa référence est libérée ici sur le
+     * chemin normal, et par release_all_live_ct sur un retour anticipé
+     * dans un bras. */
     release_tmp(g, scrut, sv);
+    ctemp_pop(g);
     fputc('\n', g->out);
 }
 
@@ -3915,7 +3966,7 @@ static void stmt(Gen *g, const TomNode *n) {
                 fprintf(g->out, "tom_result = t%u;\n", v);
                 emit_ensures(g, g->cur_fn);
             }
-            release_all_live(g);
+            release_all_live_ct(g);
             line(g);
             if (has_ens) fputs("return tom_result;\n", g->out);
             else fprintf(g->out, "return t%u;\n", v);
@@ -3928,7 +3979,7 @@ static void stmt(Gen *g, const TomNode *n) {
                 }
                 emit_ensures(g, g->cur_fn);
             }
-            release_all_live(g);
+            release_all_live_ct(g);
             line(g);
             fputs("return TOM_UNIT;\n", g->out);
         }
@@ -3989,6 +4040,7 @@ static void stmt(Gen *g, const TomNode *n) {
         g->ind++;
         unsigned cap = new_tmp(g, arr_ty);
         fprintf(g->out, "t%u;\n", arr);
+        ctemp_push(g, cap, arr_ty);
         unsigned cnt = new_tmp(g, TOM_TY_INT);
         fprintf(g->out, "tom_arr_len(t%u);\n", cap);
         unsigned idx = new_tmp(g, TOM_TY_INT);
@@ -4013,6 +4065,7 @@ static void stmt(Gen *g, const TomNode *n) {
         fputc('\n', g->out);
         line(g);
         fprintf(g->out, "tom_arr_release(t%u);\n", cap);
+        ctemp_pop(g);
         g->ind--;
         line(g);
         fputs("}\n", g->out);
@@ -4413,6 +4466,7 @@ static void emit_function(Gen *g, const TomNode *f, const TomType *args, size_t 
     g->tmp = 0;
     g->ret = subst_type(g->ty->fn_ret[f->id], args, nargs);
     g->nscopes = 0;
+    g->nctemps = 0;
     fprintf(g->out, "\n/* def %.*s — %s:%u */\n", (int)f->name_len, f->name, source_name,
             (unsigned)f->span.line);
     signature(g, f, name);
@@ -4506,6 +4560,7 @@ static void emit_zeta_function(Gen *g, const TomNode *f, const char *name,
     g->tmp = 0;
     g->ret = g->ty->fn_ret[f->id];
     g->nscopes = 0;
+    g->nctemps = 0;
     fprintf(g->out, "\n/* zeta %.*s — %s:%u */\n", (int)f->name_len, f->name,
             source_name, (unsigned)f->span.line);
     zeta_signature(g, f, name);
@@ -4576,6 +4631,7 @@ static void emit_run_helper(Gen *g, size_t ri, bool prototype_only) {
     g->spec_args = NULL;
     g->nspec_args = 0;
     g->nscopes = 0;
+    g->nctemps = 0;
     fputc(' ', g->out);
     open_block(g);
     unsigned res = zeta_steps(g, call->list.items[0], "tom_zin", in, (unsigned)-1);
@@ -4658,6 +4714,7 @@ static void emit_lambda_function(Gen *g, size_t li) {
     g->nspec_args = g->lspecs[li].nargs;
     g->tmp = 0;
     g->nscopes = 0;
+    g->nctemps = 0;
     TomType fnty = type_of(g, lambda);
     g->ret = tom_type_func_ret(fnty);
     char lamname[768], envname[768];
