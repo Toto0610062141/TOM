@@ -1764,6 +1764,13 @@ def pat_emit(g: Gen, pat: ast.Node, value: String, t: ast.Ty, pc: PC) -> Gen:
     if pat.kind == "pbind":
         let cn = pat_cname(pc, pat.s)
         if cn != "":
+            # La liaison a été pré-initialisée avec la valeur zéro du
+            # type (un tableau vide, alloué, pour un type contenant un
+            # tableau) : l'affectation de la charge la libère d'abord,
+            # sinon elle fuit à chaque bras exécuté.
+            let rl = release_line(q, t, cn)
+            if rl != "":
+                q = emit(q, concat("    if (mok) ", rl))
             q = emit(q, concat("    if (mok) ", concat(cn, concat(" = ", concat(value, ";")))))
             let l = retain_line(q, t, cn)
             if l != "":
