@@ -4,10 +4,10 @@
  * en champ de struct — voir la section « Patron accumulateur »).
  * Voir nativegen.h.
  *
- * Hors Windows, le texte produit ici passe ensuite par regopt.c, qui
- * remplace les cases de pile par des registres (voir regopt.h). Les
- * lignes « tom_retain » / « tom_release » et les annotations « # a= s=
- * f= » lui sont destinées.
+ * Le texte produit ici passe ensuite par regopt.c, qui remplace les
+ * cases de pile par des registres (voir regopt.h), sous System V
+ * comme sous Win64. Les lignes « tom_retain » / « tom_release » et
+ * les annotations « # a= s= f= » lui sont destinées.
  *
  * Modèle d'exécution : chaque valeur de l'IR (emplacement %s,
  * temporaire %t, paramètre %a/%c) vit dans une zone de pile de sa
@@ -501,9 +501,9 @@ typedef struct {
     size_t ncb, capcb;
     char **cbin_texts; /* types des adaptateurs d'entrée déjà émis */
     size_t ncbin, capcbin;
-    /* Allocation de registres (regopt.c) : active hors Windows. Les
-     * fonctions sont décrites par leur tranche de texte ; celles des
-     * aides visent « helpers », recalées à l'écriture. */
+    /* Allocation de registres (regopt.c) : active sous les deux
+     * ABI. Les fonctions sont décrites par leur tranche de texte ;
+     * celles des aides visent « helpers », recalées à l'écriture. */
     bool regopt;
     TomRegFunc *ro_fn;
     bool *ro_helper;
@@ -8570,11 +8570,9 @@ bool tom_nativegen(FILE *out, const TomIrModule *m, const char *source_path, int
     Gen g;
     memset(&g, 0, sizeof g);
     g.m = m;
-#ifndef TOM_NATWIN
     /* TOM_NATIF_DIRECT=1 : assembleur direct, sans allocation de
      * registres (comparaison et mise au point). */
     g.regopt = getenv("TOM_NATIF_DIRECT") == NULL;
-#endif
     str_init(&g.rodata);
     str_init(&g.text);
     str_init(&g.helpers);
