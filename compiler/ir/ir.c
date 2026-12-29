@@ -1639,6 +1639,13 @@ static unsigned ir_zeta_steps(IrGen *g, const TomNode *e, unsigned inval) {
             const char *nm = tom_ctx_name(dctx, i, &nl);
             int idx = tom_ctx_find(g->zeta_ctx, nm, nl);
             args[na++] = idx >= 0 ? g->zeta_vals[idx] : 0;
+            /* La zêta libère ses ressources de contexte à son retour :
+             * chaque étape consomme donc sa propre référence, et
+             * ir_run_call rend la sienne une seule fois à la fin (même
+             * discipline que zeta_leaf du backend C11 ; sans ce retain,
+             * un contexte partagé par deux étapes était libéré deux
+             * fois). */
+            if (idx >= 0) ir_retain_val(g, tom_ctx_type(dctx, i), g->zeta_vals[idx]);
         }
         char fname[640];
         unit_func_name(g, fm, decl, NULL, 0, fname, sizeof fname);
@@ -1747,6 +1754,8 @@ static unsigned ir_run_call(IrGen *g, const TomNode *e) {
     g->zeta_ctx = ctx;
     memcpy(g->zeta_vals, vals, sizeof vals);
     unsigned r = ir_zeta_steps(g, e->list.items[0], in);
+    for (size_t i = 0; i < tom_ctx_count(ctx) && i < 64; i++)
+        if (vals[i]) ir_release_val(g, tom_ctx_type(ctx, i), vals[i]);
     g->zeta_ctx = save_ctx;
     memcpy(g->zeta_vals, save_vals, sizeof save_vals);
     return r;

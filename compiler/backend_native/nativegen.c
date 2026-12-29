@@ -4,6 +4,11 @@
  * en champ de struct — voir la section « Patron accumulateur »).
  * Voir nativegen.h.
  *
+ * Hors Windows, le texte produit ici passe ensuite par regopt.c, qui
+ * remplace les cases de pile par des registres (voir regopt.h). Les
+ * lignes « tom_retain » / « tom_release » et les annotations « # a= s=
+ * f= » lui sont destinées.
+ *
  * Modèle d'exécution : chaque valeur de l'IR (emplacement %s,
  * temporaire %t, paramètre %a/%c) vit dans une zone de pile de sa
  * fonction, de la taille exacte de son type (disposition C, miroir
@@ -31,6 +36,7 @@
  * génération (TOM-BUILD-006 côté pilote), jamais de silence. */
 #define _POSIX_C_SOURCE 200809L
 #include "nativegen.h"
+#include "regopt.h"
 
 #include <ctype.h>
 #include <inttypes.h>
@@ -482,6 +488,13 @@ typedef struct {
     size_t ncb, capcb;
     char **cbin_texts; /* types des adaptateurs d'entrée déjà émis */
     size_t ncbin, capcbin;
+    /* Allocation de registres (regopt.c) : active hors Windows. Les
+     * fonctions sont décrites par leur tranche de texte ; celles des
+     * aides visent « helpers », recalées à l'écriture. */
+    bool regopt;
+    TomRegFunc *ro_fn;
+    bool *ro_helper;
+    size_t nrof, caprof;
 } Gen;
 
 static bool gen_key_seen(Gen *g, const char *key) {
@@ -1199,6 +1212,8 @@ struct Ctx {
     Str *out;
     Val *vals;
     int nvals, capvals;
+    int *hidx;   /* noms hachés, voir val_slot */
+    size_t hcap;
     long slot_total; /* cases de 8 octets des valeurs */
     long framesize;  /* taille totale du cadre (multiple de 16) */
     long outbytes;   /* zone des arguments sortants passés par la pile */
@@ -1258,6 +1273,7 @@ struct Ctx {
      * rechargement est lui aussi sauté — le résultat vit dans %rax).
      * Posé par la boucle d'émission de translate_func uniquement. */
     bool suppress_store;
+    bool noret; /* l'appel émis ne revient jamais (branche d'erreur) */
     /* « cbr fusionné » (scan_cbr_fusion) : cbr_cond[i] = code de saut
      * conditionnel pour le « cbr » d'indice i (0 = pas de fusion) ;
      * defer_cmp vaut vrai pendant l'émission du définisseur certifié
@@ -1308,10 +1324,18 @@ static long nslots_of(Gen *g, TType *t) {
     return n < 1 ? 1 : n;
 }
 
+/* Table de hachage nom → indice de valeur (indice + 1, 0 = vide). */
+static size_t val_slot(const Ctx *c, const char *name) {
+    size_t h = 1469598103934665603u;
+    for (const char *s = name; *s; s++) h = (h ^ (unsigned char)*s) * 1099511628211u;
+    size_t i = (h ^ (h >> 29)) & (c->hcap - 1);
+    while (c->hidx[i] && strcmp(c->vals[c->hidx[i] - 1].name, name)) i = (i + 1) & (c->hcap - 1);
+    return i;
+}
 static Val *ctx_find(Ctx *c, const char *name) {
-    for (int i = 0; i < c->nvals; i++)
-        if (!strcmp(c->vals[i].name, name)) return &c->vals[i];
-    return NULL;
+    if (!c->hcap) return NULL;
+    int k = c->hidx[val_slot(c, name)];
+    return k ? &c->vals[k - 1] : NULL;
 }
 
 static Val *ctx_reg(Ctx *c, const char *name, TType *ty) {
@@ -1327,6 +1351,14 @@ static Val *ctx_reg(Ctx *c, const char *name, TType *ty) {
     v->ty = ty;
     v->is_const = false;
     v->cval = 0;
+    if ((size_t)c->nvals * 2 >= c->hcap) {
+        free(c->hidx);
+        c->hcap = c->hcap ? c->hcap * 2 : 64;
+        c->hidx = calloc(c->hcap, sizeof *c->hidx);
+        if (!c->hidx) exit(70);
+        for (int i = 0; i < c->nvals - 1; i++) c->hidx[val_slot(c, c->vals[i].name)] = i + 1;
+    }
+    c->hidx[val_slot(c, name)] = c->nvals;
     long n = nslots_of(c->g, ty);
     v->disp = -(8L * (c->slot_total + n));
     c->slot_total += n;
@@ -1803,7 +1835,20 @@ static void stage_call(Ctx *c, CPlan *p, Src *srcs, const char *target) {
             if (a->greg[k] >= 0) stage_gpr(c, &srcs[i], k, a->greg[k]);
     }
     /* 4. Appel (les fermetures ne sont pas variadiques : %al libre). */
-    if (target) {
+    if (target && c->g->regopt) {
+        /* Annotations lues par regopt.c : registres d'arguments, octets
+         * de pile, appel sans retour. %al ne sert qu'aux variadiques. */
+        static const int HWN[] = {7, 6, 2, 1, 8, 9};
+        unsigned mask = p->sret ? 1u << 7 : 0;
+        for (int i = 0; i < p->nargs; i++)
+            for (int k = 0; k < 2; k++)
+                if (p->args[i].greg[k] >= 0) mask |= 1u << HWN[p->args[i].greg[k]];
+        if (strncmp(target, "tom_", 4)) {
+            outf(c, "movl $%d, %%eax", p->nxmm);
+            mask |= 1;
+        }
+        outf(c, "call %s # a=%x s=%ld f=%d", target, mask, p->stack_bytes, c->noret ? 2 : 0);
+    } else if (target) {
         outf(c, "movl $%d, %%eax", p->nxmm);
         outf(c, "call %s", target);
     } else {
@@ -2221,6 +2266,7 @@ static void h_lea(Str *out, Addr a, long off, const char *reg) {
 }
 
 static void gen_eq_helper(Gen *g, TType *t);
+static TomRegFunc *ro_add(Gen *g, const char *name, size_t beg, size_t end, bool helper);
 static void gen_ref_helper(Gen *g, TType *t, bool release);
 static char *gen_arr_cb(Gen *g, TType *elem, bool release);
 
@@ -2361,22 +2407,31 @@ static void emit_eq_at(Str *out, Gen *g, Addr A, Addr B, TType *t, const char *f
     }
 }
 
+/* Comptage d'un pointeur déjà chargé dans le premier registre
+ * d'argument, laissé à regopt.c (0 : chaîne, 1 : tableau, 2 : boîte). */
+static void h_ref_inline(Str *out, int kind, bool release) {
+    houtf(out, "tom_%s %s # f=%d", release ? "release" : "retain", H_ARG0, kind);
+}
+
 /* Émet le retain/release d'une sous-valeur à l'adresse A. */
 static void emit_ref_at(Str *out, Gen *g, Addr A, TType *t, bool release) {
     if (!refcounted(g, t)) return;
     switch (t->kind) {
     case TK_STRING:
         h_load_q(out, A, 0, H_ARG0);
+        if (g->regopt) { h_ref_inline(out, 0, release); return; }
         houtf(out, "call %s", release ? "tom_str_release" : "tom_str_retain");
         return;
     case TK_ARRAY:
         h_load_q(out, A, 0, H_ARG0);
+        if (g->regopt) { h_ref_inline(out, 1, release); return; }
         houtf(out, "call %s", release ? "tom_arr_release" : "tom_arr_retain");
         return;
     case TK_USER: {
         UDecl *d = decl_of_type(g, t);
         if (d && d->is_extern_struct) {
             h_load_q(out, A, 0, H_ARG0);
+            if (g->regopt) { h_ref_inline(out, 2, release); return; }
             houtf(out, "call %s", release ? "tom_ffi_free" : "tom_ffi_retain");
             return;
         }
@@ -2385,7 +2440,7 @@ static void emit_ref_at(Str *out, Gen *g, Addr A, TType *t, bool release) {
         char hn[1200];
         ref_helper_name(t, release, hn, sizeof hn);
         gen_ref_helper(g, t, release);
-        houtf(out, "call %s", hn);
+        houtf(out, "call %s # a=80 s=0 f=%d", hn, 16);
         return;
     }
     default:
@@ -2393,7 +2448,7 @@ static void emit_ref_at(Str *out, Gen *g, Addr A, TType *t, bool release) {
         char hn[1200];
         ref_helper_name(t, release, hn, sizeof hn);
         gen_ref_helper(g, t, release);
-        houtf(out, "call %s", hn);
+        houtf(out, "call %s # a=80 s=0 f=16", hn);
         return;
     }
 }
@@ -2570,7 +2625,9 @@ static void gen_eq_helper(Gen *g, TType *t) {
     houtf(out, "popq %%rbx");
     houtf(out, "popq %%rbp");
     houtf(out, "ret");
+    size_t ro_beg = g->helpers.len;
     str_add(&g->helpers, local.buf);
+    if (g->regopt && !is_array) ro_add(g, hn, ro_beg, g->helpers.len, true)->retregs = 1;
     str_free(&local);
 }
 
@@ -2637,7 +2694,9 @@ static void gen_ref_helper(Gen *g, TType *t, bool release) {
     houtf(out, "popq %%rbx");
     houtf(out, "popq %%rbp");
     houtf(out, "ret");
+    size_t ro_beg = g->helpers.len;
     str_add(&g->helpers, local.buf);
+    if (g->regopt) ro_add(g, hn, ro_beg, g->helpers.len, true);
     str_free(&local);
 }
 
@@ -2767,6 +2826,7 @@ static void syn_end(SynFn *s, Gen *g) {
     str_add(&g->helpers, s->out.buf);
     str_free(&s->out);
     free(s->c.vals);
+    free(s->c.hidx);
     free(s->c.clo_names);
     free(s->c.clo_targets);
 }
@@ -3453,9 +3513,18 @@ static void emit_checked(Ctx *c, const char *sym, char **ops, int nops, long lin
         outf(c, "negq %%rax");
         outf(c, "jo %s", lslow);
         if (!c->suppress_store) outf(c, "movq %%rax, %ld(%%rbp)", d->disp);
+    } else if (!strcmp(sym, "tom_mul_u64")) {
+        /* mulq : CF = 1 si et seulement si la moitié haute du produit
+         * non signé est non nulle (imulq ne voit que le débordement
+         * signé : 2^64-1 fois 2 lui échappait). */
+        load_val_rax(c, a, "arith");
+        load_val_reg(c, b, "%rcx");
+        outf(c, "mulq %%rcx");
+        outf(c, "jc %s", lslow);
+        if (!c->suppress_store) outf(c, "movq %%rax, %ld(%%rbp)", d->disp);
     } else if (!strcmp(sym, "tom_add_i64") || !strcmp(sym, "tom_add_u64") ||
                !strcmp(sym, "tom_sub_i64") || !strcmp(sym, "tom_sub_u64") ||
-               !strcmp(sym, "tom_mul_i64") || !strcmp(sym, "tom_mul_u64")) {
+               !strcmp(sym, "tom_mul_i64")) {
         /* add/sub : débordement signé = OF, non signé = CF. imul à deux
          * opérandes : OF/CF valent 1 si la moitié haute du produit
          * n'est pas la sign-extension (signé) / est non nulle (non
@@ -3519,6 +3588,22 @@ static void emit_checked(Ctx *c, const char *sym, char **ops, int nops, long lin
         outf(c, "jmp %s", ldone);
         outl(c, "%s:", lslow);
     }
+    if (inlined && c->g->regopt && nops == 2 &&
+        (strstr(sym, "_add_") || strstr(sym, "_sub_"))) {
+        /* L'opérande gauche se retrouve depuis le résultat replié
+         * (a = r - b ou r + b, modulo 2^64) : inutile de le garder
+         * vivant sur le chemin courant pour le seul message d'erreur. */
+        char sb[64];
+        out_src_operand(b, sb, sizeof sb);
+        outf(c, "movq %%rax, %%rdi");
+        outf(c, "%s %s, %%rdi", strstr(sym, "_add_") ? "subq" : "addq", sb);
+        load_val_reg(c, b, "%rsi");
+        outf(c, "movl $%ld, %%edx", line);
+        outf(c, "movl $%ld, %%ecx", col);
+        outf(c, "call %s # a=c6 s=0 f=2", sym);
+        outl(c, "%s:", ldone);
+        return;
+    }
     /* Branche froide (ou repli) : appel au helper runtime, qui porte le
      * diagnostic exact. Un opérande propagé n'a jamais de slot écrit :
      * on lui passe sa valeur en immediate, pas un rechargement. */
@@ -3539,7 +3624,9 @@ static void emit_checked(Ctx *c, const char *sym, char **ops, int nops, long lin
     srcs[n] = src_imm(col);
     tys[n] = ty_int();
     n++;
+    c->noret = inlined;
     do_call(c, rt, tys, srcs, n, sym, lhs, "arith");
+    c->noret = false;
     if (inlined) outl(c, "%s:", ldone);
 }
 
@@ -3602,8 +3689,8 @@ static void emit_cmp(Ctx *c, const char *cop, char **ops, TType *ot, const char 
         outf(c, "movsd %ld(%%rbp), %%xmm0", x->disp);
         outf(c, "ucomisd %ld(%%rbp), %%xmm0", y->disp);
         outf(c, "%s %%al", cc);
-        outf(c, "setnp %%ah");
-        outf(c, "andb %%ah, %%al");
+        outf(c, "setnp %%cl");
+        outf(c, "andb %%cl, %%al");
         outf(c, "movzbq %%al, %%rax");
         outf(c, "movq %%rax, %ld(%%rbp)", d->disp);
         return;
@@ -3663,8 +3750,8 @@ static void emit_eq(Ctx *c, char **ops, TType *ot, const char *lhs, const char *
         outf(c, "movsd %ld(%%rbp), %%xmm0", a->disp);
         outf(c, "ucomisd %ld(%%rbp), %%xmm0", b->disp);
         outf(c, "sete %%al");
-        outf(c, "setnp %%ah");
-        outf(c, "andb %%ah, %%al");
+        outf(c, "setnp %%cl");
+        outf(c, "andb %%cl, %%al");
         outf(c, "movzbq %%al, %%rax");
         outf(c, "movq %%rax, %ld(%%rbp)", d->disp);
         return;
@@ -3723,7 +3810,7 @@ static void emit_eq(Ctx *c, char **ops, TType *ot, const char *lhs, const char *
         gen_eq_helper(g, ot);
         outf(c, "leaq %ld(%%rbp), %s", a->disp, H_ARG0);
         outf(c, "leaq %ld(%%rbp), %s", b->disp, H_ARG1);
-        outf(c, "call %s", hn);
+        outf(c, "call %s # a=c0 s=0", hn);
         outf(c, "movzbq %%al, %%rax");
         outf(c, "movq %%rax, %ld(%%rbp)", d->disp);
         return;
@@ -3738,14 +3825,19 @@ static void emit_eq(Ctx *c, char **ops, TType *ot, const char *lhs, const char *
  * H_ARG0 sert de registre de travail (valeur rechargée depuis son slot,
  * comme avant l'appel). */
 static void emit_inline_retain(Ctx *c, long disp) {
+    if (c->g->regopt) { /* opération de regopt.c, développée après annulation des paires */
+        outf(c, "movq %ld(%%rbp), %%rdi", disp);
+        outf(c, "tom_retain %%rdi # f=1");
+        return;
+    }
     char lok[32];
     ctx_label(c, lok, sizeof lok);
     outf(c, "movq %ld(%%rbp), %s", disp, H_ARG0);
     outf(c, "testq %s, %s", H_ARG0, H_ARG0);
     outf(c, "jz %s", lok);
-    outf(c, "cmpq $-1, 0(%s)", H_ARG0);
+    outf(c, "cmpq $-1, 0(%s) # f=4", H_ARG0);
     outf(c, "je %s", lok);
-    outf(c, "addq $1, 0(%s)", H_ARG0);
+    outf(c, "addq $1, 0(%s) # f=4", H_ARG0);
     outl(c, "%s:", lok);
 }
 
@@ -3755,20 +3847,25 @@ static void emit_inline_retain(Ctx *c, long disp) {
  * free pour Array). Cas par cas identique au helper, dans le même
  * ordre — seul le coût d'appel disparaît sur le chemin chaud. */
 static void emit_inline_release(Ctx *c, long disp, bool is_str) {
+    if (c->g->regopt) {
+        outf(c, "movq %ld(%%rbp), %%rdi", disp);
+        outf(c, "tom_release %%rdi # f=%d", is_str ? 0 : 1);
+        return;
+    }
     char ldone[32], lslow[32];
     ctx_label(c, ldone, sizeof ldone);
     ctx_label(c, lslow, sizeof lslow);
     outf(c, "movq %ld(%%rbp), %s", disp, H_ARG0);
     outf(c, "testq %s, %s", H_ARG0, H_ARG0);
     outf(c, "jz %s", ldone);
-    outf(c, "cmpq $-1, 0(%s)", H_ARG0);
+    outf(c, "cmpq $-1, 0(%s) # f=4", H_ARG0);
     outf(c, "je %s", ldone);
-    outf(c, "cmpq $1, 0(%s)", H_ARG0);
+    outf(c, "cmpq $1, 0(%s) # f=4", H_ARG0);
     outf(c, "je %s", lslow);
-    outf(c, "subq $1, 0(%s)", H_ARG0);
+    outf(c, "subq $1, 0(%s) # f=4", H_ARG0);
     outf(c, "jmp %s", ldone);
-    outl(c, "%s:", lslow);
-    outf(c, "call %s", is_str ? "tom_str_release" : "tom_arr_release");
+    outl(c, "%s: # f=1", lslow);
+    outf(c, "call %s # a=80 s=0 f=17", is_str ? "tom_str_release" : "tom_arr_release");
     outl(c, "%s:", ldone);
 }
 
@@ -3793,11 +3890,18 @@ static void emit_inline_arr_at(Ctx *c, long adisp, long idisp, long l, long col,
     outf(c, "movq %ld(%%rbp), %s", idisp, H_ARG1);
     outf(c, "testq %s, %s", H_ARG0, H_ARG0);
     outf(c, "jz %s", lslow);
-    outf(c, "movq 8(%s), %%rax", H_ARG0);
-    outf(c, "testq %s, %s", H_ARG1, H_ARG1);
-    outf(c, "js %s", lslow);
-    outf(c, "cmpq %%rax, %s", H_ARG1);
-    outf(c, "jge %s", lslow);
+    outf(c, "movq 8(%s), %%rax # f=8", H_ARG0);
+    if (c->g->regopt) {
+        /* Longueur >= 0 : une comparaison non signée suffit (i < 0 devient
+         * un très grand entier). */
+        outf(c, "cmpq %%rax, %s", H_ARG1);
+        outf(c, "jae %s", lslow);
+    } else {
+        outf(c, "testq %s, %s", H_ARG1, H_ARG1);
+        outf(c, "js %s", lslow);
+        outf(c, "cmpq %%rax, %s", H_ARG1);
+        outf(c, "jge %s", lslow);
+    }
     if (esz > 0 && esz <= 8 && (esz & (esz - 1)) == 0)
         outf(c, "leaq 48(%s,%s,%ld), %%rax", H_ARG0, H_ARG1, esz);
     else if (esz > 0) {
@@ -3812,7 +3916,7 @@ static void emit_inline_arr_at(Ctx *c, long adisp, long idisp, long l, long col,
     outl(c, "%s:", lslow);
     outf(c, "movl $%ld, %s", l, H_ARG2_32);
     outf(c, "movl $%ld, %s", col, H_ARG3_32);
-    outf(c, "call tom_arr_at");
+    outf(c, "call tom_arr_at # a=c6 s=0 f=2");
     outl(c, "%s:", ldone);
 }
 
@@ -3829,10 +3933,25 @@ static void emit_inline_arr_detach(Ctx *c, long disp) {
     outf(c, "movq %ld(%%rbp), %%r10", disp);
     outf(c, "testq %%r10, %%r10");
     outf(c, "jz %s", lslow);
-    outf(c, "cmpq $1, 0(%%r10)");
+    outf(c, "cmpq $1, 0(%%r10) # f=4");
     outf(c, "jbe %s", lslow);
-    outf(c, "leaq %ld(%%rbp), %s", disp, H_ARG0);
-    outf(c, "call tom_arr_detach");
+    if (c->g->regopt) {
+        /* Passe par une case dédiée : la place du tableau garde une
+         * adresse inconnue du runtime et peut donc vivre en registre. */
+        Val *tmp = ctx_find(c, "$detach");
+        char lcold[32];
+        ctx_label(c, lcold, sizeof lcold);
+        if (!tmp) { ctx_fail(c, "detach"); return; }
+        outl(c, "%s: # f=1", lcold);
+        outf(c, "movq %%r10, %ld(%%rbp)", tmp->disp);
+        outf(c, "leaq %ld(%%rbp), %s", tmp->disp, H_ARG0);
+        outf(c, "call tom_arr_detach # a=80 s=0 f=1");
+        outf(c, "movq %ld(%%rbp), %%r10", tmp->disp);
+        outf(c, "movq %%r10, %ld(%%rbp)", disp);
+    } else {
+        outf(c, "leaq %ld(%%rbp), %s", disp, H_ARG0);
+        outf(c, "call tom_arr_detach");
+    }
     outl(c, "%s:", lslow);
 }
 
@@ -3855,6 +3974,10 @@ static void emit_ref_instr(Ctx *c, const char *name, TType *t, bool release, con
         UDecl *du = decl_of_type(g, t);
         if (du && du->is_extern_struct) {
             outf(c, "movq %ld(%%rbp), %s", v->disp, H_ARG0);
+            if (g->regopt) {
+                outf(c, "tom_%s %%rdi # f=2", release ? "release" : "retain");
+                return;
+            }
             outf(c, "call %s", release ? "tom_ffi_free" : "tom_ffi_retain");
             return;
         }
@@ -3863,7 +3986,7 @@ static void emit_ref_instr(Ctx *c, const char *name, TType *t, bool release, con
         ref_helper_name(t, release, hn, sizeof hn);
         gen_ref_helper(g, t, release);
         outf(c, "leaq %ld(%%rbp), %s", v->disp, H_ARG0);
-        outf(c, "call %s", hn);
+        outf(c, "call %s # a=80 s=0 f=%d", hn, 16);
         return;
     }
     default: {
@@ -3871,7 +3994,7 @@ static void emit_ref_instr(Ctx *c, const char *name, TType *t, bool release, con
         ref_helper_name(t, release, hn, sizeof hn);
         gen_ref_helper(g, t, release);
         outf(c, "leaq %ld(%%rbp), %s", v->disp, H_ARG0);
-        outf(c, "call %s", hn);
+        outf(c, "call %s # a=80 s=0 f=%d", hn, 16);
         return;
     }
     }
@@ -3951,7 +4074,7 @@ static void emit_check_contract(Ctx *c, char *rhs, long line, long col) {
     outf(c, "movl $%ld, %%esi", line);
     outf(c, "leaq .Lcode011(%%rip), %%rdi");
     outf(c, "xorl %%eax, %%eax");
-    outf(c, "call tom_rt_fail");
+    outf(c, "call tom_rt_fail # a=1c7 s=0 f=2");
 #endif
     outf(c, "ud2");
     outl(c, "%s:", lok);
@@ -4059,12 +4182,135 @@ static const Builtin *find_builtin(const char *name) {
     return NULL;
 }
 
+/* Fonctions du prélude réduites à quelques instructions : émises en
+ * ligne, la branche d'erreur appelant l'aide du runtime (même message,
+ * même position). Rend false si la fonction n'est pas concernée. */
+static bool emit_builtin_inline(Ctx *c, const char *name, char **args, int nargs, long line,
+                                long col, const char *lhs, const char *text) {
+    Val *d = ctx_val(c, lhs, text);
+    Val *a = nargs > 0 ? ctx_val(c, args[0], text) : NULL;
+    Val *b = nargs > 1 ? ctx_val(c, args[1], text) : NULL;
+    if (!d || !a) return false;
+    char l1[32], l2[32];
+    const char *cold = NULL; /* aide de la branche d'erreur */
+    static const char *const BIT[][2] = {
+        {"bit_and", "andq"}, {"bit_or", "orq"}, {"bit_xor", "xorq"}, {NULL, NULL}};
+    for (int k = 0; BIT[k][0]; k++)
+        if (!strcmp(name, BIT[k][0]) && b) {
+            outf(c, "movq %ld(%%rbp), %%rax", a->disp);
+            outf(c, "%s %ld(%%rbp), %%rax", BIT[k][1], b->disp);
+            outf(c, "movq %%rax, %ld(%%rbp)", d->disp);
+            return true;
+        }
+    if (!strcmp(name, "bit_not")) {
+        outf(c, "movq %ld(%%rbp), %%rax", a->disp);
+        outf(c, "notq %%rax");
+        outf(c, "movq %%rax, %ld(%%rbp)", d->disp);
+        return true;
+    }
+    if (!strcmp(name, "byte_to_int")) {
+        outf(c, "movzbq %ld(%%rbp), %%rax", a->disp);
+        outf(c, "movq %%rax, %ld(%%rbp)", d->disp);
+        return true;
+    }
+    if (!strcmp(name, "array_len") || !strcmp(name, "byte_len")) {
+        /* Pointeur nul : longueur 0. Longueur à l'octet 8 des deux en-têtes. */
+        ctx_label(c, l1, sizeof l1);
+        ctx_label(c, l2, sizeof l2);
+        outf(c, "movq %ld(%%rbp), %%rdi", a->disp);
+        outf(c, "testq %%rdi, %%rdi");
+        outf(c, "jz %s", l1);
+        outf(c, "movq 8(%%rdi), %%rax # f=8");
+        outf(c, "movq %%rax, %ld(%%rbp)", d->disp);
+        outf(c, "jmp %s", l2);
+        outl(c, "%s:", l1);
+        outf(c, "movq $0, %ld(%%rbp)", d->disp);
+        outl(c, "%s:", l2);
+        return true;
+    }
+    if ((!strcmp(name, "min") || !strcmp(name, "max")) && b) {
+        ctx_label(c, l1, sizeof l1);
+        ctx_label(c, l2, sizeof l2);
+        outf(c, "movq %ld(%%rbp), %%rax", a->disp);
+        outf(c, "cmpq %ld(%%rbp), %%rax", b->disp);
+        outf(c, "%s %s", name[1] == 'i' ? "jl" : "jg", l1);
+        outf(c, "movq %ld(%%rbp), %%rax", b->disp);
+        outf(c, "movq %%rax, %ld(%%rbp)", d->disp);
+        outf(c, "jmp %s", l2);
+        outl(c, "%s:", l1);
+        outf(c, "movq %ld(%%rbp), %%rax", a->disp);
+        outf(c, "movq %%rax, %ld(%%rbp)", d->disp);
+        outl(c, "%s:", l2);
+        return true;
+    }
+    ctx_label(c, l1, sizeof l1);
+    ctx_label(c, l2, sizeof l2);
+    outf(c, "movq %ld(%%rbp), %%rax", a->disp);
+    if ((!strcmp(name, "shl") || !strcmp(name, "shr")) && b) {
+        cold = name[2] == 'l' ? "tom_b_shl" : "tom_b_shr";
+        outf(c, "movq %ld(%%rbp), %%rcx", b->disp);
+        outf(c, "cmpq $64, %%rcx");
+        outf(c, "jae %s", l1);
+        outf(c, "%s %%cl, %%rax", name[2] == 'l' ? "shlq" : "shrq");
+    } else if (!strcmp(name, "int_to_uint") || !strcmp(name, "uint_to_int")) {
+        /* Même garde des deux côtés : bit 63 nul. */
+        cold = name[0] == 'i' ? "tom_b_int_to_uint" : "tom_b_uint_to_int";
+        outf(c, "testq %%rax, %%rax");
+        outf(c, "js %s", l1);
+    } else if (!strcmp(name, "abs")) {
+        cold = "tom_b_abs";
+        char l3[32];
+        ctx_label(c, l3, sizeof l3);
+        outf(c, "testq %%rax, %%rax");
+        outf(c, "jns %s", l3);
+        outf(c, "negq %%rax");
+        outf(c, "jo %s", l1);
+        outl(c, "%s:", l3);
+    } else {
+        ctx_fail(c, text);
+        return true;
+    }
+    outf(c, "movq %%rax, %ld(%%rbp)", d->disp);
+    outf(c, "jmp %s", l2);
+    outl(c, "%s:", l1);
+    TType *tys[4];
+    Src ss[4];
+    int n = 0;
+    for (; n < nargs; n++) {
+        Val *v = ctx_val(c, args[n], text);
+        if (!v) return true;
+        tys[n] = v->ty;
+        ss[n] = src_val(args[n], v->ty);
+    }
+    tys[n] = ty_int();
+    ss[n++] = src_imm(line);
+    tys[n] = ty_int();
+    ss[n++] = src_imm(col);
+    c->noret = true;
+    do_call(c, d->ty, tys, ss, n, cold, lhs, text);
+    c->noret = false;
+    outl(c, "%s:", l2);
+    return true;
+}
+
+static bool builtin_is_inline(const char *name) {
+    static const char *const T[] = {"bit_and", "bit_or", "bit_xor", "bit_not", "byte_to_int",
+                                    "array_len", "byte_len", "min", "max", "shl", "shr",
+                                    "int_to_uint", "uint_to_int", "abs", NULL};
+    for (int i = 0; T[i]; i++) if (!strcmp(T[i], name)) return true;
+    return false;
+}
+
 static void emit_builtin_call(Ctx *c, const char *name, char **args, int nargs, long line,
                               long col, const char *lhs, const char *text) {
     Gen *g = c->g;
     const Builtin *b = find_builtin(name);
     Val *d = ctx_val(c, lhs, text);
     if (!b || !d) { ctx_fail(c, text); return; }
+    if (g->regopt && c->pat_skip && builtin_is_inline(name)) {
+        emit_builtin_inline(c, name, args, nargs, line, col, lhs, text);
+        return;
+    }
     TType **argtys = calloc((size_t)(nargs + 2), sizeof *argtys);
     Src *srcs = calloc((size_t)(nargs + 2), sizeof *srcs);
     if (!argtys || !srcs) exit(70);
@@ -5838,13 +6084,104 @@ static size_t count_token_text(const char *text, const char *tok) {
     return n;
 }
 
-static size_t count_token_func(const TomIrFunc *src, const char *tok) {
-    size_t n = 0;
-    for (size_t b = 0; b < src->nblocks; b++) {
-        const TomIrBlock *blk = &src->blocks[b];
-        for (size_t j = 0; j < blk->count; j++)
-            n += count_token_text(blk->instrs[j].text, tok);
+/* Recensement d'un nom sur toute la fonction : occurrences, indice de
+ * définition, définitions multiples, cible de store. La fonction est
+ * parcourue une seule fois : les noms sont rangés dans une table de
+ * hachage, consultée par les pré-passes (l'ancien parcours complet par
+ * nom rendait la génération quadratique). */
+typedef struct {
+    char *name;
+    size_t nocc;
+    long def_gidx;
+    bool multi_def, store_target;
+} CensusEntry;
+static struct {
+    const TomIrFunc *tf;
+    CensusEntry *e;
+    size_t cap, n;
+} census;
+
+static size_t name_hash(const char *s) {
+    size_t h = 1469598103934665603u;
+    for (; *s; s++) h = (h ^ (unsigned char)*s) * 1099511628211u;
+    return h ^ (h >> 29);
+}
+static CensusEntry *census_slot(const char *name) {
+    size_t i = name_hash(name) & (census.cap - 1);
+    while (census.e[i].name && strcmp(census.e[i].name, name)) i = (i + 1) & (census.cap - 1);
+    return &census.e[i];
+}
+static void census_reset(void) {
+    for (size_t i = 0; i < census.cap; i++) free(census.e[i].name);
+    free(census.e);
+    memset(&census, 0, sizeof census);
+}
+static void census_build(const TomIrFunc *tf) {
+    census_reset();
+    census.tf = tf;
+    size_t total = 16;
+    for (size_t b = 0; b < tf->nblocks; b++) total += tf->blocks[b].count;
+    census.cap = 64;
+    while (census.cap < total * 8) census.cap *= 2;
+    census.e = calloc(census.cap, sizeof *census.e);
+    if (!census.e) exit(70);
+    size_t g2 = 0;
+    for (size_t b2 = 0; b2 < tf->nblocks; b2++) {
+        const TomIrBlock *bk = &tf->blocks[b2];
+        for (size_t j2 = 0; j2 < bk->count; j2++, g2++) {
+            char *l2 = xstrdup(bk->instrs[j2].text);
+            long q1, q2;
+            strip_position(l2, &q1, &q2);
+            char l2lhs[128];
+            const char *l2rhs = NULL;
+            bool is_def2 = line_def(l2, l2lhs, sizeof l2lhs, &l2rhs);
+            bool is_store2 = !strncmp(l2, "store ", 6);
+            char **tk = NULL;
+            size_t nt2 = ir_name_tokens(l2, &tk);
+            for (size_t q = 0; q < nt2; q++) {
+                if (census.n * 2 >= census.cap) { /* appels à très nombreux arguments */
+                    CensusEntry *old = census.e;
+                    size_t oc = census.cap;
+                    census.cap *= 2;
+                    census.e = calloc(census.cap, sizeof *census.e);
+                    if (!census.e) exit(70);
+                    for (size_t i = 0; i < oc; i++) if (old[i].name) *census_slot(old[i].name) = old[i];
+                    free(old);
+                }
+                CensusEntry *e = census_slot(tk[q]);
+                if (!e->name) {
+                    e->name = xstrdup(tk[q]);
+                    e->def_gidx = -1;
+                    census.n++;
+                }
+                e->nocc++;
+                if (is_store2 && q == 0) e->store_target = true;
+                if (is_def2 && q == 0 && !strcmp(tk[q], l2lhs)) {
+                    if (e->def_gidx >= 0) e->multi_def = true;
+                    else e->def_gidx = (long)g2;
+                }
+                free(tk[q]);
+            }
+            free(tk);
+            free(l2);
+        }
     }
+}
+static void census_name(const TomIrFunc *tf, const char *name, size_t *nocc,
+                        long *def_gidx, bool *multi_def, bool *store_target) {
+    if (census.tf != tf) census_build(tf);
+    const CensusEntry *e = census_slot(name);
+    *nocc = e->name ? e->nocc : 0;
+    *def_gidx = e->name ? e->def_gidx : -1;
+    *multi_def = e->name && e->multi_def;
+    *store_target = e->name && e->store_target;
+}
+
+static size_t count_token_func(const TomIrFunc *src, const char *tok) {
+    size_t n;
+    long d;
+    bool m, s;
+    census_name(src, tok, &n, &d, &m, &s);
     return n;
 }
 
@@ -6207,7 +6544,7 @@ static void translate_instr(Ctx *c, const char *text) {
     } else if (!strncmp(rhs, "unreachable", 11)) {
         outf(c, "movl $%ld, %s", l, H_ARG0_32);
         outf(c, "movl $%ld, %s", col, H_ARG1_32);
-        outf(c, "call tom_rt_unreachable");
+        outf(c, "call tom_rt_unreachable # a=c0 s=0 f=2");
         outf(c, "ud2");
     } else if (!strncmp(rhs, "call ", 5)) {
         const char *lp = strchr(rhs, '(');
@@ -6340,7 +6677,10 @@ static void translate_instr(Ctx *c, const char *text) {
         char **args = NULL;
         int nargs = argstr[0] ? parse_names_dyn(argstr, &args) : 0;
         UDecl *du = decl_of_type(g, d->ty);
-        if (!du || du->is_enum || (int)du->nfields != nargs) {
+        /* « T() » sur un « extern struct » : boîte fraîche à zéro, comme
+         * en C11 (seule construction admise sans tous les champs). */
+        if (!du || du->is_enum ||
+            ((int)du->nfields != nargs && !(du->is_extern_struct && nargs == 0))) {
             ctx_fail(c, text);
         } else if (du->is_extern_struct) {
             /* Boîte fraîche ; les champs imbriqués « extern struct »
@@ -6497,6 +6837,13 @@ static void translate_instr(Ctx *c, const char *text) {
         for (int i = 0; i < nels; i++) {
             Val *ev = ctx_val(c, els[i], text);
             if (!ev) break;
+            if (g->regopt) {
+                /* Indice constant d'un tableau neuf : toujours valide. */
+                outf(c, "movq %ld(%%rbp), %%rcx", d->disp);
+                outf(c, "leaq %ld(%%rcx), %%rax", 48 + i * type_size(g, elem));
+                copy_mem(c, "%rax", 0, "%rbp", ev->disp, type_size(g, elem));
+                continue;
+            }
             outf(c, "movq %ld(%%rbp), %s", d->disp, H_ARG0);
             outf(c, "movq $%d, %s", i, H_ARG1);
             outf(c, "xorl %s, %s", H_ARG2_32, H_ARG2_32);
@@ -6543,6 +6890,13 @@ static void translate_instr(Ctx *c, const char *text) {
         } else if (sv->ty->kind == TK_OPTION) {
             copy_mem(c, "%rbp", d->disp, "%rbp",
                      sv->disp + option_payload_offset(g, sv->ty), type_size(g, d->ty));
+        } else if (g->regopt && sv->ty->kind == TK_RESULT && strcmp(sv->ty->a->text, sv->ty->b->text) &&
+                   (!strcmp(d->ty->text, sv->ty->a->text) || !strcmp(d->ty->text, sv->ty->b->text))) {
+            /* Types distincts : le type demandé désigne la charge. Copier
+             * aussi l'autre lirait au-delà de la valeur. */
+            int which = strcmp(d->ty->text, sv->ty->a->text) ? 1 : 0;
+            copy_mem(c, "%rbp", d->disp, "%rbp",
+                     sv->disp + result_field_offset(g, sv->ty, which), type_size(g, d->ty));
         } else if (sv->ty->kind == TK_RESULT) {
             /* Sélection dynamique sur le discriminant (miroir du
              * correctif 1.2 du backend LLVM). */
@@ -6590,8 +6944,21 @@ static void translate_instr(Ctx *c, const char *text) {
                 ctx_label(c, lend, sizeof lend);
                 bool any = false;
                 long first_off = 0;
-                for (size_t v = 0; v < du->nvars; v++) {
+                size_t nsame = 0, last_same = 0;
+                for (size_t v = 0; g->regopt && v < du->nvars; v++)
+                    if ((size_t)idx < du->ncharges[v] &&
+                        !strcmp(du->charges[v][idx]->text, d->ty->text)) { nsame++; last_same = v; }
+                if (nsame == 1) {
+                    /* Une seule variante porte ce type à ce rang : c'est
+                     * elle, le discriminant ayant déjà été contrôlé. */
+                    copy_mem(c, "%rbp", d->disp, "%rbp",
+                             sv->disp + charge_offset(g, du, last_same, (size_t)idx),
+                             type_size(g, d->ty));
+                    any = true;
+                }
+                for (size_t v = 0; v < du->nvars && nsame != 1; v++) {
                     if ((size_t)idx >= du->ncharges[v]) continue;
+                    if (nsame && strcmp(du->charges[v][idx]->text, d->ty->text)) continue;
                     long off = charge_offset(g, du, v, (size_t)idx);
                     if (!any) first_off = off;
                     any = true;
@@ -6604,7 +6971,9 @@ static void translate_instr(Ctx *c, const char *text) {
                     outf(c, "jmp %s", lend);
                     outl(c, "%s:", lnext);
                 }
-                if (any) {
+                if (nsame == 1) {
+                    /* déjà copié */
+                } else if (any) {
                     copy_mem(c, "%rbp", d->disp, "%rbp", sv->disp + first_off,
                              type_size(g, d->ty));
                 } else {
@@ -6814,6 +7183,7 @@ static long prepass(Ctx *c, const TomIrFunc *tf, FuncInfo *fi) {
     reg_sret_if_needed(c, fi->ret);
     ctx_reg(c, "%unit", type_named("Unit"));
     ctx_reg(c, "%scratchval", ty_int());
+    if (g->regopt) ctx_reg(c, "$detach", ty_int());
     long maxout = 0;
     for (size_t b = 0; b < tf->nblocks; b++) {
         for (size_t j = 0; j < tf->blocks[b].count; j++) {
@@ -6897,45 +7267,6 @@ static long prepass(Ctx *c, const TomIrFunc *tf, FuncInfo *fi) {
         }
     }
     return maxout;
-}
-
-/* Recensement d'un nom sur toute la fonction : occurrences, indice de
- * définition, définitions multiples, cible de store. Partagé par
- * scan_ret_fusion et scan_cbr_fusion. */
-static void census_name(const TomIrFunc *tf, const char *name, size_t *nocc,
-                        long *def_gidx, bool *multi_def, bool *store_target) {
-    *nocc = 0;
-    *def_gidx = -1;
-    *multi_def = false;
-    *store_target = false;
-    size_t g2 = 0;
-    for (size_t b2 = 0; b2 < tf->nblocks; b2++) {
-        const TomIrBlock *bk = &tf->blocks[b2];
-        for (size_t j2 = 0; j2 < bk->count; j2++, g2++) {
-            char *l2 = xstrdup(bk->instrs[j2].text);
-            long q1, q2;
-            strip_position(l2, &q1, &q2);
-            char l2lhs[128];
-            const char *l2rhs = NULL;
-            bool is_def2 = line_def(l2, l2lhs, sizeof l2lhs, &l2rhs);
-            bool is_store2 = !strncmp(l2, "store ", 6);
-            char **tk = NULL;
-            size_t nt2 = ir_name_tokens(l2, &tk);
-            for (size_t q = 0; q < nt2; q++) {
-                if (!strcmp(tk[q], name)) {
-                    (*nocc)++;
-                    if (is_store2 && q == 0) *store_target = true;
-                    if (is_def2 && q == 0 && !strcmp(tk[q], l2lhs)) {
-                        if (*def_gidx >= 0) *multi_def = true;
-                        else *def_gidx = (long)g2;
-                    }
-                }
-                free(tk[q]);
-            }
-            free(tk);
-            free(l2);
-        }
-    }
 }
 
 /* Pré-passe « ret fusionné » : quand un définisseur qui laisse son
@@ -7218,9 +7549,27 @@ static void scan_cbr_fusion(Ctx *c, const TomIrFunc *tf, int *cbr_cond,
 
 /* Traduction d'une fonction du module : prologue, réception des
  * paramètres (miroir de la classification d'appel), blocs étiquetés. */
+/* Décrit une fonction émise à l'allocateur de registres. */
+static TomRegFunc *ro_add(Gen *g, const char *name, size_t beg, size_t end, bool helper) {
+    if (g->nrof == g->caprof) {
+        g->caprof = g->caprof ? g->caprof * 2 : 64;
+        g->ro_fn = realloc(g->ro_fn, g->caprof * sizeof *g->ro_fn);
+        g->ro_helper = realloc(g->ro_helper, g->caprof * sizeof *g->ro_helper);
+        if (!g->ro_fn || !g->ro_helper) exit(70);
+    }
+    TomRegFunc *r = &g->ro_fn[g->nrof];
+    memset(r, 0, sizeof *r);
+    r->name = xstrdup(name);
+    r->beg = beg;
+    r->end = end;
+    g->ro_helper[g->nrof++] = helper;
+    return r;
+}
+
 static void translate_func(Gen *g, const TomIrFunc *tf, int fnidx) {
     FuncInfo *fi = find_func(g, tf->name);
     if (!fi) { g->failed = true; return; }
+    census_reset(); /* l'adresse d'une fonction libérée peut resservir */
     Ctx c;
     memset(&c, 0, sizeof c);
     c.g = g;
@@ -7247,6 +7596,7 @@ static void translate_func(Gen *g, const TomIrFunc *tf, int fnidx) {
 #else
     houtl(&g->text, "\t.type %s, @function", tf->name);
 #endif
+    size_t ro_beg = g->text.len;
     houtl(&g->text, "%s:", tf->name);
     ctx_prologue(&c);
     /* Pré-passe patron accumulateur : reconnaît « place =
@@ -7327,8 +7677,25 @@ static void translate_func(Gen *g, const TomIrFunc *tf, int fnidx) {
     free(ret_fuse_def);
     free(cbr_cond);
     free(cbr_fuse_def);
+    if (g->regopt && !g->failed) {
+        TomRegFunc *r = ro_add(g, tf->name, ro_beg, g->text.len, false);
+        r->framesize = c.framesize;
+        r->outbytes = c.outbytes;
+        r->nzones = (size_t)c.nvals;
+        r->zones = calloc(r->nzones ? r->nzones : 1, sizeof *r->zones);
+        if (!r->zones) exit(70);
+        for (int i = 0; i < c.nvals; i++) {
+            r->zones[i].disp = c.vals[i].disp;
+            r->zones[i].size = type_size(g, c.vals[i].ty);
+        }
+        int cls[2], n8 = c.ret_sret || fi->ret->kind == TK_UNIT ? 1 : classify(g, fi->ret, cls);
+        r->retregs = c.ret_sret || fi->ret->kind == TK_UNIT ? 1 : 0;
+        if (!r->retregs)
+            for (int k = 0; k < n8; k++) if (cls[k] != CLS_SSE) r->retregs++;
+    }
     for (int i = 0; i < c.nvals; i++) free(c.vals[i].name);
     free(c.vals);
+    free(c.hidx);
     free(c.clo_names);
     free(c.clo_targets);
 }
@@ -8138,11 +8505,42 @@ static TomIrFunc **inline_leaf_pass(Gen *g, const TomIrModule *m) {
 /* ------------------------------------------------------------------ */
 /* Point d'entrée du backend                                           */
 
+/* Fonctions puis aides dans un seul texte, passé à regopt.c. */
+static void write_optimized(Gen *g, FILE *out) {
+    size_t tl = g->text.len;
+    str_addn(&g->text, g->helpers.buf, g->helpers.len);
+    TomRegFunc *fs = calloc(g->nrof ? g->nrof : 1, sizeof *fs);
+    if (!fs) exit(70);
+    size_t n = 0;
+    for (size_t i = 0; i < g->nrof; i++) if (!g->ro_helper[i]) fs[n++] = g->ro_fn[i];
+    for (size_t i = 0; i < g->nrof; i++)
+        if (g->ro_helper[i]) {
+            fs[n] = g->ro_fn[i];
+            fs[n].beg += tl;
+            fs[n++].end += tl;
+        }
+    char *txt = tom_regopt(g->text.buf, g->text.len, fs, n);
+    fputs(txt, out);
+    free(txt);
+    for (size_t i = 0; i < g->nrof; i++) {
+        free((char *)g->ro_fn[i].name);
+        free(g->ro_fn[i].zones);
+    }
+    free(fs);
+    free(g->ro_fn);
+    free(g->ro_helper);
+}
+
 bool tom_nativegen(FILE *out, const TomIrModule *m, const char *source_path, int main_line,
                    int main_col) {
     Gen g;
     memset(&g, 0, sizeof g);
     g.m = m;
+#ifndef TOM_NATWIN
+    /* TOM_NATIF_DIRECT=1 : assembleur direct, sans allocation de
+     * registres (comparaison et mise au point). */
+    g.regopt = getenv("TOM_NATIF_DIRECT") == NULL;
+#endif
     str_init(&g.rodata);
     str_init(&g.text);
     str_init(&g.helpers);
@@ -8204,8 +8602,11 @@ bool tom_nativegen(FILE *out, const TomIrModule *m, const char *source_path, int
                 "# TOM — assembleur x86-64 produit par le backend natif "
                 "(TOM 2.0, \xc3\xa9tape 2)\n# source : %s\n\n\t.text\n",
                 base);
-        fwrite(g.text.buf, 1, g.text.len, out);
-        fwrite(g.helpers.buf, 1, g.helpers.len, out);
+        if (g.regopt) write_optimized(&g, out);
+        else {
+            fwrite(g.text.buf, 1, g.text.len, out);
+            fwrite(g.helpers.buf, 1, g.helpers.len, out);
+        }
 #ifdef TOM_NATWIN
         fprintf(out, "\n\t.section .rdata,\"dr\"\n");
 #else
@@ -8223,6 +8624,7 @@ bool tom_nativegen(FILE *out, const TomIrModule *m, const char *source_path, int
     free(g.decls);
     free(g.funcs);
     free(g.exts);
+    census_reset();
     str_free(&g.rodata);
     str_free(&g.text);
     str_free(&g.helpers);

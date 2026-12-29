@@ -1,0 +1,10 @@
+# Le débordement non signé d'un produit doit arrêter le programme
+# (TOM-RUN-001), y compris quand le produit signé, lui, ne déborde pas :
+# 2^64 - 1 fois 2. Le premier produit, exact, doit passer.
+def produit(a: UInt, b: UInt) -> UInt:
+    return a * b
+
+def main() -> Int:
+    let _x = stdout_write(concat(uint_to_string(produit(9223372036854775808, 1)), "\n"))
+    let _y = stdout_write(concat(uint_to_string(produit(18446744073709551615, 2)), "\n"))
+    return 0

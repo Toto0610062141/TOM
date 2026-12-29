@@ -1,0 +1,13 @@
+def f(a: Int, b: Int) -> Int:
+    if a >= 0 and a < 128 and b % 16 < 8:
+        return 1
+    return 2
+
+def main() -> Int:
+    let mut i = 0
+    let mut s = 0
+    while i < 300 and not (s > 100000):
+        s = s + f(i - 20, i)
+        i += 1
+    let _r = stdout_write(concat(to_string(s), "\n"))
+    return 0
