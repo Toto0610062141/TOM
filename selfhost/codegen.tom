@@ -37,6 +37,15 @@ struct Binding:
     cname: String
     ty: ast.Ty
 
+# Un temporaire de construction vivant à travers un corps (itérable de
+# « for », scrutateur de « match ») : sa libération normale est émise
+# après la construction ; un « return » dans le corps doit l'émettre à
+# sa place. « depth » = nombre de portées ouvertes à l'entrée.
+struct CTmp:
+    name: String
+    ty: ast.Ty
+    depth: Int
+
 struct Gen:
     parts: Array[String]
     errs: Array[String]
@@ -59,6 +68,7 @@ struct Gen:
     root_mod: Int
     main_line: Int
     main_col: Int
+    ctmps: Array[CTmp]
 
 # Résultat d'émission d'une expression : l'état + le nom du temporaire C.
 struct ER:
@@ -77,6 +87,9 @@ def empty_bindings() -> Array[Binding]:
     return []
 
 def empty_scopes() -> Array[Array[Binding]]:
+    return []
+
+def empty_ctmps() -> Array[CTmp]:
     return []
 
 def empty_gens() -> Array[Gen]:
@@ -451,6 +464,45 @@ def release_all_bindings(g: Gen) -> Gen:
     while si >= 0:
         q = release_bindings(q, q.scopes[si])
         si -= 1
+    return q
+
+def ctemp_push(g: Gen, name: String, ty: ast.Ty) -> Gen:
+    let mut q = g
+    q.ctmps = array_push[CTmp](q.ctmps, CTmp(name, ty, array_len[Array[Binding]](q.scopes)))
+    return q
+
+def ctemp_pop(g: Gen) -> Gen:
+    let mut q = g
+    let mut ns = empty_ctmps()
+    let mut i = 0
+    while i + 1 < array_len[CTmp](q.ctmps):
+        ns = array_push[CTmp](ns, q.ctmps[i])
+        i += 1
+    q.ctmps = ns
+    return q
+
+# Libère avant un « return » les liaisons nommées entrelacées avec les
+# temporaires de construction (miroir de release_all_live_ct du backend
+# C11) : chacun après les portées poussées à l'intérieur de sa
+# construction, avant les portées extérieures. Sans cet entrelacement,
+# un retour dans un « for » ou un bras de « match » fuyait l'itérable
+# ou le scrutateur.
+def release_all_bindings_ct(g: Gen) -> Gen:
+    let mut q = g
+    let mut ci = array_len[CTmp](q.ctmps) - 1
+    while ci >= 0 and q.ctmps[ci].depth >= array_len[Array[Binding]](q.scopes):
+        q = release_stmt(q, q.ctmps[ci].ty, q.ctmps[ci].name)
+        ci -= 1
+    let mut si = array_len[Array[Binding]](q.scopes) - 1
+    while si >= 0:
+        q = release_bindings(q, q.scopes[si])
+        while ci >= 0 and q.ctmps[ci].depth == si:
+            q = release_stmt(q, q.ctmps[ci].ty, q.ctmps[ci].name)
+            ci -= 1
+        si -= 1
+    while ci >= 0:
+        q = release_stmt(q, q.ctmps[ci].ty, q.ctmps[ci].name)
+        ci -= 1
     return q
 
 def pop_scope(g: Gen) -> Gen:
@@ -1809,6 +1861,7 @@ def gen_for(g: Gen, n: ast.Node) -> Gen:
     let r = expr(g, n.kids[0])
     let mut q = r.g
     let at = node_ty(q, n.kids[0])
+    q = ctemp_push(q, r.t, at)
     let mut elem = ast.t_int()
     if array_len[ast.Ty](at.args) >= 1:
         elem = at.args[0]
@@ -1828,12 +1881,15 @@ def gen_for(g: Gen, n: ast.Node) -> Gen:
     q = stmts(q, n.kids[1])
     q = pop_scope(q)
     q = emit(q, "}")
+    q = release_stmt(q, at, r.t)
+    q = ctemp_pop(q)
     return q
 
 def gen_match(g: Gen, n: ast.Node) -> Gen:
     let r = expr(g, n.kids[0])
     let mut q = r.g
     let sty = node_ty(q, n.kids[0])
+    q = ctemp_push(q, r.t, sty)
     let label = concat("fin_match_", to_string(q.labelcnt))
     q.labelcnt = q.labelcnt + 1
     let mut ai = 1
@@ -1870,6 +1926,8 @@ def gen_match(g: Gen, n: ast.Node) -> Gen:
         ai += 1
     q = emit(q, concat("tom_rt_unreachable(", concat(to_string(n.line), concat(", ", concat(to_string(n.col), ");")))))
     q = emit(q, concat(label, ": ;"))
+    q = release_stmt(q, sty, r.t)
+    q = ctemp_pop(q)
     return q
 
 # Décomposition d'une cible complexe : chaîne des nœuds de la racine
@@ -1996,18 +2054,18 @@ def gen_return(g: Gen, n: ast.Node) -> Gen:
         if q.has_ensures:
             q = emit(q, "tom_result = TOM_UNIT;")
             q = emit_ensures(q)
-            q = release_all_bindings(q)
+            q = release_all_bindings_ct(q)
             return emit(q, "return tom_result;")
-        q = release_all_bindings(q)
+        q = release_all_bindings_ct(q)
         return emit(q, "return TOM_UNIT;")
     let r = expr(g, n.kids[0])
     let mut q = r.g
     if q.has_ensures:
         q = emit(q, concat("tom_result = ", concat(r.t, ";")))
         q = emit_ensures(q)
-        q = release_all_bindings(q)
+        q = release_all_bindings_ct(q)
         return emit(q, "return tom_result;")
-    q = release_all_bindings(q)
+    q = release_all_bindings_ct(q)
     return emit(q, concat("return ", concat(r.t, ";")))
 
 def stmt(g: Gen, n: ast.Node) -> Gen:
@@ -2220,7 +2278,7 @@ pub def gen_program(prog: resolver.Prog, chk: typecheck.CheckRes) -> GenRes:
     let mut mods = chk.mods
     if array_len[ast.Node](mods) == 0:
         mods = prog.mods
-    let mut g = Gen(ast.empty_strs(), ast.empty_strs(), chk.tys, prog.funcs, prog.decls, mods, prog.paths, ast.empty_tys(), ast.empty_strs(), 0, 0, 0, empty_scopes(), ast.t_unit(), "", false, ast.empty_nodes(), ast.empty_nodes(), 0, 1, 1)
+    let mut g = Gen(ast.empty_strs(), ast.empty_strs(), chk.tys, prog.funcs, prog.decls, mods, prog.paths, ast.empty_tys(), ast.empty_strs(), 0, 0, 0, empty_scopes(), ast.t_unit(), "", false, ast.empty_nodes(), ast.empty_nodes(), 0, 1, 1, empty_ctmps())
     # Module racine : celui de la fonction main utilisateur.
     let mut i = 0
     while i < array_len[ast.FuncSig](g.funcs):
