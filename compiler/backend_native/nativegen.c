@@ -87,6 +87,19 @@
 #define H_ARG3_32 "%ecx"
 #endif
 
+/* Numéros des registres d'argument au sens de regopt.c (rax 0,
+ * rcx 1, rdx 2, rbx 3, rsp 4, rbp 5, rsi 6, rdi 7, r8 8, r9 9,
+ * r10 10, r11 11), dans l'ordre des positions de l'ABI, et masques
+ * d'annotation « # a= » pour un, deux ou quatre arguments. */
+#ifdef TOM_NATWIN
+static const int ARGNO[4] = {1, 2, 8, 9};
+#else
+static const int ARGNO[6] = {7, 6, 2, 1, 8, 9};
+#endif
+#define RO_M1 (1u << ARGNO[0])
+#define RO_M2 (RO_M1 | (1u << ARGNO[1]))
+#define RO_M4 (RO_M2 | (1u << ARGNO[2]) | (1u << ARGNO[3]))
+
 /* ------------------------------------------------------------------ */
 /* Chaînes dynamiques (même discipline que les autres backends)        */
 
@@ -1801,7 +1814,20 @@ static void stage_call(Ctx *c, CPlan *p, Src *srcs, const char *target) {
             break;
         }
     }
-    if (target) outf(c, "call %s", target);
+    if (target && c->g->regopt) {
+        /* Annotation lue par regopt.c : registres de position écrits
+         * (arguments entiers et adresses par référence, pointeur
+         * caché en position 0), octets de la zone sortante au-dessus
+         * de l'ombre, appel sans retour éventuel. */
+        unsigned mask = 0;
+        if (p->sret) mask |= RO_M1;
+        for (int i = 0; i < p->nargs; i++) {
+            APlan *a = &p->args[i];
+            if ((a->wkind == WK_GPR || a->wkind == WK_BYREF) && a->wpos < ABI_NARG_REG)
+                mask |= 1u << ARGNO[a->wpos];
+        }
+        outf(c, "call %s # a=%x s=%ld f=%d", target, mask, p->stack_bytes, c->noret ? 2 : 0);
+    } else if (target) outf(c, "call %s", target);
     else outf(c, "call *%%rax");
     return;
 #endif
@@ -1838,11 +1864,10 @@ static void stage_call(Ctx *c, CPlan *p, Src *srcs, const char *target) {
     if (target && c->g->regopt) {
         /* Annotations lues par regopt.c : registres d'arguments, octets
          * de pile, appel sans retour. %al ne sert qu'aux variadiques. */
-        static const int HWN[] = {7, 6, 2, 1, 8, 9};
-        unsigned mask = p->sret ? 1u << 7 : 0;
+        unsigned mask = p->sret ? RO_M1 : 0;
         for (int i = 0; i < p->nargs; i++)
             for (int k = 0; k < 2; k++)
-                if (p->args[i].greg[k] >= 0) mask |= 1u << HWN[p->args[i].greg[k]];
+                if (p->args[i].greg[k] >= 0) mask |= 1u << ARGNO[p->args[i].greg[k]];
         if (strncmp(target, "tom_", 4)) {
             outf(c, "movl $%d, %%eax", p->nxmm);
             mask |= 1;
@@ -2440,7 +2465,7 @@ static void emit_ref_at(Str *out, Gen *g, Addr A, TType *t, bool release) {
         char hn[1200];
         ref_helper_name(t, release, hn, sizeof hn);
         gen_ref_helper(g, t, release);
-        houtf(out, "call %s # a=80 s=0 f=%d", hn, 16);
+        houtf(out, "call %s # a=%x s=0 f=%d", hn, RO_M1, 16);
         return;
     }
     default:
@@ -2448,7 +2473,7 @@ static void emit_ref_at(Str *out, Gen *g, Addr A, TType *t, bool release) {
         char hn[1200];
         ref_helper_name(t, release, hn, sizeof hn);
         gen_ref_helper(g, t, release);
-        houtf(out, "call %s # a=80 s=0 f=16", hn);
+        houtf(out, "call %s # a=%x s=0 f=16", hn, RO_M1);
         return;
     }
 }
@@ -3595,12 +3620,12 @@ static void emit_checked(Ctx *c, const char *sym, char **ops, int nops, long lin
          * vivant sur le chemin courant pour le seul message d'erreur. */
         char sb[64];
         out_src_operand(b, sb, sizeof sb);
-        outf(c, "movq %%rax, %%rdi");
-        outf(c, "%s %s, %%rdi", strstr(sym, "_add_") ? "subq" : "addq", sb);
-        load_val_reg(c, b, "%rsi");
-        outf(c, "movl $%ld, %%edx", line);
-        outf(c, "movl $%ld, %%ecx", col);
-        outf(c, "call %s # a=c6 s=0 f=2", sym);
+        outf(c, "movq %%rax, %s", H_ARG0);
+        outf(c, "%s %s, %s", strstr(sym, "_add_") ? "subq" : "addq", sb, H_ARG0);
+        load_val_reg(c, b, H_ARG1);
+        outf(c, "movl $%ld, %s", line, H_ARG2_32);
+        outf(c, "movl $%ld, %s", col, H_ARG3_32);
+        outf(c, "call %s # a=%x s=0 f=2", sym, RO_M4);
         outl(c, "%s:", ldone);
         return;
     }
@@ -3810,7 +3835,7 @@ static void emit_eq(Ctx *c, char **ops, TType *ot, const char *lhs, const char *
         gen_eq_helper(g, ot);
         outf(c, "leaq %ld(%%rbp), %s", a->disp, H_ARG0);
         outf(c, "leaq %ld(%%rbp), %s", b->disp, H_ARG1);
-        outf(c, "call %s # a=c0 s=0", hn);
+        outf(c, "call %s # a=%x s=0", hn, RO_M2);
         outf(c, "movzbq %%al, %%rax");
         outf(c, "movq %%rax, %ld(%%rbp)", d->disp);
         return;
@@ -3826,8 +3851,8 @@ static void emit_eq(Ctx *c, char **ops, TType *ot, const char *lhs, const char *
  * comme avant l'appel). */
 static void emit_inline_retain(Ctx *c, long disp) {
     if (c->g->regopt) { /* opération de regopt.c, développée après annulation des paires */
-        outf(c, "movq %ld(%%rbp), %%rdi", disp);
-        outf(c, "tom_retain %%rdi # f=1");
+        outf(c, "movq %ld(%%rbp), %s", disp, H_ARG0);
+        outf(c, "tom_retain %s # f=1", H_ARG0);
         return;
     }
     char lok[32];
@@ -3848,8 +3873,8 @@ static void emit_inline_retain(Ctx *c, long disp) {
  * ordre — seul le coût d'appel disparaît sur le chemin chaud. */
 static void emit_inline_release(Ctx *c, long disp, bool is_str) {
     if (c->g->regopt) {
-        outf(c, "movq %ld(%%rbp), %%rdi", disp);
-        outf(c, "tom_release %%rdi # f=%d", is_str ? 0 : 1);
+        outf(c, "movq %ld(%%rbp), %s", disp, H_ARG0);
+        outf(c, "tom_release %s # f=%d", H_ARG0, is_str ? 0 : 1);
         return;
     }
     char ldone[32], lslow[32];
@@ -3865,7 +3890,7 @@ static void emit_inline_release(Ctx *c, long disp, bool is_str) {
     outf(c, "subq $1, 0(%s) # f=4", H_ARG0);
     outf(c, "jmp %s", ldone);
     outl(c, "%s: # f=1", lslow);
-    outf(c, "call %s # a=80 s=0 f=17", is_str ? "tom_str_release" : "tom_arr_release");
+    outf(c, "call %s # a=%x s=0 f=17", is_str ? "tom_str_release" : "tom_arr_release", RO_M1);
     outl(c, "%s:", ldone);
 }
 
@@ -3916,7 +3941,7 @@ static void emit_inline_arr_at(Ctx *c, long adisp, long idisp, long l, long col,
     outl(c, "%s:", lslow);
     outf(c, "movl $%ld, %s", l, H_ARG2_32);
     outf(c, "movl $%ld, %s", col, H_ARG3_32);
-    outf(c, "call tom_arr_at # a=c6 s=0 f=2");
+    outf(c, "call tom_arr_at # a=%x s=0 f=2", RO_M4);
     outl(c, "%s:", ldone);
 }
 
@@ -3945,7 +3970,7 @@ static void emit_inline_arr_detach(Ctx *c, long disp) {
         outl(c, "%s: # f=1", lcold);
         outf(c, "movq %%r10, %ld(%%rbp)", tmp->disp);
         outf(c, "leaq %ld(%%rbp), %s", tmp->disp, H_ARG0);
-        outf(c, "call tom_arr_detach # a=80 s=0 f=1");
+        outf(c, "call tom_arr_detach # a=%x s=0 f=1", RO_M1);
         outf(c, "movq %ld(%%rbp), %%r10", tmp->disp);
         outf(c, "movq %%r10, %ld(%%rbp)", disp);
     } else {
@@ -3975,7 +4000,7 @@ static void emit_ref_instr(Ctx *c, const char *name, TType *t, bool release, con
         if (du && du->is_extern_struct) {
             outf(c, "movq %ld(%%rbp), %s", v->disp, H_ARG0);
             if (g->regopt) {
-                outf(c, "tom_%s %%rdi # f=2", release ? "release" : "retain");
+                outf(c, "tom_%s %s # f=2", release ? "release" : "retain", H_ARG0);
                 return;
             }
             outf(c, "call %s", release ? "tom_ffi_free" : "tom_ffi_retain");
@@ -3986,7 +4011,7 @@ static void emit_ref_instr(Ctx *c, const char *name, TType *t, bool release, con
         ref_helper_name(t, release, hn, sizeof hn);
         gen_ref_helper(g, t, release);
         outf(c, "leaq %ld(%%rbp), %s", v->disp, H_ARG0);
-        outf(c, "call %s # a=80 s=0 f=%d", hn, 16);
+        outf(c, "call %s # a=%x s=0 f=%d", hn, RO_M1, 16);
         return;
     }
     default: {
@@ -3994,7 +4019,7 @@ static void emit_ref_instr(Ctx *c, const char *name, TType *t, bool release, con
         ref_helper_name(t, release, hn, sizeof hn);
         gen_ref_helper(g, t, release);
         outf(c, "leaq %ld(%%rbp), %s", v->disp, H_ARG0);
-        outf(c, "call %s # a=80 s=0 f=%d", hn, 16);
+        outf(c, "call %s # a=%x s=0 f=%d", hn, RO_M1, 16);
         return;
     }
     }
@@ -4066,7 +4091,7 @@ static void emit_check_contract(Ctx *c, char *rhs, long line, long col) {
     outf(c, "leaq .Lpcts(%%rip), %s", H_ARG3);
     outf(c, "leaq %s(%%rip), %%r10", mlabel);
     outf(c, "movq %%r10, %ld(%%rbp)", out_disp(c, 0));
-    outf(c, "call tom_rt_fail");
+    outf(c, "call tom_rt_fail # a=%x s=8 f=2", RO_M4);
 #else
     outf(c, "leaq %s(%%rip), %%r8", mlabel);
     outf(c, "leaq .Lpcts(%%rip), %%rcx");
@@ -6544,7 +6569,7 @@ static void translate_instr(Ctx *c, const char *text) {
     } else if (!strncmp(rhs, "unreachable", 11)) {
         outf(c, "movl $%ld, %s", l, H_ARG0_32);
         outf(c, "movl $%ld, %s", col, H_ARG1_32);
-        outf(c, "call tom_rt_unreachable # a=c0 s=0 f=2");
+        outf(c, "call tom_rt_unreachable # a=%x s=0 f=2", RO_M2);
         outf(c, "ud2");
     } else if (!strncmp(rhs, "call ", 5)) {
         const char *lp = strchr(rhs, '(');
