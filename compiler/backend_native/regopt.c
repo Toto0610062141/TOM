@@ -72,9 +72,30 @@ static const char *const N8[] = {"%al", "%cl", "%dl", "%bl", "%spl", "%bpl", "%s
                                  "%r8b", "%r9b", "%r10b", "%r11b", "%r12b", "%r13b", "%r14b", "%r15b"};
 
 #define M(r) (1u << (r))
+/* Ensembles de registres selon l'ABI de la cible (même condition que
+ * TOM_NATWIN dans nativegen.c). Win64 : %rsi et %rdi sont préservés
+ * par l'appelé, les arguments entiers tiennent dans %rcx, %rdx, %r8
+ * et %r9, le premier argument est %rcx, et toute fonction qui appelle
+ * doit réserver 32 octets d'ombre d'appel au bas de son cadre. Les
+ * échanges de scratch() empruntent alors %xmm5/%xmm4 : volatils dans
+ * les deux ABI et jamais émis par nativegen, là où %xmm6 à %xmm15
+ * sont préservés par l'appelé sous Win64. */
+#if defined(_WIN32) && defined(__x86_64__)
+#define RO_WIN64 1
+#define CALLER_SAVED (M(RAX) | M(RCX) | M(RDX) | M(R8) | M(R9) | M(R10) | M(R11))
+#define CALLEE_SAVED (M(RBX) | M(RSI) | M(RDI) | M(R12) | M(R13) | M(R14) | M(R15))
+#define ARG_REGS (M(RCX) | M(RDX) | M(R8) | M(R9))
+#define RO_ARG0 RCX
+#define RO_SHADOW 32
+#define RO_XMM_HI 5
+#else
 #define CALLER_SAVED (M(RAX) | M(RCX) | M(RDX) | M(RSI) | M(RDI) | M(R8) | M(R9) | M(R10) | M(R11))
 #define CALLEE_SAVED (M(RBX) | M(R12) | M(R13) | M(R14) | M(R15))
 #define ARG_REGS (M(RDI) | M(RSI) | M(RDX) | M(RCX) | M(R8) | M(R9))
+#define RO_ARG0 RDI
+#define RO_SHADOW 0
+#define RO_XMM_HI 15
+#endif
 /* %r11 est réservé aux échanges mémoire-mémoire de l'écriture finale. */
 #define ALLOCABLE ((CALLER_SAVED & ~M(R11)) | CALLEE_SAVED)
 
@@ -372,7 +393,7 @@ static bool parse_opd(Parse *p, const char **ps, Opd *o, int *w) {
     if (o->r == RBP && o->x < 0 && o->i < 0) {
         /* Bas du cadre : arguments sortants, repérés depuis %rsp. */
         long j = (long)o->i + p->src->framesize;
-        if (p->src->framesize > 0 && j < p->src->outbytes) {
+        if (p->src->framesize > 0 && j < p->src->outbytes + RO_SHADOW) {
             o->r = RSP;
             o->i = j;
         }
@@ -691,6 +712,46 @@ static bool parse_line_tagged(Parse *p, const char *s, const char *e) {
     return true;
 }
 
+static bool line_lit(const char *s, const char *e, const char *lit) {
+    size_t n = strlen(lit);
+    return (size_t)(e - s) == n && !strncmp(s, lit, n);
+}
+
+/* Prologue Win64 à sondage de pile : huit lignes fixes émises par
+ * ctx_prologue (nativegen.c) quand le cadre dépasse 4088 octets.
+ * Son seul effet est d'engager les pages du cadre ; il est donc
+ * sauté ici, et l'écriture finale émet le sien si le nouveau cadre
+ * le demande. Renvoie la position après l'idiome, ou NULL. */
+static const char *probe_skip(const char *s, const char *end) {
+    const char *ln[8], *le[8], *p = s;
+    for (int k = 0; k < 8; k++) {
+        if (p >= end) return NULL;
+        const char *e = memchr(p, '\n', (size_t)(end - p));
+        if (!e) e = end;
+        ln[k] = p;
+        le[k] = e;
+        p = e + 1;
+    }
+    const char *mov = "\tmovq $";
+    size_t movn = strlen(mov);
+    if ((size_t)(le[0] - ln[0]) <= movn + 6 || strncmp(ln[0], mov, movn)) return NULL;
+    if (strncmp(le[0] - 6, ", %rax", 6)) return NULL;
+    for (const char *q = ln[0] + movn; q < le[0] - 6; q++)
+        if (*q < '0' || *q > '9') return NULL;
+    if (le[1] <= ln[1] + 1 || *ln[1] == '\t' || le[1][-1] != ':') return NULL;
+    size_t labn = (size_t)(le[1] - ln[1] - 1);
+    if (!line_lit(ln[2], le[2], "\tsubq $4096, %rsp")) return NULL;
+    if (!line_lit(ln[3], le[3], "\ttestq %rsp, (%rsp)")) return NULL;
+    if (!line_lit(ln[4], le[4], "\tsubq $4096, %rax")) return NULL;
+    const char *jge = "\tjge ";
+    size_t jgen = strlen(jge);
+    if ((size_t)(le[5] - ln[5]) != jgen + labn || strncmp(ln[5], jge, jgen) ||
+        strncmp(ln[5] + jgen, ln[1], labn)) return NULL;
+    if (!line_lit(ln[6], le[6], "\tsubq %rax, %rsp")) return NULL;
+    if (!line_lit(ln[7], le[7], "\taddq $8, %rsp")) return NULL;
+    return p;
+}
+
 static void parse_fn(Fn *f, const char *text, const TomRegFunc *src) {
     Parse p;
     memset(&p, 0, sizeof p);
@@ -706,17 +767,23 @@ static void parse_fn(Fn *f, const char *text, const TomRegFunc *src) {
         fn_zone(f, src->zones[i].disp, src->zones[i].disp + sz, src->zones[i].size == 1);
     }
     /* Zone tampon : un seul bloc, jamais élevé (adresses calculées). */
-    if (src->framesize + f->low > src->outbytes)
-        fn_zone(f, -src->framesize + src->outbytes, f->low, false);
+    if (src->framesize + f->low > src->outbytes + RO_SHADOW)
+        fn_zone(f, -src->framesize + src->outbytes + RO_SHADOW, f->low, false);
     const char *s = text + src->beg, *end = text + src->end;
     bool first = true;
     while (s < end && f->ok) {
         const char *e = memchr(s, '\n', (size_t)(end - s));
         if (!e) e = end;
         if (first) first = false; /* étiquette de la fonction */
-        else if (e > s && !parse_line_tagged(&p, s, e)) {
-            refuse(f, __LINE__);
-            if (getenv("TOM_REGOPT_DEBUG")) fprintf(stderr, "[regopt] ? %.*s\n", (int)(e - s), s);
+        else {
+            if (f->n == 0) {
+                const char *np = probe_skip(s, end);
+                if (np) { s = np; continue; }
+            }
+            if (e > s && !parse_line_tagged(&p, s, e)) {
+                refuse(f, __LINE__);
+                if (getenv("TOM_REGOPT_DEBUG")) fprintf(stderr, "[regopt] ? %.*s\n", (int)(e - s), s);
+            }
         }
         s = e + 1;
     }
@@ -2380,9 +2447,9 @@ static void lower_refs(Fn *f) {
         if (x.op == O_RELEASE) {
             PUT(O_JMP)->lab = done;
             PUT(O_LAB)->lab = slow;
-            PUT(O_MOV)->d = o_reg(RDI); q->a = x.a;
+            PUT(O_MOV)->d = o_reg(RO_ARG0); q->a = x.a;
             PUT(O_CALL)->sym = x.cc == 0 ? "tom_str_release" : x.cc == 1 ? "tom_arr_release" : "tom_ffi_free";
-            q->regs = M(RDI); q->fl = F_COLD | F_FREE;
+            q->regs = M(RO_ARG0); q->fl = F_COLD | F_FREE;
         }
         PUT(O_LAB)->lab = done;
     }
@@ -2983,7 +3050,7 @@ static int scratch(Em *e) {
     for (int k = RAX; k < NPHYS && e->nb < 2; k++)
         if ((ALLOCABLE & M(k)) && !(e->busy & M(k))) {
             e->busy |= M(k);
-            EM("movq %s, %%xmm%d\n", N64[k], 15 - e->nb);
+            EM("movq %s, %%xmm%d\n", N64[k], RO_XMM_HI - e->nb);
             e->borrowed[e->nb++] = k;
             return k;
         }
@@ -2993,7 +3060,7 @@ static int scratch(Em *e) {
 static void give_back(Em *e) {
     while (e->nb > 0) {
         e->nb--;
-        EM("movq %%xmm%d, %s\n", 15 - e->nb, N64[e->borrowed[e->nb]]);
+        EM("movq %%xmm%d, %s\n", RO_XMM_HI - e->nb, N64[e->borrowed[e->nb]]);
     }
     e->r11free = true;
 }
@@ -3425,6 +3492,10 @@ static void generate(Fn *f, int idx, Buf *out) {
             if (r.color[v] >= 0 && (CALLER_SAVED & M(r.color[v]))) need[v] = 1;
         }
     }
+    /* Win64 : l'ombre d'appel est due dès qu'une fonction appelle,
+     * même si aucun argument de pile ni aucune copie par référence
+     * n'a produit de rangement relatif à %rsp. */
+    if (calls && outb < RO_SHADOW) outb = RO_SHADOW;
     int nhome = 0;
     for (int v = NPHYS; v < f->nv; v++) {
         if (!need[v]) continue;
@@ -3469,6 +3540,15 @@ static void generate(Fn *f, int idx, Buf *out) {
     buf_fmt(&body, "%s:\n", f->name);
     if (frame) {
         buf_fmt(&body, "\tpushq %%rbp\n\tmovq %%rsp, %%rbp\n");
+#ifdef RO_WIN64
+        if (size > 4088) {
+            /* Même sondage de pile que ctx_prologue (nativegen.c) :
+             * les pages du cadre sont engagées par touches de
+             * 4096 octets, sans dépendance à __chkstk. */
+            buf_fmt(&body, "\tmovq $%ld, %%rax\n%sW:\n\tsubq $4096, %%rsp\n\ttestq %%rsp, (%%rsp)\n\tsubq $4096, %%rax\n\tjge %sW\n\tsubq %%rax, %%rsp\n\taddq $8, %%rsp\n",
+                    size + 8, pre, pre);
+        } else
+#endif
         if (size > 0) buf_fmt(&body, "\tsubq $%ld, %%rsp\n", size);
     }
     long k = csbase;
