@@ -1,0 +1,46 @@
+# Deux lectures d'un tableau par des indices calculés avant un modulo
+# par constante (% 255, réduit en multiplication magique par la passe) :
+# l'indice de la seconde lecture, mis en place dans le registre de
+# l'appel de repli, ne doit pas être écrasé par la multiplication
+# implicite du modulo de la première. Régression Win64 : la charge
+# différée lisait un élément faux (puis, dans un moteur réel, hors
+# bornes) dès que la passe déplaçait la charge après le modulo.
+pure def bit_and7(sq: Int) -> Int:
+    return uint_to_int(bit_and(int_to_uint(sq), 63))
+
+pure def indices_fou(t: Array[UInt], sq: Int, occ: UInt) -> Int:
+    let s = int_to_uint(bit_and7(sq))
+    let f64 = bit_and(s, 7) * 64
+    let d = t[1280 + uint_to_int(s)]
+    let e = t[1344 + uint_to_int(s)]
+    let i1 = shr(bit_and(bit_and(occ, d), 0x7e7e7e7e7e7e7e7e) % 255, 1)
+    let i2 = shr(bit_and(bit_and(occ, e), 0x7e7e7e7e7e7e7e7e) % 255, 1)
+    return uint_to_int(f64 + i1) * 1000 + uint_to_int(f64 + i2)
+
+pure def acces_fou(t: Array[UInt], sq: Int, occ: UInt) -> UInt:
+    let s = int_to_uint(bit_and7(sq))
+    let f64 = bit_and(s, 7) * 64
+    let d = t[1280 + uint_to_int(s)]
+    let e = t[1344 + uint_to_int(s)]
+    let i1 = shr(bit_and(bit_and(occ, d), 0x7e7e7e7e7e7e7e7e) % 255, 1)
+    let i2 = shr(bit_and(bit_and(occ, e), 0x7e7e7e7e7e7e7e7e) % 255, 1)
+    return bit_or(bit_and(t[256 + uint_to_int(f64 + i1)], d), bit_and(t[256 + uint_to_int(f64 + i2)], e))
+
+pure def attaques1(t: Array[UInt], sq: Int, occ: UInt) -> Int:
+    return indices_fou(t, sq, occ) + indices_fou(t, sq + 1, occ)
+
+pure def attaques2(t: Array[UInt], sq: Int, occ: UInt) -> Int:
+    return indices_fou(t, sq, occ) + indices_fou(t, sq + 2, occ)
+
+def main() -> Int:
+    let mut t = array_new[UInt]()
+    let mut i = 0
+    while i < 1472:
+        t = array_push[UInt](t, int_to_uint(i * 3 + 1))
+        i = i + 1
+    let _a = stdout_write(concat("idx28=", concat(to_string(indices_fou(t, 28, 16777215)), "\n")))
+    let _b = stdout_write(concat("idx32=", concat(to_string(indices_fou(t, 32, 65535)), "\n")))
+    let _c = stdout_write(concat("acc28=", concat(to_string(uint_to_int(acces_fou(t, 28, 16777215))), "\n")))
+    let _d = stdout_write(concat("acc32=", concat(to_string(uint_to_int(acces_fou(t, 32, 65535))), "\n")))
+    let _e = stdout_write(concat("att=", concat(to_string(attaques1(t, 27, 16777215) + attaques2(t, 30, 65535)), "\n")))
+    return 0

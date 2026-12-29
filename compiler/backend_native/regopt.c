@@ -257,6 +257,26 @@ static unsigned phys_reads(const Fn *f, const Ins *i) {
 static unsigned phys_writes(const Ins *i) {
     return i->op == O_CALL || i->op == O_CALLI ? CALLER_SAVED : 0;
 }
+/* Écritures physiques implicites que writes() ne rend pas : mulq et
+ * divq/idivq écrivent %rdx (moitié haute du produit, reste de la
+ * division) en plus de %rax. Une valeur physique logée dans %rax ou
+ * %rdx ne survit donc pas à ces instructions, et aucun déplacement
+ * d'instruction ne doit la faire traverser. */
+static unsigned implicit_writes(const Ins *i) {
+    switch (i->op) {
+    case O_UMUL: case O_UMULH: case O_QUO: case O_REM:
+        return M(RAX) | M(RDX);
+    default: return 0;
+    }
+}
+/* L'opérande cite-t-il un registre physique du masque ? */
+static bool opd_mentions_phys(const Opd *o, unsigned mask) {
+    if (o->k == K_REG) return o->r >= 0 && o->r < NPHYS && (mask & M(o->r)) != 0;
+    if (o->k == K_MEM)
+        return (o->r >= 0 && o->r < NPHYS && (mask & M(o->r)) != 0) ||
+               (o->x >= 0 && o->x < NPHYS && (mask & M(o->x)) != 0);
+    return false;
+}
 static bool sets_flags(const Ins *i) {
     switch (i->op) {
     case O_ADD: case O_SUB: case O_AND: case O_OR: case O_XOR: case O_IMUL: case O_SHL:
@@ -2187,6 +2207,11 @@ static bool available(Fn *f) {
             }
             if (phys_writes(i))
                 for (int r = 0; r < NPHYS; r++) if (CALLER_SAVED & M(r)) tab_kill_reg(t, r);
+            /* mulq/divq écrasent %rax et %rdx sans destination modélisée :
+             * un fait « valeur dans %rax/%rdx » ne leur survit pas. */
+            unsigned iw = implicit_writes(i);
+            if (iw & M(RAX)) tab_kill_reg(t, RAX);
+            if (iw & M(RDX)) tab_kill_reg(t, RDX);
         }
     }
     for (int b = 0; b < c.nb; b++) free(pl[b]);
@@ -2255,6 +2280,10 @@ static void sink_loads(Fn *f) {
             if (x->d.k == K_MEM && x->d.r != RSP && !(l.a.r == RBP && l.a.i >= 0)) break;
             int d = writes(x);
             if (d >= 0 && (opd_uses(&l.a, d) || d < NPHYS)) break;
+            /* L'adresse peut citer %rax/%rdx physiques (indice mis en
+             * place pour l'appel de repli) : mulq/divq les écrasent
+             * sans que writes() le dise. */
+            if (opd_mentions_phys(&l.a, implicit_writes(x))) break;
             if (ends_block(x)) {
                 if (x->op != O_JCC) break;
                 if (bs_has(c.in + (size_t)blk[x->lab] * c.w, v)) break;
@@ -2306,6 +2335,7 @@ static void fold_loads(Fn *f) {
             if (x->d.k == K_MEM) break;
             int d = writes(x);
             if (d >= 0 && opd_uses(&l->a, d)) break;
+            if (opd_mentions_phys(&l->a, implicit_writes(x))) break;
         }
     }
     free(uses);
