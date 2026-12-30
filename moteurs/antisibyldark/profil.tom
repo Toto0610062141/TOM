@@ -26,6 +26,7 @@ pub struct Reglages:
     marge_sing: Int  # marge de singularité
     corr_poids: Int  # poids des corrections (1024 = 1,0)
     aspi_depart: Int  # demi-fenêtre d'aspiration initiale
+    hist_prune: Int  # history pruning : seuil de calmes avant d'ignorer les historiques très négatifs (0 = off)
 
 pub struct Profil:
     nom: String
@@ -42,7 +43,7 @@ pub def reglages_defauts() -> Reglages:
     # Aspi 40 : profilés par matchs A/B en chaîne (20 parties à 400+100 ms
     # contre chaque réglage précédent, 6 rounds) — à ce cadence c'est
     # l'efficacité en nœuds qui gagne, et ces trois réglages la maximisent.
-    return Reglages(2048, 2176, 130, 300, 240, 4, 22, 3, 12, 0, 40)
+    return Reglages(2048, 2176, 130, 300, 240, 4, 22, 3, 12, 0, 40, 0)
 
 # Profil du moteur original : aucun biais de style.
 pub def ma_profil() -> Profil:
@@ -52,26 +53,28 @@ pub def ma_profil() -> Profil:
 # d'enregistrement : chaque option UCI reconstruit la valeur complète).
 pub def reg_modifier(r: Reglages, v: Int, champ: Int) -> Reglages:
     if champ == 1:
-        return Reglages(v, r.div_red, r.marge_fut, r.marge_rfp, r.marge_razo, r.seuil_lmp, r.seuil_see, r.base_nmp, r.marge_sing, r.corr_poids, r.aspi_depart)
+        return Reglages(v, r.div_red, r.marge_fut, r.marge_rfp, r.marge_razo, r.seuil_lmp, r.seuil_see, r.base_nmp, r.marge_sing, r.corr_poids, r.aspi_depart, r.hist_prune)
     if champ == 2:
-        return Reglages(r.base_red, v, r.marge_fut, r.marge_rfp, r.marge_razo, r.seuil_lmp, r.seuil_see, r.base_nmp, r.marge_sing, r.corr_poids, r.aspi_depart)
+        return Reglages(r.base_red, v, r.marge_fut, r.marge_rfp, r.marge_razo, r.seuil_lmp, r.seuil_see, r.base_nmp, r.marge_sing, r.corr_poids, r.aspi_depart, r.hist_prune)
     if champ == 3:
-        return Reglages(r.base_red, r.div_red, v, r.marge_rfp, r.marge_razo, r.seuil_lmp, r.seuil_see, r.base_nmp, r.marge_sing, r.corr_poids, r.aspi_depart)
+        return Reglages(r.base_red, r.div_red, v, r.marge_rfp, r.marge_razo, r.seuil_lmp, r.seuil_see, r.base_nmp, r.marge_sing, r.corr_poids, r.aspi_depart, r.hist_prune)
     if champ == 4:
-        return Reglages(r.base_red, r.div_red, r.marge_fut, v, r.marge_razo, r.seuil_lmp, r.seuil_see, r.base_nmp, r.marge_sing, r.corr_poids, r.aspi_depart)
+        return Reglages(r.base_red, r.div_red, r.marge_fut, v, r.marge_razo, r.seuil_lmp, r.seuil_see, r.base_nmp, r.marge_sing, r.corr_poids, r.aspi_depart, r.hist_prune)
     if champ == 5:
-        return Reglages(r.base_red, r.div_red, r.marge_fut, r.marge_rfp, v, r.seuil_lmp, r.seuil_see, r.base_nmp, r.marge_sing, r.corr_poids, r.aspi_depart)
+        return Reglages(r.base_red, r.div_red, r.marge_fut, r.marge_rfp, v, r.seuil_lmp, r.seuil_see, r.base_nmp, r.marge_sing, r.corr_poids, r.aspi_depart, r.hist_prune)
     if champ == 6:
-        return Reglages(r.base_red, r.div_red, r.marge_fut, r.marge_rfp, r.marge_razo, v, r.seuil_see, r.base_nmp, r.marge_sing, r.corr_poids, r.aspi_depart)
+        return Reglages(r.base_red, r.div_red, r.marge_fut, r.marge_rfp, r.marge_razo, v, r.seuil_see, r.base_nmp, r.marge_sing, r.corr_poids, r.aspi_depart, r.hist_prune)
     if champ == 7:
-        return Reglages(r.base_red, r.div_red, r.marge_fut, r.marge_rfp, r.marge_razo, r.seuil_lmp, v, r.base_nmp, r.marge_sing, r.corr_poids, r.aspi_depart)
+        return Reglages(r.base_red, r.div_red, r.marge_fut, r.marge_rfp, r.marge_razo, r.seuil_lmp, v, r.base_nmp, r.marge_sing, r.corr_poids, r.aspi_depart, r.hist_prune)
     if champ == 8:
-        return Reglages(r.base_red, r.div_red, r.marge_fut, r.marge_rfp, r.marge_razo, r.seuil_lmp, r.seuil_see, v, r.marge_sing, r.corr_poids, r.aspi_depart)
+        return Reglages(r.base_red, r.div_red, r.marge_fut, r.marge_rfp, r.marge_razo, r.seuil_lmp, r.seuil_see, v, r.marge_sing, r.corr_poids, r.aspi_depart, r.hist_prune)
     if champ == 9:
-        return Reglages(r.base_red, r.div_red, r.marge_fut, r.marge_rfp, r.marge_razo, r.seuil_lmp, r.seuil_see, r.base_nmp, v, r.corr_poids, r.aspi_depart)
+        return Reglages(r.base_red, r.div_red, r.marge_fut, r.marge_rfp, r.marge_razo, r.seuil_lmp, r.seuil_see, r.base_nmp, v, r.corr_poids, r.aspi_depart, r.hist_prune)
     if champ == 10:
-        return Reglages(r.base_red, r.div_red, r.marge_fut, r.marge_rfp, r.marge_razo, r.seuil_lmp, r.seuil_see, r.base_nmp, r.marge_sing, v, r.aspi_depart)
-    return Reglages(r.base_red, r.div_red, r.marge_fut, r.marge_rfp, r.marge_razo, r.seuil_lmp, r.seuil_see, r.base_nmp, r.marge_sing, r.corr_poids, v)
+        return Reglages(r.base_red, r.div_red, r.marge_fut, r.marge_rfp, r.marge_razo, r.seuil_lmp, r.seuil_see, r.base_nmp, r.marge_sing, v, r.aspi_depart, r.hist_prune)
+    if champ == 12:
+        return Reglages(r.base_red, r.div_red, r.marge_fut, r.marge_rfp, r.marge_razo, r.seuil_lmp, r.seuil_see, r.base_nmp, r.marge_sing, r.corr_poids, r.aspi_depart, v)
+    return Reglages(r.base_red, r.div_red, r.marge_fut, r.marge_rfp, r.marge_razo, r.seuil_lmp, r.seuil_see, r.base_nmp, r.marge_sing, r.corr_poids, v, r.hist_prune)
 
 # Un poids de style remplacé champ par champ (1..5 = simplif..tactique).
 pub def modifier_style(p: Profil, v: Int, champ: Int) -> Profil:

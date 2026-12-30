@@ -1,0 +1,117 @@
+# ==============================================================================
+# AntiSybilDark — style.toml
+#
+# Bonus d'évaluation propres à chaque personnalité (voir profil.toml).
+# Tout est calculé par opérations bitboards (popcnt/ctz natifs via accel) :
+# aucune boucle sur les 64 cases, au plus deux passes sur les pièces.
+# Le profil par défaut a tous les poids à 0 : le bonus vaut 0 immédiatement
+# et le moteur original ne paie que le test.
+# ==============================================================================
+import tables
+import planche
+import profil
+
+# Centre élargi : d4 e4 d5 e5 (bits 27, 28, 35, 36).
+def centre() -> UInt:
+    return int_to_uint(0x1818000000)
+
+# Deux premières rangées d'un camp (cases de départ des pièces).
+def arriere(camp: Int) -> UInt:
+    if camp == 0:
+        return int_to_uint(0x000000000000FFFF)
+    return bit_not(int_to_uint(0x0000FFFFFFFFFFFF))
+
+# Masque de bouclier : les trois cases devant le roi (rangée suivante).
+def bouclier(roi: Int, camp: Int) -> UInt:
+    let r = roi / 8
+    let c = roi % 8
+    let mut m: UInt = 0
+    let nr = r + (1 - 2 * camp)
+    if nr >= 0 and nr < 8:
+        if c > 0:
+            m = bit_or(m, tables.bit_case(nr * 8 + c - 1))
+        m = bit_or(m, tables.bit_case(nr * 8 + c))
+        if c < 7:
+            m = bit_or(m, tables.bit_case(nr * 8 + c + 1))
+    return m
+
+# Pions isolés d'un camp (sans pion ami sur une colonne voisine).
+def isoles(pions: UInt) -> UInt:
+    let fa = int_to_uint(0x0101010101010101)
+    let fh = bit_not(int_to_uint(0x7F7F7F7F7F7F7F7F))
+    return bit_and(pions, bit_not(bit_or(shr(bit_and(pions, bit_not(fa)), 1), shl(bit_and(pions, bit_not(fh)), 1))))
+
+# Carte d'attaques d'un camp vers l'occupation occ (passes sur les pièces).
+def attaques(p: planche.Pos, tb: tables.Tables, camp: Int, occ: UInt) -> UInt:
+    let siens = planche.pieces_du_camp(p, camp)
+    let mut a: UInt = 0
+    let mut x = bit_and(siens, p.cavaliers)
+    while x != 0:
+        let s = planche.premier_bit(x)
+        x = bit_and(x, x - 1)
+        a = bit_or(a, tables.cav(tb, s))
+    x = bit_and(siens, bit_or(p.fous, p.dames))
+    while x != 0:
+        let s = planche.premier_bit(x)
+        x = bit_and(x, x - 1)
+        a = bit_or(a, tables.frappe_fou(tb, s, occ))
+    x = bit_and(siens, bit_or(p.tours, p.dames))
+    while x != 0:
+        let s = planche.premier_bit(x)
+        x = bit_and(x, x - 1)
+        a = bit_or(a, tables.frappe_tour(tb, s, occ))
+    x = bit_and(siens, p.rois)
+    while x != 0:
+        let s = planche.premier_bit(x)
+        x = bit_and(x, x - 1)
+        a = bit_or(a, tables.roi(tb, s))
+    x = bit_and(siens, p.pions)
+    if camp == 0:
+        a = bit_or(a, shl(bit_and(x, bit_not(bit_not(int_to_uint(0x00FFFFFFFFFFFFFF)))), 7))
+        a = bit_or(a, shl(bit_and(x, bit_not(int_to_uint(0x0080808080808080))), 9))
+    else:
+        a = bit_or(a, shr(bit_and(x, int_to_uint(0x00FFFFFFFFFFFFFF)), 7))
+        a = bit_or(a, shr(bit_and(x, bit_not(bit_not(int_to_uint(0x7F7F7F7F7F7F7F7F)))), 9))
+    return a
+
+# Bonus de style appliqué à l'évaluation statique (centipions, du point de
+# vue du camp au trait — ev est déjà dans cette perspective).
+pub def bonus(pro: profil.Profil, p: planche.Pos, tb: tables.Tables, ev: Int) -> Int:
+    if pro.simplif == 0 and pro.securite == 0 and pro.initiative == 0 and pro.structure == 0 and pro.tactique == 0:
+        return 0
+    let camp = p.trait_
+    let siens = planche.pieces_du_camp(p, camp)
+    let adv = bit_and(bit_not(siens), p.occupee)
+    let nb_s = planche.compte_bits(siens)
+    let nb_a = planche.compte_bits(adv)
+    let mut b = 0
+    # CAPITAL : simplifier quand on gagne (échanger, réduire le matériel)
+    if pro.simplif != 0:
+        if ev > 0:
+            b = b + pro.simplif * (nb_a - nb_s) / 2 + pro.simplif * (32 - nb_s - nb_a) / 4
+        elif ev < 0:
+            b = b + pro.simplif * (nb_a - nb_s) / 4
+    # BULWARK : sécurité du roi — bouclier de pions autour du nôtre
+    if pro.securite != 0:
+        let roi = planche.case_roi(p, camp)
+        let ecus = planche.compte_bits(bit_and(p.pions, bit_and(siens, bouclier(roi, camp))))
+        b = b + pro.securite * ecus / 4
+        if ev < 100:
+            b = b - pro.securite * (3 - ecus) / 8
+    # FALCON : initiative — pièces développées et contrôle du centre
+    if pro.initiative != 0:
+        let dev = planche.compte_bits(bit_and(siens, bit_not(arriere(camp))))
+        let cen = planche.compte_bits(bit_and(siens, centre()))
+        b = b + pro.initiative * (2 * dev + 3 * cen) / 16
+    # POSITION : structure — pions au centre, pénalité des pions isolés
+    if pro.structure != 0:
+        let cenp = planche.compte_bits(bit_and(siens, bit_and(p.pions, centre())))
+        let iso = planche.compte_bits(bit_and(bit_and(siens, p.pions), isoles(bit_and(siens, p.pions))))
+        b = b + pro.structure * (3 * cenp - 2 * iso) / 8
+    # PREDATOR : pièces adverses attaquées et non défendues
+    if pro.tactique != 0:
+        let att = attaques(p, tb, camp, p.occupee)
+        let def_: UInt = attaques(p, tb, 1 - camp, p.occupee)
+        let pend = planche.compte_bits(bit_and(adv, bit_and(att, bit_not(def_))))
+        b = b + pro.tactique * pend * 3 / 8
+    return b

@@ -1,0 +1,75 @@
+# ==============================================================================
+# AntiSybil-Capital 1.0 — profil.toml (variante de AntiSybilDark)
+#
+# Spécialiste des échanges : quand l'évaluation est favorable, bonus à la simplification (moins de pièces, matériel échangé) et futilité renforcée. Convertit l'avantage matériel en finales gagnantes.
+# Poids de style : simplif=90 securite=10 initiative=0
+#                  structure=0 tactique=0
+# ==============================================================================
+
+pub struct Reglages:
+    base_red: Int
+    div_red: Int
+    marge_fut: Int
+    marge_rfp: Int
+    marge_razo: Int
+    seuil_lmp: Int
+    seuil_see: Int
+    base_nmp: Int
+    marge_sing: Int
+    corr_poids: Int
+    aspi_depart: Int
+    hist_prune: Int  # history pruning : seuil de calmes avant d'ignorer les historiques très négatifs (0 = off)
+
+pub struct Profil:
+    nom: String
+    reg: Reglages
+    simplif: Int
+    securite: Int
+    initiative: Int
+    structure: Int
+    tactique: Int
+
+pub def reglages_defauts() -> Reglages:
+    return Reglages(2048, 2176, 170, 300, 240, 4, 22, 3, 12, 0, 40, 0)
+
+pub def ma_profil() -> Profil:
+    return Profil("AntiSybil-Capital 1.0", reglages_defauts(), 90, 10, 0, 0, 0)
+
+pub def reg_modifier(r: Reglages, v: Int, champ: Int) -> Reglages:
+    if champ == 1:
+        return Reglages(v, r.div_red, r.marge_fut, r.marge_rfp, r.marge_razo, r.seuil_lmp, r.seuil_see, r.base_nmp, r.marge_sing, r.corr_poids, r.aspi_depart, r.hist_prune)
+    if champ == 2:
+        return Reglages(r.base_red, v, r.marge_fut, r.marge_rfp, r.marge_razo, r.seuil_lmp, r.seuil_see, r.base_nmp, r.marge_sing, r.corr_poids, r.aspi_depart, r.hist_prune)
+    if champ == 3:
+        return Reglages(r.base_red, r.div_red, v, r.marge_rfp, r.marge_razo, r.seuil_lmp, r.seuil_see, r.base_nmp, r.marge_sing, r.corr_poids, r.aspi_depart, r.hist_prune)
+    if champ == 4:
+        return Reglages(r.base_red, r.div_red, r.marge_fut, v, r.marge_razo, r.seuil_lmp, r.seuil_see, r.base_nmp, r.marge_sing, r.corr_poids, r.aspi_depart, r.hist_prune)
+    if champ == 5:
+        return Reglages(r.base_red, r.div_red, r.marge_fut, r.marge_rfp, v, r.seuil_lmp, r.seuil_see, r.base_nmp, r.marge_sing, r.corr_poids, r.aspi_depart, r.hist_prune)
+    if champ == 6:
+        return Reglages(r.base_red, r.div_red, r.marge_fut, r.marge_rfp, r.marge_razo, v, r.seuil_see, r.base_nmp, r.marge_sing, r.corr_poids, r.aspi_depart, r.hist_prune)
+    if champ == 7:
+        return Reglages(r.base_red, r.div_red, r.marge_fut, r.marge_rfp, r.marge_razo, r.seuil_lmp, v, r.base_nmp, r.marge_sing, r.corr_poids, r.aspi_depart, r.hist_prune)
+    if champ == 8:
+        return Reglages(r.base_red, r.div_red, r.marge_fut, r.marge_rfp, r.marge_razo, r.seuil_lmp, r.seuil_see, v, r.marge_sing, r.corr_poids, r.aspi_depart, r.hist_prune)
+    if champ == 9:
+        return Reglages(r.base_red, r.div_red, r.marge_fut, r.marge_rfp, r.marge_razo, r.seuil_lmp, r.seuil_see, r.base_nmp, v, r.corr_poids, r.aspi_depart, r.hist_prune)
+    if champ == 10:
+        return Reglages(r.base_red, r.div_red, r.marge_fut, r.marge_rfp, r.marge_razo, r.seuil_lmp, r.seuil_see, r.base_nmp, r.marge_sing, v, r.aspi_depart, r.hist_prune)
+    if champ == 12:
+        return Reglages(r.base_red, r.div_red, r.marge_fut, r.marge_rfp, r.marge_razo, r.seuil_lmp, r.seuil_see, r.base_nmp, r.marge_sing, r.corr_poids, r.aspi_depart, v)
+    return Reglages(r.base_red, r.div_red, r.marge_fut, r.marge_rfp, r.marge_razo, r.seuil_lmp, r.seuil_see, r.base_nmp, r.marge_sing, r.corr_poids, v, r.hist_prune)
+
+pub def modifier_style(p: Profil, v: Int, champ: Int) -> Profil:
+    if champ == 1:
+        return Profil(p.nom, p.reg, v, p.securite, p.initiative, p.structure, p.tactique)
+    if champ == 2:
+        return Profil(p.nom, p.reg, p.simplif, v, p.initiative, p.structure, p.tactique)
+    if champ == 3:
+        return Profil(p.nom, p.reg, p.simplif, p.securite, v, p.structure, p.tactique)
+    if champ == 4:
+        return Profil(p.nom, p.reg, p.simplif, p.securite, p.initiative, v, p.tactique)
+    return Profil(p.nom, p.reg, p.simplif, p.securite, p.initiative, p.structure, v)
+
+pub def avec_reglages(p: Profil, r: Reglages) -> Profil:
+    return Profil(p.nom, r, p.simplif, p.securite, p.initiative, p.structure, p.tactique)

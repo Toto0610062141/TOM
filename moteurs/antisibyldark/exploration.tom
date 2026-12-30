@@ -610,7 +610,6 @@ pub def chercher(rs: reseau.Reseau, tb: tables.Tables, p0: planche.Pos, passe: A
                             while z < array_len[Int](tout):
                                 let mc = tout[z]
                                 if not est_vive(p, mc) and mc != tt_mv[sp] and mc != excl[sp]:
-                                    lst[sp * lar + nn[sp]] = mc
                                     let de = mc % 64
                                     let vers = (mc / 64) % 64
                                     let mut sc = hist[(p.trait_ * 64 + de) * 64 + vers]
@@ -623,8 +622,13 @@ pub def chercher(rs: reseau.Reseau, tb: tables.Tables, p0: planche.Pos, passe: A
                                         sc = sc + 16777216
                                     elif mc == tueurs[sp * 2 + 1]:
                                         sc = sc + 8388608
-                                    pts[sp * lar + nn[sp]] = sc
-                                    nn[sp] = nn[sp] + 1
+                                    # history pruning : au-delà du seuil de coups calmes
+                                    # déjà joués, un calme à historique très négatif est ignoré
+                                    let prune = pro.reg.hist_prune > 0 and ncalmes[sp] >= pro.reg.hist_prune and sc < -2048
+                                    if not prune:
+                                        lst[sp * lar + nn[sp]] = mc
+                                        pts[sp * lar + nn[sp]] = sc
+                                        nn[sp] = nn[sp] + 1
                                 z = z + 1
                         else:
                             etape[sp] = 4

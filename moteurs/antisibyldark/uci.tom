@@ -112,6 +112,7 @@ pub def boucle(pro0: profil.Profil) -> Int:
     option_spin("SingularMargin", 12, 0, 40)
     option_spin("CorrPoids", 0, 0, 2048)
     option_spin("Aspi", 40, 4, 40)
+    option_spin("HistPrune", 0, 0, 64)
     option_spin("Simplif", pro.simplif, -200, 200)
     option_spin("Securite", pro.securite, -200, 200)
     option_spin("Initiative", pro.initiative, -200, 200)
@@ -175,6 +176,8 @@ pub def boucle(pro0: profil.Profil) -> Int:
                             reglages = profil.reg_modifier(reglages, opt_int(valeur, 0), 10)
                         elif nom == "Aspi":
                             reglages = profil.reg_modifier(reglages, opt_int(valeur, 40), 11)
+                        elif nom == "HistPrune":
+                            reglages = profil.reg_modifier(reglages, opt_int(valeur, 0), 12)
                         elif nom == "Simplif":
                             pro = profil.modifier_style(pro, opt_int(valeur, pro.simplif), 1)
                         elif nom == "Securite":

@@ -95,23 +95,23 @@ pub def bonus(pro: profil.Profil, p: planche.Pos, tb: tables.Tables, ev: Int) ->
     if pro.securite != 0:
         let roi = planche.case_roi(p, camp)
         let ecus = planche.compte_bits(bit_and(p.pions, bit_and(siens, bouclier(roi, camp))))
-        b = b + pro.securite * ecus
+        b = b + pro.securite * ecus / 4
         if ev < 100:
-            b = b - pro.securite * (3 - ecus) / 2
+            b = b - pro.securite * (3 - ecus) / 8
     # FALCON : initiative — pièces développées et contrôle du centre
     if pro.initiative != 0:
         let dev = planche.compte_bits(bit_and(siens, bit_not(arriere(camp))))
         let cen = planche.compte_bits(bit_and(siens, centre()))
-        b = b + pro.initiative * (2 * dev + 3 * cen) / 4
+        b = b + pro.initiative * (2 * dev + 3 * cen) / 16
     # POSITION : structure — pions au centre, pénalité des pions isolés
     if pro.structure != 0:
         let cenp = planche.compte_bits(bit_and(siens, bit_and(p.pions, centre())))
         let iso = planche.compte_bits(bit_and(bit_and(siens, p.pions), isoles(bit_and(siens, p.pions))))
-        b = b + pro.structure * (3 * cenp - 2 * iso) / 2
+        b = b + pro.structure * (3 * cenp - 2 * iso) / 8
     # PREDATOR : pièces adverses attaquées et non défendues
     if pro.tactique != 0:
         let att = attaques(p, tb, camp, p.occupee)
         let def_: UInt = attaques(p, tb, 1 - camp, p.occupee)
         let pend = planche.compte_bits(bit_and(adv, bit_and(att, bit_not(def_))))
-        b = b + pro.tactique * pend * 3
+        b = b + pro.tactique * pend * 3 / 8
     return b

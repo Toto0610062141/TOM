@@ -1,0 +1,327 @@
+# ==============================================================================
+# AntiSybilDark — uci.toml
+#
+# Boucle UCI complète, paramétrée par un profil de personnalité (profil.toml) :
+# identité (id name), réglages de recherche par défaut et poids de style.
+# Chaque variante (variantes/<nom>/) n'a qu'un main.tom mince qui appelle
+# uci.boucle avec SON profil.
+# ==============================================================================
+import tables
+import planche
+import reseau
+import voir
+import exploration
+import livre
+import profil
+import style
+
+def ecrire(s: String):
+    let _a = stdout_write(s)
+    let _b = stdout_write("\n")
+
+def tt_neuve(mo: Int) -> Array[Array[Int]]:
+    let mut n = 65536
+    while n * 2 * 16 <= mo * 1048576:
+        n = n * 2
+    return [exploration.rempli_pub(n * 2, 0)]
+
+def memoires_neuves() -> Array[Array[Int]]:
+    return [exploration.rempli_pub(8192, 0), exploration.rempli_pub(6144, 0), exploration.rempli_pub(49152, 0), exploration.rempli_pub(65536, 0)]
+
+def option_spin(nom: String, defaut: Int, mini: Int, maxi: Int):
+    let l1 = concat(concat(concat("option name ", nom), " type spin default "), to_string(defaut))
+    ecrire(concat(concat(concat(l1, " min "), to_string(mini)), concat(concat(" max ", to_string(maxi)), " 0")))
+
+def opt_int(valeur: String, defaut: Int) -> Int:
+    match parse_int(valeur):
+        Ok(v):
+            return v
+        Err(_):
+            return defaut
+
+# Découpe une ligne en mots (périphérie UCI : tout est séparé par des espaces).
+def mots(ligne: String) -> Array[String]:
+    let octets = string_bytes(ligne)
+    let n = byte_len(ligne)
+    let mut out = array_new[String]()
+    let mut i = 0
+    while i < n:
+        while i < n and octets[i] == 32:
+            i = i + 1
+        if i >= n:
+            break
+        let mut fin = i
+        while fin < n and octets[fin] != 32:
+            fin = fin + 1
+        let mut o = array_new[UInt]()
+        let mut k = i
+        while k < fin:
+            o = array_push[UInt](o, octets[k])
+            k = k + 1
+        match string_from_bytes(o):
+            Ok(s):
+                out = array_push[String](out, s)
+            Err(_):
+                let _ = 0
+        i = fin
+    return out
+
+def chercher_mot(mots_: Array[String], nom: String) -> Option[Int]:
+    let mut i = 0
+    while i < array_len[String](mots_):
+        if mots_[i] == nom:
+            return Some(i)
+        i = i + 1
+    return None
+
+def val_entier(mots_: Array[String], nom: String, defaut: Int) -> Int:
+    match chercher_mot(mots_, nom):
+        Some(i):
+            if i + 1 < array_len[String](mots_):
+                return opt_int(mots_[i + 1], defaut)
+            return defaut
+        None:
+            return defaut
+
+pub def boucle(pro0: profil.Profil) -> Int:
+    let mut pro = pro0
+    let tb = tables.construire()
+    let rs = reseau.charger("reseau_tom.bin")
+    let lv = livre.construire(tb)
+    let mut tt = tt_neuve(16)
+    let mut mem = memoires_neuves()
+    let mut hash_mo = 16
+    let mut reglages = pro.reg
+    let mut livre_actif = true
+    let mut pos = planche.position_initiale(tb)
+    let mut passe = array_new[UInt]()
+    passe = array_push[UInt](passe, pos.cle)
+    ecrire(concat("id name ", pro.nom))
+    ecrire("id author neonissart (avec Mistral Vibe)")
+    option_spin("Hash", 16, 1, 1024)
+    ecrire("option name OwnBook type check default true")
+    ecrire("option name NoyauLivre type check default true")
+    option_spin("LMRBase", 2048, 0, 2048)
+    option_spin("LMRDiv", 2176, 1024, 4096)
+    option_spin("FutMargin", 130, 0, 400)
+    option_spin("RFPMargin", 300, 0, 300)
+    option_spin("RazorMargin", 240, 0, 600)
+    option_spin("LMPBase", 4, 0, 16)
+    option_spin("SEESeuil", 22, 0, 80)
+    option_spin("NMPBase", 3, 1, 6)
+    option_spin("SingularMargin", 12, 0, 40)
+    option_spin("CorrPoids", 0, 0, 2048)
+    option_spin("Aspi", 40, 4, 40)
+    option_spin("Simplif", pro.simplif, -200, 200)
+    option_spin("Securite", pro.securite, -200, 200)
+    option_spin("Initiative", pro.initiative, -200, 200)
+    option_spin("Structure", pro.structure, -200, 200)
+    option_spin("Tactique", pro.tactique, -200, 200)
+    ecrire("uciok")
+    let mut actif = true
+    while actif:
+        match stdin_read_line():
+            Err(_):
+                return 0
+            Ok(ligne):
+                let mts = mots(ligne)
+                if array_len[String](mts) == 0:
+                    continue
+                let tete = mts[0]
+                if tete == "quit":
+                    actif = false
+                elif tete == "uci":
+                    ecrire(concat("id name ", pro.nom))
+                    ecrire("uciok")
+                elif tete == "isready":
+                    ecrire("readyok")
+                elif tete == "ucinewgame":
+                    tt = tt_neuve(hash_mo)
+                    mem = memoires_neuves()
+                    pos = planche.position_initiale(tb)
+                    passe = array_new[UInt]()
+                    passe = array_push[UInt](passe, pos.cle)
+                elif tete == "setoption":
+                    # setoption name X value Y : mots 2 et 4
+                    if array_len[String](mts) >= 5:
+                        let nom = mts[2]
+                        let valeur = mts[4]
+                        if nom == "Hash":
+                            hash_mo = opt_int(valeur, 16)
+                            if hash_mo < 1:
+                                hash_mo = 1
+                            tt = tt_neuve(hash_mo)
+                        elif nom == "OwnBook" or nom == "NoyauLivre":
+                            livre_actif = valeur == "true"
+                        elif nom == "LMRBase":
+                            reglages = profil.reg_modifier(reglages, opt_int(valeur, 2048), 1)
+                        elif nom == "LMRDiv":
+                            reglages = profil.reg_modifier(reglages, opt_int(valeur, 2176), 2)
+                        elif nom == "FutMargin":
+                            reglages = profil.reg_modifier(reglages, opt_int(valeur, 130), 3)
+                        elif nom == "RFPMargin":
+                            reglages = profil.reg_modifier(reglages, opt_int(valeur, 300), 4)
+                        elif nom == "RazorMargin":
+                            reglages = profil.reg_modifier(reglages, opt_int(valeur, 240), 5)
+                        elif nom == "LMPBase":
+                            reglages = profil.reg_modifier(reglages, opt_int(valeur, 4), 6)
+                        elif nom == "SEESeuil":
+                            reglages = profil.reg_modifier(reglages, opt_int(valeur, 22), 7)
+                        elif nom == "NMPBase":
+                            reglages = profil.reg_modifier(reglages, opt_int(valeur, 3), 8)
+                        elif nom == "SingularMargin":
+                            reglages = profil.reg_modifier(reglages, opt_int(valeur, 12), 9)
+                        elif nom == "CorrPoids":
+                            reglages = profil.reg_modifier(reglages, opt_int(valeur, 0), 10)
+                        elif nom == "Aspi":
+                            reglages = profil.reg_modifier(reglages, opt_int(valeur, 40), 11)
+                        elif nom == "Simplif":
+                            pro = profil.modifier_style(pro, opt_int(valeur, pro.simplif), 1)
+                        elif nom == "Securite":
+                            pro = profil.modifier_style(pro, opt_int(valeur, pro.securite), 2)
+                        elif nom == "Initiative":
+                            pro = profil.modifier_style(pro, opt_int(valeur, pro.initiative), 3)
+                        elif nom == "Structure":
+                            pro = profil.modifier_style(pro, opt_int(valeur, pro.structure), 4)
+                        elif nom == "Tactique":
+                            pro = profil.modifier_style(pro, opt_int(valeur, pro.tactique), 5)
+                elif tete == "position":
+                    # position [fen ...] [startpos] [moves ...]
+                    pos = planche.position_initiale(tb)
+                    passe = array_new[UInt]()
+                    if array_len[String](mts) >= 2 and mts[1] == "fen":
+                        # reconstruire la FEN : jusqu'au mot moves ou à la fin
+                        let mut fin_fen = array_len[String](mts)
+                        match chercher_mot(mts, "moves"):
+                            Some(im):
+                                fin_fen = im
+                            None:
+                                let _ = 0
+                        let mut fen = ""
+                        let mut k = 2
+                        while k < fin_fen:
+                            if k > 2:
+                                fen = concat(fen, " ")
+                            fen = concat(fen, mts[k])
+                            k = k + 1
+                        pos = planche.lire_fen(fen, tb)
+                    passe = array_push[UInt](passe, pos.cle)
+                    match chercher_mot(mts, "moves"):
+                        Some(im):
+                            let mut k = im + 1
+                            while k < array_len[String](mts):
+                                match planche.lire_coup(mts[k], pos, tb):
+                                    Some(m):
+                                        pos = planche.jouer(pos, tb, m)
+                                        passe = array_push[UInt](passe, pos.cle)
+                                    None:
+                                        let _ = 0
+                                k = k + 1
+                        None:
+                            let _ = 0
+                elif tete == "go":
+                    # paramètres
+                    let mut profondeur = 99
+                    let mut noeuds = -1
+                    let mut movetime = 0
+                    let mut infini = false
+                    match chercher_mot(mts, "infinite"):
+                        Some(_):
+                            infini = true
+                        None:
+                            let _ = 0
+                    match chercher_mot(mts, "depth"):
+                        Some(i):
+                            if i + 1 < array_len[String](mts):
+                                profondeur = opt_int(mts[i + 1], 99)
+                        None:
+                            let _ = 0
+                    match chercher_mot(mts, "nodes"):
+                        Some(i):
+                            if i + 1 < array_len[String](mts):
+                                noeuds = opt_int(mts[i + 1], -1)
+                        None:
+                            let _ = 0
+                    match chercher_mot(mts, "movetime"):
+                        Some(i):
+                            if i + 1 < array_len[String](mts):
+                                movetime = opt_int(mts[i + 1], 0)
+                        None:
+                            let _ = 0
+                    # livre d'ouvertures
+                    if livre_actif:
+                        let entrees = livre.sonde(lv, pos.cle)
+                        if array_len[Int](entrees) > 0:
+                            let total = array_len[Int](entrees)
+                            let choix = random_int(0, total - 1)
+                            let brut = entrees[choix] % 32768
+                            # le coup doit être légal ici (même clé, même position)
+                            ecrire(concat("bestmove ", planche.ecrire_coup(brut)))
+                            continue
+                    # budget de temps
+                    let mut duree_ns = 30000000000
+                    let mut douce_ns = 30000000000
+                    let camp_blanc = pos.trait_ == 0
+                    let temps = val_entier(mts, "wtime", 0)
+                    let temps_n = val_entier(mts, "btime", 0)
+                    let inc = val_entier(mts, "winc", 0)
+                    let inc_n = val_entier(mts, "binc", 0)
+                    let mut mon_temps = temps
+                    let mut mon_inc = inc
+                    if not camp_blanc:
+                        mon_temps = temps_n
+                        mon_inc = inc_n
+                    let movestogo = val_entier(mts, "movestogo", 0)
+                    if movetime > 0:
+                        duree_ns = movetime * 1000000 - 1000000
+                        douce_ns = movetime * 1000000
+                    elif mon_temps > 0 and not infini:
+                        let mut base = mon_temps / 30 + mon_inc * 3 / 4
+                        if movestogo > 0:
+                            base = mon_temps / movestogo + mon_inc * 3 / 4
+                        let mut dur = base * 3
+                        if dur > mon_temps / 3:
+                            dur = mon_temps / 3
+                        if dur < 1:
+                            dur = 1
+                        if dur > mon_temps - 30:
+                            dur = mon_temps - 30
+                        if dur < 1:
+                            dur = 1
+                        duree_ns = dur * 1000000
+                        douce_ns = base * 1000000
+                        if movestogo > 0 and douce_ns > duree_ns:
+                            douce_ns = duree_ns
+                    if infini:
+                        duree_ns = 30000000000
+                        douce_ns = 30000000000
+                    let lim = exploration.Limites(profondeur, noeuds, duree_ns, douce_ns, true)
+                    let pro2 = profil.avec_reglages(pro, reglages)
+                    let bilan = exploration.chercher(rs, tb, pos, passe, lim, pro2, tt, mem)
+                    tt = bilan.tt
+                    mem = bilan.memoires
+                    ecrire(concat("bestmove ", planche.ecrire_coup(bilan.coup)))
+                elif tete == "perft":
+                    let mut d = 4
+                    if array_len[String](mts) >= 2:
+                        match parse_int(mts[1]):
+                            Ok(v):
+                                d = v
+                            Err(_):
+                                d = 4
+                    let n = planche.perft(pos, tb, d)
+                    ecrire(concat("perft ", to_string(n)))
+                elif tete == "eval":
+                    ecrire(concat("eval ", to_string(reseau.evaluer(pos, rs) + style.bonus(pro, pos, tb, reseau.evaluer(pos, rs)))))
+                elif tete == "see":
+                    if array_len[String](mts) >= 2:
+                        match planche.lire_coup(mts[1], pos, tb):
+                            Some(m):
+                                ecrire(concat("see ", to_string(voir.voir(pos, tb, m))))
+                            None:
+                                ecrire("see illisible")
+                elif tete == "bench":
+                    # position de référence : 3 secondes de recherche
+                    let lim = exploration.Limites(99, -1, 3000000000, 0, true)
+                    let _ = exploration.chercher(rs, tb, pos, passe, lim, pro, tt, mem)
+    return 0

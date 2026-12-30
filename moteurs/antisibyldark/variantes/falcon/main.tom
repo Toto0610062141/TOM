@@ -1,0 +1,11 @@
+# ==============================================================================
+# AntiSybilDark — main.tom (point d'entrée)
+#
+# Toute la boucle UCI vit dans uci.toml et reçoit un profil de personnalité.
+# Ici : le profil du moteur original (aucun biais de style).
+# ==============================================================================
+import uci
+import profil
+
+def main() -> Int:
+    return uci.boucle(profil.ma_profil())

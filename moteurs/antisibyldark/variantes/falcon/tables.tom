@@ -1,0 +1,402 @@
+# ==============================================================================
+# AntiSybilDark — tables.tom
+#
+# Toutes les tables précalculées du moteur, construites une fois au démarrage
+# et partagées (lecture seule) par tous les modules. Une fonction pure de
+# construction, UN SEUL tableau plat : pas d'état global, le contexte voyage
+# explicitement, à la manière d'un enregistrement OCaml d'un gros tableau.
+#
+# Le tableau unique est essentiel : TOM copie les enregistrements passés en
+# paramètre et retient chaque champ-tableau (comptage de références). Dix
+# champstablaux coûtaient dix retenues/libérations par appel de fonction ;
+# un seul champ en coûte une. Les accès se font par de petites fonctions
+# pures ci-dessous, que gcc insère (mesuré : passage 6x plus rapide).
+#
+# Conventions :
+#   cases   : a1 = 0 ... h8 = 63 ; rang = case / 8, colonne = case % 8 ;
+#   familles : 1 pion, 2 cavalier, 3 fou, 4 tour, 5 dame, 6 roi ;
+#   camps   : 0 = Blancs, 1 = Noirs ;
+#   directions : 0 N (+8), 1 S (-8), 2 E (+1), 3 W (-1),
+#                4 NE (+9), 5 NW (+7), 6 SE (-7), 7 SW (-9).
+#
+# Disposition du tableau plat d (offsets) :
+#   piece    : d[0..767]        clés Zobrist (camp * 6 + famille - 1) * 64 + case
+#   roque    : d[768 + k]       16 clés de droits de roque
+#   ep       : d[784 + k]       8 clés de colonne en passant
+#   trait    : d[792]           1 clé de camp au trait
+#   rayon    : d[800 + k]       512 : case * 8 + direction -> cases du rayon
+#   cav      : d[1312 + sq]      frappes de cavalier
+#   roi      : d[1376 + sq]      frappes de roi
+#   frappe_b : d[1440 + sq]      cases frappées par un pion blanc placé ici
+#   frappe_n : d[1504 + sq]      cases frappées par un pion noir placé ici
+#   garder   : d[1568 + sq]      droits de roque conservés si case touchée
+#   mt       : d[1632 + sq]      masque d'occupation pertinente des tours
+#   mf       : d[1696 + sq]      masque d'occupation pertinente des fous
+#   at       : d[1760 + sq*4096 + pext(occ, mt[sq])]   attaques de tour
+#   af       : d[263904 + sq*1024 + pext(occ, mf[sq])]  attaques de fou
+#   taille totale : 329440 entrées (les zones mt/mf/at/af sont construites
+#   une fois au démarrage par construire(), pdep venant du C via accel)
+# ==============================================================================
+import accel
+
+pub struct Tables:
+    d: Array[UInt]  # la table plate unique (voir offsets ci-dessus)
+
+# ------------------------------------------------------------------------------
+# Accès : de petites fonctions pures, insérées par gcc, qui documentent la
+# disposition et la vérifient une fois pour toutes.
+# ------------------------------------------------------------------------------
+pub pure def piece(t: Tables, k: Int) -> UInt:
+    return t.d[k]
+
+pub pure def roque(t: Tables, k: Int) -> UInt:
+    return t.d[768 + k]
+
+pub pure def ep(t: Tables, k: Int) -> UInt:
+    return t.d[784 + k]
+
+pub pure def cle_trait(t: Tables) -> UInt:
+    return t.d[792]
+
+pub pure def rayon(t: Tables, k: Int) -> UInt:
+    return t.d[800 + k]
+
+pub pure def cav(t: Tables, sq: Int) -> UInt:
+    return t.d[1312 + sq]
+
+pub pure def roi(t: Tables, sq: Int) -> UInt:
+    return t.d[1376 + sq]
+
+pub pure def frappe_b(t: Tables, sq: Int) -> UInt:
+    return t.d[1440 + sq]
+
+pub pure def frappe_n(t: Tables, sq: Int) -> UInt:
+    return t.d[1504 + sq]
+
+pub pure def garder(t: Tables, sq: Int) -> Int:
+    return uint_to_int(t.d[1568 + sq])
+
+pub pure def masque_tour(t: Tables, sq: Int) -> UInt:
+    return t.d[1632 + sq]
+
+pub pure def masque_fou(t: Tables, sq: Int) -> UInt:
+    return t.d[1696 + sq]
+
+# ------------------------------------------------------------------------------
+# Générateur pseudo-aléatoire déterministe (xorshift64*) pour les clés Zobrist.
+# ------------------------------------------------------------------------------
+pub pure def avance(g: UInt) -> UInt:
+    let mut x = bit_xor(g, shr(g, 12))
+    x = bit_xor(x, shl(x, 25))
+    return bit_xor(x, shr(x, 27))
+
+pub pure def pas_dir(d: Int) -> Int:
+    if d == 0:
+        return 8
+    if d == 1:
+        return -8
+    if d == 2:
+        return 1
+    if d == 3:
+        return -1
+    if d == 4:
+        return 9
+    if d == 5:
+        return 7
+    if d == 6:
+        return -7
+    return -9
+
+# Le pas mène-t-il de (rang, col) vers une case de l'échiquier ?
+pure def pas_valide(d: Int, rang: Int, col: Int) -> Bool:
+    if d == 0:
+        return rang < 7
+    if d == 1:
+        return rang > 0
+    if d == 2:
+        return col < 7
+    if d == 3:
+        return col > 0
+    if d == 4:
+        return rang < 7 and col < 7
+    if d == 5:
+        return rang < 7 and col > 0
+    if d == 6:
+        return rang > 0 and col < 7
+    return rang > 0 and col > 0
+
+# ------------------------------------------------------------------------------
+# Construction de toutes les tables : remplit la table plate directement.
+# ------------------------------------------------------------------------------
+pub def construire() -> Tables:
+    let mut d = array_new[UInt]()
+    let mut graine: UInt = 0xA0761D6478BD642F
+    # 793 clés Zobrist : 768 pièces, 16 roques, 8 colonnes, 1 camp au trait
+    let mut i = 0
+    while i < 793:
+        graine = avance(graine)
+        d = array_push[UInt](d, graine)
+        i = i + 1
+    # alignement : la zone rayon commence à 800
+    while i < 800:
+        d = array_push[UInt](d, 0)
+        i = i + 1
+    # zones par table, remplies case par case puis ajoutées dans l'ordre
+    let mut zone_cav = array_new[UInt]()
+    let mut zone_roi = array_new[UInt]()
+    let mut zone_fb = array_new[UInt]()
+    let mut zone_fn = array_new[UInt]()
+    let mut zone_garder = array_new[UInt]()
+    let mut zone_rayon = array_new[UInt]()
+    let mut sq = 0
+    while sq < 64:
+        let rang = sq / 8
+        let col = sq % 8
+        # cavalier
+        let mut c: UInt = 0
+        let dr = [2, 2, 1, 1, -1, -1, -2, -2]
+        let dc = [1, -1, 2, -2, 2, -2, 1, -1]
+        let mut k = 0
+        while k < 8:
+            let nr = rang + dr[k]
+            let nc = col + dc[k]
+            if nr >= 0 and nr < 8 and nc >= 0 and nc < 8:
+                c = bit_or(c, shl(int_to_uint(1), int_to_uint(nr * 8 + nc)))
+            k = k + 1
+        zone_cav = array_push[UInt](zone_cav, c)
+        # roi
+        let mut r: UInt = 0
+        let mut nr = rang - 1
+        while nr <= rang + 1:
+            let mut nc = col - 1
+            while nc <= col + 1:
+                if nr >= 0 and nr < 8 and nc >= 0 and nc < 8 and not (nr == rang and nc == col):
+                    r = bit_or(r, shl(int_to_uint(1), int_to_uint(nr * 8 + nc)))
+                nc = nc + 1
+            nr = nr + 1
+        zone_roi = array_push[UInt](zone_roi, r)
+        # frappes de pion
+        let mut fb: UInt = 0
+        let mut fpn: UInt = 0
+        if col > 0:
+            if rang < 7:
+                fb = bit_or(fb, shl(int_to_uint(1), int_to_uint(sq + 7)))
+            if rang > 0:
+                fpn = bit_or(fpn, shl(int_to_uint(1), int_to_uint(sq - 9)))
+        if col < 7:
+            if rang < 7:
+                fb = bit_or(fb, shl(int_to_uint(1), int_to_uint(sq + 9)))
+            if rang > 0:
+                fpn = bit_or(fpn, shl(int_to_uint(1), int_to_uint(sq - 7)))
+        zone_fb = array_push[UInt](zone_fb, fb)
+        zone_fn = array_push[UInt](zone_fn, fpn)
+        # droits de roque conservés quand la case est touchée
+        let mut g = 15
+        if sq == 0:
+            g = 13
+        elif sq == 4:
+            g = 12
+        elif sq == 7:
+            g = 14
+        elif sq == 56:
+            g = 7
+        elif sq == 60:
+            g = 3
+        elif sq == 63:
+            g = 11
+        zone_garder = array_push[UInt](zone_garder, int_to_uint(g))
+        # rayons des lignes et diagonales : depuis la case, on avance tant
+        # que le pas reste dans l'échiquier ; chaque case atteinte s'ajoute.
+        let mut dir = 0
+        while dir < 8:
+            let pas = pas_dir(dir)
+            let mut dcol = 0
+            if dir == 2 or dir == 4 or dir == 6:
+                dcol = 1
+            elif dir == 3 or dir == 5 or dir == 7:
+                dcol = -1
+            let mut drow = 0
+            if dir == 0 or dir == 4 or dir == 5:
+                drow = 1
+            elif dir == 1 or dir == 6 or dir == 7:
+                drow = -1
+            let mut chemin = array_new[Int]()
+            let mut cr = rang
+            let mut cc = col
+            while pas_valide(dir, cr, cc):
+                cr = cr + drow
+                cc = cc + dcol
+                chemin = array_push[Int](chemin, cr * 8 + cc)
+            # masque du rayon
+            let mut masque: UInt = 0
+            let mut j = 0
+            while j < array_len[Int](chemin):
+                masque = bit_or(masque, shl(int_to_uint(1), int_to_uint(chemin[j])))
+                j = j + 1
+            zone_rayon = array_push[UInt](zone_rayon, masque)
+            dir = dir + 1
+        sq = sq + 1
+    # assemblage dans l'ordre des zones documenté en tête de fichier
+    let mut z = 0
+    while z < 512:
+        d = array_push[UInt](d, zone_rayon[z])
+        z = z + 1
+    z = 0
+    while z < 64:
+        d = array_push[UInt](d, zone_cav[z])
+        z = z + 1
+    z = 0
+    while z < 64:
+        d = array_push[UInt](d, zone_roi[z])
+        z = z + 1
+    z = 0
+    while z < 64:
+        d = array_push[UInt](d, zone_fb[z])
+        z = z + 1
+    z = 0
+    while z < 64:
+        d = array_push[UInt](d, zone_fn[z])
+        z = z + 1
+    z = 0
+    while z < 64:
+        d = array_push[UInt](d, zone_garder[z])
+        z = z + 1
+    # zones glissantes PEXT : construites ici, une fois au démarrage.
+    # pdep (C) énumère les sous-ensembles du masque ; l'attaque de chaque
+    # sous-ensemble est calculée directement. ~328k poussées amorties (~4 ms)
+    # plus ~103k attaques, mesure : démarrage < 100 ms.
+    let mut zone_mt = array_new[UInt]()
+    let mut zone_mf = array_new[UInt]()
+    let mut zone_at = array_new[UInt]()
+    let mut zone_af = array_new[UInt]()
+    let mut sq2 = 0
+    while sq2 < 64:
+        let mt = masque_glissant(sq2, 0)
+        let mf = masque_glissant(sq2, 4)
+        zone_mt = array_push[UInt](zone_mt, mt)
+        zone_mf = array_push[UInt](zone_mf, mf)
+        let nt = accel.popcnt(mt)
+        let nf = accel.popcnt(mf)
+        let lt = uint_to_int(shl(int_to_uint(1), int_to_uint(nt)))
+        let lf = uint_to_int(shl(int_to_uint(1), int_to_uint(nf)))
+        let mut i = 0
+        while i < lt:
+            let occ_i = accel.pdep(int_to_uint(i), mt)
+            zone_at = array_push[UInt](zone_at, attaque_glissante(sq2, occ_i, 0))
+            i = i + 1
+        # stride fixe 4096 par case (les dernières entrées restent à 0)
+        while i < 4096:
+            zone_at = array_push[UInt](zone_at, 0)
+            i = i + 1
+        let mut j = 0
+        while j < lf:
+            let occ_j = accel.pdep(int_to_uint(j), mf)
+            zone_af = array_push[UInt](zone_af, attaque_glissante(sq2, occ_j, 4))
+            j = j + 1
+        while j < 1024:
+            zone_af = array_push[UInt](zone_af, 0)
+            j = j + 1
+        sq2 = sq2 + 1
+    z = 0
+    while z < 64:
+        d = array_push[UInt](d, zone_mt[z])
+        z = z + 1
+    z = 0
+    while z < 64:
+        d = array_push[UInt](d, zone_mf[z])
+        z = z + 1
+    z = 0
+    while z < 262144:
+        d = array_push[UInt](d, zone_at[z])
+        z = z + 1
+    z = 0
+    while z < 65536:
+        d = array_push[UInt](d, zone_af[z])
+        z = z + 1
+    return Tables(d)
+
+# ------------------------------------------------------------------------------
+# Primitives de bits partagées (planche s'en sert par délégation).
+# Déléguées au C (accel / bitops.c) : une instruction matérielle (ctz,
+# lzcnt, popcnt) remplace ici ~15 opérations SWAR. Ces fonctions sont donc
+# impures (un extern est toujours impur) ; les « pure def » appelantes ont
+# perdu leur annotation le long de la cascade (planche, voir, reseau).
+# ------------------------------------------------------------------------------
+pub pure def bit_case(sq: Int) -> UInt:
+    return shl(int_to_uint(1), int_to_uint(sq))
+
+# Index du plus petit bit à 1 (0 si x0 == 0, comme l'ancien SWAR).
+pub def premier_bit(x0: UInt) -> Int:
+    if x0 == 0:
+        return 0
+    return accel.ctz(x0)
+
+# Index du plus grand bit à 1 (0 si x0 == 0).
+pub def dernier_bit(x0: UInt) -> Int:
+    if x0 == 0:
+        return 0
+    return 63 - accel.lzcnt(x0)
+
+# Nombre de bits à 1.
+pub def compte_bits(x0: UInt) -> Int:
+    return accel.popcnt(x0)
+
+# ------------------------------------------------------------------------------
+# Attaques glissantes par tables PEXT : une seule instruction pext (C)
+# indexe directement la table d'attaques construite au démarrage (zones
+# at/af), au lieu de quatre rayons + balayages SWAR par appel.
+# ------------------------------------------------------------------------------
+# Masque d'occupation pertinente d'une pièce glissante : toutes les cases
+# de ses rayons SAUF la dernière (celle du bord) — au-delà du premier
+# bloqueur, l'attaque ne change plus. debut = 0 pour la tour (N S E W),
+# 4 pour le fou (diagonales).
+def masque_glissant(sq: Int, debut: Int) -> UInt:
+    let dr = [1, -1, 0, 0, 1, 1, -1, -1]
+    let dc = [0, 0, 1, -1, 1, -1, 1, -1]
+    let mut m: UInt = 0
+    let mut k = debut
+    while k < debut + 4:
+        let mut nr = sq / 8 + dr[k]
+        let mut nc = sq % 8 + dc[k]
+        while nr >= 0 and nr < 8 and nc >= 0 and nc < 8:
+            let nnr = nr + dr[k]
+            let nnc = nc + dc[k]
+            # dernière case du rayon (le bord) : on l'exclut et on s'arrête
+            if nnr < 0 or nnr > 7 or nnc < 0 or nnc > 7:
+                nr = 99
+                nc = 99
+            else:
+                m = bit_or(m, bit_case(nr * 8 + nc))
+                nr = nnr
+                nc = nnc
+        k = k + 1
+    return m
+
+# Attaque glissante : on avance dans chaque direction jusqu'au premier
+# bloqueur (inclus) ou au bord de l'échiquier.
+def attaque_glissante(sq: Int, occ: UInt, debut: Int) -> UInt:
+    let dr = [1, -1, 0, 0, 1, 1, -1, -1]
+    let dc = [0, 0, 1, -1, 1, -1, 1, -1]
+    let mut a: UInt = 0
+    let mut k = debut
+    while k < debut + 4:
+        let mut nr = sq / 8 + dr[k]
+        let mut nc = sq % 8 + dc[k]
+        let mut bloque = false
+        while nr >= 0 and nr < 8 and nc >= 0 and nc < 8 and not bloque:
+            let b = bit_case(nr * 8 + nc)
+            a = bit_or(a, b)
+            if bit_and(occ, b) != 0:
+                bloque = true
+            nr = nr + dr[k]
+            nc = nc + dc[k]
+        k = k + 1
+    return a
+
+pub def frappe_tour(t: Tables, sq: Int, occ: UInt) -> UInt:
+    let idx = accel.pext(occ, masque_tour(t, sq))
+    return t.d[1760 + sq * 4096 + uint_to_int(idx)]
+
+pub def frappe_fou(t: Tables, sq: Int, occ: UInt) -> UInt:
+    let idx = accel.pext(occ, masque_fou(t, sq))
+    return t.d[263904 + sq * 1024 + uint_to_int(idx)]
