@@ -183,15 +183,18 @@ struct IrGen {
         size_t count;
     } scopes[64];
     int nscopes;
-    /* Boucles englobantes : étiquettes des blocs de sortie / reprise
-     * et tableau figé d'un « for » — sa libération normale n'a lieu
-     * que dans le bloc de sortie de boucle, les sorties anticipées
-     * (return, propagation par « ? ») doivent la faire elles-mêmes. */
+    /* Boucles englobantes : étiquettes des blocs de sortie / reprise,
+     * tableau figé d'un « for » — sa libération normale n'a lieu que
+     * dans le bloc de sortie de boucle, les sorties anticipées
+     * (return, propagation par « ? ») doivent la faire elles-mêmes —
+     * et première portée ouverte par la boucle, borne des
+     * libérations émises sur les arêtes break/continue. */
     struct {
         int break_blk;
         int cont_blk;
         int arr_slot;
         TomType arr_ty;
+        int scope_base;
     } loops[64];
     int nloops;
     /* ZÊTA : contexte de l'exécution « run » en cours d'abaissement —
@@ -1167,6 +1170,19 @@ static void release_loop_arrays(IrGen *g) {
     for (int i = g->nloops - 1; i >= 0; i--)
         if (g->loops[i].arr_slot >= 0)
             ir_release_slot(g, g->loops[i].arr_slot, g->loops[i].arr_ty);
+}
+
+/* Libère les portées ouvertes à l'intérieur de la boucle courante
+ * (de la plus interne jusqu'à la première portée de la boucle :
+ * variable + corps pour « for », corps pour « while »). Les arêtes
+ * break/continue sautent les libérations de fin de corps émises par
+ * scope_pop sur le chemin de chute : sans cela, l'élément courant
+ * et les variables déclarées dans le corps fuient à chaque
+ * break/continue. Émission seulement — les portées restent ouvertes
+ * pour les autres chemins, qui émettent leurs propres libérations. */
+static void release_loop_scopes(IrGen *g) {
+    int base = g->loops[g->nloops - 1].scope_base;
+    for (int i = g->nscopes - 1; i >= base; i--) scope_release(g, i);
 }
 
 /* Emplacement d'une liaison nommée (paramètre, let, liaison de motif,
@@ -2576,6 +2592,7 @@ static void ir_while(IrGen *g, const TomNode *n) {
     g->loops[g->nloops].break_blk = exit_b;
     g->loops[g->nloops].cont_blk = cond_b;
     g->loops[g->nloops].arr_slot = -1;
+    g->loops[g->nloops].scope_base = g->nscopes;
     g->nloops++;
     scope_push(g);
     ir_stmts(g, &n->list);
@@ -2624,6 +2641,7 @@ static void ir_for(IrGen *g, const TomNode *n) {
     g->loops[g->nloops].cont_blk = incr_b;
     g->loops[g->nloops].arr_slot = arr_slot;
     g->loops[g->nloops].arr_ty = arr_ty;
+    g->loops[g->nloops].scope_base = g->nscopes;
     g->nloops++;
     scope_push(g);
     scope_register(g, var_slot, elem);
@@ -2884,9 +2902,11 @@ static void ir_stmt(IrGen *g, const TomNode *n) {
         break;
     }
     case TOM_N_BREAK:
+        release_loop_scopes(g);
         ir_term(g, "br -> %s", ir_label(g, g->loops[g->nloops - 1].break_blk));
         break;
     case TOM_N_CONTINUE:
+        release_loop_scopes(g);
         ir_term(g, "br -> %s", ir_label(g, g->loops[g->nloops - 1].cont_blk));
         break;
     case TOM_N_EXPR_STMT:
