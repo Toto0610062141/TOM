@@ -1,0 +1,135 @@
+# N009 — scrutateur de « match » et valeur de gauche de « >>? ».
+# Le temporaire du scrutateur possède une référence que les bras ne
+# libèrent pas (les liaisons retiennent leurs propres charges) : elle
+# est libérée dans le bloc de jonction et sur les sorties anticipées
+# des bras (return, break, continue). Même discipline pour la valeur
+# de gauche d'un « >>? » zêta, consommée par l'extraction de sa
+# charge. Sans ces libérations, chaque exécution fuit la charge du
+# scrutateur (mesuré : ~16 Mo par recherche sur un moteur d'échecs
+# dont la boucle matche le Result de la recherche) ; en trop, la
+# valeur rendue — parfois la charge elle-même — serait libérée deux
+# fois. La sortie doit être identique au backend C11 dans tous les
+# cas, y compris quand le bras rend la charge du scrutateur.
+# Pendant mémoire : voir le rapport du chantier
+# « correctif/fuite-noyau-rapide » (mesures RSS avant/après).
+def fabrique(n: Int) -> Array[Int]:
+    let mut a = array_new[Int]()
+    let mut i = 0
+    while i < n:
+        a = array_push[Int](a, i * 10)
+        i = i + 1
+    return a
+
+pub struct Bil:
+    tt: Array[Array[Int]]
+    gen: Int
+
+def fab(gen: Int) -> Result[Bil, String]:
+    if gen < 0:
+        return Err("negatif")
+    let mut plat = fabrique(64)
+    plat[5] = plat[5] + gen
+    return Ok(Bil([plat], gen))
+
+# Le patron du moteur : match sur un Result frais, charge rangée
+# dans une variable persistante, à chaque itération.
+def boucle_moteur(n: Int) -> Int:
+    let mut tt = [fabrique(64)]
+    let mut total = 0
+    let mut i = 0
+    while i < n:
+        match fab(i):
+            Ok(r):
+                tt = r.tt
+                total = total + r.gen
+            Err(_):
+                total = total - 1
+        i = i + 1
+    return total + tt[0][5]
+
+# Bras qui rend la charge du scrutateur : elle doit survivre à la
+# libération du scrutateur sur le chemin « return ».
+def rend_la_charge(gen: Int) -> Array[Array[Int]]:
+    match fab(gen):
+        Ok(r):
+            return r.tt
+        Err(_):
+            return [fabrique(1)]
+
+# Sorties anticipées de bras dans une boucle : break et continue
+# traversent le match, le scrutateur est libéré sur ces arêtes.
+def sorties(n: Int) -> Int:
+    let mut total = 0
+    let mut i = 0
+    while i < n:
+        i = i + 1
+        match fab(i):
+            Ok(r):
+                if r.gen == 3:
+                    continue
+                if r.gen == 5:
+                    break
+                total = total + r.gen
+            Err(_):
+                total = total - 100
+    return total
+
+# Match imbriqué : le scrutateur extérieur reste vivant pendant le
+# match intérieur, chacun est libéré une fois.
+def imbrique(gen: Int) -> Int:
+    match fab(gen):
+        Ok(r):
+            match r.gen:
+                2:
+                    return 100 + r.tt[0][5]
+                _:
+                    return r.gen
+        Err(_):
+            return -1
+
+# Chaîne zêta « >>? » : la valeur de gauche est consommée par
+# l'extraction de sa charge, sa référence propre est libérée sur
+# les deux branches (succès et court-circuit).
+pub struct Dem:
+    tt: Array[Array[Int]]
+    gen: Int
+
+zeta verifier(d: Dem) -> Result[Dem, String]:
+    if d.gen < 0:
+        return Err("negatif")
+    return Ok(d)
+
+zeta executer(d: Dem) -> Bil:
+    let mut plat = d.tt[0]
+    plat[7] = plat[7] + 1
+    return Bil([plat], d.gen + 1)
+
+chain recherche = zeta verifier >>? zeta executer
+
+pub def chercher(d: Dem) -> Result[Bil, String]:
+    return run(recherche, d)
+
+def boucle_chaine(n: Int) -> Int:
+    let mut tt = [fabrique(64)]
+    let mut total = 0
+    let mut i = 0
+    while i < n:
+        match chercher(Dem(tt, i)):
+            Ok(r):
+                tt = r.tt
+                total = total + r.gen
+            Err(_):
+                total = total - 1
+        i = i + 1
+    return total + tt[0][7]
+
+def main() -> Int:
+    let mut total = 0
+    total = total + boucle_moteur(10)
+    total = total + array_len[Int](rend_la_charge(4)[0])
+    total = total + sorties(10)
+    total = total + imbrique(2)
+    total = total + imbrique(3)
+    total = total + boucle_chaine(10)
+    let _r = stdout_write(concat(to_string(total), "\n"))
+    return 0
