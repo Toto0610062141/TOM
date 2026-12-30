@@ -2251,12 +2251,17 @@ static unsigned ir_expr(IrGen *g, const TomNode *e) {
         if (g->cur_fn && fn_has_ensures(g->cur_fn)) {
             /* Propagation par « ? » : la valeur propagée devient
              * « result », les ensures sont vérifiés, puis elle est
-             * rendue — sans libération des portées (backend C11). */
+             * rendue — après libération des portées et des tableaux
+             * figés des boucles englobantes, comme un return. */
             ir_store(g, g->result_slot, pv);
             ir_ensures(g, g->cur_fn);
+            release_all_live(g);
+            release_loop_arrays(g);
             unsigned rv = ir_load(g, g->result_slot, g->ret);
             ir_term(g, "ret %%t%u", rv);
         } else {
+            release_all_live(g);
+            release_loop_arrays(g);
             ir_term(g, "ret %%t%u", pv);
         }
         ir_go_block(g, ok_b);
