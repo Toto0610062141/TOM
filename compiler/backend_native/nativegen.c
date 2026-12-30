@@ -4239,13 +4239,20 @@ static bool emit_builtin_inline(Ctx *c, const char *name, char **args, int nargs
         return true;
     }
     if (!strcmp(name, "array_len") || !strcmp(name, "byte_len")) {
-        /* Pointeur nul : longueur 0. Longueur à l'octet 8 des deux en-têtes. */
+        /* Pointeur nul : longueur 0. Longueur à l'octet 8 des deux en-têtes.
+         * Registre de travail : %r10, librement écrasable par l'appelé
+         * dans les deux ABI. %rdi, utilisé ici à l'origine, est préservé
+         * par l'appelé sous Win64 : une fonction non transformée par
+         * regopt détruisait alors la valeur qu'un appelant transformé
+         * y gardait pendant l'appel (défaut « ChargeLivres » : le champ
+         * libéré au retour était le tableau chargé par read_file, qui
+         * mourait avant l'usage). */
         ctx_label(c, l1, sizeof l1);
         ctx_label(c, l2, sizeof l2);
-        outf(c, "movq %ld(%%rbp), %%rdi", a->disp);
-        outf(c, "testq %%rdi, %%rdi");
+        outf(c, "movq %ld(%%rbp), %%r10", a->disp);
+        outf(c, "testq %%r10, %%r10");
         outf(c, "jz %s", l1);
-        outf(c, "movq 8(%%rdi), %%rax # f=8");
+        outf(c, "movq 8(%%r10), %%rax # f=8");
         outf(c, "movq %%rax, %ld(%%rbp)", d->disp);
         outf(c, "jmp %s", l2);
         outl(c, "%s:", l1);
