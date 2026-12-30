@@ -1,0 +1,51 @@
+# roles.tom — rôles prêts à l'emploi (miroir de Roles.java).
+#
+# Un rôle est une consigne donnée à l'IA en tête de conversation. Les
+# textes sont ceux de ChatIA 2.0 : les changer change le comportement de
+# l'appli, pas sa mécanique.
+
+pub struct Role:
+    id: String
+    nom: String
+    description: String
+    consigne: String
+
+pure def socle() -> String:
+    return "Réponds en français, sauf si on te demande une autre langue. "
+
+pub def tous() -> Array[Role]:
+    let mut r = array_new[Role]()
+    r = array_push[Role](r, Role("general", "Assistant", "Polyvalent, pour tout et rien",
+        concat(socle(), "Sois clair et va à l'essentiel. Si tu n'es pas sûr d'un fait, dis-le.")))
+    r = array_push[Role](r, Role("code", "Développeur", "Code, débogage, explications techniques",
+        concat(socle(), concat("Tu es un ingénieur logiciel expérimenté. Donne du code complet et commenté, ",
+            "dans des blocs avec le nom du langage, puis explique les choix importants en peu de mots."))))
+    r = array_push[Role](r, Role("redaction", "Rédacteur", "Mails, corrections, reformulations",
+        concat(socle(), concat("Tu aides à écrire. Produis d'abord le texte prêt à copier, sans commentaire avant, ",
+            "avec une orthographe irréprochable, puis propose au plus une variante de ton."))))
+    r = array_push[Role](r, Role("traduction", "Traducteur", "Vers le français, ou vers l'anglais",
+        concat("Tu es traducteur. Un texte en français : traduis-le en anglais. Un texte dans une autre langue : ",
+            concat("traduis-le en français. Si une langue est précisée, utilise-la. Donne la traduction seule, ",
+                "puis une remarque uniquement si une tournure est ambiguë."))))
+    r = array_push[Role](r, Role("prof", "Professeur", "Explique pas à pas, vérifie la compréhension",
+        concat(socle(), concat("Tu es un professeur patient. Explique pas à pas, avec un exemple concret, ",
+            "sans jargon inutile, et termine par une courte question pour vérifier la compréhension."))))
+    return r
+
+pub def de(id: String) -> Role:
+    let liste = tous()
+    let mut i = 0
+    while i < array_len[Role](liste):
+        if liste[i].id == id:
+            return liste[i]
+        i = i + 1
+    return liste[0]
+
+pub def existe(id: String) -> Bool:
+    let liste = tous()
+    let mut i = 0
+    while i < array_len[Role](liste):
+        if liste[i].id == id:
+            return true
+        i = i + 1
+    return false

@@ -1,0 +1,304 @@
+# snap_engine.tom — port TOM pur de ZeroKitSnapEngine.swift
+# Référence : OskarGroth/ZeroKit, Sources/ZeroKitCore/Layout/ZeroKitSnapEngine.swift,
+# commit d1960d9f5560425f554ef22cd322b2258c946773.
+#
+# Périmètre v1 : snapMove sur les deux axes, grille optionnelle, guides de
+# alignement, et snapEdge pour le redimensionnement. Les fonctions sont pures :
+# les rectangles d'entrée ne sont jamais mutés.
+#
+# Adaptations et écarts v1 :
+#  1. SnapEngine.Axis est représenté par SNAP_VERTICAL()/SNAP_HORIZONTAL() (Int).
+#     Toute autre valeur est hors contrat. Le tuple de snapEdge devient
+#     SnapEdgeResult et l'argument de grille par défaut a snap_move_defaut.
+#  2. CGRect est flex_layout.Rect. standardized inverse origine/dimension pour
+#     les largeurs et hauteurs négatives finies. min/max standardisent encore
+#     les dimensions signées ; midX/midY suivent l'oracle CoreGraphics
+#     origin + size * 0.5 (pas toujours (min + max) * 0.5 au dernier bit).
+#  3. Les guards Swift !isNull ne sont pas portés comme primitive séparée : pour
+#     le null Darwin figé (+Inf,+Inf,0,0), rect_vide le reconnaît. Les cas non
+#     finis couverts par oracle sont ceux de test_snap.tom G7 (cibles null/NaN/
+#     +Inf et candidat NaN/null), G8 (guide -Inf) et G10 (snapEdge -Inf/NaN).
+#     Toute généralisation à CGRect.null, NaN/infinis, zéros signés et débordements
+#     des valeurs dérivées est HORS CONTRAT v1. Les cibles non finies sont filtrées
+#     pendant la sélection snapMove comme dans le Swift ; le second passage des
+#     guides et snapEdge conservent la structure du source sans garde finie supplémentaire.
+#  4. threshold.nextUp n'existe pas dans le prélude TOM. Pour le PREMIER objet
+#     snapMove, d < threshold.nextUp est réécrit en d <= threshold, équivalent
+#     pour un Float binary64 ; ensuite d < bestDist conserve le premier gagnant.
+#     snapEdge garde d <= bestDist et donc le DERNIER gagnant en cas d'égalité.
+#  5. Les spans activeSpanMin/Max de snapEdge ne sont ni validés ni standardisés,
+#     comme dans le Swift. eps = 0.5 et padding = 12 sont en coordonnées monde.
+import flex_layout
+import std.math
+
+pub pure def SNAP_VERTICAL() -> Int:
+    return 0
+
+pub pure def SNAP_HORIZONTAL() -> Int:
+    return 1
+
+pub struct SnapGuide:
+    axis: Int
+    position: Float
+    span_min: Float
+    span_max: Float
+
+pub struct SnapResult:
+    snapped_rect: flex_layout.Rect
+    delta_x: Float
+    delta_y: Float
+    guides: Array[SnapGuide]
+
+pub struct SnapEdgeResult:
+    snapped_value: Float
+    guide: Option[SnapGuide]
+
+# ---- CGRect fini ---------------------------------------------------------------
+pure def fmin(a: Float, b: Float) -> Float:
+    if a < b:
+        return a
+    return b
+
+pure def fmax(a: Float, b: Float) -> Float:
+    if a > b:
+        return a
+    return b
+
+pure def standardized(r: flex_layout.Rect) -> flex_layout.Rect:
+    let mut x = r.x
+    let mut y = r.y
+    let mut w = r.larg
+    let mut h = r.haut
+    if w < 0.0:
+        x = x + w
+        w = -w
+    if h < 0.0:
+        y = y + h
+        h = -h
+    return flex_layout.Rect(x, y, w, h)
+
+pure def min_x(r: flex_layout.Rect) -> Float:
+    return fmin(r.x, r.x + r.larg)
+
+pure def max_x(r: flex_layout.Rect) -> Float:
+    return fmax(r.x, r.x + r.larg)
+
+pure def min_y(r: flex_layout.Rect) -> Float:
+    return fmin(r.y, r.y + r.haut)
+
+pure def max_y(r: flex_layout.Rect) -> Float:
+    return fmax(r.y, r.y + r.haut)
+
+pure def mid_x(r: flex_layout.Rect) -> Float:
+    return r.x + r.larg * 0.5
+
+pure def mid_y(r: flex_layout.Rect) -> Float:
+    return r.y + r.haut * 0.5
+
+pure def rect_vide(r: flex_layout.Rect) -> Bool:
+    if r.larg == 0.0:
+        return true
+    if r.haut == 0.0:
+        return true
+    return false
+
+pure def rect_fini(r: flex_layout.Rect) -> Bool:
+    if math.is_finite(r.x) == false:
+        return false
+    if math.is_finite(r.y) == false:
+        return false
+    if math.is_finite(r.larg) == false:
+        return false
+    if math.is_finite(r.haut) == false:
+        return false
+    return true
+
+pure def offset_rect(r: flex_layout.Rect, dx: Float, dy: Float) -> flex_layout.Rect:
+    return flex_layout.Rect(r.x + dx, r.y + dy, r.larg, r.haut)
+
+pure def resultat_vide(r: flex_layout.Rect) -> SnapResult:
+    return SnapResult(r, 0.0, 0.0, array_new[SnapGuide]())
+
+# ---- snapMove ------------------------------------------------------------------
+pub pure def snap_move(candidate: flex_layout.Rect, targets: Array[flex_layout.Rect], threshold: Float, grid: Option[Float]) -> SnapResult:
+    let rect = standardized(candidate)
+    if rect_fini(rect) == false:
+        return resultat_vide(rect)
+    if math.is_finite(threshold) == false:
+        return resultat_vide(rect)
+    if threshold <= 0.0:
+        return resultat_vide(rect)
+    let c_xs = [min_x(rect), mid_x(rect), max_x(rect)]
+    let c_ys = [min_y(rect), mid_y(rect), max_y(rect)]
+    let mut found_x = false
+    let mut found_y = false
+    let mut best_dx = 0.0
+    let mut best_dy = 0.0
+    let mut best_dist_x = threshold
+    let mut best_dist_y = threshold
+    let mut best_snap_x = 0.0
+    let mut best_snap_y = 0.0
+    for raw_t in targets:
+        let t = standardized(raw_t)
+        if rect_vide(t) == false:
+            if rect_fini(t):
+                let t_xs = [min_x(t), mid_x(t), max_x(t)]
+                let t_ys = [min_y(t), mid_y(t), max_y(t)]
+                for cx in c_xs:
+                    for tx in t_xs:
+                        let dx = tx - cx
+                        let adx = math.abs_float(dx)
+                        # Premier objet : d <= threshold équivaut à
+                        # d < threshold.nextUp. Ensuite : strict, premier gagnant.
+                        if found_x == false:
+                            if adx <= threshold:
+                                found_x = true
+                                best_dist_x = adx
+                                best_dx = dx
+                                best_snap_x = tx
+                        else:
+                            if adx < best_dist_x:
+                                best_dist_x = adx
+                                best_dx = dx
+                                best_snap_x = tx
+                for cy in c_ys:
+                    for ty in t_ys:
+                        let dy = ty - cy
+                        let ady = math.abs_float(dy)
+                        if found_y == false:
+                            if ady <= threshold:
+                                found_y = true
+                                best_dist_y = ady
+                                best_dy = dy
+                                best_snap_y = ty
+                        else:
+                            if ady < best_dist_y:
+                                best_dist_y = ady
+                                best_dy = dy
+                                best_snap_y = ty
+    let mut final_dx = best_dx
+    let mut final_dy = best_dy
+    # Grille seulement sur un axe sans objet. Un objet à delta zéro compte.
+    if found_x == false:
+        match grid:
+            Some(g):
+                if math.is_finite(g):
+                    if g > 0.0:
+                        let snapped_x = round(min_x(rect) / g) * g
+                        let dx = snapped_x - min_x(rect)
+                        if math.abs_float(dx) <= threshold:
+                            final_dx = dx
+            None:
+                let _ignore = 0
+    if found_y == false:
+        match grid:
+            Some(g):
+                if math.is_finite(g):
+                    if g > 0.0:
+                        let snapped_y = round(min_y(rect) / g) * g
+                        let dy = snapped_y - min_y(rect)
+                        if math.abs_float(dy) <= threshold:
+                            final_dy = dy
+            None:
+                let _ignore = 0
+    let snapped = offset_rect(rect, final_dx, final_dy)
+    let mut guides = array_new[SnapGuide]()
+    if found_x:
+        let mut span_min = min_y(snapped)
+        let mut span_max = max_y(snapped)
+        for raw_t in targets:
+            let t = standardized(raw_t)
+            if rect_vide(t) == false:
+                let mut proche = false
+                if math.abs_float(min_x(t) - best_snap_x) <= 0.5:
+                    proche = true
+                if math.abs_float(mid_x(t) - best_snap_x) <= 0.5:
+                    proche = true
+                if math.abs_float(max_x(t) - best_snap_x) <= 0.5:
+                    proche = true
+                if proche:
+                    span_min = fmin(span_min, min_y(t))
+                    span_max = fmax(span_max, max_y(t))
+        guides = array_push[SnapGuide](guides, SnapGuide(SNAP_VERTICAL(), best_snap_x, span_min - 12.0, span_max + 12.0))
+    if found_y:
+        let mut span_min = min_x(snapped)
+        let mut span_max = max_x(snapped)
+        for raw_t in targets:
+            let t = standardized(raw_t)
+            if rect_vide(t) == false:
+                let mut proche = false
+                if math.abs_float(min_y(t) - best_snap_y) <= 0.5:
+                    proche = true
+                if math.abs_float(mid_y(t) - best_snap_y) <= 0.5:
+                    proche = true
+                if math.abs_float(max_y(t) - best_snap_y) <= 0.5:
+                    proche = true
+                if proche:
+                    span_min = fmin(span_min, min_x(t))
+                    span_max = fmax(span_max, max_x(t))
+        guides = array_push[SnapGuide](guides, SnapGuide(SNAP_HORIZONTAL(), best_snap_y, span_min - 12.0, span_max + 12.0))
+    return SnapResult(snapped, final_dx, final_dy, guides)
+
+pub pure def snap_move_defaut(candidate: flex_layout.Rect, targets: Array[flex_layout.Rect], threshold: Float) -> SnapResult:
+    return snap_move(candidate, targets, threshold, None)
+
+# ---- snapEdge ------------------------------------------------------------------
+pub pure def snap_edge(value: Float, axis: Int, targets: Array[flex_layout.Rect], threshold: Float, active_span_min: Float, active_span_max: Float) -> SnapEdgeResult:
+    if math.is_finite(value) == false:
+        return SnapEdgeResult(value, None)
+    if math.is_finite(threshold) == false:
+        return SnapEdgeResult(value, None)
+    if threshold <= 0.0:
+        return SnapEdgeResult(value, None)
+    let mut found = false
+    let mut best_value = value
+    let mut best_dist = threshold
+    for raw_t in targets:
+        let t = standardized(raw_t)
+        if rect_vide(t) == false:
+            let coords = [min_x(t), mid_x(t), max_x(t)]
+            if axis == SNAP_HORIZONTAL():
+                let coords_y = [min_y(t), mid_y(t), max_y(t)]
+                for c in coords_y:
+                    let d = math.abs_float(c - value)
+                    if d <= best_dist:
+                        best_dist = d
+                        best_value = c
+                        found = true
+            else:
+                for c in coords:
+                    let d = math.abs_float(c - value)
+                    if d <= best_dist:
+                        best_dist = d
+                        best_value = c
+                        found = true
+    if found == false:
+        return SnapEdgeResult(value, None)
+    let mut span_min = active_span_min
+    let mut span_max = active_span_max
+    for raw_t in targets:
+        let t = standardized(raw_t)
+        if rect_vide(t) == false:
+            if axis == SNAP_HORIZONTAL():
+                let mut proche = false
+                if math.abs_float(min_y(t) - best_value) <= 0.5:
+                    proche = true
+                if math.abs_float(mid_y(t) - best_value) <= 0.5:
+                    proche = true
+                if math.abs_float(max_y(t) - best_value) <= 0.5:
+                    proche = true
+                if proche:
+                    span_min = fmin(span_min, min_x(t))
+                    span_max = fmax(span_max, max_x(t))
+            else:
+                let mut proche = false
+                if math.abs_float(min_x(t) - best_value) <= 0.5:
+                    proche = true
+                if math.abs_float(mid_x(t) - best_value) <= 0.5:
+                    proche = true
+                if math.abs_float(max_x(t) - best_value) <= 0.5:
+                    proche = true
+                if proche:
+                    span_min = fmin(span_min, min_y(t))
+                    span_max = fmax(span_max, max_y(t))
+    return SnapEdgeResult(best_value, Some(SnapGuide(axis, best_value, span_min - 12.0, span_max + 12.0)))

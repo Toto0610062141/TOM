@@ -1,0 +1,143 @@
+unsafe module
+
+# terminal.tom — l'écran et le clavier, côté TOM.
+#
+# TOM 1.6 ne connaît pas le terminal : natif/chatia_terminal.c fournit la
+# taille de la fenêtre, le mode brut, la lecture d'une touche (attente
+# bornée à 100 ms) et l'écriture. Ce module en donne l'accès typé et
+# nomme les touches.
+
+extern def chatia_term_largeur() -> Int
+extern def chatia_term_maison() -> CString
+extern def chatia_term_hauteur() -> Int
+extern def chatia_term_brut()
+extern def chatia_term_normal()
+extern def chatia_term_lire() -> Int
+extern def chatia_term_texte() -> CString
+extern def chatia_term_ecrire(contenu: String)
+extern def chatia_term_effacer()
+extern def chatia_term_curseur(colonne: Int, ligne: Int)
+extern def chatia_term_curseur_visible(visible: Int)
+
+pub def maison() -> String:
+    unsafe:
+        return cstr_to_string(chatia_term_maison())
+
+pub def largeur() -> Int:
+    unsafe:
+        return chatia_term_largeur()
+
+pub def hauteur() -> Int:
+    unsafe:
+        return chatia_term_hauteur()
+
+pub def mode_brut():
+    unsafe:
+        chatia_term_brut()
+
+pub def mode_normal():
+    unsafe:
+        chatia_term_normal()
+
+# Lit une touche. 0 = rien dans les 100 ms.
+pub def lire() -> Int:
+    unsafe:
+        return chatia_term_lire()
+
+# Octets UTF-8 du dernier caractère lu (vide pour une touche spéciale).
+pub def dernier_caractere() -> String:
+    unsafe:
+        return cstr_to_string(chatia_term_texte())
+
+pub def ecrire(contenu: String):
+    unsafe:
+        chatia_term_ecrire(contenu)
+
+pub def effacer():
+    unsafe:
+        chatia_term_effacer()
+
+pub def placer(colonne: Int, ligne: Int):
+    unsafe:
+        chatia_term_curseur(colonne, ligne)
+
+pub def curseur_visible(visible: Bool):
+    unsafe:
+        if visible:
+            chatia_term_curseur_visible(1)
+        else:
+            chatia_term_curseur_visible(0)
+
+# ---- Touches ----
+pub pure def RIEN() -> Int:
+    return 0
+
+pub pure def CARACTERE() -> Int:
+    return 1
+
+pub pure def HAUT() -> Int:
+    return 1000
+
+pub pure def BAS() -> Int:
+    return 1001
+
+pub pure def GAUCHE() -> Int:
+    return 1002
+
+pub pure def DROITE() -> Int:
+    return 1003
+
+pub pure def DEBUT() -> Int:
+    return 1004
+
+pub pure def FIN() -> Int:
+    return 1005
+
+pub pure def PAGE_HAUT() -> Int:
+    return 1006
+
+pub pure def PAGE_BAS() -> Int:
+    return 1007
+
+pub pure def ENTREE() -> Int:
+    return 1008
+
+pub pure def TABULATION() -> Int:
+    return 1009
+
+pub pure def EFFACER() -> Int:
+    return 1010
+
+pub pure def SUPPRIMER() -> Int:
+    return 1011
+
+pub pure def ECHAP() -> Int:
+    return 1012
+
+pub pure def CTRL_C() -> Int:
+    return 1013
+
+pub pure def CTRL_D() -> Int:
+    return 1014
+
+pub pure def CTRL_L() -> Int:
+    return 1015
+
+pub pure def CTRL_N() -> Int:
+    return 1016
+
+pub pure def CTRL_P() -> Int:
+    return 1017
+
+pub pure def CTRL_U() -> Int:
+    return 1018
+
+pub pure def CTRL_H() -> Int:
+    return 1019
+
+pub pure def INCONNU() -> Int:
+    return 1020
+
+# Entrée standard close (tube, redirection) : l'écran peut terminer.
+pub pure def FIN_ENTREE() -> Int:
+    return 1030

@@ -1,0 +1,299 @@
+import std.json
+import std.text
+import chaines
+
+# conversation.tom — une conversation et ses messages, avec leur forme JSON
+# sur disque (miroir de Conversation.java).
+#
+# Sémantique de valeur : une opération rend une NOUVELLE conversation, ce qui
+# remplace les mutations en place du Java et rend le module testable seul.
+#
+# Convention : les champs facultatifs du Java (fichier, image, erreur,
+# réflexion) sont des chaînes vides ici, et ne sont pas écrites sur disque
+# quand elles sont vides — le fichier reste lisible par ChatIA 2.0.
+
+pub struct Message:
+    role: String          # « user » ou « assistant »
+    texte: String
+    reflexion: String     # raisonnement du modèle, replié à l'écran
+    fichier_nom: String
+    fichier_texte: String
+    image: String         # nom de fichier dans le dossier images
+    auteur: String        # modèle qui a répondu
+    erreur: String        # message d'erreur lisible
+    coupe: Bool           # réponse arrêtée avant la fin
+
+pub struct Conversation:
+    id: String
+    titre: String
+    role: String
+    modifiee: Int         # nanoseconds depuis l'époque (realtime_ns)
+    epinglee: Bool
+    messages: Array[Message]
+
+pub pure def message(role: String, texte: String) -> Message:
+    return Message(role, texte, "", "", "", "", "", "", false)
+
+pub pure def message_vide() -> Message:
+    return Message("assistant", "", "", "", "", "", "", "", false)
+
+pub pure def moi(m: Message) -> Bool:
+    return m.role == "user"
+
+# Texte réellement envoyé au modèle, fichier joint compris.
+pub pure def pour_modele(m: Message) -> String:
+    if m.fichier_texte == "" and m.fichier_nom == "":
+        return m.texte
+    let mut debut = m.texte
+    if debut == "":
+        debut = "Que peux-tu me dire de ce fichier ?"
+    return concat(concat(concat(concat(debut, "\n\n--- Fichier joint : "), m.fichier_nom),
+        " ---\n"), m.fichier_texte)
+
+pub def neuve(id: String, role: String) -> Conversation:
+    return Conversation(id, "", role, 0, false, array_new[Message]())
+
+pub def ajouter(c: Conversation, m: Message) -> Conversation:
+    let mut out = c
+    out.messages = array_push[Message](c.messages, m)
+    return out
+
+pub def remplacer_dernier(c: Conversation, m: Message) -> Conversation:
+    let mut out = c
+    let n = array_len[Message](c.messages)
+    if n == 0:
+        return ajouter(c, m)
+    out.messages = array_modifie(c.messages, n - 1, m)
+    return out
+
+pure def array_modifie(messages: Array[Message], indice: Int, m: Message) -> Array[Message]:
+    let mut out = array_new[Message]()
+    let mut i = 0
+    while i < array_len[Message](messages):
+        if i == indice:
+            out = array_push[Message](out, m)
+        else:
+            out = array_push[Message](out, messages[i])
+        i = i + 1
+    return out
+
+# Coupe la conversation à partir de l'indice : sert à « Modifier et
+# renvoyer », qui remplace la suite de l'échange.
+pub def tronquer_depuis(c: Conversation, indice: Int) -> Conversation:
+    let mut out = c
+    let mut gardes = array_new[Message]()
+    let mut i = 0
+    while i < indice and i < array_len[Message](c.messages):
+        gardes = array_push[Message](gardes, c.messages[i])
+        i = i + 1
+    out.messages = gardes
+    return out
+
+pub def dernier(c: Conversation) -> Option[Message]:
+    let n = array_len[Message](c.messages)
+    if n == 0:
+        return None
+    return Some(c.messages[n - 1])
+
+pub pure def nombre_messages(c: Conversation) -> Int:
+    return array_len[Message](c.messages)
+
+# Titre tiré du premier message, sans consommer de requête : 48 caractères
+# au plus, coupés sur un espace quand c'est possible.
+pub def titrer(c: Conversation) -> Conversation:
+    let mut out = c
+    if c.titre != "" or array_len[Message](c.messages) == 0:
+        return out
+    let m = c.messages[0]
+    let mut t = m.texte
+    if t == "":
+        if m.fichier_nom != "":
+            t = m.fichier_nom
+        else:
+            t = "Image"
+    let propre = chaines.espaces_simplifies(t)
+    out.titre = raccourcir(propre, 48)
+    return out
+
+# 48 caractères au plus, coupés au dernier espace s'il n'est pas trop tôt.
+pub pure def raccourcir(t: String, maximum: Int) -> String:
+    if byte_len(t) <= maximum:
+        return t
+    let mut coupe = maximum
+    let mut i = maximum
+    while i > 20:
+        if byte_at(t, i) == 32:
+            coupe = i
+            i = 0
+        else:
+            i = i - 1
+    return concat(chaines.sous_frontiere(t, 0, coupe), "…")
+
+pub pure def contient(c: Conversation, recherche: String) -> Bool:
+    let r = chaines.minuscule(recherche)
+    if chaines.contient(chaines.minuscule(c.titre), r):
+        return true
+    let mut i = 0
+    while i < array_len[Message](c.messages):
+        if chaines.contient(chaines.minuscule(c.messages[i].texte), r):
+            return true
+        i = i + 1
+    return false
+
+# ---------- Export Markdown ----------
+
+pub pure def en_markdown(c: Conversation) -> String:
+    let mut b = concat("# ", concat(c.titre, "\n"))
+    let mut i = 0
+    while i < array_len[Message](c.messages):
+        let m = c.messages[i]
+        if not (m.texte == "" and m.fichier_nom == "" and m.image == ""):
+            b = concat(b, entete_message(m))
+            if m.fichier_nom != "":
+                b = concat(b, concat(concat("*Fichier joint : ", m.fichier_nom), "*\n\n"))
+            if m.image != "":
+                b = concat(b, "*Image jointe*\n\n")
+            b = concat(b, concat(m.texte, "\n"))
+        i = i + 1
+    return b
+
+pure def entete_message(m: Message) -> String:
+    if moi(m):
+        return "\n## Moi\n\n"
+    return concat(concat(concat("\n## IA (", m.auteur), ")\n\n"), "")
+
+# ---------- JSON ----------
+
+pub pure def en_json(c: Conversation) -> String:
+    let mut entrees = array_new[json.JsonEntry]()
+    entrees = array_push[json.JsonEntry](entrees, json.JsonEntry("id", json.Text(c.id)))
+    entrees = array_push[json.JsonEntry](entrees, json.JsonEntry("titre", json.Text(c.titre)))
+    entrees = array_push[json.JsonEntry](entrees, json.JsonEntry("role", json.Text(c.role)))
+    entrees = array_push[json.JsonEntry](entrees, json.JsonEntry("modifiee", json.Integer(c.modifiee)))
+    entrees = array_push[json.JsonEntry](entrees, json.JsonEntry("epinglee", json.Boolean(c.epinglee)))
+    let mut liste = array_new[json.JsonValue]()
+    let mut i = 0
+    while i < array_len[Message](c.messages):
+        liste = array_push[json.JsonValue](liste, json_message(c.messages[i]))
+        i = i + 1
+    entrees = array_push[json.JsonEntry](entrees, json.JsonEntry("messages", json.List(liste)))
+    return json.stringify(json.Object(entrees))
+
+pure def json_message(m: Message) -> json.JsonValue:
+    let mut e = array_new[json.JsonEntry]()
+    e = array_push[json.JsonEntry](e, json.JsonEntry("role", json.Text(m.role)))
+    e = array_push[json.JsonEntry](e, json.JsonEntry("texte", json.Text(m.texte)))
+    if m.reflexion != "":
+        e = array_push[json.JsonEntry](e, json.JsonEntry("reflexion", json.Text(m.reflexion)))
+    if m.fichier_nom != "":
+        e = array_push[json.JsonEntry](e, json.JsonEntry("fichierNom", json.Text(m.fichier_nom)))
+        e = array_push[json.JsonEntry](e, json.JsonEntry("fichierTexte", json.Text(m.fichier_texte)))
+    if m.image != "":
+        e = array_push[json.JsonEntry](e, json.JsonEntry("image", json.Text(m.image)))
+    if m.auteur != "":
+        e = array_push[json.JsonEntry](e, json.JsonEntry("auteur", json.Text(m.auteur)))
+    if m.erreur != "":
+        e = array_push[json.JsonEntry](e, json.JsonEntry("erreur", json.Text(m.erreur)))
+    if m.coupe:
+        e = array_push[json.JsonEntry](e, json.JsonEntry("coupe", json.Boolean(true)))
+    return json.Object(e)
+
+# Relit une conversation ; None si le document n'a pas d'identifiant.
+pub def de_json(texte: String) -> Option[Conversation]:
+    match json.parse(texte):
+        Err(_):
+            return None
+        Ok(v):
+            return de_valeur(v)
+
+pub def de_valeur(v: json.JsonValue) -> Option[Conversation]:
+    let mut id = ""
+    match json.get(v, "id"):
+        Some(x):
+            id = chaine_de(x)
+        None:
+            id = ""
+    if id == "":
+        return None
+    let mut c = Conversation(id, "", "general", 0, false, array_new[Message]())
+    let titre = lire_texte(v, "titre")
+    if titre != "":
+        c.titre = titre
+    let role = lire_texte(v, "role")
+    if role != "":
+        c.role = role
+    match json.get(v, "modifiee"):
+        Some(x):
+            match json.as_int(x):
+                Some(n):
+                    c.modifiee = n
+                None:
+                    c.modifiee = 0
+        None:
+            c.modifiee = 0
+    match json.get(v, "epinglee"):
+        Some(x):
+            match json.as_bool(x):
+                Some(b):
+                    c.epinglee = b
+                None:
+                    c.epinglee = false
+        None:
+            c.epinglee = false
+    match json.get(v, "messages"):
+        Some(mx):
+            match mx:
+                List(elements):
+                    c.messages = messages_de(elements)
+                _:
+                    c.messages = array_new[Message]()
+        None:
+            c.messages = array_new[Message]()
+    return Some(c)
+
+pure def messages_de(elements: Array[json.JsonValue]) -> Array[Message]:
+    let mut out = array_new[Message]()
+    let mut i = 0
+    while i < array_len[json.JsonValue](elements):
+        out = array_push[Message](out, message_de(elements[i]))
+        i = i + 1
+    return out
+
+pure def message_de(x: json.JsonValue) -> Message:
+    let mut m = message_vide()
+    let role = lire_texte(x, "role")
+    if role != "":
+        m.role = role
+    m.texte = lire_texte(x, "texte")
+    m.reflexion = lire_texte(x, "reflexion")
+    m.fichier_nom = lire_texte(x, "fichierNom")
+    m.fichier_texte = lire_texte(x, "fichierTexte")
+    m.image = lire_texte(x, "image")
+    m.auteur = lire_texte(x, "auteur")
+    m.erreur = lire_texte(x, "erreur")
+    match json.get(x, "coupe"):
+        Some(c):
+            match json.as_bool(c):
+                Some(b):
+                    m.coupe = b
+                None:
+                    m.coupe = false
+        None:
+            m.coupe = false
+    return m
+
+pure def lire_texte(v: json.JsonValue, cle: String) -> String:
+    let mut out = ""
+    match json.get(v, cle):
+        Some(x):
+            out = chaine_de(x)
+        None:
+            out = ""
+    return out
+
+pure def chaine_de(x: json.JsonValue) -> String:
+    match json.as_string(x):
+        Some(t):
+            return t
+        None:
+            return ""

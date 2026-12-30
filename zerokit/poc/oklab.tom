@@ -1,0 +1,253 @@
+# oklab.tom — Port TOM pur (v1) de ZeroKit « OKLab / WCAG ».
+# Source de reference : ZeroKitTheme.swift, commit d1960d9 (clone en lecture
+# seule /tmp/ZeroKit-reference), enum OKLab et parties WCAG/rayons de la
+# struct Theme (lignes 1-180). Constantes et ordre des operations reproduits
+# a l'identique ; les noms de fonctions gardent ceux du Swift pour assurer
+# la tracabilite du port.
+#
+# PERIMETRE v1 PORTE :
+#   - struct RGB (x, y, z) et RGBA (x, y, z, w), miroir de SIMD3<Float> /
+#     SIMD4<Float> ;
+#   - sRGBToOKLab, okLabToSRGB (Björn Ottosson) ;
+#   - lerpRGB, lerpRGBA, shiftLightness, avec les memes clampings et la meme
+#     gestion des non-finis que le Swift ;
+#   - relativeLuminance, contrastRatio, accessibleForeground (WCAG 2.1 ;
+#     blanc (1,1,1,1) contre encre (0.04,0.05,0.07,1), egalite en faveur
+#     du blanc) ;
+#   - Theme reduit a radiusScale, avec themeInit, radius, concentricRadius.
+#
+# LIMITE v1 (volontaire, assumee) : les palettes/presets Theme ne sont PAS
+# portes dans cette brique — pas de ZeroKitPalette, pas de resolved(...),
+# pas de presets .graphite / .editorial / .midnightOLED / .highContrast,
+# pas de resolvePalette, ni glassStrength / accentOverride / id /
+# displayName. Theme ne porte que radiusScale ; themeInit reproduit le
+# clamping de Theme.init pour ce seul champ. Ces elements seront traites
+# dans une brique ulterieure.
+#
+# ECARTS DOCUMENTES (fidelite) :
+#   1. Float TOM = IEEE-754 binary64, alors que le Swift utilise Float32.
+#      L'ecart n'a PAS de borne globale unique : il est par exemple d'environ
+#      2.3e-7 sur le round-trip corail, mais de 1.9073486e-6 sur le contraste
+#      blanc/noir (21.0 en binary64 contre 20.999998092651367 en Float32).
+#      Les tests differentiels Swift utilisent donc 1.0e-5, sans pretendre
+#      a une equivalence bit-a-bit. Les choix discrets pres des seuils WCAG
+#      ou des egalites de contraste peuvent differer du Float32 Swift ; le
+#      tie fige dans les tests est un tie binary64, pas un oracle Swift32.
+#   2. cbrtf n'existe pas dans le prelude TOM : le forward OKLab utilise
+#      pow(x, 1.0/3.0) sur des valeurs non negatives (l, m, s y sont
+#      toujours >= 0 apres clamping des entrees). Les ecarts observes face a
+#      cbrt sont de l'ordre de 1.0e-16 a 1.0e-15 selon les cas et la libm,
+#      SANS borne portable garantie ; les tests utilisent 1.0e-9. L'inverse
+#      okLabToSRGB n'utilise aucune racine cubique (cubes explicites
+#      l_ * l_ * l_), comme le Swift.
+#   3. math.min_float / math.max_float propagent NaN, contrairement aux
+#      min/max du Swift : tous les gardes is_finite du Swift sont donc
+#      reproduits AVANT tout min/max (clamp01, finiteOrZero), si bien
+#      qu'aucun NaN n'atteint les min/max — meme semantique que le Swift.
+#   4. TOM n'a ni parametres par defaut ni def imbriquee : concentricRadius
+#      prend minPt explicitement (4.0 reproduit le defaut du Swift) et
+#      relativeLuminance reutilise sRGBToLinear, dont le corps est
+#      identique au linearize imbrique du Swift.
+#   5. TOM expose les champs d'un struct pub et permet leur mutation sur une
+#      liaison mut, contrairement au public let Swift. themeInit assainit le
+#      scale et radius le re-assainit a chaque appel : une construction ou
+#      mutation directe ne peut donc pas fausser le rayon calcule. La lecture
+#      directe du champ brut radiusScale reste hors du contrat v1.
+#
+# Conventions TOM respectees : indentation 4 espaces, pas d'accolades ni
+# de ';', littéraux flottants a partie fractionnaire obligatoire, pas de
+# ternaire (if/else a blocs), concat a exactement 2 arguments.
+
+import std.math
+
+# --- Couleurs (miroir de SIMD3<Float> / SIMD4<Float>) ------------------------
+
+pub struct RGB:
+    x: Float
+    y: Float
+    z: Float
+
+pub struct RGBA:
+    x: Float
+    y: Float
+    z: Float
+    w: Float
+
+# --- Theme minimal (v1 : radiusScale seul, voir limite v1 en tete) -----------
+
+pub struct Theme:
+    radiusScale: Float
+
+# --- Gardes fidèles au Swift ---------------------------------------------------
+
+# Miroir de « c.isFinite ? max(0, min(1, c)) : 0 ». Le garde is_finite passe
+# AVANT le min/max (ecart 3) : math.min_float/max_float propagent NaN.
+def clamp01(v: Float) -> Float:
+    if math.is_finite(v) == false:
+        return 0.0
+    return math.max_float(0.0, math.min_float(1.0, v))
+
+# Miroir de « x.isFinite ? x : 0 ».
+def finiteOrZero(v: Float) -> Float:
+    if math.is_finite(v):
+        return v
+    return 0.0
+
+# --- Conversion sRGB <-> lineaire ------------------------------------------------
+
+# Miroir de OKLab.sRGBToLinear (prive dans le Swift).
+def sRGBToLinear(c: Float) -> Float:
+    let clamped = clamp01(c)
+    if clamped <= 0.04045:
+        return clamped / 12.92
+    return pow((clamped + 0.055) / 1.055, 2.4)
+
+# Miroir de OKLab.linearToSRGB (prive dans le Swift).
+def linearToSRGB(c: Float) -> Float:
+    let clamped = clamp01(c)
+    if clamped <= 0.0031308:
+        return 12.92 * clamped
+    return 1.055 * pow(clamped, 1.0 / 2.4) - 0.055
+
+# --- OKLab ------------------------------------------------------------------------
+
+# Miroir de OKLab.sRGBToOKLab. Le Swift utilise cbrtf(max(0, l)) ; TOM n'a pas
+# de cbrt dans le prelude, d'ou pow(x, 1.0/3.0) sur x >= 0 (ecart 2).
+pub def sRGBToOKLab(rgb: RGB) -> RGB:
+    let r = sRGBToLinear(rgb.x)
+    let g = sRGBToLinear(rgb.y)
+    let b = sRGBToLinear(rgb.z)
+
+    let l = 0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b
+    let m = 0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b
+    let s = 0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b
+
+    let l_ = pow(math.max_float(0.0, l), 1.0 / 3.0)
+    let m_ = pow(math.max_float(0.0, m), 1.0 / 3.0)
+    let s_ = pow(math.max_float(0.0, s), 1.0 / 3.0)
+
+    let L = 0.2104542553 * l_ + 0.7936177850 * m_ - 0.0040720468 * s_
+    let A = 1.9779984951 * l_ - 2.4285922050 * m_ + 0.4505937099 * s_
+    let B = 0.0259040371 * l_ + 0.7827717662 * m_ - 0.8086757660 * s_
+    return RGB(L, A, B)
+
+# Miroir de OKLab.okLabToSRGB. Les composantes non finies de lab sont
+# remplacees par 0 AVANT les calculs (finiteOrZero), comme le Swift.
+pub def okLabToSRGB(lab: RGB) -> RGB:
+    let L = finiteOrZero(lab.x)
+    let a = finiteOrZero(lab.y)
+    let bk = finiteOrZero(lab.z)
+    let l_ = L + 0.3963377774 * a + 0.2158037573 * bk
+    let m_ = L - 0.1055613458 * a - 0.0638541728 * bk
+    let s_ = L - 0.0894841775 * a - 1.2914855480 * bk
+
+    let l = l_ * l_ * l_
+    let m = m_ * m_ * m_
+    let s = s_ * s_ * s_
+
+    let r = 4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s
+    let g = -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s
+    let b = -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s
+
+    return RGB(linearToSRGB(r), linearToSRGB(g), linearToSRGB(b))
+
+# --- Interpolation perceptuelle --------------------------------------------------
+
+# Miroir de OKLab.lerpRGB : t est clampe dans [0, 1] (non fini -> 0) ; aux
+# bornes t <= 0 / t >= 1 on rend l'extremite clampee composante par composante,
+# sans passer par OKLab — exactement comme le Swift.
+pub def lerpRGB(a: RGB, b: RGB, rawT: Float) -> RGB:
+    let t = clamp01(rawT)
+    if t <= 0.0:
+        return RGB(clamp01(a.x), clamp01(a.y), clamp01(a.z))
+    if t >= 1.0:
+        return RGB(clamp01(b.x), clamp01(b.y), clamp01(b.z))
+    let la = sRGBToOKLab(a)
+    let lb = sRGBToOKLab(b)
+    # Miroir de « la + (lb - la) * t » (operations SIMD3 composante par composante).
+    let mx = la.x + (lb.x - la.x) * t
+    let my = la.y + (lb.y - la.y) * t
+    let mz = la.z + (lb.z - la.z) * t
+    return okLabToSRGB(RGB(mx, my, mz))
+
+# Miroir de OKLab.lerpRGBA : RGB interpole en OKLab via lerpRGB (le t deja
+# clampe est repasse, double clamping idempotent comme dans le Swift), alpha
+# interpole lineairement apres clamping des deux alphas.
+pub def lerpRGBA(a: RGBA, b: RGBA, rawT: Float) -> RGBA:
+    let t = clamp01(rawT)
+    let rgb = lerpRGB(RGB(a.x, a.y, a.z), RGB(b.x, b.y, b.z), t)
+    let aw = clamp01(a.w)
+    let bw = clamp01(b.w)
+    return RGBA(rgb.x, rgb.y, rgb.z, aw + (bw - aw) * t)
+
+# Miroir de OKLab.shiftLightness : decale L en conservant a/b dans le calcul
+# OKLab et en assainissant alpha. deltaL non fini -> 0 ; L cible est clampé
+# dans [0, 1]. Le clipping de gamut lors du retour sRGB peut ensuite modifier
+# le L, la teinte et la chroma FINALES (cas corail documenté dans les tests).
+# Le Swift mute lab.x ; TOM reconstruit le triplet (même calcul).
+pub def shiftLightness(rgba: RGBA, deltaL: Float) -> RGBA:
+    let lab = sRGBToOKLab(RGB(rgba.x, rgba.y, rgba.z))
+    let dL = finiteOrZero(deltaL)
+    let L2 = math.max_float(0.0, math.min_float(1.0, lab.x + dL))
+    let rgb = okLabToSRGB(RGB(L2, lab.y, lab.z))
+    let aw = clamp01(rgba.w)
+    return RGBA(rgb.x, rgb.y, rgb.z, aw)
+
+# --- WCAG 2.1 ----------------------------------------------------------------------
+
+# Miroir de Theme.relativeLuminance. Le Swift definit un linearize imbrique de
+# corps identique a sRGBToLinear (ecart 4 : pas de def imbriquee en TOM).
+# L'alpha est ignore, comme dans le Swift.
+pub def relativeLuminance(c: RGBA) -> Float:
+    return 0.2126 * sRGBToLinear(c.x) + 0.7152 * sRGBToLinear(c.y) + 0.0722 * sRGBToLinear(c.z)
+
+# Miroir de Theme.contrastRatio : ratio dans [1, 21] entre deux couleurs sRGB
+# opaques. la / lb sont toujours finies (entrees clampees), donc
+# math.max_float / math.min_float ne rencontrent jamais NaN ici.
+pub def contrastRatio(a: RGBA, b: RGBA) -> Float:
+    let la = relativeLuminance(a)
+    let lb = relativeLuminance(b)
+    return (math.max_float(la, lb) + 0.05) / (math.min_float(la, lb) + 0.05)
+
+# Miroir de Theme.accessibleForeground : blanc pur ou encre profonde selon le
+# meilleur contraste sur background. « >= » : en cas d'egalite stricte des
+# deux ratios, le blanc l'emporte (comme le Swift).
+pub def accessibleForeground(background: RGBA) -> RGBA:
+    let white = RGBA(1.0, 1.0, 1.0, 1.0)
+    let ink = RGBA(0.04, 0.05, 0.07, 1.0)
+    if contrastRatio(white, background) >= contrastRatio(ink, background):
+        return white
+    return ink
+
+# --- Rayons -------------------------------------------------------------------------
+
+# Miroir de Theme.init pour le seul champ porte en v1 : radiusScale est clampe
+# dans [0, 2.5], non fini -> 1.0 (le Swift fait de meme dans son init).
+pub def themeInit(radiusScale: Float) -> Theme:
+    if math.is_finite(radiusScale) == false:
+        return Theme(1.0)
+    return Theme(math.max_float(0.0, math.min_float(2.5, radiusScale)))
+
+# Miroir de Theme.radius (methode d'instance dans le Swift, d'ou le Theme en
+# parametre) : basePt non fini ou <= 0 -> 0, sinon max(0, basePt * radiusScale).
+pub def radius(t: Theme, basePt: Float) -> Float:
+    if math.is_finite(basePt) == false or basePt <= 0.0:
+        return 0.0
+    # Les champs TOM sont publics/mutables : on réapplique l'invariant de
+    # Theme.init au point d'usage plutôt que de faire confiance au champ brut.
+    let scale = themeInit(t.radiusScale).radiusScale
+    return math.max_float(0.0, basePt * scale)
+
+# Miroir de Theme.concentricRadius (statique dans le Swift). minPt est passe
+# explicitement : 4.0 reproduit la valeur par defaut du Swift (ecart 4).
+# safeMin / safeInset ne clamps que par le bas (max(0, ...)), comme le Swift.
+pub def concentricRadius(outerPt: Float, insetPt: Float, minPt: Float) -> Float:
+    let mut safeMin = 0.0
+    if math.is_finite(minPt):
+        safeMin = math.max_float(0.0, minPt)
+    if math.is_finite(outerPt) == false:
+        return safeMin
+    let mut safeInset = 0.0
+    if math.is_finite(insetPt):
+        safeInset = math.max_float(0.0, insetPt)
+    return math.max_float(safeMin, outerPt - safeInset)

@@ -1,0 +1,226 @@
+import std.json
+import std.text
+import chaines
+
+# sse.tom — lecture des réponses au format OpenAI (flux SSE ou complète).
+# Aucune dépendance à l'interface : testable seul, comme SseParse.java.
+#
+# Un « morceau » est ce qu'apporte une ligne « data: {...} » : du texte, un
+# raisonnement (certains modèles), une raison de fin, ou une erreur. Les
+# champs absents valent « » côté TOM (plutôt que null côté Java) ; le
+# champ « valide » dit si la ligne a pu être lue comme du JSON.
+
+pub struct Morceau:
+    contenu: String
+    raisonnement: String
+    fin: String
+    erreur: String
+    valide: Bool
+
+pub pure def morceau_vide() -> Morceau:
+    return Morceau("", "", "", "", false)
+
+# Lit la charge utile JSON d'un événement SSE.
+pub pure def lire(texte: String) -> Morceau:
+    match json.parse(texte):
+        Ok(v):
+            return lire_valeur(v)
+        Err(_):
+            return morceau_vide()
+
+pub pure def lire_valeur(v: json.JsonValue) -> Morceau:
+    let mut m = Morceau("", "", "", "", true)
+    match json.get(v, "error"):
+        Some(e):
+            m.erreur = texte_erreur(e)
+        None:
+            m.erreur = ""
+    match elements_de(v):
+        _:
+            m = m
+    let choix = elements_choix(v)
+    if array_len[json.JsonValue](choix) > 0:
+        m = lire_choix(choix[0], m)
+    return m
+
+# Les « choices » d'un événement, quel que soit leur emballage.
+pure def elements_choix(v: json.JsonValue) -> Array[json.JsonValue]:
+    let mut out = array_new[json.JsonValue]()
+    match json.get(v, "choices"):
+        Some(c):
+            out = sous_elements(c)
+        None:
+            out = array_new[json.JsonValue]()
+    return out
+
+pure def lire_choix(choix: json.JsonValue, m: Morceau) -> Morceau:
+    let mut out = m
+    out.fin = texte_de(choix, "finish_reason")
+    let delta = delta_de(choix)
+    out.contenu = contenu_de(delta)
+    let raisonnement = texte_de(delta, "reasoning_content")
+    if raisonnement != "":
+        out.raisonnement = raisonnement
+    else:
+        out.raisonnement = texte_de(delta, "reasoning")
+    return out
+
+pure def delta_de(choix: json.JsonValue) -> json.JsonValue:
+    let mut out = json.Null
+    match json.get(choix, "delta"):
+        Some(d):
+            out = d
+        None:
+            match json.get(choix, "message"):
+                Some(d2):
+                    out = d2
+                None:
+                    out = json.Null
+    return out
+
+# Le contenu est d'ordinaire une chaîne ; certains fournisseurs renvoient
+# une liste de parties {type: text, text: ...}.
+pure def contenu_de(delta: json.JsonValue) -> String:
+    let mut out = ""
+    match json.get(delta, "content"):
+        Some(c):
+            out = texte_contenu(c)
+        None:
+            out = ""
+    return out
+
+pure def texte_contenu(c: json.JsonValue) -> String:
+    match c:
+        Text(t):
+            return t
+        List(parties):
+            let mut out = ""
+            let mut i = 0
+            while i < array_len[json.JsonValue](parties):
+                out = concat(out, texte_de(parties[i], "text"))
+                i = i + 1
+            return out
+        _:
+            return ""
+
+# Chaîne d'un champ, ou "" s'il est absent ou d'un autre type.
+pub pure def texte_de(v: json.JsonValue, cle: String) -> String:
+    let mut out = ""
+    match json.get(v, cle):
+        Some(x):
+            out = texte_valeur(x)
+        None:
+            out = ""
+    return out
+
+pure def texte_valeur(x: json.JsonValue) -> String:
+    match x:
+        Text(t):
+            return t
+        _:
+            return ""
+
+pub pure def entier_de(v: json.JsonValue, cle: String) -> Option[Int]:
+    let mut out: Option[Int] = None
+    match json.get(v, cle):
+        Some(x):
+            out = json.as_int(x)
+        None:
+            out = None
+    return out
+
+pure def texte_erreur(e: json.JsonValue) -> String:
+    match e:
+        Text(t):
+            return t
+        _:
+            let m = texte_de(e, "message")
+            if m == "":
+                return json.stringify(e)
+            return m
+
+# Identifiants de modèles d'une réponse GET /models, sans doublon,
+# préfixe Google « models/ » retiré.
+pub pure def ids_modeles(texte: String) -> Array[String]:
+    match json.parse(texte):
+        Ok(v):
+            return ids_de(v)
+        Err(_):
+            return array_new[String]()
+
+# Les modèles sont soit un tableau nu, soit l'objet {data: [...]}.
+pure def elements_de(v: json.JsonValue) -> Array[json.JsonValue]:
+    match v:
+        List(xs):
+            return xs
+        _:
+            let mut out = array_new[json.JsonValue]()
+            match json.get(v, "data"):
+                Some(data):
+                    out = sous_elements(data)
+                None:
+                    out = array_new[json.JsonValue]()
+            return out
+
+pure def sous_elements(data: json.JsonValue) -> Array[json.JsonValue]:
+    match data:
+        List(ys):
+            return ys
+        _:
+            return array_new[json.JsonValue]()
+
+pure def ids_de(v: json.JsonValue) -> Array[String]:
+    let brut = elements_de(v)
+    let mut out = array_new[String]()
+    let mut i = 0
+    while i < array_len[json.JsonValue](brut):
+        let id = texte_de(brut[i], "id")
+        if id != "":
+            let net = sans_prefixe(id)
+            if not dedans(out, net):
+                out = array_push[String](out, net)
+        i = i + 1
+    return out
+
+pure def sans_prefixe(id: String) -> String:
+    if chaines.trouve(id, "models/", 0) == 0:
+        return chaines.depuis(id, 7)
+    return id
+
+pure def dedans(liste: Array[String], valeur: String) -> Bool:
+    let mut i = 0
+    while i < array_len[String](liste):
+        if liste[i] == valeur:
+            return true
+        i = i + 1
+    return false
+
+# Réflexion séparée du texte : certains modèles écrivent leur raisonnement
+# entre balises think au début de la réponse. Miroir de
+# SseParse.separerReflexion : tant que la balise d'ouverture n'est pas
+# complète, on n'affiche rien (sinon l'écran montrerait « <thi »).
+pub struct Reflexion:
+    reflexion: String
+    reponse: String
+
+pub pure def ouvrir_balise() -> String:
+    return "think"
+
+pub pure def fermer_balise() -> String:
+    return "think"
+
+pub pure def separer_reflexion(brut: String) -> Reflexion:
+    let t = chaines.nettoie(brut)
+    let ouvre = ouvrir_balise()
+    let ferme = fermer_balise()
+    if not text.starts_with(t, ouvre):
+        if byte_len(t) > 0 and text.starts_with(ouvre, t):
+            return Reflexion("", "")
+        return Reflexion("", brut)
+    let debut = byte_len(ouvre)
+    let f = chaines.trouve(t, ferme, debut)
+    if f < 0:
+        return Reflexion(chaines.nettoie(chaines.depuis(t, debut)), "")
+    let refl = chaines.nettoie(chaines.sous(t, debut, f))
+    let rep = chaines.nettoie(chaines.depuis(t, f + byte_len(ferme)))
+    return Reflexion(refl, rep)

@@ -1,0 +1,125 @@
+import affichage.ansi
+import affichage.rendu
+import noyau.arguments
+import noyau.chaines
+import noyau.sse
+import noyau.markdown
+import noyau.conversation
+import noyau.erreurs
+import noyau.fournisseurs
+
+# tests_noyau.tom — contrôles unitaires du noyau, lancés par « tomc test . ».
+# Chaque fonction est un cas : elle échoue par assert, réussit en rendant
+# la main. Les oracles sont ceux de ChatIA 2.0 (voir verif.tom pour la
+# vérification de bout en bout, réseau compris).
+
+pub def test_chaines_lignes():
+    let l = chaines.lignes("a\nb\r\nc")
+    assert(array_len[String](l) == 3, "trois lignes")
+    assert(l[1] == "b", "retour chariot retiré")
+
+pub def test_chaines_remplace_utf8():
+    # Un remplacement ne doit jamais couper une séquence UTF-8.
+    assert(chaines.remplace("héllo", "l", "L") == "héLLo", "héllo -> héLLo")
+    assert(chaines.remplace("a\r\nb", "\r\n", "\n") == "a\nb", "fins de ligne")
+
+pub def test_chaines_espaces():
+    assert(chaines.espaces_simplifies("a   b\n c ") == "a b c", "espaces simplifiés")
+    assert(chaines.sous_frontiere("héllo", 0, 2) == "h", "coupe sur frontière")
+
+pub def test_sse_morceau():
+    let m = sse.lire("{\"choices\":[{\"delta\":{\"content\":\"Bonjour\"}}]}")
+    assert(m.valide, "JSON lu")
+    assert(m.contenu == "Bonjour", "contenu")
+
+pub def test_sse_erreur():
+    let m = sse.lire("{\"error\":{\"message\":\"quota\"}}")
+    assert(m.erreur == "quota", "erreur imbriquée")
+
+pub def test_sse_reflexion():
+    let r = sse.separer_reflexion(concat(sse.ouvrir_balise(),
+        concat("je pense", concat(sse.fermer_balise(), "la réponse"))))
+    assert(r.reflexion == "je pense", "réflexion")
+    assert(r.reponse == "la réponse", "réponse")
+
+pub def test_markdown_blocs():
+    let blocs = markdown.decouper("# T\n\ntexte\n\n- p\n\n```tom\nx\n```\n")
+    assert(array_len[markdown.Bloc](blocs) == 4, "quatre blocs")
+    assert(blocs[0].type_bloc == markdown.Titre, "titre")
+    assert(blocs[0].texte == "T", "texte du titre")
+    assert(blocs[2].type_bloc == markdown.Puce, "puce")
+    assert(blocs[3].marque == "tom", "langage du bloc de code")
+
+pub def test_markdown_en_ligne():
+    let traits = markdown.en_ligne("du **gras** et du `code`")
+    assert(array_len[markdown.MorceauLigne](traits) == 4, "quatre morceaux")
+    assert(traits[1].style == markdown.style_gras(), "gras")
+
+pub def test_conversation_aller_retour():
+    let c = conversation.titrer(conversation.ajouter(conversation.neuve("x", "general"),
+        conversation.message("user", "Bonjour")))
+    assert(c.titre == "Bonjour", "titre")
+    match conversation.de_json(conversation.en_json(c)):
+        Some(c2):
+            assert(c2.id == "x", "identifiant")
+            assert(conversation.nombre_messages(c2) == 1, "un message")
+        None:
+            assert(false, "relecture")
+
+pub def test_conversation_pour_modele():
+    let m = conversation.message("user", "voici")
+    assert(conversation.pour_modele(m) == "voici", "sans fichier")
+    let mut f = conversation.message("user", "")
+    f.fichier_nom = "n.txt"
+    f.fichier_texte = "contenu"
+    assert(chaines.contient(conversation.pour_modele(f), "n.txt"), "fichier joint")
+
+pub def test_erreurs_delai():
+    assert(erreurs.delai("42", "") == 42, "entête")
+    assert(erreurs.delai("", "try again in 30s") == 30, "corps")
+    assert(erreurs.delai("", "retry after 2m") == 120, "minutes")
+    assert(erreurs.delai("", "aucun") == 0, "aucun délai")
+
+pub def test_erreurs_http():
+    let groq = fournisseurs.de("groq")
+    assert(erreurs.http(groq, "m", 429, "", "10").attente == 10, "délai repris")
+    assert(erreurs.http(groq, "m", 401, "", "").action == erreurs.Cle, "401 -> clé")
+    assert(erreurs.http(groq, "m", 413, "", "").action == erreurs.Modele, "413 -> modèle")
+
+pub def test_fournisseurs_nom_court():
+    assert(fournisseurs.nom_court("z-ai/glm-5.3:free") == "glm-5.3", "nom court")
+    assert(fournisseurs.de("inconnu").id == fournisseurs.decouverte(), "repli Découverte")
+
+pub def test_arguments_premier():
+    # Le premier argument est l'indice 0 : une lecture démarrant à 1 le
+    # sautait, et « --essai » placé en tête partait sur le vrai fournisseur.
+    let a = ["--essai", "8765", "--dossier", "/tmp/x"]
+    assert(arguments.valeur(a, "--essai", "") == "8765", "drapeau en tête")
+    assert(arguments.valeur(a, "--dossier", "") == "/tmp/x", "dernier couple")
+    assert(arguments.present(a, "--essai"), "drapeau présent")
+
+pub def test_arguments_absents():
+    let a = ["--verif"]
+    assert(arguments.valeur(a, "--port", "8765") == "8765", "défaut")
+    assert(arguments.valeur(a, "--verif", "8765") == "8765", "drapeau sans valeur")
+    assert(not arguments.present(a, "--essai"), "absent")
+    assert(arguments.valeur([], "--x", "d") == "d", "liste vide")
+
+pub def test_arguments_valeur_ambigue():
+    # La valeur n'est jamais confondue avec un drapeau suivant.
+    let a = ["--dossier", "--essai", "1"]
+    assert(arguments.valeur(a, "--dossier", "") == "--essai", "valeur brute")
+    assert(arguments.valeur(a, "--essai", "") == "1", "couple suivant")
+
+pub def test_ansi_sans_sequences():
+    # Les accents traversent la découpe intacts : la copie se fait par plages
+    # d'octets, jamais octet par octet (sinon « ê » devient deux octets nus).
+    let brut = concat(rendu.sequence("2m"), concat("prêt · 0 messages", rendu.sequence("0m")))
+    assert(ansi.sans_sequences(brut) == "prêt · 0 messages", "accents préservés")
+    assert(ansi.sans_sequences("") == "", "vide")
+    assert(ansi.sans_sequences("sans séquence") == "sans séquence", "inchangé")
+    let choisi = concat(rendu.sequence("7m"), concat("▸ ligne", rendu.sequence("0m")))
+    assert(ansi.sans_sequences(choisi) == "▸ ligne", "ligne choisie")
+    # Séquence tronquée en fin de ligne : l'échappement seul disparaît.
+    let isole = concat("a", concat(rendu.echappement(), "b"))
+    assert(ansi.sans_sequences(isole) == "ab", "échappement isolé retiré")

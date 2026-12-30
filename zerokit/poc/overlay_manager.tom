@@ -1,0 +1,636 @@
+# overlay_manager.tom — port TOM de ZeroKitOverlayManager.swift
+# (OskarGroth/ZeroKit, Sources/ZeroKitCore/Input/ZeroKitOverlayManager.swift,
+# commit de référence d1960d9f5560425f554ef22cd322b2258c946773).
+#
+# Périmètre v1 : pile d'overlays, Z-order, présentations/fermetures, focus
+# sauvé et transféré, clic extérieur, Escape, avancer les ressorts, et
+# placement ancré du popover avec flipping/shrink/clamp/flèche.
+#
+# Écarts et adaptations v1 :
+#  1. Les méthodes mutating Swift deviennent des fonctions pures qui rendent
+#     un nouvel OverlayManager dans une struct de résultat. Les tuples Swift
+#     deviennent des structs ; les arguments par défaut ont des enveloppes
+#     *_defaut explicites.
+#  2. CGRect/CGSize sont flex_layout.Rect/Paire. CGRectGetMin/Max et contains
+#     standardisent les largeurs signées ; contains inclut le bord min et
+#     exclut le bord max. Une largeur/hauteur négative n'est PAS vide dans
+#     l'oracle CoreGraphics ; seul zéro l'est dans le domaine fini testé. Les
+#     cas NaN/infinis/null de CoreGraphics ne sont pas garantis bit-à-bit.
+#  3. CGPoint est réutilisé sous selection.Point : il n'existe pas encore de
+#     module géométrique commun sans créer un énième type Point local.
+#  4. Le ressort utilise les ajouts ress_apple/ress_animer/ress_snap/
+#     ress_step_reference/float32 de spring_1d.tom. L'ancien ress_step du PoC
+#     reste inchangé. float32 reproduit en TOM pur les conversions Float32 du
+#     Swift autour du stockage Double, y compris pour les branchements
+#     discrets (sous-pas, settling, suppression à 0.01). Les APIs gesture
+#     publiques du ressort ne sont pas portées : presentationSpring expose
+#     donc un sous-ensemble de l'API Swift.
+#  5. Le rendu, le hit-testing OS, VoiceOver et la restauration effective du
+#     focus restent chez l'hôte : ce module transporte les IDs et le Z minimal,
+#     exactement comme le Swift headless.
+#  6. Les quirks du source sont conservés : z réutilisable après vidage ;
+#     present(savedFocusID=None) conserve l'ancien focus ; dismissAll ne rend
+#     aucun focus ; fits ne teste que l'axe principal ; le clamp final ne
+#     réduit pas la taille et le plancher 48 peut déborder l'espace disponible.
+#  7. TOM n'a pas private(set) : stack reste public. Les fermetures internes
+#     fonctionnent par index (pas de seconde recherche par ID), et prochain_z
+#     utilise le vrai maximum même pour une pile construite manuellement.
+#     Les APIs qui prennent un id supposent néanmoins l'unicité produite par
+#     presenter, comme l'invariant du manager Swift.
+
+import flex_layout
+import selection
+import spring_1d
+
+# ---- Énumérations fermées en constantes Int ----
+
+pub def EDGE_BOTTOM() -> Int:
+    return 0
+
+pub def EDGE_TOP() -> Int:
+    return 1
+
+pub def EDGE_TRAILING() -> Int:
+    return 2
+
+pub def EDGE_LEADING() -> Int:
+    return 3
+
+pub def ALIGN_START() -> Int:
+    return 0
+
+pub def ALIGN_CENTER() -> Int:
+    return 1
+
+pub def ALIGN_END() -> Int:
+    return 2
+
+pub def KIND_MODAL() -> Int:
+    return 0
+
+pub def KIND_SHEET() -> Int:
+    return 1
+
+pub def KIND_POPOVER() -> Int:
+    return 2
+
+pub def KIND_DIALOG() -> Int:
+    return 3
+
+pub def KIND_TOAST() -> Int:
+    return 4
+
+pub def BASE_MODAL_Z_ORDER() -> Int:
+    return 2000
+
+pub def Z_ORDER_STRIDE() -> Int:
+    return 200
+
+# ---- Types ----
+
+pub struct EntreeOverlay:
+    id: String
+    kind: Int
+    base_z: Int
+    dismiss_outside: Bool
+    dismiss_escape: Bool
+    traps_focus: Bool
+    content_rect: flex_layout.Rect
+    saved_focus: Option[String]
+    spring: spring_1d.Ressort
+    is_dismissing: Bool
+
+pub struct OverlayManager:
+    stack: Array[EntreeOverlay]
+
+pub struct Placement:
+    rect: flex_layout.Rect
+    resolved_edge: Int
+    arrow_tip: selection.Point
+    available_size: flex_layout.Paire
+
+pub struct ResultatPresent:
+    manager: OverlayManager
+    entry: EntreeOverlay
+
+pub struct ResultatDismiss:
+    manager: OverlayManager
+    trouve: Bool
+    focus: Option[String]
+
+pub struct ResultatDismissTop:
+    manager: OverlayManager
+    trouve: Bool
+    id: String
+    focus: Option[String]
+
+pub struct ResultatPointeur:
+    manager: OverlayManager
+    consumed: Bool
+    dismissed_id: Option[String]
+    focus: Option[String]
+
+pub struct ResultatEscape:
+    manager: OverlayManager
+    handled: Bool
+    dismissed_id: Option[String]
+    focus: Option[String]
+
+pub struct ResultatStep:
+    manager: OverlayManager
+    actif: Bool
+
+# ---- Aides numériques, géométriques et Option ----
+
+def fmin(a: Float, b: Float) -> Float:
+    if a < b:
+        return a
+    return b
+
+def fmax(a: Float, b: Float) -> Float:
+    if a > b:
+        return a
+    return b
+
+def clamp(v: Float, lo: Float, hi: Float) -> Float:
+    return fmax(lo, fmin(hi, v))
+
+def min_x(r: flex_layout.Rect) -> Float:
+    return fmin(r.x, r.x + r.larg)
+
+def max_x(r: flex_layout.Rect) -> Float:
+    return fmax(r.x, r.x + r.larg)
+
+def min_y(r: flex_layout.Rect) -> Float:
+    return fmin(r.y, r.y + r.haut)
+
+def max_y(r: flex_layout.Rect) -> Float:
+    return fmax(r.y, r.y + r.haut)
+
+def mid_x(r: flex_layout.Rect) -> Float:
+    return (min_x(r) + max_x(r)) * 0.5
+
+def mid_y(r: flex_layout.Rect) -> Float:
+    return (min_y(r) + max_y(r)) * 0.5
+
+def rect_vide(r: flex_layout.Rect) -> Bool:
+    # Oracle CoreGraphics : les dimensions négatives sont standardisées et ne
+    # sont pas vides ; les dimensions nulles le sont.
+    if r.larg == 0.0:
+        return true
+    if r.haut == 0.0:
+        return true
+    return false
+
+def rect_contient(r: flex_layout.Rect, p: selection.Point) -> Bool:
+    if p.x < min_x(r):
+        return false
+    if p.x >= max_x(r):
+        return false
+    if p.y < min_y(r):
+        return false
+    if p.y >= max_y(r):
+        return false
+    return true
+
+def opt_bool(o: Option[Bool], defaut: Bool) -> Bool:
+    match o:
+        Some(v):
+            return v
+        None:
+            return defaut
+
+def opt_focus(o: Option[String], defaut: Option[String]) -> Option[String]:
+    match o:
+        Some(v):
+            return Some(v)
+        None:
+            return defaut
+
+# ---- Construction et accès à la pile ----
+
+pub def manager_neuf() -> OverlayManager:
+    return OverlayManager(array_new[EntreeOverlay]())
+
+pub def progress(e: EntreeOverlay) -> Float:
+    # Le getter Swift presentationSpring.position convertit positionD en
+    # Float32 avant le clamp Float32.
+    return clamp(spring_1d.float32(e.spring.position), 0.0, 1.0)
+
+pub def entree_neuve(id: String, kind: Int, base_z: Int, dismiss_outside: Bool, dismiss_escape: Bool, traps_focus: Bool, content_rect: flex_layout.Rect, saved_focus: Option[String], animated: Bool) -> EntreeOverlay:
+    let initial = 0.0
+    if animated == false:
+        let pret = spring_1d.ress_apple(0.22, 0.88, 1.0, 0.0005)
+        return EntreeOverlay(id, kind, base_z, dismiss_outside, dismiss_escape, traps_focus, content_rect, saved_focus, pret, false)
+    let ressort = spring_1d.ress_animer(spring_1d.ress_apple(0.22, 0.88, initial, 0.0005), 1.0)
+    return EntreeOverlay(id, kind, base_z, dismiss_outside, dismiss_escape, traps_focus, content_rect, saved_focus, ressort, false)
+
+def indice_premier(m: OverlayManager, id: String) -> Int:
+    let mut i = 0
+    while i < array_len[EntreeOverlay](m.stack):
+        if m.stack[i].id == id:
+            return i
+        i = i + 1
+    return -1
+
+def indice_dernier(m: OverlayManager, id: String) -> Int:
+    let mut i = array_len[EntreeOverlay](m.stack) - 1
+    while i >= 0:
+        if m.stack[i].id == id:
+            return i
+        i = i - 1
+    return -1
+
+def indice_top_actif(m: OverlayManager) -> Int:
+    let mut i = array_len[EntreeOverlay](m.stack) - 1
+    while i >= 0:
+        if m.stack[i].is_dismissing == false:
+            return i
+        i = i - 1
+    return -1
+
+def indice_top_modal(m: OverlayManager) -> Int:
+    let mut i = array_len[EntreeOverlay](m.stack) - 1
+    while i >= 0:
+        let e = m.stack[i]
+        if e.is_dismissing == false:
+            if e.traps_focus:
+                return i
+        i = i - 1
+    return -1
+
+def retirer(a: Array[EntreeOverlay], idx: Int) -> Array[EntreeOverlay]:
+    let mut r = array_new[EntreeOverlay]()
+    let mut i = 0
+    while i < array_len[EntreeOverlay](a):
+        if i != idx:
+            r = array_push[EntreeOverlay](r, a[i])
+        i = i + 1
+    return r
+
+def prochain_z(a: Array[EntreeOverlay]) -> Int:
+    if array_len[EntreeOverlay](a) == 0:
+        return BASE_MODAL_Z_ORDER()
+    let mut maximum = a[0].base_z
+    let mut i = 1
+    while i < array_len[EntreeOverlay](a):
+        if a[i].base_z > maximum:
+            maximum = a[i].base_z
+        i = i + 1
+    return maximum + Z_ORDER_STRIDE()
+
+pub def has_any_overlay(m: OverlayManager) -> Bool:
+    return array_len[EntreeOverlay](m.stack) != 0
+
+pub def has_active_modal(m: OverlayManager) -> Bool:
+    return indice_top_modal(m) >= 0
+
+pub def top_active(m: OverlayManager) -> Option[EntreeOverlay]:
+    let idx = indice_top_actif(m)
+    if idx < 0:
+        return None
+    return Some(m.stack[idx])
+
+pub def top_modal(m: OverlayManager) -> Option[EntreeOverlay]:
+    let idx = indice_top_modal(m)
+    if idx < 0:
+        return None
+    return Some(m.stack[idx])
+
+pub def active_modal_min_z_order(m: OverlayManager) -> Option[Int]:
+    let idx = indice_top_modal(m)
+    if idx < 0:
+        return None
+    return Some(m.stack[idx].base_z)
+
+pub def contient_id(m: OverlayManager, id: String) -> Bool:
+    let mut i = 0
+    while i < array_len[EntreeOverlay](m.stack):
+        let e = m.stack[i]
+        if e.id == id:
+            if e.is_dismissing == false:
+                return true
+        i = i + 1
+    return false
+
+pub def entree_id(m: OverlayManager, id: String) -> Option[EntreeOverlay]:
+    let idx = indice_dernier(m, id)
+    if idx < 0:
+        return None
+    return Some(m.stack[idx])
+
+# ---- present ----
+
+pub def presenter(m: OverlayManager, id: String, kind: Int, saved_focus: Option[String], dismiss_outside: Option[Bool], dismiss_escape: Option[Bool], traps_focus: Option[Bool], animated: Bool) -> ResultatPresent:
+    let idx = indice_premier(m, id)
+    if idx >= 0:
+        let ancien = m.stack[idx]
+        let sans = retirer(m.stack, idx)
+        let outside = opt_bool(dismiss_outside, ancien.dismiss_outside)
+        let escape = opt_bool(dismiss_escape, ancien.dismiss_escape)
+        let traps = opt_bool(traps_focus, ancien.traps_focus)
+        let focus = opt_focus(saved_focus, ancien.saved_focus)
+        let mut rafraichie = entree_neuve(id, kind, prochain_z(sans), outside, escape, traps, ancien.content_rect, focus, animated)
+        if animated:
+            let ressort = spring_1d.ress_animer(ancien.spring, 1.0)
+            rafraichie.spring = ressort
+        let pile = array_push[EntreeOverlay](sans, rafraichie)
+        return ResultatPresent(OverlayManager(pile), rafraichie)
+    let mut outside_defaut = false
+    if kind == KIND_POPOVER():
+        outside_defaut = true
+    if kind == KIND_MODAL():
+        outside_defaut = true
+    if kind == KIND_SHEET():
+        outside_defaut = true
+    let mut escape_defaut = true
+    let mut traps_defaut = true
+    if kind == KIND_TOAST():
+        escape_defaut = false
+        traps_defaut = false
+    let outside = opt_bool(dismiss_outside, outside_defaut)
+    let escape = opt_bool(dismiss_escape, escape_defaut)
+    let traps = opt_bool(traps_focus, traps_defaut)
+    let rect_zero = flex_layout.Rect(0.0, 0.0, 0.0, 0.0)
+    let nouvelle = entree_neuve(id, kind, prochain_z(m.stack), outside, escape, traps, rect_zero, saved_focus, animated)
+    let pile = array_push[EntreeOverlay](m.stack, nouvelle)
+    return ResultatPresent(OverlayManager(pile), nouvelle)
+
+pub def presenter_defaut(m: OverlayManager, id: String, kind: Int, saved_focus: Option[String], animated: Bool) -> ResultatPresent:
+    return presenter(m, id, kind, saved_focus, None, None, None, animated)
+
+# ---- updateContentRect / dismiss ----
+
+pub def mettre_a_jour_rect(m: OverlayManager, id: String, rect: flex_layout.Rect) -> OverlayManager:
+    let idx = indice_dernier(m, id)
+    if idx < 0:
+        return m
+    let mut pile = m.stack
+    pile[idx].content_rect = rect
+    return OverlayManager(pile)
+
+def fermer_index(m: OverlayManager, idx: Int, animated: Bool) -> ResultatDismiss:
+    let top_modal_idx = indice_top_modal(m)
+    let mut focus_rendu: Option[String] = None
+    if idx == top_modal_idx:
+        focus_rendu = m.stack[idx].saved_focus
+    let mut pile = m.stack
+    if pile[idx].traps_focus:
+        if idx != top_modal_idx:
+            let mut j = idx + 1
+            while j < array_len[EntreeOverlay](pile):
+                let au_dessus = pile[j]
+                if au_dessus.is_dismissing == false:
+                    if au_dessus.traps_focus:
+                        pile[j].saved_focus = pile[idx].saved_focus
+                        j = array_len[EntreeOverlay](pile)
+                    else:
+                        j = j + 1
+                else:
+                    j = j + 1
+    if animated:
+        pile[idx].is_dismissing = true
+        pile[idx].spring = spring_1d.ress_animer(pile[idx].spring, 0.0)
+        return ResultatDismiss(OverlayManager(pile), true, focus_rendu)
+    let apres = retirer(pile, idx)
+    return ResultatDismiss(OverlayManager(apres), true, focus_rendu)
+
+pub def fermer(m: OverlayManager, id: String, animated: Bool) -> ResultatDismiss:
+    let idx = indice_dernier(m, id)
+    if idx < 0:
+        return ResultatDismiss(m, false, None)
+    return fermer_index(m, idx, animated)
+
+pub def fermer_top(m: OverlayManager, animated: Bool) -> ResultatDismissTop:
+    let idx = indice_top_actif(m)
+    if idx < 0:
+        return ResultatDismissTop(m, false, "", None)
+    let id = m.stack[idx].id
+    let d = fermer_index(m, idx, animated)
+    return ResultatDismissTop(d.manager, d.trouve, id, d.focus)
+
+pub def fermer_tout(m: OverlayManager, animated: Bool) -> OverlayManager:
+    if animated == false:
+        return OverlayManager(array_new[EntreeOverlay]())
+    let mut pile = array_new[EntreeOverlay]()
+    let mut i = 0
+    while i < array_len[EntreeOverlay](m.stack):
+        let mut e = m.stack[i]
+        e.is_dismissing = true
+        e.spring = spring_1d.ress_animer(e.spring, 0.0)
+        pile = array_push[EntreeOverlay](pile, e)
+        i = i + 1
+    return OverlayManager(pile)
+
+# ---- Pointer / Escape ----
+
+pub def pointe_enfonce(m: OverlayManager, p: selection.Point, animated: Bool) -> ResultatPointeur:
+    let idx = indice_top_modal(m)
+    if idx < 0:
+        return ResultatPointeur(m, false, None, None)
+    let top = m.stack[idx]
+    if rect_vide(top.content_rect) == false:
+        if rect_contient(top.content_rect, p):
+            return ResultatPointeur(m, false, None, None)
+    if top.dismiss_outside:
+        let d = fermer_index(m, idx, animated)
+        return ResultatPointeur(d.manager, true, Some(top.id), d.focus)
+    return ResultatPointeur(m, true, None, None)
+
+pub def echap(m: OverlayManager, animated: Bool) -> ResultatEscape:
+    let mut i = array_len[EntreeOverlay](m.stack) - 1
+    while i >= 0:
+        let e = m.stack[i]
+        if e.is_dismissing == false:
+            if e.dismiss_escape:
+                let d = fermer_index(m, i, animated)
+                return ResultatEscape(d.manager, true, Some(e.id), d.focus)
+            if e.traps_focus:
+                return ResultatEscape(m, true, None, None)
+        i = i - 1
+    return ResultatEscape(m, false, None, None)
+
+# ---- step ----
+
+pub def avancer(m: OverlayManager, dt: Float, reduce_motion: Bool) -> ResultatStep:
+    let mut pile = array_new[EntreeOverlay]()
+    let mut any_active = false
+    let mut i = 0
+    while i < array_len[EntreeOverlay](m.stack):
+        let mut e = m.stack[i]
+        if reduce_motion:
+            let cible = 1.0
+            if e.is_dismissing:
+                e.spring = spring_1d.ress_snap(e.spring, 0.0)
+            else:
+                e.spring = spring_1d.ress_snap(e.spring, cible)
+        else:
+            let st = spring_1d.ress_step_reference(e.spring, dt)
+            e.spring = st.ressort
+            if st.actif:
+                any_active = true
+        if e.is_dismissing:
+            # Swift compare le getter Float32 position à la constante Float32
+            # 0.01, pas positionD binary64 à un double 0.01.
+            if spring_1d.float32(e.spring.position) <= spring_1d.float32(0.01):
+                i = i + 1
+            else:
+                pile = array_push[EntreeOverlay](pile, e)
+                i = i + 1
+        else:
+            pile = array_push[EntreeOverlay](pile, e)
+            i = i + 1
+    return ResultatStep(OverlayManager(pile), any_active)
+
+# ---- Placement ancré du popover ----
+
+def aligned_x(anchor: flex_layout.Rect, viewport: flex_layout.Paire, alignment: Int, width: Float, inset: Float) -> Float:
+    let mut raw = mid_x(anchor) - width * 0.5
+    if alignment == ALIGN_START():
+        raw = min_x(anchor)
+    if alignment == ALIGN_END():
+        raw = max_x(anchor) - width
+    return fmax(inset, fmin(fmax(inset, viewport.larg - width - inset), raw))
+
+def aligned_y(anchor: flex_layout.Rect, viewport: flex_layout.Paire, alignment: Int, height: Float, inset: Float) -> Float:
+    let mut raw = mid_y(anchor) - height * 0.5
+    if alignment == ALIGN_START():
+        raw = min_y(anchor)
+    if alignment == ALIGN_END():
+        raw = max_y(anchor) - height
+    return fmax(inset, fmin(fmax(inset, viewport.haut - height - inset), raw))
+
+def available_space(edge: Int, anchor: flex_layout.Rect, viewport: flex_layout.Paire, gap: Float, inset: Float, avail_w: Float, avail_h: Float) -> flex_layout.Paire:
+    if edge == EDGE_BOTTOM():
+        let h = fmax(1.0, (viewport.haut - inset) - (max_y(anchor) + gap))
+        return flex_layout.Paire(avail_w, h)
+    if edge == EDGE_TOP():
+        let h = fmax(1.0, (min_y(anchor) - gap) - inset)
+        return flex_layout.Paire(avail_w, h)
+    if edge == EDGE_TRAILING():
+        let w = fmax(1.0, (viewport.larg - inset) - (max_x(anchor) + gap))
+        return flex_layout.Paire(w, avail_h)
+    let w = fmax(1.0, (min_x(anchor) - gap) - inset)
+    return flex_layout.Paire(w, avail_h)
+
+def candidate_rect(edge: Int, anchor: flex_layout.Rect, viewport: flex_layout.Paire, alignment: Int, gap: Float, inset: Float, w: Float, h: Float) -> flex_layout.Rect:
+    if edge == EDGE_BOTTOM():
+        return flex_layout.Rect(aligned_x(anchor, viewport, alignment, w, inset), max_y(anchor) + gap, w, h)
+    if edge == EDGE_TOP():
+        return flex_layout.Rect(aligned_x(anchor, viewport, alignment, w, inset), min_y(anchor) - gap - h, w, h)
+    if edge == EDGE_TRAILING():
+        return flex_layout.Rect(max_x(anchor) + gap, aligned_y(anchor, viewport, alignment, h, inset), w, h)
+    return flex_layout.Rect(min_x(anchor) - gap - w, aligned_y(anchor, viewport, alignment, h, inset), w, h)
+
+def fits(r: flex_layout.Rect, edge: Int, viewport: flex_layout.Paire, inset: Float) -> Bool:
+    if edge == EDGE_BOTTOM():
+        return max_y(r) <= viewport.haut - inset
+    if edge == EDGE_TOP():
+        return min_y(r) >= inset
+    if edge == EDGE_TRAILING():
+        return max_x(r) <= viewport.larg - inset
+    return min_x(r) >= inset
+
+def ordre_edges(preferred: Int) -> Array[Int]:
+    let mut order = array_new[Int]()
+    if preferred == EDGE_TOP():
+        order = array_push[Int](order, EDGE_TOP())
+        order = array_push[Int](order, EDGE_BOTTOM())
+        order = array_push[Int](order, EDGE_TRAILING())
+        order = array_push[Int](order, EDGE_LEADING())
+        return order
+    if preferred == EDGE_TRAILING():
+        order = array_push[Int](order, EDGE_TRAILING())
+        order = array_push[Int](order, EDGE_LEADING())
+        order = array_push[Int](order, EDGE_BOTTOM())
+        order = array_push[Int](order, EDGE_TOP())
+        return order
+    if preferred == EDGE_LEADING():
+        order = array_push[Int](order, EDGE_LEADING())
+        order = array_push[Int](order, EDGE_TRAILING())
+        order = array_push[Int](order, EDGE_BOTTOM())
+        order = array_push[Int](order, EDGE_TOP())
+        return order
+    order = array_push[Int](order, EDGE_BOTTOM())
+    order = array_push[Int](order, EDGE_TOP())
+    order = array_push[Int](order, EDGE_TRAILING())
+    order = array_push[Int](order, EDGE_LEADING())
+    return order
+
+def score_edge(edge: Int, space: flex_layout.Paire) -> Float:
+    if edge == EDGE_BOTTOM():
+        return space.haut
+    if edge == EDGE_TOP():
+        return space.haut
+    return space.larg
+
+pub def placement_init(rect: flex_layout.Rect, edge: Int, arrow: selection.Point, available: Option[flex_layout.Paire]) -> Placement:
+    match available:
+        Some(s):
+            return Placement(rect, edge, arrow, s)
+        None:
+            return Placement(rect, edge, arrow, flex_layout.Paire(rect.larg, rect.haut))
+
+pub def popover_ancre(anchor: flex_layout.Rect, size: flex_layout.Paire, viewport: flex_layout.Paire, preferred_edge: Int, alignment: Int, gap: Float, inset: Float, shrink_to_fit: Bool) -> Placement:
+    let avail_w = fmax(1.0, viewport.larg - inset * 2.0)
+    let avail_h = fmax(1.0, viewport.haut - inset * 2.0)
+    let mut eff_w = size.larg
+    let mut eff_h = size.haut
+    if shrink_to_fit:
+        eff_w = fmin(size.larg, avail_w)
+        eff_h = fmin(size.haut, avail_h)
+    let order = ordre_edges(preferred_edge)
+    let mut chosen_edge = preferred_edge
+    let mut chosen_avail = available_space(preferred_edge, anchor, viewport, gap, inset, avail_w, avail_h)
+    let mut chosen_rect = candidate_rect(preferred_edge, anchor, viewport, alignment, gap, inset, eff_w, eff_h)
+    let mut found = false
+    let mut i = 0
+    while i < array_len[Int](order):
+        let edge = order[i]
+        let cand = candidate_rect(edge, anchor, viewport, alignment, gap, inset, eff_w, eff_h)
+        if found == false:
+            if fits(cand, edge, viewport, inset):
+                chosen_edge = edge
+                chosen_avail = available_space(edge, anchor, viewport, gap, inset, avail_w, avail_h)
+                chosen_rect = cand
+                found = true
+        i = i + 1
+    if found == false:
+        let mut best = order[0]
+        let mut best_space = available_space(best, anchor, viewport, gap, inset, avail_w, avail_h)
+        let mut best_score = score_edge(best, best_space)
+        let mut j = 1
+        while j < array_len[Int](order):
+            let edge = order[j]
+            let space = available_space(edge, anchor, viewport, gap, inset, avail_w, avail_h)
+            let score = score_edge(edge, space)
+            if score > best_score:
+                best = edge
+                best_space = space
+                best_score = score
+            j = j + 1
+        chosen_edge = best
+        chosen_avail = best_space
+        let mut w = eff_w
+        let mut h = eff_h
+        if shrink_to_fit:
+            w = fmin(eff_w, fmax(fmin(eff_w, 48.0), chosen_avail.larg))
+            h = fmin(eff_h, fmax(fmin(eff_h, 48.0), chosen_avail.haut))
+        chosen_rect = candidate_rect(best, anchor, viewport, alignment, gap, inset, w, h)
+    let mut final_rect = chosen_rect
+    final_rect.x = fmax(inset, fmin(fmax(inset, viewport.larg - final_rect.larg - inset), final_rect.x))
+    final_rect.y = fmax(inset, fmin(fmax(inset, viewport.haut - final_rect.haut - inset), final_rect.y))
+    let arrow_pad = fmin(14.0, fmin(final_rect.larg, final_rect.haut) * 0.25)
+    let mut arrow = selection.Point(0.0, 0.0)
+    if chosen_edge == EDGE_BOTTOM():
+        arrow = selection.Point(clamp(mid_x(anchor), min_x(final_rect) + arrow_pad, max_x(final_rect) - arrow_pad), min_y(final_rect))
+    if chosen_edge == EDGE_TOP():
+        arrow = selection.Point(clamp(mid_x(anchor), min_x(final_rect) + arrow_pad, max_x(final_rect) - arrow_pad), max_y(final_rect))
+    if chosen_edge == EDGE_TRAILING():
+        arrow = selection.Point(min_x(final_rect), clamp(mid_y(anchor), min_y(final_rect) + arrow_pad, max_y(final_rect) - arrow_pad))
+    if chosen_edge == EDGE_LEADING():
+        arrow = selection.Point(max_x(final_rect), clamp(mid_y(anchor), min_y(final_rect) + arrow_pad, max_y(final_rect) - arrow_pad))
+    return placement_init(final_rect, chosen_edge, arrow, Some(chosen_avail))
+
+pub def popover_ancre_defaut(anchor: flex_layout.Rect, size: flex_layout.Paire, viewport: flex_layout.Paire) -> Placement:
+    return popover_ancre(anchor, size, viewport, EDGE_BOTTOM(), ALIGN_CENTER(), 8.0, 12.0, true)

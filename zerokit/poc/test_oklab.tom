@@ -1,0 +1,327 @@
+# test_oklab.tom — Tests du port TOM v1 de ZeroKit OKLab/WCAG (oklab.tom).
+#
+# Oracles DIFFERENTIELS et recalculs indépendants :
+#   - des scripts Swift Float32 reprises du source et Python binary64 avec le
+#     même ordre d'opérations ont produit des valeurs figées ici ; ce sont des
+#     oracles différentiels, pas une preuve formelle d'indépendance ;
+#   - des recalculs binary64 séparés avec cbrt (au lieu de pow(x,1/3)) et des
+#     formules WCAG évaluées directement recoupent les constantes à 1.0e-9 ;
+#   - les recoupements Swift Float32 sont CIBLÉS (forward, lerp, shift et
+#     blanc/noir), à 1.0e-5, et non exhaustifs. L'écart n'a pas de borne
+#     globale : blanc/noir vaut 21.0 en binary64 contre 20.999998092651367
+#     en Float32, soit environ 1.9073486e-6 d'écart ;
+#   - le gris 0.4706900627775894 donne une égalité EXACTE en binary64
+#     (4.413468595672477 des deux côtés). Ce tie et ses voisins sont des
+#     oracles binary64, pas des égalités garanties en Float32 Swift.
+#
+# Couverture : blanc/noir, corail (0.92,0.34,0.28) round-trip a 0.002, bleu
+# (0.08,0.32,0.96) -> jaune (0.98,0.86,0.14) a t=0.5 avec valeurs
+# numeriques, alpha 0.2->0.8 = 0.5, shiftLightness +0.12 avec alpha 0.9,
+# NaN/clamping, contraste blanc/noir = 21, seuils WCAG 4.5/7 et
+# accessibleForeground et near-ties, concentricRadius 18/8/4 = 10 et 6/8/4 = 4,
+# radius/themeInit y compris construction/mutation directe, non-finis ±Inf,
+# et recalculs indépendants des primaires OKLab/WCAG.
+
+import oklab
+import std.math
+
+def proche(a: Float, b: Float, tol: Float) -> Bool:
+    if math.is_nan(a) or math.is_nan(b):
+        return false
+    return math.abs_float(a - b) <= tol
+
+def procheRGB(a: oklab.RGB, b: oklab.RGB, tol: Float) -> Bool:
+    return proche(a.x, b.x, tol) and proche(a.y, b.y, tol) and proche(a.z, b.z, tol)
+
+def procheRGBA(a: oklab.RGBA, b: oklab.RGBA, tol: Float) -> Bool:
+    return proche(a.x, b.x, tol) and proche(a.y, b.y, tol) and proche(a.z, b.z, tol) and proche(a.w, b.w, tol)
+
+def verifier(cond: Bool, msg: String) -> Bool:
+    assert(cond, msg)
+    return true
+
+def vnan() -> Float:
+    return sqrt(-1.0)
+
+def vinf() -> Float:
+    return 1.0 / 0.0
+
+def vneginf() -> Float:
+    return -1.0 / 0.0
+
+# ---- G1 : forward OKLab blanc / noir.
+def g1_blanc_noir() -> Unit:
+    let labW = oklab.sRGBToOKLab(oklab.RGB(1.0, 1.0, 1.0))
+    verifier(procheRGB(labW, oklab.RGB(0.9999999934735462, 8.095285553011422e-11, 3.727390762708893e-08), 1.0e-9), "G1 oklab(blanc) vs oracle binary64")
+    verifier(proche(labW.x, 1.0, 1.0e-6) and proche(labW.y, 0.0, 1.0e-6) and proche(labW.z, 0.0, 1.0e-6), "G1 blanc -> OKLab (1,0,0) a 1.0e-6")
+    let labK = oklab.sRGBToOKLab(oklab.RGB(0.0, 0.0, 0.0))
+    verifier(labK == oklab.RGB(0.0, 0.0, 0.0), "G1 oklab(noir) = (0,0,0) exact")
+    let _p = stdout_write("G1 forward blanc/noir : OK\n")
+
+# ---- G2 : forward OKLab corail / bleu / jaune (oracles binary64 + Swift Float32).
+def g2_couleurs() -> Unit:
+    let labC = oklab.sRGBToOKLab(oklab.RGB(0.92, 0.34, 0.28))
+    verifier(procheRGB(labC, oklab.RGB(0.6500107692695782, 0.16242249239431905, 0.09010971743705865), 1.0e-9), "G2 oklab(corail) vs oracle binary64")
+    verifier(proche(labC.x, 0.650010765, 1.0e-5) and proche(labC.y, 0.162422508, 1.0e-5) and proche(labC.z, 0.0901096761, 1.0e-5), "G2 oklab(corail) vs oracle Swift Float32")
+    let labB = oklab.sRGBToOKLab(oklab.RGB(0.08, 0.32, 0.96))
+    verifier(procheRGB(labB, oklab.RGB(0.5199480112631002, -0.026968164690017837, -0.24800198757187458), 1.0e-9), "G2 oklab(bleu) vs oracle binary64")
+    verifier(proche(labB.x, 0.519948006, 1.0e-5) and proche(labB.y, -0.0269680917, 1.0e-5) and proche(labB.z, -0.248002023, 1.0e-5), "G2 oklab(bleu) vs oracle Swift Float32")
+    let labY = oklab.sRGBToOKLab(oklab.RGB(0.98, 0.86, 0.14))
+    verifier(procheRGB(labY, oklab.RGB(0.8912446685839087, -0.02634867631394805, 0.17619556398037106), 1.0e-9), "G2 oklab(jaune) vs oracle binary64")
+    verifier(proche(labY.x, 0.891244709, 1.0e-5) and proche(labY.y, -0.026348561, 1.0e-5) and proche(labY.z, 0.176195562, 1.0e-5), "G2 oklab(jaune) vs oracle Swift Float32")
+    let _p = stdout_write("G2 forward corail/bleu/jaune : OK\n")
+
+# ---- G3 : inverse okLabToSRGB.
+def g3_inverse() -> Unit:
+    let invW = oklab.okLabToSRGB(oklab.RGB(1.0, 0.0, 0.0))
+    verifier(procheRGB(invW, oklab.RGB(0.9999999999999999, 0.9999999999999999, 0.9999999999999999), 1.0e-9), "G3 okLabToSRGB(1,0,0) vs oracle binary64")
+    verifier(proche(invW.x, 1.0, 1.0e-6) and proche(invW.y, 1.0, 1.0e-6) and proche(invW.z, 1.0, 1.0e-6), "G3 (1,0,0) -> blanc a 1.0e-6")
+    let invK = oklab.okLabToSRGB(oklab.RGB(0.0, 0.0, 0.0))
+    verifier(invK == oklab.RGB(0.0, 0.0, 0.0), "G3 okLabToSRGB(0,0,0) = noir exact")
+    let _p = stdout_write("G3 inverse OKLab : OK\n")
+
+# ---- G4 : round-trips sRGB -> OKLab -> sRGB (corail a 0.002, exige).
+def g4_round_trips() -> Unit:
+    let rtC = oklab.okLabToSRGB(oklab.sRGBToOKLab(oklab.RGB(0.92, 0.34, 0.28)))
+    verifier(proche(rtC.x, 0.92, 0.002) and proche(rtC.y, 0.34, 0.002) and proche(rtC.z, 0.28, 0.002), "G4 round-trip corail a 0.002")
+    verifier(procheRGB(rtC, oklab.RGB(0.9200000038752983, 0.33999998914478885, 0.27999990335821073), 1.0e-9), "G4 round-trip corail vs oracle binary64")
+    let rtW = oklab.okLabToSRGB(oklab.sRGBToOKLab(oklab.RGB(1.0, 1.0, 1.0)))
+    verifier(proche(rtW.x, 1.0, 0.002) and proche(rtW.y, 1.0, 0.002) and proche(rtW.z, 1.0, 0.002), "G4 round-trip blanc a 0.002")
+    verifier(procheRGB(rtW, oklab.RGB(0.9999999999999999, 0.9999999913346277, 0.9999998851436364), 1.0e-9), "G4 round-trip blanc vs oracle binary64")
+    let rtK = oklab.okLabToSRGB(oklab.sRGBToOKLab(oklab.RGB(0.0, 0.0, 0.0)))
+    verifier(rtK == oklab.RGB(0.0, 0.0, 0.0), "G4 round-trip noir exact")
+    let rtB = oklab.okLabToSRGB(oklab.sRGBToOKLab(oklab.RGB(0.08, 0.32, 0.96)))
+    verifier(proche(rtB.x, 0.08, 0.002) and proche(rtB.y, 0.32, 0.002) and proche(rtB.z, 0.96, 0.002), "G4 round-trip bleu a 0.002")
+    verifier(procheRGB(rtB, oklab.RGB(0.08000004201453093, 0.3200000118760625, 0.9599999574866981), 1.0e-9), "G4 round-trip bleu vs oracle binary64")
+    let rtY = oklab.okLabToSRGB(oklab.sRGBToOKLab(oklab.RGB(0.98, 0.86, 0.14)))
+    verifier(proche(rtY.x, 0.98, 0.002) and proche(rtY.y, 0.86, 0.002) and proche(rtY.z, 0.14, 0.002), "G4 round-trip jaune a 0.002")
+    verifier(procheRGB(rtY, oklab.RGB(0.9800000267558794, 0.8599999849638429, 0.13999951990899645), 1.0e-9), "G4 round-trip jaune vs oracle binary64")
+    let _p = stdout_write("G4 round-trips (corail a 0.002) : OK\n")
+
+# ---- G5 : lerpRGB bleu -> jaune, t=0.5 avec valeurs numeriques + bornes de t.
+def g5_lerp_bleu_jaune() -> Unit:
+    let blue = oklab.RGB(0.08, 0.32, 0.96)
+    let yellow = oklab.RGB(0.98, 0.86, 0.14)
+    let mid = oklab.lerpRGB(blue, yellow, 0.5)
+    verifier(procheRGB(mid, oklab.RGB(0.5222790563365809, 0.6488223104416451, 0.7214447026386865), 1.0e-9), "G5 lerpRGB(bleu,jaune,0.5) vs oracle binary64")
+    verifier(proche(mid.x, 0.522279203, 1.0e-5) and proche(mid.y, 0.648822248, 1.0e-5) and proche(mid.z, 0.721444666, 1.0e-5), "G5 midpoint vs oracle Swift Float32")
+    # Le midpoint OKLab n'est PAS le midpoint sRGB naïf (0.53, 0.59, 0.55) :
+    # c'est precisement l'interet du port (pas de milieu « boueux »).
+    verifier(proche(mid.x, 0.53, 0.001) == false and proche(mid.y, 0.59, 0.001) == false and proche(mid.z, 0.55, 0.001) == false, "G5 midpoint OKLab != midpoint sRGB naïf")
+    verifier(oklab.lerpRGB(blue, yellow, 0.0) == blue, "G5 t=0 -> bleu exact")
+    verifier(oklab.lerpRGB(blue, yellow, 1.0) == yellow, "G5 t=1 -> jaune exact")
+    verifier(oklab.lerpRGB(blue, yellow, -0.5) == blue, "G5 t=-0.5 clampe -> bleu exact")
+    verifier(oklab.lerpRGB(blue, yellow, 1.5) == yellow, "G5 t=1.5 clampe -> jaune exact")
+    verifier(oklab.lerpRGB(blue, yellow, vnan()) == blue, "G5 t=NaN -> t=0 -> bleu exact")
+    verifier(oklab.lerpRGB(blue, yellow, vinf()) == blue, "G5 t=+inf -> non fini -> t=0 -> bleu exact (pas t=1)")
+    let _p = stdout_write("G5 lerpRGB bleu->jaune : OK\n")
+
+# ---- G6 : lerpRGBA, alpha 0.2 -> 0.8 = 0.5 a t=0.5 (exige) + clampings d'alpha.
+def g6_lerp_rgba() -> Unit:
+    let mix = oklab.lerpRGBA(oklab.RGBA(0.5, 0.5, 0.5, 0.2), oklab.RGBA(0.5, 0.5, 0.5, 0.8), 0.5)
+    verifier(mix.w == 0.5, "G6 alpha 0.2 -> 0.8 a t=0.5 = 0.5 exact")
+    verifier(procheRGBA(mix, oklab.RGBA(0.5000000160795338, 0.4999999954414393, 0.49999993957793215, 0.5), 1.0e-9), "G6 rgb = round-trip du gris 0.5 vs oracle binary64")
+    let blueA = oklab.RGBA(0.08, 0.32, 0.96, 0.2)
+    let yellowA = oklab.RGBA(0.98, 0.86, 0.14, 0.8)
+    let mixBY = oklab.lerpRGBA(blueA, yellowA, 0.5)
+    verifier(procheRGBA(mixBY, oklab.RGBA(0.5222790563365809, 0.6488223104416451, 0.7214447026386865, 0.5), 1.0e-9), "G6 lerpRGBA(bleuA,jauneA,0.5) vs oracle binary64")
+    verifier(mixBY.w == 0.5, "G6 alpha bleuA/jauneA a t=0.5 = 0.5 exact")
+    verifier(oklab.lerpRGBA(blueA, yellowA, vnan()) == oklab.RGBA(0.08, 0.32, 0.96, 0.2), "G6 t=NaN -> extremite a clampee exact")
+    let clampA = oklab.lerpRGBA(oklab.RGBA(0.5, 0.5, 0.5, 1.5), oklab.RGBA(0.5, 0.5, 0.5, -0.5), 0.5)
+    verifier(clampA.w == 0.5, "G6 alphas 1.5/-0.5 clampes a 1.0/0.0 -> 0.5 exact")
+    let nanA = oklab.lerpRGBA(oklab.RGBA(0.5, 0.5, 0.5, vnan()), oklab.RGBA(0.5, 0.5, 0.5, 0.8), 0.5)
+    verifier(nanA.w == 0.4, "G6 alpha NaN -> 0.0, puis 0.0 + 0.8*0.5 = 0.4 exact")
+    let _p = stdout_write("G6 lerpRGBA (alpha 0.2->0.8 = 0.5) : OK\n")
+
+# ---- G7 : shiftLightness +0.12 avec alpha 0.9 (exige) + clampings de L.
+def g7_shift_lightness() -> Unit:
+    let coralA = oklab.RGBA(0.92, 0.34, 0.28, 0.9)
+    let sh = oklab.shiftLightness(coralA, 0.12)
+    verifier(procheRGBA(sh, oklab.RGBA(0.9999999999999999, 0.4952389663973545, 0.42332556332049004, 0.9), 1.0e-9), "G7 shiftLightness(corail,+0.12) vs oracle binary64")
+    verifier(sh.w == 0.9, "G7 alpha 0.9 preserve exact")
+    verifier(proche(sh.y, 0.495239139, 1.0e-5) and proche(sh.z, 0.423325688, 1.0e-5), "G7 shift +0.12 vs oracle Swift Float32")
+    # L passe de 0.6500107692695782 a 0.7381370743093453 : pas exactement
+    # L+0.12, car le rouge sort du gamut sRGB et est clampe a 1.0 — fidèle
+    # au Swift (linearToSRGB clampe).
+    let labSh = oklab.sRGBToOKLab(oklab.RGB(sh.x, sh.y, sh.z))
+    verifier(proche(labSh.x, 0.7381370743093453, 1.0e-9), "G7 L decale vs oracle binary64")
+    verifier(labSh.x > 0.6500107692695782, "G7 L a bien augmente")
+    let shW = oklab.shiftLightness(oklab.RGBA(1.0, 1.0, 1.0, 1.0), 0.12)
+    verifier(procheRGBA(shW, oklab.RGBA(0.9999999999999999, 0.9999999999413883, 0.9999998937503972, 1.0), 1.0e-9), "G7 shift(blanc,+0.12) : L clampe a 1 vs oracle")
+    let shBig = oklab.shiftLightness(coralA, 2.0)
+    verifier(procheRGBA(shBig, oklab.RGBA(0.9999999999999999, 0.795131104924439, 0.7079620250096359, 0.9), 1.0e-9), "G7 shift(corail,+2.0) : L clampe a 1 vs oracle")
+    let shNan = oklab.shiftLightness(coralA, vnan())
+    verifier(procheRGBA(shNan, oklab.RGBA(0.9200000038752983, 0.33999998914478885, 0.27999990335821073, 0.9), 1.0e-9), "G7 deltaL NaN -> 0 : round-trip corail vs oracle")
+    verifier(shNan.w == 0.9, "G7 deltaL NaN : alpha 0.9 preserve")
+    verifier(oklab.shiftLightness(coralA, vinf()) == shNan, "G7 deltaL +inf -> 0 comme NaN")
+    verifier(oklab.shiftLightness(coralA, vneginf()) == shNan, "G7 deltaL -inf -> 0 comme NaN")
+    verifier(oklab.shiftLightness(oklab.RGBA(0.0, 0.0, 0.0, 1.0), -0.5) == oklab.RGBA(0.0, 0.0, 0.0, 1.0), "G7 shift(noir,-0.5) : L clampe a 0 -> noir exact")
+    let shNanA = oklab.shiftLightness(oklab.RGBA(0.92, 0.34, 0.28, vnan()), 0.12)
+    verifier(shNanA.w == 0.0, "G7 alpha NaN -> 0.0 exact")
+    verifier(oklab.shiftLightness(oklab.RGBA(0.92, 0.34, 0.28, vinf()), 0.12).w == 0.0, "G7 alpha +inf -> 0")
+    verifier(oklab.shiftLightness(oklab.RGBA(0.92, 0.34, 0.28, vneginf()), 0.12).w == 0.0, "G7 alpha -inf -> 0")
+    verifier(procheRGB(oklab.RGB(shNanA.x, shNanA.y, shNanA.z), oklab.RGB(0.9999999999999999, 0.4952389663973545, 0.42332556332049004), 1.0e-9), "G7 alpha NaN : rgb inchange vs oracle")
+    let _p = stdout_write("G7 shiftLightness (+0.12, alpha 0.9) : OK\n")
+
+# ---- G8 : NaN / clamping (memes gardes que le Swift).
+def g8_nan_clamping() -> Unit:
+    let n1 = oklab.sRGBToOKLab(oklab.RGB(vnan(), 1.0, 1.0))
+    verifier(n1 == oklab.sRGBToOKLab(oklab.RGB(0.0, 1.0, 1.0)), "G8 composante NaN -> 0 (forward)")
+    verifier(oklab.sRGBToOKLab(oklab.RGB(vneginf(), 1.0, 1.0)) == n1, "G8 composante -inf -> 0 comme NaN")
+    verifier(procheRGB(n1, oklab.RGB(0.9053992300557676, -0.14944393961066077, -0.0393981577442617), 1.0e-9), "G8 oklab(NaN,1,1) vs oracle binary64")
+    let n2 = oklab.sRGBToOKLab(oklab.RGB(1.5, -0.5, 0.5))
+    verifier(n2 == oklab.sRGBToOKLab(oklab.RGB(1.0, 0.0, 0.5)), "G8 entrees hors [0,1] clampees (forward)")
+    verifier(procheRGB(n2, oklab.RGB(0.6452061738067169, 0.2599398323548446, 0.01192631854506404), 1.0e-9), "G8 oklab(1.5,-0.5,0.5) vs oracle binary64")
+    verifier(oklab.okLabToSRGB(oklab.RGB(vnan(), 0.0, 0.0)) == oklab.RGB(0.0, 0.0, 0.0), "G8 okLabToSRGB(NaN,0,0) = noir exact")
+    verifier(oklab.okLabToSRGB(oklab.RGB(vinf(), 0.0, 0.0)) == oklab.RGB(0.0, 0.0, 0.0), "G8 okLabToSRGB(+inf,0,0) = noir exact")
+    verifier(oklab.okLabToSRGB(oklab.RGB(vneginf(), 0.0, 0.0)) == oklab.RGB(0.0, 0.0, 0.0), "G8 okLabToSRGB(-inf,0,0) = noir exact")
+    verifier(oklab.okLabToSRGB(oklab.RGB(0.0, vnan(), vnan())) == oklab.RGB(0.0, 0.0, 0.0), "G8 okLabToSRGB(0,NaN,NaN) = noir exact")
+    let yellow = oklab.RGB(0.98, 0.86, 0.14)
+    verifier(oklab.lerpRGB(oklab.RGB(vnan(), 2.0, -1.0), yellow, 0.0) == oklab.RGB(0.0, 1.0, 0.0), "G8 t=0 : clamp composante par composante (NaN->0, 2->1, -1->0)")
+    let n3 = oklab.lerpRGB(oklab.RGB(0.08, vnan(), 0.96), yellow, 0.5)
+    verifier(n3 == oklab.lerpRGB(oklab.RGB(0.08, 0.0, 0.96), yellow, 0.5), "G8 NaN dans lerpRGB -> 0 via sRGBToLinear")
+    verifier(procheRGB(n3, oklab.RGB(0.4549093961778407, 0.5964016264531726, 0.7361924304782493), 1.0e-9), "G8 lerpRGB avec NaN vs oracle binary64")
+    let _p = stdout_write("G8 NaN / clamping : OK\n")
+
+# ---- G9 : WCAG relativeLuminance / contrastRatio (blanc/noir = 21, exige).
+def g9_wcag() -> Unit:
+    let white = oklab.RGBA(1.0, 1.0, 1.0, 1.0)
+    let black = oklab.RGBA(0.0, 0.0, 0.0, 1.0)
+    let ink = oklab.RGBA(0.04, 0.05, 0.07, 1.0)
+    verifier(oklab.relativeLuminance(white) == 1.0, "G9 luminance(blanc) = 1.0 exact")
+    verifier(oklab.relativeLuminance(black) == 0.0, "G9 luminance(noir) = 0.0 exact")
+    verifier(proche(oklab.relativeLuminance(ink), 0.0039050207688326845, 1.0e-12), "G9 luminance(encre) vs oracle binary64")
+    verifier(oklab.relativeLuminance(oklab.RGBA(1.0, 1.0, 1.0, 0.0)) == 1.0, "G9 alpha ignore dans la luminance")
+    verifier(oklab.contrastRatio(white, black) == 21.0, "G9 contraste blanc/noir = 21 exact")
+    verifier(proche(oklab.contrastRatio(white, black), 20.999998092651367, 1.0e-5), "G9 recoupement ciblé Swift Float32 (écart 1.9073486e-6)")
+    verifier(proche(oklab.contrastRatio(white, ink), 19.47870504498718, 1.0e-9), "G9 contraste blanc/encre vs oracle binary64")
+    verifier(proche(oklab.contrastRatio(ink, black), 1.0781004153766538, 1.0e-9), "G9 contraste encre/noir vs oracle binary64")
+    let coral4 = oklab.RGBA(0.92, 0.34, 0.28, 1.0)
+    verifier(oklab.contrastRatio(coral4, coral4) == 1.0, "G9 contraste(x,x) = 1 exact")
+    verifier(oklab.contrastRatio(white, ink) == oklab.contrastRatio(ink, white), "G9 symetrie du contraste exact")
+    let _p = stdout_write("G9 WCAG luminance/contraste (blanc/noir = 21) : OK\n")
+
+# ---- G10 : seuils WCAG 4.5 / 7 et accessibleForeground (tie-break -> blanc).
+def g10_seuils_foreground() -> Unit:
+    let white = oklab.RGBA(1.0, 1.0, 1.0, 1.0)
+    let ink = oklab.RGBA(0.04, 0.05, 0.07, 1.0)
+    let bg46 = oklab.RGBA(0.46, 0.46, 0.46, 1.0)
+    let cw46 = oklab.contrastRatio(white, bg46)
+    verifier(proche(cw46, 4.587807276493149, 1.0e-9), "G10 contraste(blanc,gris 0.46) vs oracle binary64")
+    verifier(cw46 >= 4.5 and cw46 < 7.0, "G10 gris 0.46 : seuil AA 4.5 atteint, AAA 7 non atteint")
+    verifier(oklab.accessibleForeground(bg46) == white, "G10 gris 0.46 -> avant-plan blanc")
+    let bg34 = oklab.RGBA(0.34, 0.34, 0.34, 1.0)
+    let cw34 = oklab.contrastRatio(white, bg34)
+    verifier(proche(cw34, 7.25992332776601, 1.0e-9), "G10 contraste(blanc,gris 0.34) vs oracle binary64")
+    verifier(cw34 >= 7.0, "G10 gris 0.34 : seuil AAA 7 atteint")
+    verifier(oklab.accessibleForeground(bg34) == white, "G10 gris 0.34 -> avant-plan blanc")
+    let bg50 = oklab.RGBA(0.5, 0.5, 0.5, 1.0)
+    let cw50 = oklab.contrastRatio(white, bg50)
+    let ci50 = oklab.contrastRatio(ink, bg50)
+    verifier(proche(cw50, 3.976653024912438, 1.0e-9) and cw50 < 4.5, "G10 gris 0.5 : blanc sous le seuil 4.5")
+    verifier(proche(ci50, 4.898266185900411, 1.0e-9) and ci50 >= 4.5, "G10 gris 0.5 : encre au-dessus du seuil 4.5")
+    verifier(oklab.accessibleForeground(bg50) == ink, "G10 gris 0.5 -> avant-plan encre")
+    let bg90 = oklab.RGBA(0.9, 0.9, 0.9, 1.0)
+    verifier(proche(oklab.contrastRatio(ink, bg90), 15.534959034461597, 1.0e-9), "G10 contraste(encre,gris 0.9) vs oracle binary64")
+    verifier(oklab.accessibleForeground(bg90) == ink, "G10 gris 0.9 -> avant-plan encre")
+    let bg4654 = oklab.RGBA(0.4654, 0.4654, 0.4654, 1.0)
+    let cw4654 = oklab.contrastRatio(white, bg4654)
+    verifier(proche(cw4654, 4.498680007044366, 1.0e-9) and cw4654 < 4.5, "G10 gris 0.4654 : juste sous le seuil AA 4.5")
+    verifier(proche(oklab.contrastRatio(ink, bg4654), 4.329871209885118, 1.0e-9), "G10 contraste(encre,gris 0.4654) vs oracle binary64")
+    verifier(oklab.accessibleForeground(bg4654) == white, "G10 gris 0.4654 -> blanc (4.4987 >= 4.3299)")
+    verifier(oklab.accessibleForeground(white) == ink, "G10 fond blanc -> encre")
+    verifier(oklab.accessibleForeground(ink) == white, "G10 fond encre -> blanc")
+    # Tie-break : ce gris donne des ratios EXACTEMENT égaux en binary64
+    # (4.413468595672477 des deux cotes) ; le « >= » du Swift rend le blanc.
+    let bgTie = oklab.RGBA(0.4706900627775894, 0.4706900627775894, 0.4706900627775894, 1.0)
+    let rwTie = oklab.contrastRatio(white, bgTie)
+    let riTie = oklab.contrastRatio(ink, bgTie)
+    verifier(rwTie == riTie, "G10 tie exact : ratios égaux au bit pres")
+    verifier(proche(rwTie, 4.413468595672477, 1.0e-12), "G10 ratio du tie vs oracle binary64")
+    verifier(oklab.accessibleForeground(bgTie) == white, "G10 egalite stricte -> blanc (tie-break >=)")
+    let bgBelow = oklab.RGBA(0.47069006277758935, 0.47069006277758935, 0.47069006277758935, 1.0)
+    verifier(oklab.accessibleForeground(bgBelow) == white, "G10 near-tie inférieur -> blanc")
+    let bgAbove = oklab.RGBA(0.4706900627775895, 0.4706900627775895, 0.4706900627775895, 1.0)
+    verifier(oklab.accessibleForeground(bgAbove) == ink, "G10 near-tie supérieur -> encre")
+    let _p = stdout_write("G10 seuils 4.5/7 + accessibleForeground (tie -> blanc) : OK\n")
+
+# ---- G11 : themeInit / radius / concentricRadius (18/8/4 = 10, 6/8/4 = 4, exiges).
+def g11_rayons() -> Unit:
+    verifier(oklab.themeInit(3.0).radiusScale == 2.5, "G11 themeInit(3.0) clampe radiusScale a 2.5")
+    verifier(oklab.themeInit(vnan()).radiusScale == 1.0, "G11 themeInit(NaN) -> 1.0")
+    verifier(oklab.themeInit(-1.0).radiusScale == 0.0, "G11 themeInit(-1.0) -> 0.0")
+    verifier(oklab.themeInit(0.65).radiusScale == 0.65, "G11 themeInit(0.65) inchange")
+    verifier(oklab.themeInit(2.5).radiusScale == 2.5, "G11 themeInit(2.5) borne haute")
+    # Les champs TOM sont publics : radius réapplique l'invariant même après
+    # construction directe ou mutation, contrairement à une simple fabrique.
+    verifier(oklab.radius(oklab.Theme(3.0), 10.0) == 25.0, "G11 Theme(3) direct réassainit le scale à 2.5")
+    verifier(oklab.radius(oklab.Theme(vnan()), 10.0) == 10.0, "G11 Theme(NaN) direct retombe à 1.0")
+    let mut tMut = oklab.themeInit(1.0)
+    tMut.radiusScale = 3.0
+    verifier(oklab.radius(tMut, 10.0) == 25.0, "G11 mutation du champ brut réassainie dans radius")
+    let t1 = oklab.themeInit(1.0)
+    verifier(oklab.radius(t1, 10.0) == 10.0, "G11 radius(scale 1, 10) = 10")
+    verifier(oklab.radius(t1, 0.0) == 0.0, "G11 radius(base 0) = 0")
+    verifier(oklab.radius(t1, -5.0) == 0.0, "G11 radius(base negative) = 0")
+    verifier(oklab.radius(t1, vnan()) == 0.0, "G11 radius(base NaN) = 0")
+    verifier(oklab.radius(t1, vinf()) == 0.0, "G11 radius(base +inf) = 0")
+    verifier(oklab.radius(oklab.themeInit(2.5), 10.0) == 25.0, "G11 radius(scale 2.5, 10) = 25")
+    verifier(oklab.radius(oklab.themeInit(0.0), 10.0) == 0.0, "G11 radius(scale 0, 10) = 0")
+    verifier(oklab.concentricRadius(18.0, 8.0, 4.0) == 10.0, "G11 concentricRadius(18,8,4) = 10")
+    verifier(oklab.concentricRadius(6.0, 8.0, 4.0) == 4.0, "G11 concentricRadius(6,8,4) = 4 (minPt)")
+    verifier(oklab.concentricRadius(vnan(), 8.0, 4.0) == 4.0, "G11 outer NaN -> safeMin")
+    verifier(oklab.concentricRadius(18.0, vnan(), 4.0) == 18.0, "G11 inset NaN -> 0")
+    verifier(oklab.concentricRadius(18.0, 8.0, vnan()) == 10.0, "G11 minPt NaN -> 0")
+    verifier(oklab.concentricRadius(18.0, 8.0, -3.0) == 10.0, "G11 minPt negatif -> 0")
+    verifier(oklab.concentricRadius(-5.0, 8.0, 4.0) == 4.0, "G11 outer negatif -> safeMin")
+    verifier(oklab.concentricRadius(18.0, -2.0, 4.0) == 18.0, "G11 inset negatif -> 0")
+    verifier(oklab.concentricRadius(10.0, 3.0, 20.0) == 20.0, "G11 minPt > outer-inset -> minPt gagne")
+    verifier(oklab.concentricRadius(vinf(), 8.0, 4.0) == 4.0, "G11 outer +inf -> safeMin")
+    verifier(oklab.concentricRadius(vneginf(), 8.0, 4.0) == 4.0, "G11 outer -inf -> safeMin")
+    verifier(oklab.concentricRadius(18.0, vinf(), 4.0) == 18.0, "G11 inset +inf -> 0")
+    verifier(oklab.concentricRadius(18.0, vneginf(), 4.0) == 18.0, "G11 inset -inf -> 0")
+    verifier(oklab.concentricRadius(18.0, 8.0, vinf()) == 10.0, "G11 minPt +inf -> 0")
+    verifier(oklab.concentricRadius(18.0, 8.0, vneginf()) == 10.0, "G11 minPt -inf -> 0")
+    let _p = stdout_write("G11 radius / concentricRadius (18/8/4=10, 6/8/4=4) : OK\n")
+
+# ---- G12 : recalculs indépendants simples, primaires OKLab et WCAG.
+def g12_oracles_independants() -> Unit:
+    # Valeurs recalculées avec cbrt et les matrices publiées, sans reprendre
+    # la fonction TOM ni l'oracle Python à pow(x,1/3).
+    verifier(procheRGB(oklab.sRGBToOKLab(oklab.RGB(1.0, 0.0, 0.0)), oklab.RGB(0.627955360615, 0.224863061066, 0.125846298531), 1.0e-9), "G12 OKLab rouge indépendant")
+    verifier(procheRGB(oklab.sRGBToOKLab(oklab.RGB(0.0, 1.0, 0.0)), oklab.RGB(0.866439611536, -0.233887574188, 0.179498479897), 1.0e-9), "G12 OKLab vert indépendant")
+    verifier(procheRGB(oklab.sRGBToOKLab(oklab.RGB(0.0, 0.0, 1.0)), oklab.RGB(0.452013718385, -0.032456984169, -0.311528147678), 1.0e-9), "G12 OKLab bleu indépendant")
+    let red = oklab.RGBA(1.0, 0.0, 0.0, 1.0)
+    let green = oklab.RGBA(0.0, 1.0, 0.0, 1.0)
+    let blue = oklab.RGBA(0.0, 0.0, 1.0, 1.0)
+    let black = oklab.RGBA(0.0, 0.0, 0.0, 1.0)
+    let white = oklab.RGBA(1.0, 1.0, 1.0, 1.0)
+    let ink = oklab.RGBA(0.04, 0.05, 0.07, 1.0)
+    # Pour une primaire, l'EOTF vaut exactement 1 sur un canal et 0 sur les
+    # autres : Y se réduit à son coefficient WCAG.
+    verifier(oklab.relativeLuminance(red) == 0.2126, "G12 Y(rouge) = 0.2126")
+    verifier(oklab.relativeLuminance(green) == 0.7152, "G12 Y(vert) = 0.7152")
+    verifier(oklab.relativeLuminance(blue) == 0.0722, "G12 Y(bleu) = 0.0722")
+    verifier(proche(oklab.contrastRatio(red, black), 5.252, 1.0e-12), "G12 contraste rouge/noir = (0.2126+0.05)/0.05")
+    verifier(proche(oklab.contrastRatio(green, black), 15.304, 1.0e-12), "G12 contraste vert/noir = (0.7152+0.05)/0.05")
+    verifier(proche(oklab.contrastRatio(blue, black), 2.444, 1.0e-12), "G12 contraste bleu/noir = (0.0722+0.05)/0.05")
+    verifier(proche(oklab.contrastRatio(red, white), 3.9984767707539985, 1.0e-12), "G12 contraste rouge/blanc recalculé")
+    verifier(proche(oklab.contrastRatio(ink, red), 4.871531376012984, 1.0e-12), "G12 contraste encre/rouge recalculé")
+    verifier(oklab.accessibleForeground(red) == ink, "G12 rouge pur -> encre (4.8715 > 3.9985)")
+    let _p = stdout_write("G12 oracles indépendants primaires : OK\n")
+
+def main() -> Int:
+    g1_blanc_noir()
+    g2_couleurs()
+    g3_inverse()
+    g4_round_trips()
+    g5_lerp_bleu_jaune()
+    g6_lerp_rgba()
+    g7_shift_lightness()
+    g8_nan_clamping()
+    g9_wcag()
+    g10_seuils_foreground()
+    g11_rayons()
+    g12_oracles_independants()
+    let _r = stdout_write("test_oklab : 12 groupes OK\n")
+    return 0

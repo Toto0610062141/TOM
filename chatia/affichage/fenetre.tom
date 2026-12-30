@@ -1,0 +1,140 @@
+unsafe module
+
+# fenetre.tom — la fenêtre graphique, côté TOM.
+#
+# natif/chatia_fenetre.m fournit une fenêtre Cocoa, une grille de texte à
+# chasse fixe, l'exécution des ordres de peinture et les événements. Ce module
+# en donne l'accès typé, et nomme les codes d'événement comme affichage/
+# terminal.tom nomme les touches : main.tom traite les deux écrans avec le
+# même code.
+#
+# Rien ici ne décide de ce qui est peint : la liste d'ordres vient de
+# affichage/peintre.tom, qui est pur et vérifiable sans écran.
+
+import affichage.ordre
+
+extern def chatia_fen_ouvrir(titre: String, colonnes: Int, lignes: Int) -> Int
+extern def chatia_fen_colonnes() -> Int
+extern def chatia_fen_lignes() -> Int
+extern def chatia_fen_sonder() -> Int
+extern def chatia_fen_texte() -> CString
+extern def chatia_fen_molette() -> Int
+extern def chatia_fen_clic_x() -> Int
+extern def chatia_fen_clic_y() -> Int
+extern def chatia_fen_debut()
+extern def chatia_fen_rectangle(x: Float, y: Float, largeur: Float, hauteur: Float,
+                                rayon: Float, couleur: Int)
+extern def chatia_fen_peindre_texte(x: Float, y: Float, taille: Float, style: Int,
+                                    couleur: Int, contenu: String)
+extern def chatia_fen_curseur(x: Float, y: Float, hauteur: Float, couleur: Int)
+extern def chatia_fen_fin()
+extern def chatia_fen_fermer()
+extern def chatia_fen_png(chemin: String, colonnes: Int, lignes: Int,
+                          echelle: Int) -> Int
+extern def chatia_fen_capture(chemin: String) -> Int
+extern def chatia_fen_simuler(point: Int, drapeaux: Int) -> Int
+
+# Ouvre la fenêtre : colonnes et lignes souhaitées au départ.
+pub def ouvrir(titre: String, nb_colonnes: Int, nb_lignes: Int) -> Bool:
+    unsafe:
+        return chatia_fen_ouvrir(titre, nb_colonnes, nb_lignes) == 1
+
+pub def colonnes() -> Int:
+    unsafe:
+        return chatia_fen_colonnes()
+
+pub def lignes() -> Int:
+    unsafe:
+        return chatia_fen_lignes()
+
+# Attend un événement (au plus 100 ms). 0 = rien.
+pub def sonder() -> Int:
+    unsafe:
+        return chatia_fen_sonder()
+
+pub def texte() -> String:
+    unsafe:
+        return cstr_to_string(chatia_fen_texte())
+
+pub def molette() -> Int:
+    unsafe:
+        return chatia_fen_molette()
+
+pub def clic_x() -> Int:
+    unsafe:
+        return chatia_fen_clic_x()
+
+pub def clic_y() -> Int:
+    unsafe:
+        return chatia_fen_clic_y()
+
+# ---------- Peinture ----------
+
+# Exécute une liste d'ordres dans la fenêtre.
+pub def jouer(ordres: Array[ordre.Ordre]):
+    unsafe:
+        chatia_fen_debut()
+        let mut i = 0
+        while i < array_len[ordre.Ordre](ordres):
+            let o = ordres[i]
+            if o.genre == ordre.RECTANGLE():
+                chatia_fen_rectangle(o.x, o.y, o.largeur, o.hauteur, o.rayon, o.couleur)
+            elif o.genre == ordre.TEXTE():
+                chatia_fen_peindre_texte(o.x, o.y, o.taille, o.style, o.couleur, o.texte)
+            elif o.genre == ordre.CURSEUR():
+                chatia_fen_curseur(o.x, o.y, o.hauteur, o.couleur)
+            i = i + 1
+        chatia_fen_fin()
+
+# Peint la même liste dans un PNG (vérifications sans écran).
+pub def rendre_png(ordres: Array[ordre.Ordre], chemin: String, nb_colonnes: Int,
+                   nb_lignes: Int, echelle: Int) -> Bool:
+    unsafe:
+        chatia_fen_debut()
+        let mut i = 0
+        while i < array_len[ordre.Ordre](ordres):
+            let o = ordres[i]
+            if o.genre == ordre.RECTANGLE():
+                chatia_fen_rectangle(o.x, o.y, o.largeur, o.hauteur, o.rayon, o.couleur)
+            elif o.genre == ordre.TEXTE():
+                chatia_fen_peindre_texte(o.x, o.y, o.taille, o.style, o.couleur, o.texte)
+            elif o.genre == ordre.CURSEUR():
+                chatia_fen_curseur(o.x, o.y, o.hauteur, o.couleur)
+            i = i + 1
+        return chatia_fen_png(chemin, nb_colonnes, nb_lignes, echelle) == 1
+
+# Fait passer un caractère par le chemin d'une vraie frappe (contrôles).
+pub def simuler(point: Int, drapeaux: Int) -> Int:
+    unsafe:
+        return chatia_fen_simuler(point, drapeaux)
+
+# Photographie la fenêtre elle-même (dessin réel de la vue).
+pub def capturer(chemin: String) -> Bool:
+    unsafe:
+        return chatia_fen_capture(chemin) == 1
+
+pub def fermer():
+    unsafe:
+        chatia_fen_fermer()
+
+# ---------- Événements ----------
+pub pure def RIEN() -> Int:
+    return 0
+
+pub pure def CARACTERE() -> Int:
+    return 1
+
+pub pure def REDIMENSION() -> Int:
+    return 2000
+
+pub pure def CLIC() -> Int:
+    return 2001
+
+pub pure def MOLETTE() -> Int:
+    return 2002
+
+pub pure def FERMETURE() -> Int:
+    return 2003
+
+pub pure def QUITTER() -> Int:
+    return 2004

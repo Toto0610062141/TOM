@@ -3,3 +3,5 @@ build-clang/
 build-san/
 __pycache__/
 *.pyc
+chatia/dist/
+chatia/build-empaquet/

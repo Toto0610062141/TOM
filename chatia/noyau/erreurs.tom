@@ -1,0 +1,241 @@
+import std.json
+import std.text
+import chaines
+import sse
+import fournisseurs
+
+# erreurs.tom — les refus des serveurs traduits en phrases utiles, avec
+# l'action à proposer (miroir de Erreurs.java).
+#
+# Deux familles d'erreurs en TOM : Option/Result pour ce qui peut manquer,
+# et cette structure pour ce que l'INTERFACE doit savoir dire à
+# l'utilisateur — le message, le bouton à montrer, le délai à respecter.
+
+pub enum Action:
+    Reessayer
+    Cle
+    Modele
+    Aucune
+
+pub struct Erreur:
+    message: String
+    action: Action
+    attente: Int          # secondes à patienter, 0 si inconnu
+
+pub pure def erreur(message: String, action: Action, attente: Int) -> Erreur:
+    return Erreur(message, action, attente)
+
+# Délai conseillé, en secondes : en-tête Retry-After, sinon le corps.
+pub pure def delai(entete: String, corps: String) -> Int:
+    let e = chaines.nettoie(entete)
+    if e != "":
+        let n = nombre_debut(e)
+        if n > 0:
+            return n
+    let bas = chaines.minuscule(corps)
+    let pos = apres_motif(bas)
+    if pos < 0:
+        return 0
+    return secondes_depuis(bas, pos)
+
+# Premier entier en tête de chaîne (« 42 »), 0 s'il n'y en a pas.
+pure def nombre_debut(s: String) -> Int:
+    let n = byte_len(s)
+    let mut i = 0
+    while i < n and chaines.est_blanc(byte_at(s, i)):
+        i = i + 1
+    let mut valeur = 0
+    let mut chiffres = 0
+    while i < n and byte_at(s, i) >= 48 and byte_at(s, i) <= 57:
+        valeur = valeur * 10 + (byte_at(s, i) - 48)
+        chiffres = chiffres + 1
+        i = i + 1
+    if chiffres == 0:
+        return 0
+    if valeur < 1:
+        return 1
+    return valeur
+
+# Position juste après « retry after », « try again in » ou « retry in ».
+pure def apres_motif(bas: String) -> Int:
+    let a = chaines.trouve(bas, "retry after", 0)
+    if a >= 0:
+        return a + 11
+    let b = chaines.trouve(bas, "try again in", 0)
+    if b >= 0:
+        return b + 12
+    let c = chaines.trouve(bas, "retry in", 0)
+    if c >= 0:
+        return c + 8
+    return -1
+
+# Lit « 1m30s », « 1500ms », « 42 s » ou « 45 » à partir de la position
+# indiquée. Écart avec le Java : la forme « 1m » seule (sans seconde) n'est
+# pas reconnue au-delà de la minute, et le nombre à virgule est lu à six
+# décimales au plus — aucun serveur connu ne l'exige.
+pure def secondes_depuis(s: String, position: Int) -> Int:
+    let n = byte_len(s)
+    let mut i = position
+    while i < n and chaines.est_blanc(byte_at(s, i)):
+        i = i + 1
+    let debut = i
+    let mut minutes = 0
+    while i < n and byte_at(s, i) >= 48 and byte_at(s, i) <= 57:
+        minutes = minutes * 10 + (byte_at(s, i) - 48)
+        i = i + 1
+    let mut secondes_minute = 0
+    let mut apres_minutes = debut
+    if i > debut and i < n and byte_at(s, i) == 109:
+        # « m » de minute, mais pas « ms » de milliseconde.
+        if not (i + 1 < n and byte_at(s, i + 1) == 115):
+            secondes_minute = minutes * 60
+            apres_minutes = i + 1
+    i = apres_minutes
+    let debut_secondes = i
+    let mut entiere = 0
+    let mut milli = 0
+    let mut diviseur = 1
+    while i < n and byte_at(s, i) >= 48 and byte_at(s, i) <= 57:
+        entiere = entiere * 10 + (byte_at(s, i) - 48)
+        i = i + 1
+    if i < n and byte_at(s, i) == 46:
+        i = i + 1
+        while i < n and byte_at(s, i) >= 48 and byte_at(s, i) <= 57 and diviseur < 100000:
+            milli = milli * 10 + (byte_at(s, i) - 48)
+            diviseur = diviseur * 10
+            i = i + 1
+    if i == debut_secondes and secondes_minute == 0:
+        return 0
+    let mut j = i
+    while j < n and chaines.est_blanc(byte_at(s, j)):
+        j = j + 1
+    let en_millisecondes = j + 1 < n and byte_at(s, j) == 109 and byte_at(s, j + 1) == 115
+    let millisecondes = milli * 1000
+    if en_millisecondes:
+        let total = secondes_minute * 1000 + entiere + quotient_sup(millisecondes, diviseur)
+        return seconde_arrondie(quotient_sup(total, 1000))
+    return seconde_arrondie(secondes_minute + entiere + quotient_sup(millisecondes, diviseur))
+
+pure def quotient_sup(a: Int, b: Int) -> Int:
+    if a <= 0:
+        return 0
+    return (a + b - 1) / b
+
+pure def seconde_arrondie(s: Int) -> Int:
+    if s < 1:
+        return 1
+    return s
+
+# Traduit un code HTTP et un corps d'erreur. Miroir de Erreurs.http.
+pub pure def http(f: fournisseurs.Fournisseur, modele: String, code: Int, corps: String,
+        retry_after: String) -> Erreur:
+    let detail = detail_de(corps)
+    let bas = chaines.minuscule(detail)
+    let s = delai(retry_after, corps)
+    if code == 429 or (code == 402 and chaines.contient(corps, "FREE_LIMIT")):
+        return Erreur(concat(concat(concat("Limite gratuite de ", f.nom), concat(" atteinte. ",
+            quand(s))), ", ou continue avec une autre IA."), Reessayer, s)
+    if code == 401 or code == 403 or (code == 400 and chaines.contient(bas, "api key")):
+        return Erreur(concat(concat(concat(f.nom, " refuse la clé API"), complement_acces(code)),
+            ". Vérifie-la ou crée-en une nouvelle."), Cle, 0)
+    if code == 402:
+        return Erreur(concat(concat("Ce modèle est payant chez ", f.nom),
+            ". Choisis un modèle gratuit."), Modele, 0)
+    if code == 404 or code == 410:
+        return Erreur(concat(concat(concat(concat("Le modèle « ", fournisseurs.nom_court(modele)),
+            " » n'est plus disponible chez "), f.nom), ". Choisis-en un autre."), Modele, 0)
+    if code == 413 or chaines.contient(bas, "context length") or chaines.contient(bas, "too large"):
+        return trop_longue()
+    if chaines.contient(bas, "too long"):
+        return trop_longue()
+    if chaines.contient(bas, "image"):
+        return Erreur(concat("Ce modèle ne lit pas les images. ",
+            "Choisis un modèle marqué « images »."), Modele, 0)
+    if code >= 500:
+        let debut = concat(concat(f.nom, " est momentanément indisponible (erreur "), to_string(code))
+        return Erreur(concat(debut, ")."), Reessayer, 0)
+    let entete = concat(concat(concat("Erreur ", to_string(code)), " chez "), f.nom)
+    return Erreur(concat(entete, concat(" : ", tronque(detail, 240))), Reessayer, 0)
+
+pure def trop_longue() -> Erreur:
+    return Erreur(concat("La conversation est trop longue pour ce modèle. Commence une nouvelle ",
+        "conversation ou change de modèle."), Modele, 0)
+
+pure def complement_acces(code: Int) -> String:
+    if code == 403:
+        return " ou l'accès à ce modèle"
+    return ""
+
+pure def tronque(texte: String, maximum: Int) -> String:
+    if texte == "":
+        return "."
+    if byte_len(texte) > maximum:
+        return concat(chaines.sous_frontiere(texte, 0, maximum), "…")
+    return texte
+
+pub pure def quand(s: Int) -> String:
+    if s <= 0:
+        return "Patiente un peu"
+    if s < 120:
+        return concat(concat("Réessaie dans ", to_string(s)), " s")
+    if s < 7200:
+        return concat(concat("Réessaie dans ", to_string(s / 60)), " min")
+    return concat(concat("Le quota revient dans ", to_string(s / 3600)), " h")
+
+# Message d'erreur d'un corps JSON : error.message, puis « detail » ou
+# « message » à la racine (replis du Java). Google enveloppe parfois son
+# erreur dans un tableau : on lit alors le premier élément.
+pub pure def detail_de(corps: String) -> String:
+    let m = sse.lire(corps)
+    if m.erreur != "":
+        return m.erreur
+    let t = chaines.nettoie(corps)
+    if text.starts_with(t, "["):
+        let premier = premier_objet(t)
+        if premier != "":
+            let m2 = sse.lire(premier)
+            if m2.erreur != "":
+                return m2.erreur
+    let d = champ_texte(corps, "detail")
+    if d != "":
+        return d
+    return champ_texte(corps, "message")
+
+pure def champ_texte(corps: String, cle: String) -> String:
+    match json.parse(corps):
+        Ok(v):
+            return sse.texte_de(v, cle)
+        Err(_):
+            return ""
+
+# Texte du premier objet d'un tableau JSON, ou "" (découpe grossière et
+# suffisante : le corps d'erreur d'un serveur tient sur une ligne).
+pure def premier_objet(t: String) -> String:
+    let debut = chaines.trouve(t, "{", 0)
+    if debut < 0:
+        return ""
+    let mut profondeur = 0
+    let mut i = debut
+    let n = byte_len(t)
+    while i < n:
+        let b = byte_at(t, i)
+        if b == 123:
+            profondeur = profondeur + 1
+        if b == 125:
+            profondeur = profondeur - 1
+            if profondeur == 0:
+                return chaines.sous(t, debut, i + 1)
+        i = i + 1
+    return ""
+
+# Traduit une coupure réseau. Miroir de Erreurs.reseau.
+pub pure def reseau(f: fournisseurs.Fournisseur, cause: String) -> Erreur:
+    let bas = chaines.minuscule(cause)
+    if chaines.contient(bas, "resolve") or chaines.contient(bas, "connexion internet"):
+        return Erreur("Pas de connexion Internet, ou serveur introuvable.", Reessayer, 0)
+    if chaines.contient(bas, "timeout") or chaines.contient(bas, "timed out"):
+        return Erreur(concat(f.nom, " met trop de temps à répondre."), Reessayer, 0)
+    if f.id == fournisseurs.perso():
+        return Erreur("Le serveur personnel ne répond pas. Vérifie qu'il est lancé et sur le même Wi-Fi.",
+            Reessayer, 0)
+    return Erreur(concat(concat("La connexion à ", f.nom), " a été coupée."), Reessayer, 0)

@@ -36,6 +36,29 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* Cible LLVM : le data-layout et le triple doivent suivre la machine
+ * qui assemble le bitcode. Sur Apple Silicon, reprendre ceux de clang
+ * (oracle : clang -emit-llvm -S) ; sinon conserver la cible x86-64
+ * historique du backend. */
+#if defined(__APPLE__) && defined(__aarch64__)
+#define TOM_LLVM_AAPCS64 1
+#define TOM_LLVM_DATALAYOUT "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+#define TOM_LLVM_TRIPLE "arm64-apple-macosx"
+/* AAPCS64 : le pointeur de retour structure passe par x8 et doit donc
+ * porter l'attribut sret dans l'IR, contrairement à System V x86-64. */
+#define TOM_LLVM_SRET_PTR_ERR "ptr sret({ i8, ptr, i32 })"
+#define TOM_LLVM_SRET_INT_ERR "ptr sret({ i8, i64, i32 })"
+#define TOM_LLVM_SRET_FLOAT_ERR "ptr sret({ i8, double, i32 })"
+#define TOM_LLVM_ARG_RET "[2 x i64]"
+#else
+#define TOM_LLVM_DATALAYOUT "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+#define TOM_LLVM_TRIPLE "x86_64-pc-linux-gnu"
+#define TOM_LLVM_SRET_PTR_ERR "ptr"
+#define TOM_LLVM_SRET_INT_ERR "ptr"
+#define TOM_LLVM_SRET_FLOAT_ERR "ptr"
+#define TOM_LLVM_ARG_RET "{ i8, ptr }"
+#endif
+
 /* ------------------------------------------------------------------ */
 /* Chaînes dynamiques                                                  */
 
@@ -2023,7 +2046,11 @@ static void emit_sret_call(Fn *f, const char *decl, const char *resreg, TType *r
     emitf(f, "%s = alloca %s", fn_tmp(f, tb, sizeof tb), rlt);
     Str call;
     str_init(&call);
+#ifdef TOM_LLVM_AAPCS64
+    str_addf(&call, "call void %s(ptr sret(%s) %s", decl, rlt, tb);
+#else
     str_addf(&call, "call void %s(ptr %s", decl, tb);
+#endif
     for (size_t i = 0; i < nargs; i++) str_addf(&call, ", ptr %s", args[i]);
     str_add(&call, ")");
     emitf(f, "%s", call.buf);
@@ -2031,16 +2058,22 @@ static void emit_sret_call(Fn *f, const char *decl, const char *resreg, TType *r
     emitf(f, "%s = load %s, ptr %s", resreg, rlt, tb);
 }
 
-/* Émet un appel rendu comme un i64 (coercition clang de
- * Result[Unit, IoError]) et recharge la structure résultat. */
-static void emit_i64_call(Fn *f, const char *calltxt, const char *resreg, TType *restype) {
+/* Émet un appel dont le C est coercé en un type LLVM différent de la
+ * valeur TOM (i64 pour Result[Unit, IoError], [2 x i64] pour
+ * Option[String] sous AAPCS64), puis recharge la structure résultat. */
+static void emit_coerced_call(Fn *f, const char *calltxt, const char *resreg, TType *restype,
+                              const char *coerced) {
     Gen *g = f->g;
     char rlt[1024], tb[32], tb2[32];
     llvm_ty_str(g, restype, rlt, sizeof rlt);
     emitf(f, "%s = %s", fn_tmp(f, tb, sizeof tb), calltxt);
     emitf(f, "%s = alloca %s", fn_tmp(f, tb2, sizeof tb2), rlt);
-    emitf(f, "store i64 %s, ptr %s", tb, tb2);
+    emitf(f, "store %s %s, ptr %s", coerced, tb, tb2);
     emitf(f, "%s = load %s, ptr %s", resreg, rlt, tb2);
+}
+
+static void emit_i64_call(Fn *f, const char *calltxt, const char *resreg, TType *restype) {
+    emit_coerced_call(f, calltxt, resreg, restype, "i64");
 }
 
 static void translate_builtin(Fn *f, const char *name, char **args, TType **argtypes,
@@ -2118,8 +2151,15 @@ static void translate_builtin(Fn *f, const char *name, char **args, TType **argt
         emit_i64_call(f, call, resreg, restype);
     } else if (!strcmp(name, "arg_count"))
         emitf(f, "%s = call i64 @tom_b_arg_count()", resreg);
-    else if (!strcmp(name, "arg"))
+    else if (!strcmp(name, "arg")) {
+#ifdef TOM_LLVM_AAPCS64
+        char call[1024];
+        snprintf(call, sizeof call, "call %s @tom_b_arg(i64 %s)", TOM_LLVM_ARG_RET, args[0]);
+        emit_coerced_call(f, call, resreg, restype, TOM_LLVM_ARG_RET);
+#else
         emitf(f, "%s = call { i8, ptr } @tom_b_arg(i64 %s)", resreg, args[0]);
+#endif
+    }
     else if (!strcmp(name, "random_int"))
         emitf(f, "%s = call i64 @tom_b_random_int(i64 %s, i64 %s, i32 %ld, i32 %ld)", resreg,
               args[0], args[1], line, col);
@@ -4805,11 +4845,11 @@ static const char RT_DECLS[] =
     "declare double @trunc(double)\n"
     "declare double @round(double)\n"
     "declare i64 @tom_b_realtime_ns()\n"
-    "declare void @tom_b_stdin_read_line(ptr)\n"
-    "declare void @tom_b_parse_int(ptr, ptr)\n"
-    "declare void @tom_b_parse_float(ptr, ptr)\n"
+    "declare void @tom_b_stdin_read_line(" TOM_LLVM_SRET_PTR_ERR ")\n"
+    "declare void @tom_b_parse_int(" TOM_LLVM_SRET_INT_ERR ", ptr)\n"
+    "declare void @tom_b_parse_float(" TOM_LLVM_SRET_FLOAT_ERR ", ptr)\n"
     "declare i64 @tom_b_arg_count()\n"
-    "declare { i8, ptr } @tom_b_arg(i64)\n"
+    "declare " TOM_LLVM_ARG_RET " @tom_b_arg(i64)\n"
     "declare i64 @tom_b_random_int(i64, i64, i32, i32)\n"
     "declare i64 @tom_b_min(i64, i64)\n"
     "declare i64 @tom_b_max(i64, i64)\n"
@@ -4829,17 +4869,17 @@ static const char RT_DECLS[] =
     "declare i64 @tom_b_bit_not(i64)\n"
     "declare i64 @tom_b_shl(i64, i64, i32, i32)\n"
     "declare i64 @tom_b_shr(i64, i64, i32, i32)\n"
-    "declare void @tom_b_read_file(ptr, ptr)\n"
+    "declare void @tom_b_read_file(" TOM_LLVM_SRET_PTR_ERR ", ptr)\n"
     "declare i64 @tom_b_write_file(ptr, ptr)\n"
-    "declare void @tom_b_read_file_text(ptr, ptr)\n"
+    "declare void @tom_b_read_file_text(" TOM_LLVM_SRET_PTR_ERR ", ptr)\n"
     "declare i64 @tom_b_write_file_text(ptr, ptr)\n"
     "declare ptr @tom_b_string_bytes(ptr)\n"
-    "declare void @tom_b_string_from_bytes(ptr, ptr)\n"
+    "declare void @tom_b_string_from_bytes(" TOM_LLVM_SRET_PTR_ERR ", ptr)\n"
     "declare i64 @tom_b_byte_at(ptr, i64, i32, i32)\n"
     "declare i64 @tom_b_monotonic_ns()\n"
     "declare i1 @tom_b_path_exists(ptr)\n"
     "declare i1 @tom_b_path_is_dir(ptr)\n"
-    "declare void @tom_b_list_dir(ptr, ptr)\n"
+    "declare void @tom_b_list_dir(" TOM_LLVM_SRET_PTR_ERR ", ptr)\n"
     "declare i64 @tom_b_create_dir(ptr)\n"
     "declare i64 @tom_b_remove_file(ptr)\n"
     "declare i64 @tom_b_remove_dir(ptr)\n"
@@ -5098,10 +5138,9 @@ bool tom_llvmgen(FILE *out, const TomIrModule *m, const char *rt_file, int main_
     /* Assemblage. */
     fprintf(out, "; TOM — LLVM IR produit par le backend LLVM (OD-078)\n"
                  "; source : %s\n"
-                 "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-"
-                 "f80:128-n8:16:32:64-S128\"\n"
-                 "target triple = \"x86_64-pc-linux-gnu\"\n\n",
-            m->source_name);
+                 "target datalayout = \"%s\"\n"
+                 "target triple = \"%s\"\n\n",
+            m->source_name, TOM_LLVM_DATALAYOUT, TOM_LLVM_TRIPLE);
     fputs(g.types.buf, out);
     if (g.types.len) fputc('\n', out);
     fputs(g.globals.buf, out);

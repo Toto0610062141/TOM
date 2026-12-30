@@ -144,9 +144,28 @@ static void walk(Linter *l, const TomNode *n) {
         walk(l, n->a);
         return;
     case TOM_N_ASSIGN: {
-        uint32_t s = sym_index(l, n->a);
-        if (s) l->writes[s - 1]++;
-        walk(l, n->b); /* la cible n'est pas une lecture */
+        /* La cible d'une affectation n'est pas une lecture mais une
+         * ÉCRITURE. Écrire un champ ou un élément (e.champ = v,
+         * a[i] = v) exige une liaison « let mut » (TOM-MUT-001) : c'est
+         * donc une réaffectation au sens de TOM-LINT-002, faute de quoi
+         * le lint demande de retirer un « mut » que le vérificateur de
+         * types exige. La base d'une cible composée, elle, est lue
+         * (l'objet ou le tableau), et l'indice aussi. */
+        const TomNode *cible = n->a;
+        bool composee = false;
+        while (cible && (cible->kind == TOM_N_MEMBER || cible->kind == TOM_N_INDEX)) {
+            composee = true;
+            if (cible->kind == TOM_N_INDEX) walk(l, cible->b);
+            cible = cible->a;
+        }
+        if (cible) {
+            uint32_t s = sym_index(l, cible);
+            if (s) {
+                l->writes[s - 1]++;
+                if (composee) l->reads[s - 1]++;
+            }
+        }
+        walk(l, n->b);
         return;
     }
     case TOM_N_IDENT: {

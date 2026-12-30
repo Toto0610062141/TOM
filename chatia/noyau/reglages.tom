@@ -1,0 +1,384 @@
+import std.json
+import std.text
+import std.fs
+import chaines
+import fournisseurs
+
+# reglages.tom — préférences de l'utilisateur (miroir de Reglages.java).
+#
+# Un seul fichier JSON à la racine de l'application : fournisseur courant,
+# modèle par fournisseur, listes de modèles connues, thème, taille, style,
+# consigne générale. Les clés API y sont aussi, en clair.
+#
+# ÉCART ASSUMÉ ET DOCUMENTÉ (le plus important du portage) : Android
+# chiffre les clés avec le Keystore matériel du téléphone (Coffre.java).
+# TOM n'a ni Keystore ni chiffrement dans son prélude ; le fichier est
+# écrit dans le dossier de l'application, lisible du seul compte qui
+# l'exécute. Une clé volée sur le disque l'est donc en clair — à remplacer
+# par un trousseau du système (Keychain sur macOS) quand TOM exposera une
+# zêta Unsafe ou un module de chiffrement.
+#
+# Écart mineur : la migration des préférences de la version 1 du Java n'a
+# pas d'objet ici (aucune version 1 en TOM).
+
+pub struct EntreeModele:
+    fournisseur: String
+    modele: String
+
+pub struct EntreeListe:
+    fournisseur: String
+    modeles: String        # identifiants joints par « \n »
+
+pub struct EntreeCle:
+    fournisseur: String
+    cle: String
+
+pub struct Reglages:
+    fournisseur: String
+    base_perso: String
+    modeles: Array[EntreeModele]
+    listes: Array[EntreeListe]
+    cles: Array[EntreeCle]
+    theme: Int             # 0 auto, 1 clair, 2 sombre
+    taille: Int            # 0 petite à 3 très grande
+    style: Int             # 0 précis, 1 équilibré, 2 créatif
+    consigne: String
+
+pub pure def neufs() -> Reglages:
+    return Reglages(fournisseurs.decouverte(), "", array_new[EntreeModele](),
+        array_new[EntreeListe](), array_new[EntreeCle](), 0, 1, 1, "")
+
+pub pure def fichier(racine: String) -> String:
+    return concat(racine, "/reglages.json")
+
+# ---------- Lecture ----------
+
+pub def charger(racine: String) -> Reglages:
+    match fs_lire(fichier(racine)):
+        Ok(texte):
+            return de_json(texte)
+        Err(_):
+            return neufs()
+
+pub def de_json(texte: String) -> Reglages:
+    let mut r = neufs()
+    match json.parse(texte):
+        Err(_):
+            return r
+        Ok(v):
+            r = lire(v)
+    return r
+
+pure def lire(v: json.JsonValue) -> Reglages:
+    let mut r = neufs()
+    let f = chaines_text(v, "fournisseur")
+    if f != "":
+        r.fournisseur = f
+    r.base_perso = chaines_text(v, "base_perso")
+    r.consigne = chaines_text(v, "consigne")
+    r.theme = entier_text(v, "theme", 0)
+    r.taille = entier_text(v, "taille", 1)
+    r.style = entier_text(v, "style", 1)
+    r.modeles = entrees_modele(v)
+    r.listes = entrees_liste(v)
+    r.cles = entrees_cle(v)
+    return r
+
+pure def entrees_modele(v: json.JsonValue) -> Array[EntreeModele]:
+    let mut out = array_new[EntreeModele]()
+    let elements = elements_de(v, "modeles")
+    let mut i = 0
+    while i < array_len[json.JsonValue](elements):
+        let id = chaines_text(elements[i], "fournisseur")
+        let m = chaines_text(elements[i], "modele")
+        if id != "" and m != "":
+            out = array_push[EntreeModele](out, EntreeModele(id, m))
+        i = i + 1
+    return out
+
+pure def entrees_liste(v: json.JsonValue) -> Array[EntreeListe]:
+    let mut out = array_new[EntreeListe]()
+    let elements = elements_de(v, "listes")
+    let mut i = 0
+    while i < array_len[json.JsonValue](elements):
+        let id = chaines_text(elements[i], "fournisseur")
+        let m = chaines_text(elements[i], "modeles")
+        if id != "":
+            out = array_push[EntreeListe](out, EntreeListe(id, m))
+        i = i + 1
+    return out
+
+pure def entrees_cle(v: json.JsonValue) -> Array[EntreeCle]:
+    let mut out = array_new[EntreeCle]()
+    let elements = elements_de(v, "cles")
+    let mut i = 0
+    while i < array_len[json.JsonValue](elements):
+        let id = chaines_text(elements[i], "fournisseur")
+        let c = chaines_text(elements[i], "cle")
+        if id != "" and c != "":
+            out = array_push[EntreeCle](out, EntreeCle(id, c))
+        i = i + 1
+    return out
+
+pure def elements_de(v: json.JsonValue, nom: String) -> Array[json.JsonValue]:
+    let mut out = array_new[json.JsonValue]()
+    match json.get(v, nom):
+        Some(x):
+            match x:
+                List(xs):
+                    out = xs
+                _:
+                    out = array_new[json.JsonValue]()
+        None:
+            out = array_new[json.JsonValue]()
+    return out
+
+pure def chaines_text(v: json.JsonValue, nom: String) -> String:
+    let mut out = ""
+    match json.get(v, nom):
+        Some(x):
+            out = valeur_texte(x)
+        None:
+            out = ""
+    return out
+
+pure def valeur_texte(x: json.JsonValue) -> String:
+    match json.as_string(x):
+        Some(t):
+            return t
+        None:
+            return ""
+
+pure def entier_text(v: json.JsonValue, nom: String, defaut: Int) -> Int:
+    let mut out = defaut
+    match json.get(v, nom):
+        Some(x):
+            match json.as_int(x):
+                Some(n):
+                    out = n
+                None:
+                    out = defaut
+        None:
+            out = defaut
+    return out
+
+# ---------- Écriture ----------
+
+pub def en_json(r: Reglages) -> String:
+    let mut e = array_new[json.JsonEntry]()
+    e = array_push[json.JsonEntry](e, json.JsonEntry("fournisseur", json.Text(r.fournisseur)))
+    e = array_push[json.JsonEntry](e, json.JsonEntry("base_perso", json.Text(r.base_perso)))
+    e = array_push[json.JsonEntry](e, json.JsonEntry("consigne", json.Text(r.consigne)))
+    e = array_push[json.JsonEntry](e, json.JsonEntry("theme", json.Integer(r.theme)))
+    e = array_push[json.JsonEntry](e, json.JsonEntry("taille", json.Integer(r.taille)))
+    e = array_push[json.JsonEntry](e, json.JsonEntry("style", json.Integer(r.style)))
+    e = array_push[json.JsonEntry](e, json.JsonEntry("modeles", json_modeles(r.modeles)))
+    e = array_push[json.JsonEntry](e, json.JsonEntry("listes", json_listes(r.listes)))
+    e = array_push[json.JsonEntry](e, json.JsonEntry("cles", json_cles(r.cles)))
+    return json.stringify(json.Object(e))
+
+pure def json_modeles(entrees: Array[EntreeModele]) -> json.JsonValue:
+    let mut liste = array_new[json.JsonValue]()
+    let mut i = 0
+    while i < array_len[EntreeModele](entrees):
+        let mut e = array_new[json.JsonEntry]()
+        e = array_push[json.JsonEntry](e, json.JsonEntry("fournisseur", json.Text(entrees[i].fournisseur)))
+        e = array_push[json.JsonEntry](e, json.JsonEntry("modele", json.Text(entrees[i].modele)))
+        liste = array_push[json.JsonValue](liste, json.Object(e))
+        i = i + 1
+    return json.List(liste)
+
+pure def json_listes(entrees: Array[EntreeListe]) -> json.JsonValue:
+    let mut liste = array_new[json.JsonValue]()
+    let mut i = 0
+    while i < array_len[EntreeListe](entrees):
+        let mut e = array_new[json.JsonEntry]()
+        e = array_push[json.JsonEntry](e, json.JsonEntry("fournisseur", json.Text(entrees[i].fournisseur)))
+        e = array_push[json.JsonEntry](e, json.JsonEntry("modeles", json.Text(entrees[i].modeles)))
+        liste = array_push[json.JsonValue](liste, json.Object(e))
+        i = i + 1
+    return json.List(liste)
+
+pure def json_cles(entrees: Array[EntreeCle]) -> json.JsonValue:
+    let mut liste = array_new[json.JsonValue]()
+    let mut i = 0
+    while i < array_len[EntreeCle](entrees):
+        let mut e = array_new[json.JsonEntry]()
+        e = array_push[json.JsonEntry](e, json.JsonEntry("fournisseur", json.Text(entrees[i].fournisseur)))
+        e = array_push[json.JsonEntry](e, json.JsonEntry("cle", json.Text(entrees[i].cle)))
+        liste = array_push[json.JsonValue](liste, json.Object(e))
+        i = i + 1
+    return json.List(liste)
+
+pub def enregistrer(r: Reglages, racine: String) -> Result[Bool, String]:
+    match fs_ecrire(fichier(racine), en_json(r)):
+        Ok(_):
+            return Ok(true)
+        Err(_):
+            return Err("Réglages non enregistrés : écriture refusée.")
+
+# ---------- Accès ----------
+
+pub def fournisseur(r: Reglages) -> fournisseurs.Fournisseur:
+    return fournisseurs.de(r.fournisseur)
+
+pub pure def avec_fournisseur(r: Reglages, id: String) -> Reglages:
+    let mut out = r
+    out.fournisseur = id
+    return out
+
+pub pure def base(r: Reglages, f: fournisseurs.Fournisseur) -> String:
+    if f.id == fournisseurs.perso():
+        return r.base_perso
+    return f.base
+
+pub pure def avec_base_perso(r: Reglages, adresse: String) -> Reglages:
+    let mut out = r
+    out.base_perso = adresse
+    return out
+
+pub pure def modele(r: Reglages, f: fournisseurs.Fournisseur) -> String:
+    let mut i = 0
+    while i < array_len[EntreeModele](r.modeles):
+        if r.modeles[i].fournisseur == f.id:
+            return r.modeles[i].modele
+        i = i + 1
+    return fournisseurs.modele_defaut(f)
+
+pub pure def avec_modele(r: Reglages, id: String, nom_modele: String) -> Reglages:
+    let mut out = r
+    let mut entrees = array_new[EntreeModele]()
+    let mut trouve = false
+    let mut i = 0
+    while i < array_len[EntreeModele](r.modeles):
+        if r.modeles[i].fournisseur == id:
+            entrees = array_push[EntreeModele](entrees, EntreeModele(id, nom_modele))
+            trouve = true
+        else:
+            entrees = array_push[EntreeModele](entrees, r.modeles[i])
+        i = i + 1
+    if not trouve:
+        entrees = array_push[EntreeModele](entrees, EntreeModele(id, nom_modele))
+    out.modeles = entrees
+    return out
+
+pub pure def cle(r: Reglages, id: String) -> String:
+    let mut i = 0
+    while i < array_len[EntreeCle](r.cles):
+        if r.cles[i].fournisseur == id:
+            return r.cles[i].cle
+        i = i + 1
+    return ""
+
+pub pure def avec_cle(r: Reglages, id: String, nouvelle: String) -> Reglages:
+    let mut out = r
+    let mut entrees = array_new[EntreeCle]()
+    let mut i = 0
+    while i < array_len[EntreeCle](r.cles):
+        if r.cles[i].fournisseur != id:
+            entrees = array_push[EntreeCle](entrees, r.cles[i])
+        i = i + 1
+    if nouvelle != "":
+        entrees = array_push[EntreeCle](entrees, EntreeCle(id, nouvelle))
+    out.cles = entrees
+    return out
+
+pub pure def liste_modeles(r: Reglages, id: String) -> Array[String]:
+    let mut i = 0
+    while i < array_len[EntreeListe](r.listes):
+        if r.listes[i].fournisseur == id:
+            return decouper(r.listes[i].modeles)
+        i = i + 1
+    return array_new[String]()
+
+pure def decouper(texte: String) -> Array[String]:
+    if texte == "":
+        return array_new[String]()
+    return chaines.lignes(texte)
+
+pub pure def avec_liste_modeles(r: Reglages, id: String, modeles: Array[String]) -> Reglages:
+    let mut out = r
+    let joint = chaines.joint(modeles, "\n")
+    let mut entrees = array_new[EntreeListe]()
+    let mut i = 0
+    while i < array_len[EntreeListe](r.listes):
+        if r.listes[i].fournisseur != id:
+            entrees = array_push[EntreeListe](entrees, r.listes[i])
+        i = i + 1
+    entrees = array_push[EntreeListe](entrees, EntreeListe(id, joint))
+    out.listes = entrees
+    return out
+
+# Le fournisseur est-il utilisable en l'état ?
+pub pure def pret(r: Reglages, f: fournisseurs.Fournisseur) -> Bool:
+    if f.id == fournisseurs.perso():
+        return base(r, f) != "" and modele(r, f) != ""
+    if not f.cle_requise:
+        return true
+    return cle(r, f.id) != ""
+
+# Une autre IA déjà utilisable, pour prendre le relais ; None sinon.
+pub def relais(r: Reglages, sauf: fournisseurs.Fournisseur) -> Option[fournisseurs.Fournisseur]:
+    let liste = fournisseurs.tous()
+    let mut i = 0
+    while i < array_len[fournisseurs.Fournisseur](liste):
+        let f = liste[i]
+        if f.id != sauf.id and f.cle_requise and pret(r, f):
+            return Some(f)
+        i = i + 1
+    let d = fournisseurs.de(fournisseurs.decouverte())
+    if d.id == sauf.id:
+        return None
+    return Some(d)
+
+pub pure def facteur_texte(r: Reglages) -> Float:
+    if r.taille <= 0:
+        return 0.9
+    if r.taille == 1:
+        return 1.0
+    if r.taille == 2:
+        return 1.15
+    return 1.35
+
+pub pure def temperature(r: Reglages) -> Float:
+    if r.style <= 0:
+        return 0.2
+    if r.style == 1:
+        return 0.6
+    return 1.0
+
+pub pure def avec_theme(r: Reglages, theme: Int) -> Reglages:
+    let mut out = r
+    out.theme = theme
+    return out
+
+pub pure def avec_taille(r: Reglages, taille: Int) -> Reglages:
+    let mut out = r
+    out.taille = taille
+    return out
+
+pub pure def avec_style(r: Reglages, style: Int) -> Reglages:
+    let mut out = r
+    out.style = style
+    return out
+
+pub pure def avec_consigne(r: Reglages, consigne: String) -> Reglages:
+    let mut out = r
+    out.consigne = consigne
+    return out
+
+# ---------- Accès disque (rabattu ici pour que ce module reste testable) ----------
+
+def fs_lire(chemin: String) -> Result[String, String]:
+    match fs.read_text(chemin):
+        Ok(t):
+            return Ok(t)
+        Err(_):
+            return Err("fichier absent")
+
+def fs_ecrire(chemin: String, contenu: String) -> Result[Bool, String]:
+    match fs.write_text(chemin, contenu):
+        Ok(_):
+            return Ok(true)
+        Err(_):
+            return Err("écriture refusée")

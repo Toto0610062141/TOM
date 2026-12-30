@@ -1,0 +1,436 @@
+# verif.tom — vérification automatique du portage ChatIA en TOM.
+#
+# Programme séparé de l'application (aucune interface) : il éprouve le
+# noyau module par module, puis, si le serveur d'essai tourne, le dialogue
+# complet sur le réseau. Sortie : une ligne par contrôle, puis un bilan ;
+# code de sortie 0 si tout passe.
+#
+#   ../build/tomc build verif.tom --link natif/chatia_reseau.c -o /tmp/chatia-verif
+#   python3 tests/serveur_essai.py 8765 &        # facultatif
+#   /tmp/chatia-verif
+import std.text
+import noyau.arguments
+import noyau.chaines
+import noyau.fournisseurs
+import noyau.roles
+import noyau.sse
+import noyau.erreurs
+import noyau.conversation
+import noyau.markdown
+import noyau.magasin
+import noyau.reglages
+import noyau.client
+import noyau.reseau
+import affichage.ecran
+import affichage.ordre
+import affichage.palette
+import affichage.peintre
+import affichage.rendu
+
+pub struct Bilan:
+    controles: Int
+    echecs: Int
+
+def ecrire(texte: String):
+    let _r = stdout_write(texte)
+
+# Vérifie une condition et rend le bilan mis à jour (TOM n'a pas de
+# variable de module : le bilan circule de fonction en fonction).
+pub def verifier(b: Bilan, condition: Bool, etiquette: String) -> Bilan:
+    if condition:
+        ecrire(concat("  ok   ", concat(etiquette, "\n")))
+        return Bilan(b.controles + 1, b.echecs)
+    ecrire(concat("  ÉCHEC ", concat(etiquette, "\n")))
+    return Bilan(b.controles + 1, b.echecs + 1)
+
+def titre(texte: String):
+    ecrire(concat(concat("\n", texte), "\n"))
+
+# ---------- Repères calculés à la main ----------
+
+def groupe_chaines() -> Bilan:
+    titre("chaines")
+    let mut b = Bilan(0, 0)
+    let l = chaines.lignes("a\nb\r\nc")
+    b = verifier(b, array_len[String](l) == 3, "trois lignes")
+    b = verifier(b, l[1] == "b", "retour chariot retiré")
+    b = verifier(b, chaines.joint(l, "-") == "a-b-c", "jointure")
+    b = verifier(b, chaines.trouve("hello", "ll", 0) == 2, "position de ll")
+    b = verifier(b, chaines.trouve("hello", "zz", 0) == -1, "motif absent")
+    b = verifier(b, chaines.remplace("a-b-c", "-", "+") == "a+b+c", "remplacement")
+    b = verifier(b, chaines.nettoie("  x  ") == "x", "nettoie")
+    b = verifier(b, chaines.sous("héllo", 0, 1) == "h", "sous-chaîne sur un octet ASCII")
+    b = verifier(b, byte_len("héllo") == 6, "héllo = 6 octets, 5 caractères")
+    b = verifier(b, chaines.espaces_simplifies("a   b\n c") == "a b c", "espaces simplifiés")
+    return b
+
+def groupe_fournisseurs() -> Bilan:
+    titre("fournisseurs")
+    let mut b = Bilan(0, 0)
+    let tous = fournisseurs.tous()
+    b = verifier(b, array_len[fournisseurs.Fournisseur](tous) == 7, "sept fournisseurs")
+    b = verifier(b, fournisseurs.de("groq").nom == "Groq", "de(groq)")
+    b = verifier(b, fournisseurs.de("inconnu").id == fournisseurs.decouverte(), "de(inconnu) -> Découverte")
+    match fournisseurs.par_cle("gsk_abc"):
+        Some(f):
+            b = verifier(b, f.id == "groq", "une clé gsk_ désigne Groq")
+        None:
+            b = verifier(b, false, "une clé gsk_ désigne Groq")
+    match fournisseurs.par_cle("xyz"):
+        Some(_):
+            b = verifier(b, false, "une clé inconnue ne désigne personne")
+        None:
+            b = verifier(b, true, "une clé inconnue ne désigne personne")
+    b = verifier(b, fournisseurs.nom_court("z-ai/glm-5.3:free") == "glm-5.3", "nom court OpenRouter")
+    b = verifier(b, fournisseurs.nom_court("openai-fast") == "Nemotron 3.5 Lightning", "nom court Découverte")
+    b = verifier(b, fournisseurs.voit_images("nvidia/nemotron-3.5-super-vl-120b-a12b"), "vision (vl)")
+    b = verifier(b, not fournisseurs.voit_images("openai/gpt-oss-120b"), "pas de vision")
+    let filtres = fournisseurs.filtrer(fournisseurs.de("openrouter"),
+        ["z-ai/glm-5.3:free", "z-ai/glm-5.3", "openrouter/free", "openai/gpt-oss-120b"])
+    b = verifier(b, array_len[String](filtres) == 2, "filtre OpenRouter : seuls les :free restent")
+    return b
+
+def groupe_roles() -> Bilan:
+    titre("roles")
+    let mut b = Bilan(0, 0)
+    let tous = roles.tous()
+    b = verifier(b, array_len[roles.Role](tous) == 5, "cinq rôles")
+    b = verifier(b, roles.de("code").nom == "Développeur", "de(code)")
+    b = verifier(b, roles.de("inconnu").id == "general", "de(inconnu) -> general")
+    b = verifier(b, chaines.contient(roles.de("prof").consigne, "professeur"), "consigne du professeur")
+    return b
+
+def groupe_sse() -> Bilan:
+    titre("sse")
+    let mut b = Bilan(0, 0)
+    let m = sse.lire("{\"choices\":[{\"delta\":{\"content\":\"Bonjour\"},\"finish_reason\":null}]}")
+    b = verifier(b, m.valide, "charge utile lue")
+    b = verifier(b, m.contenu == "Bonjour", "contenu")
+    b = verifier(b, m.fin == "", "fin absente")
+    let m2 = sse.lire("{\"choices\":[{\"delta\":{},\"finish_reason\":\"length\"}]}")
+    b = verifier(b, m2.fin == "length", "fin = length")
+    let m3 = sse.lire("{\"error\":{\"message\":\"quota\"}}")
+    b = verifier(b, m3.erreur == "quota", "erreur imbriquée")
+    let m4 = sse.lire("{\"choices\":[{\"delta\":{\"content\":[{\"type\":\"text\",\"text\":\"a\"}]}}]}")
+    b = verifier(b, m4.contenu == "a", "contenu en parties")
+    b = verifier(b, not sse.lire("pas du json").valide, "JSON invalide")
+    let ids = sse.ids_modeles("{\"data\":[{\"id\":\"models/gemini-3.8-flash\"},{\"id\":\"a\"},{\"id\":\"a\"}]}")
+    b = verifier(b, array_len[String](ids) == 2, "identifiants sans doublon")
+    b = verifier(b, ids[0] == "gemini-3.8-flash", "préfixe models/ retiré")
+    let r1 = sse.separer_reflexion(concat(concat(concat(sse.ouvrir_balise(), "je réfléchis"),
+        sse.fermer_balise()), "la réponse"))
+    b = verifier(b, r1.reflexion == "je réfléchis", "réflexion séparée")
+    b = verifier(b, r1.reponse == "la réponse", "réponse séparée")
+    let r2 = sse.separer_reflexion(concat(sse.ouvrir_balise(), "en cours"))
+    b = verifier(b, r2.reflexion == "en cours" and r2.reponse == "", "réflexion sans fermeture")
+    let r3 = sse.separer_reflexion("simplement du texte")
+    b = verifier(b, r3.reflexion == "" and r3.reponse == "simplement du texte", "texte sans balise")
+    return b
+
+def groupe_erreurs() -> Bilan:
+    titre("erreurs")
+    let mut b = Bilan(0, 0)
+    b = verifier(b, erreurs.delai("42", "") == 42, "Retry-After = 42")
+    b = verifier(b, erreurs.delai("", "Rate limit exceeded, try again in 30s") == 30, "30s dans le corps")
+    b = verifier(b, erreurs.delai("", "retry after 2m") == 120, "2m dans le corps")
+    b = verifier(b, erreurs.delai("", "retry in 1500ms") == 2, "1500ms arrondi à 2 s")
+    b = verifier(b, erreurs.delai("", "rien") == 0, "aucun délai")
+    let groq = fournisseurs.de("groq")
+    let e429 = erreurs.http(groq, "m", 429, "{\"error\":{\"message\":\"slow down\"}}", "42")
+    b = verifier(b, text.starts_with(e429.message, "Limite gratuite de Groq"), "429 -> limite gratuite")
+    b = verifier(b, e429.attente == 42, "délai repris")
+    let e401 = erreurs.http(groq, "m", 401, "", "")
+    b = verifier(b, text.starts_with(e401.message, "Groq refuse la clé API"), "401 -> clé")
+    let e404 = erreurs.http(groq, "openai/gpt-oss-120b", 404, "", "")
+    b = verifier(b, chaines.contient(e404.message, "gpt-oss-120b"), "404 -> modèle")
+    let e413 = erreurs.http(groq, "m", 413, "", "")
+    b = verifier(b, chaines.contient(e413.message, "trop longue"), "413 -> conversation trop longue")
+    let e500 = erreurs.http(groq, "m", 503, "", "")
+    b = verifier(b, chaines.contient(e500.message, "momentanément indisponible"), "503 -> indisponible")
+    return b
+
+def groupe_markdown() -> Bilan:
+    titre("markdown")
+    let mut b = Bilan(0, 0)
+    let blocs = markdown.decouper("# Titre\n\nUn paragraphe\nsur deux lignes\n\n- puce\n1. numéro\n\n```tom\ncode\n```\n\n> citation\n\n---\n")
+    b = verifier(b, array_len[markdown.Bloc](blocs) == 7, "sept blocs")
+    b = verifier(b, blocs[0].type_bloc == markdown.Titre, "titre")
+    b = verifier(b, blocs[0].texte == "Titre", "texte du titre")
+    b = verifier(b, blocs[0].niveau == 1, "niveau 1")
+    b = verifier(b, blocs[1].type_bloc == markdown.Paragraphe, "paragraphe")
+    b = verifier(b, blocs[1].texte == "Un paragraphe\nsur deux lignes", "paragraphe multiligne")
+    b = verifier(b, blocs[2].type_bloc == markdown.Puce and blocs[2].texte == "puce", "puce")
+    b = verifier(b, blocs[3].marque == "1.", "énumération")
+    b = verifier(b, blocs[4].type_bloc == markdown.Code and blocs[4].marque == "tom", "bloc de code")
+    b = verifier(b, blocs[4].texte == "code", "contenu du code")
+    b = verifier(b, blocs[5].type_bloc == markdown.Citation and blocs[5].texte == "citation", "citation")
+    b = verifier(b, blocs[6].type_bloc == markdown.Trait, "trait")
+    let traits = markdown.en_ligne("du **gras**, de l'*italique*, du `code` et [lien](https://ex.fr)")
+    b = verifier(b, array_len[markdown.MorceauLigne](traits) == 8, "huit morceaux en ligne")
+    b = verifier(b, traits[1].texte == "gras" and traits[1].style == markdown.style_gras(), "gras")
+    b = verifier(b, traits[3].style == markdown.style_italique(), "italique")
+    b = verifier(b, traits[5].style == markdown.style_code(), "code")
+    b = verifier(b, traits[7].lien == "https://ex.fr", "lien")
+    let tableau = markdown.decouper("| a | b |\n|---|---|\n| 1 | 2 |\n")
+    b = verifier(b, array_len[markdown.Bloc](tableau) == 1, "un tableau")
+    b = verifier(b, array_len[markdown.LigneTableau](tableau[0].lignes) == 2, "en-tête + une ligne")
+    b = verifier(b, tableau[0].lignes[0].cellules[1] == "b", "cellule")
+    b = verifier(b, markdown.brut("du **gras**") == "du gras", "texte brut pour la lecture")
+    return b
+
+def groupe_conversation() -> Bilan:
+    titre("conversation")
+    let mut b = Bilan(0, 0)
+    let mut c = conversation.neuve("id-1", "code")
+    c = conversation.ajouter(c, conversation.message("user", "Bonjour"))
+    c = conversation.ajouter(c, conversation.message("assistant", "Salut"))
+    c = conversation.titrer(c)
+    b = verifier(b, c.titre == "Bonjour", "titre tiré du premier message")
+    b = verifier(b, conversation.nombre_messages(c) == 2, "deux messages")
+    match conversation.dernier(c):
+        Some(m):
+            b = verifier(b, m.texte == "Salut", "dernier message")
+        None:
+            b = verifier(b, false, "dernier message")
+    let mut avec_fichier = conversation.message("user", "")
+    avec_fichier.fichier_nom = "notes.md"
+    avec_fichier.fichier_texte = "contenu"
+    b = verifier(b, chaines.contient(conversation.pour_modele(avec_fichier), "Fichier joint : notes.md"),
+        "fichier joint dans le texte envoyé")
+    b = verifier(b, chaines.contient(conversation.en_markdown(c), "## Moi"), "export Markdown")
+    let relu = conversation.de_json(conversation.en_json(c))
+    match relu:
+        Some(c2):
+            b = verifier(b, c2.id == "id-1" and conversation.nombre_messages(c2) == 2, "aller-retour JSON")
+            b = verifier(b, c2.messages[1].texte == "Salut", "texte conservé")
+        None:
+            b = verifier(b, false, "aller-retour JSON")
+    let tronquee = conversation.tronquer_depuis(c, 1)
+    b = verifier(b, conversation.nombre_messages(tronquee) == 1, "troncature pour l'édition")
+    b = verifier(b, chaines.contient(conversation.en_json(c), "\"epinglee\":false"), "JSON stable")
+    return b
+
+def groupe_magasin(racine: String) -> Bilan:
+    titre("magasin")
+    let mut b = Bilan(0, 0)
+    let m = magasin.ouvrir(racine)
+    let mut c = conversation.neuve("essai-1", "general")
+    c = conversation.ajouter(c, conversation.message("user", "Question"))
+    c = conversation.ajouter(c, conversation.message("assistant", "Réponse"))
+    c = conversation.titrer(c)
+    c.modifiee = 1000
+    match magasin.enregistrer(m, c):
+        Ok(_):
+            b = verifier(b, true, "enregistrement")
+        Err(e):
+            b = verifier(b, false, concat("enregistrement : ", e))
+    match conversation.de_json("{}"):
+        Some(_):
+            b = verifier(b, false, "un document sans id est refusé")
+        None:
+            b = verifier(b, true, "un document sans id est refusé")
+    let toutes = magasin.toutes(m)
+    b = verifier(b, array_len[conversation.Conversation](toutes) == 1, "une conversation relue")
+    if array_len[conversation.Conversation](toutes) == 1:
+        b = verifier(b, toutes[0].titre == "Question", "titre relu")
+        b = verifier(b, conversation.nombre_messages(toutes[0]) == 2, "messages relus")
+    let mut epinglee = c
+    epinglee.epinglee = true
+    epinglee.modifiee = 10
+    match magasin.enregistrer(m, epinglee):
+        Ok(_):
+            b = verifier(b, true, "réenregistrement épinglé")
+        Err(_):
+            b = verifier(b, false, "réenregistrement épinglé")
+    let tri = magasin.toutes(m)
+    b = verifier(b, array_len[conversation.Conversation](tri) == 1, "toujours une seule conversation")
+    if array_len[conversation.Conversation](tri) == 1:
+        b = verifier(b, tri[0].epinglee, "épingle conservée")
+    magasin.supprimer(m, c)
+    b = verifier(b, array_len[conversation.Conversation](magasin.toutes(m)) == 0, "suppression")
+    return b
+
+def groupe_reglages(racine: String) -> Bilan:
+    titre("réglages")
+    let mut b = Bilan(0, 0)
+    let mut r = reglages.neufs()
+    b = verifier(b, r.fournisseur == fournisseurs.decouverte(), "fournisseur par défaut")
+    let groq = fournisseurs.de("groq")
+    b = verifier(b, not reglages.pret(r, groq), "Groq n'est pas prêt sans clé")
+    r = reglages.avec_cle(r, "groq", "gsk_test")
+    b = verifier(b, reglages.pret(r, groq), "Groq prêt avec une clé")
+    b = verifier(b, reglages.cle(r, "groq") == "gsk_test", "clé relue")
+    r = reglages.avec_modele(r, "groq", "openai/gpt-oss-20b")
+    b = verifier(b, reglages.modele(r, groq) == "openai/gpt-oss-20b", "modèle retenu")
+    r = reglages.avec_liste_modeles(r, "groq", ["a", "b"])
+    b = verifier(b, array_len[String](reglages.liste_modeles(r, "groq")) == 2, "liste de modèles")
+    match reglages.enregistrer(r, racine):
+        Ok(_):
+            b = verifier(b, true, "enregistrement")
+        Err(_):
+            b = verifier(b, false, "enregistrement")
+    let relu = reglages.charger(racine)
+    b = verifier(b, relu.fournisseur == r.fournisseur, "fournisseur relu")
+    b = verifier(b, reglages.cle(relu, "groq") == "gsk_test", "clé relue du disque")
+    b = verifier(b, reglages.modele(relu, groq) == "openai/gpt-oss-20b", "modèle relu du disque")
+    b = verifier(b, reglages.facteur_texte(reglages.avec_taille(relu, 3)) == 1.35, "facteur très grand")
+    b = verifier(b, reglages.temperature(reglages.avec_style(relu, 0)) == 0.2, "température précise")
+    match reglages.relais(relu, groq):
+        Some(f):
+            b = verifier(b, f.id != "groq", "un relais différent")
+        None:
+            b = verifier(b, false, "un relais différent")
+    b = verifier(b, reglages.avec_cle(relu, "groq", "") != relu, "oublier une clé change l'état")
+    b = verifier(b, reglages.cle(reglages.avec_cle(relu, "groq", ""), "groq") == "", "clé oubliée")
+    return b
+
+def groupe_client() -> Bilan:
+    titre("client")
+    let mut b = Bilan(0, 0)
+    let groq = fournisseurs.de("groq")
+    let mut messages = array_new[conversation.Message]()
+    messages = array_push[conversation.Message](messages, conversation.message("user", "Bonjour"))
+    messages = array_push[conversation.Message](messages,
+        conversation.message("assistant", "Salut, comment puis-je aider ?"))
+    messages = array_push[conversation.Message](messages, conversation.message("user", "Explique TOM"))
+    let d = client.Demande(groq, "https://api.groq.com/openai/v1", "gsk_test", "openai/gpt-oss-120b",
+        "Sois bref.", 0.6, messages)
+    let corps = client.corps(d)
+    b = verifier(b, chaines.contient(corps, "\"stream\":true"), "stream demandé")
+    b = verifier(b, chaines.contient(corps, "\"model\":\"openai/gpt-oss-120b\""), "modèle dans le corps")
+    b = verifier(b, chaines.contient(corps, "\"role\":\"system\""), "consigne en message système")
+    b = verifier(b, chaines.contient(corps, "Explique TOM"), "dernier message présent")
+    let long = conversation.message("user", text.repeat("x", 300))
+    let mut un = array_new[conversation.Message]()
+    un = array_push[conversation.Message](un, long)
+    let ajustes = client.ajuster(un, 100)
+    b = verifier(b, array_len[conversation.Message](ajustes) == 1, "un seul message gardé")
+    b = verifier(b, chaines.contient(ajustes[0].texte, "suite coupée"), "message raccourci")
+    let mut deux = array_new[conversation.Message]()
+    deux = array_push[conversation.Message](deux, conversation.message("assistant", "bonjour"))
+    deux = array_push[conversation.Message](deux, conversation.message("user", "salut"))
+    let debute = client.ajuster(deux, 10000)
+    b = verifier(b, array_len[conversation.Message](debute) == 1, "l'échange commence par l'utilisateur")
+    b = verifier(b, conversation.moi(debute[0]), "premier message = utilisateur")
+    let gemma = client.Demande(fournisseurs.de("nvidia"), "https://integrate.api.nvidia.com/v1", "nvapi-x",
+        "google/gemma-3-12b-it", "Sois bref.", 0.6, messages)
+    let corps_gemma = client.corps(gemma)
+    b = verifier(b, not chaines.contient(corps_gemma, "\"role\":\"system\""), "Gemma 3 sans message système")
+    b = verifier(b, chaines.contient(corps_gemma, "[Consigne : Sois bref.]"), "consigne en tête de l'utilisateur")
+    return b
+
+def groupe_reseau(port: String) -> Bilan:
+    titre(concat("réseau (serveur d'essai sur le port ", concat(port, ")")))
+    let mut b = Bilan(0, 0)
+    let base = concat("http://127.0.0.1:", port)
+    b = verifier(b, reseau.controler_adresse(base) == None, "adresse locale acceptée")
+    match reseau.controler_adresse("http://exemple.fr/v1"):
+        Some(_):
+            b = verifier(b, true, "http:// refusé hors réseau local")
+        None:
+            b = verifier(b, false, "http:// refusé hors réseau local")
+    b = verifier(b, reseau.controler_adresse("https://exemple.fr/v1") == None, "https:// accepté")
+    b = verifier(b, reseau.adresse(base, "/chat/completions") == concat(base, "/chat/completions"),
+        "adresse assemblée")
+    let decouverte = fournisseurs.de(fournisseurs.decouverte())
+    let mut messages = array_new[conversation.Message]()
+    messages = array_push[conversation.Message](messages, conversation.message("user", "Bonjour"))
+    let d = client.Demande(decouverte, base, "", "openai-fast", "", 0.6, messages)
+    let mut flux = client.demarrer(d)
+    let mut tours = 0
+    while not flux.fini and tours < 200:
+        flux = client.pomper(flux, 500)
+        tours = tours + 1
+    let texte = flux.texte
+    let statut = flux.statut
+    let probleme = flux.erreur.message
+    client.fermer(flux)
+    if statut != 200:
+        ecrire(concat("  (détail : ", concat(probleme, ")\n")))
+    b = verifier(b, statut == 200, concat("HTTP 200 (reçu ", concat(to_string(statut), ")")))
+    b = verifier(b, chaines.contient(texte, "Bonjour"), concat("flux reçu : « ", concat(texte, " »")))
+    let modeles = client.modeles(decouverte, base, "")
+    match modeles:
+        Ok(ids):
+            b = verifier(b, array_len[String](ids) == 2, "liste de modèles filtrée (embed retiré)")
+            b = verifier(b, contient_id(ids, "openai-fast"), "identifiant du modèle")
+            b = verifier(b, contient_id(ids, "gemini-3.8-flash"), "préfixe models/ retiré")
+        Err(e):
+            b = verifier(b, false, concat("liste de modèles : ", e.message))
+    return b
+
+def main() -> Int:
+    let racine = "/tmp/chatia-verif-donnees"
+    let _cree = create_dir(racine)
+    let _vide = magasin.supprimer_tout(magasin.ouvrir(racine))
+    ecrire("ChatIA en TOM — vérification\n")
+    let port = choix_port()
+    let mut b = Bilan(0, 0)
+    b = fusionner(b, groupe_chaines())
+    b = fusionner(b, groupe_fournisseurs())
+    b = fusionner(b, groupe_roles())
+    b = fusionner(b, groupe_sse())
+    b = fusionner(b, groupe_erreurs())
+    b = fusionner(b, groupe_markdown())
+    b = fusionner(b, groupe_conversation())
+    b = fusionner(b, groupe_magasin(racine))
+    b = fusionner(b, groupe_reglages(racine))
+    b = fusionner(b, groupe_client())
+    b = verifier_peinture(b)
+    if port != "":
+        b = fusionner(b, groupe_reseau(port))
+    else:
+        ecrire("\nréseau : sauté (aucun port d'essai)\n")
+    let _nettoye = magasin.supprimer_tout(magasin.ouvrir(racine))
+    ecrire(concat(concat("\n", to_string(b.controles)), concat(" contrôles, ",
+        concat(to_string(b.echecs), " échec(s)\n"))))
+    if b.echecs == 0:
+        return 0
+    return 1
+
+def contient_id(ids: Array[String], valeur: String) -> Bool:
+    let mut i = 0
+    while i < array_len[String](ids):
+        if ids[i] == valeur:
+            return true
+        i = i + 1
+    return false
+
+# ---------- Peinture de la fenêtre ----------
+
+# L'image de l'écran est une liste d'ordres pure : on la vérifie sans écran,
+# puis on en écrit un PNG (avec l'hôte Cocoa) pour la regarder.
+def verifier_peinture(entrant: Bilan) -> Bilan:
+    let mut b = entrant
+    let e = ecran.nouvel_ecran("/tmp/chatia-verif-peinture")
+    let ordres = peintre.presentation(e, 80, 24)
+    b = verifier(b, array_len[ordre.Ordre](ordres) > 6, "ordres de peinture produits")
+    let fond = ordres[0]
+    b = verifier(b, fond.genre == ordre.RECTANGLE(), "le fond est peint d'abord")
+    b = verifier(b, fond.largeur == 80.0 and fond.hauteur == 24.0, "fond à la taille de l'écran")
+    b = verifier(b, peintre.couleur("⚠ attention", rendu.STYLE_GRAS()) == palette.ERREUR(),
+        "avertissement en rouge")
+    b = verifier(b, peintre.couleur("corps", rendu.STYLE_NORMAL()) == palette.TEXTE(),
+        "corps de texte clair")
+    let bandes = ecran.bandes_pour(80, 24)
+    b = verifier(b, bandes.entete + bandes.fil_hauteur <= 24, "bandes dans l'écran")
+    b = verifier(b, bandes.saisie >= bandes.fil_debut, "saisie sous le fil")
+    let petit = ecran.bandes_pour(40, 12)
+    b = verifier(b, petit.entete + petit.fil_hauteur <= 12, "bandes d'un petit écran")
+    let entete = peintre.titre(e)
+    b = verifier(b, chaines.contient(entete, "ChatIA"), "titre présent")
+    return b
+
+def fusionner(a: Bilan, c: Bilan) -> Bilan:
+    return Bilan(a.controles + c.controles, a.echecs + c.echecs)
+
+# Port du serveur d'essai : premier argument, sinon 8765.
+def choix_port() -> String:
+    let choisi = arguments.valeur(arguments.de_la_ligne(), "--port", "")
+    if choisi != "":
+        return choisi
+    # Compatibilité : un port seul en premier argument.
+    let args = arguments.de_la_ligne()
+    if array_len[String](args) > 0 and not text.starts_with(args[0], "--"):
+        return args[0]
+    return "8765"

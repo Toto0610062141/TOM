@@ -1,0 +1,424 @@
+import std.text
+import noyau.chaines
+import noyau.markdown
+
+# vue.tom — transformer un texte Markdown en lignes prêtes à peindre.
+#
+# Le terminal ne sait afficher qu'une grille de caractères : on jette la
+# géométrie en points de flex_layout (elle servira à un rendu natif) et l'on
+# garde ce qui se transpose — les blocs, les fragments stylés et les marges.
+# Chaque ligne rendue porte des FRAGMENTS : peindre une ligne, c'est écrire
+# chaque fragment avec son style, puis revenir au style normal.
+
+pub pure def STYLE_NORMAL() -> Int:
+    return 0
+
+pub pure def STYLE_GRAS() -> Int:
+    return 1
+
+pub pure def STYLE_ITALIQUE() -> Int:
+    return 2
+
+pub pure def STYLE_CODE() -> Int:
+    return 4
+
+pub pure def STYLE_BARRE() -> Int:
+    return 8
+
+pub pure def STYLE_ACCENT() -> Int:
+    return 16
+
+pub pure def STYLE_DISCRET() -> Int:
+    return 32
+
+pub struct Fragment:
+    texte: String
+    style: Int
+
+pub struct LigneRendue:
+    fragments: Array[Fragment]
+    marge: Int
+
+pub pure def fragment(texte: String, style: Int) -> Fragment:
+    return Fragment(texte, style)
+
+pub pure def ligne_vide() -> LigneRendue:
+    return LigneRendue(array_new[Fragment](), 0)
+
+# Largeur en caractères d'une chaîne (octets ASCII comptés un par un, les
+# séquences UTF-8 comptées une fois : c'est le nombre de colonnes).
+pub pure def largeur_texte(s: String) -> Int:
+    let n = byte_len(s)
+    let mut i = 0
+    let mut colonnes = 0
+    while i < n:
+        let b = byte_at(s, i)
+        if b < 128:
+            colonnes = colonnes + 1
+            i = i + 1
+        elif b < 194:
+            i = i + 1
+        elif b <= 223:
+            colonnes = colonnes + 1
+            i = i + 2
+        elif b <= 239:
+            colonnes = colonnes + 1
+            i = i + 3
+        else:
+            colonnes = colonnes + 1
+            i = i + 4
+    return colonnes
+
+# Découpe une chaîne en caractères (octets d'une même séquence restent
+# ensemble).
+pub pure def caracteres(s: String) -> Array[String]:
+    let n = byte_len(s)
+    let mut out = array_new[String]()
+    let mut i = 0
+    while i < n:
+        let b = byte_at(s, i)
+        let mut pas = 1
+        if b < 128:
+            pas = 1
+        elif b < 194:
+            pas = 1
+        elif b <= 223:
+            pas = 2
+        elif b <= 239:
+            pas = 3
+        else:
+            pas = 4
+        let fin = i + pas
+        if fin > n:
+            out = array_push[String](out, chaines.depuis(s, i))
+            i = n
+        else:
+            out = array_push[String](out, chaines.sous(s, i, fin))
+            i = fin
+    return out
+
+# ---------- Fragments en ligne ----------
+
+# Markdown d'une ligne -> fragments stylés (styles du module markdown
+# traduits dans les nôtres).
+pub pure def fragments_en_ligne(texte: String) -> Array[Fragment]:
+    let morceaux = markdown.en_ligne(texte)
+    let mut out = array_new[Fragment]()
+    let mut i = 0
+    while i < array_len[markdown.MorceauLigne](morceaux):
+        let m = morceaux[i]
+        out = array_push[Fragment](out, Fragment(m.texte, style_de(m.style)))
+        i = i + 1
+    return out
+
+pub pure def style_de(style_markdown: Int) -> Int:
+    let mut style = STYLE_NORMAL()
+    let mut reste = style_markdown
+    if reste >= 8:
+        style = style + STYLE_BARRE()
+        reste = reste - 8
+    if reste >= 4:
+        style = style + STYLE_CODE()
+        reste = reste - 4
+    if reste >= 2:
+        style = style + STYLE_ITALIQUE()
+        reste = reste - 2
+    if reste >= 1:
+        style = style + STYLE_GRAS()
+    return style
+
+# ---------- Retour à la ligne ----------
+
+# Coupe un fragment trop long à la largeur voulue (au caractère, faute de
+# césure) : le dernier morceau reste pour la ligne suivante.
+pure def couper(f: Fragment, place: Int) -> Array[Fragment]:
+    let mut out = array_new[Fragment]()
+    if place <= 0:
+        return out
+    if largeur_texte(f.texte) <= place:
+        out = array_push[Fragment](out, f)
+        return out
+    let cs = caracteres(f.texte)
+    let mut tete = ""
+    let mut i = 0
+    while i < place and i < array_len[String](cs):
+        tete = concat(tete, cs[i])
+        i = i + 1
+    let queue = queue_de(cs, i)
+    out = array_push[Fragment](out, Fragment(tete, f.style))
+    if queue != "":
+        out = array_push[Fragment](out, Fragment(queue, f.style))
+    return out
+
+pure def queue_de(cs: Array[String], depuis_indice: Int) -> String:
+    let mut out = ""
+    let mut i = depuis_indice
+    while i < array_len[String](cs):
+        out = concat(out, cs[i])
+        i = i + 1
+    return out
+
+# Répartit des fragments sur des lignes de largeur donnée, en coupant aux
+# espaces quand c'est possible.
+pub pure def envelopper(fragments: Array[Fragment], largeur: Int) -> Array[LigneRendue]:
+    let mut lignes = array_new[LigneRendue]()
+    let mut courante = array_new[Fragment]()
+    let mut place = largeur
+    let mut i = 0
+    while i < array_len[Fragment](fragments):
+        let f = fragments[i]
+        let mots = decouper_mots(f)
+        let mut k = 0
+        while k < array_len[Fragment](mots):
+            let mot = mots[k]
+            let l = largeur_texte(mot.texte)
+            if l > place:
+                if array_len[Fragment](courante) > 0:
+                    lignes = array_push[LigneRendue](lignes, LigneRendue(sans_espace_final(courante), 0))
+                    courante = array_new[Fragment]()
+                    place = largeur
+            if l > place:
+                # Mot plus long que la ligne entière : on le coupe.
+                let bouts = couper(mot, place)
+                if array_len[Fragment](bouts) > 0:
+                    courante = array_push[Fragment](courante, bouts[0])
+                    place = place - largeur_texte(bouts[0].texte)
+                lignes = array_push[LigneRendue](lignes, LigneRendue(sans_espace_final(courante), 0))
+                courante = array_new[Fragment]()
+                place = largeur
+                if array_len[Fragment](bouts) > 1:
+                    courante = array_push[Fragment](courante, bouts[1])
+                    place = place - largeur_texte(bouts[1].texte)
+            else:
+                courante = array_push[Fragment](courante, mot)
+                place = place - l
+            k = k + 1
+        i = i + 1
+    lignes = array_push[LigneRendue](lignes, LigneRendue(sans_espace_final(courante), 0))
+    return lignes
+
+# Une ligne ne se termine pas par l'espace qui l'a fait passer à la ligne.
+pub pure def sans_espace_final(fragments: Array[Fragment]) -> Array[Fragment]:
+    let n = array_len[Fragment](fragments)
+    if n == 0:
+        return fragments
+    let dernier = fragments[n - 1]
+    if dernier.texte != " ":
+        return fragments
+    let mut out = array_new[Fragment]()
+    let mut i = 0
+    while i < n - 1:
+        out = array_push[Fragment](out, fragments[i])
+        i = i + 1
+    return out
+
+# Un fragment -> une suite de fragments « mot + espace », de sorte qu'une
+# ligne se remplisse mot par mot.
+pure def decouper_mots(f: Fragment) -> Array[Fragment]:
+    let mut out = array_new[Fragment]()
+    let n = byte_len(f.texte)
+    let mut i = 0
+    let mut debut = 0
+    while i < n:
+        if byte_at(f.texte, i) == 32:
+            out = array_push[Fragment](out, Fragment(chaines.sous(f.texte, debut, i), f.style))
+            debut = i + 1
+            out = array_push[Fragment](out, Fragment(" ", f.style))
+        i = i + 1
+    if debut < n:
+        out = array_push[Fragment](out, Fragment(chaines.sous(f.texte, debut, n), f.style))
+    return out
+
+# ---------- Blocs ----------
+
+# Toutes les lignes d'un texte Markdown, prêtes à peindre.
+pub pure def lignes_de(texte: String, largeur: Int) -> Array[LigneRendue]:
+    let blocs = markdown.decouper(texte)
+    let mut out = array_new[LigneRendue]()
+    let mut i = 0
+    while i < array_len[markdown.Bloc](blocs):
+        let lignes = lignes_bloc(blocs[i], largeur)
+        let mut k = 0
+        while k < array_len[LigneRendue](lignes):
+            out = array_push[LigneRendue](out, lignes[k])
+            k = k + 1
+        i = i + 1
+    return out
+
+pub pure def lignes_bloc(b: markdown.Bloc, largeur: Int) -> Array[LigneRendue]:
+    match b.type_bloc:
+        Titre:
+            return bloc_titre(b, largeur)
+        Code:
+            return bloc_code(b, largeur)
+        Puce:
+            return bloc_puce(b, largeur)
+        Citation:
+            return bloc_citation(b, largeur)
+        Tableau:
+            return bloc_tableau(b, largeur)
+        Trait:
+            let mut out = array_new[LigneRendue]()
+            out = array_push[LigneRendue](out, LigneRendue(array_new[Fragment](), 0))
+            out = array_push[LigneRendue](out, LigneRendue(morceaux_texte(repeat_colon(largeur),
+                STYLE_DISCRET()), 0))
+            return out
+        _:
+            return envelopper(fragments_en_ligne(b.texte), largeur)
+
+pub pure def repeat_colon(n: Int) -> String:
+    let mut out = ""
+    let mut i = 0
+    while i < n:
+        out = concat(out, "─")
+        i = i + 1
+    return out
+
+pub pure def morceaux_texte(texte: String, style: Int) -> Array[Fragment]:
+    let mut out = array_new[Fragment]()
+    out = array_push[Fragment](out, Fragment(texte, style))
+    return out
+
+pure def bloc_titre(b: markdown.Bloc, largeur: Int) -> Array[LigneRendue]:
+    let fragments = fragments_en_ligne(b.texte)
+    let mut styles = array_new[Fragment]()
+    let mut i = 0
+    while i < array_len[Fragment](fragments):
+        let f = fragments[i]
+        styles = array_push[Fragment](styles, Fragment(f.texte, f.style + STYLE_GRAS()))
+        i = i + 1
+    return envelopper(styles, largeur)
+
+pure def bloc_code(b: markdown.Bloc, largeur: Int) -> Array[LigneRendue]:
+    let mut out = array_new[LigneRendue]()
+    let entete = langage_de(b)
+    out = array_push[LigneRendue](out, LigneRendue(morceaux_texte(concat("┌ ", entete), STYLE_DISCRET()), 0))
+    let lignes = chaines.lignes(b.texte)
+    let mut i = 0
+    while i < array_len[String](lignes):
+        let texte = tronque_colonnes(lignes[i], largeur - 2)
+        out = array_push[LigneRendue](out, LigneRendue(morceaux_texte(concat("│ ", texte), STYLE_CODE()), 0))
+        i = i + 1
+    out = array_push[LigneRendue](out, LigneRendue(morceaux_texte("└", STYLE_DISCRET()), 0))
+    return out
+
+pure def langage_de(b: markdown.Bloc) -> String:
+    if b.marque == "":
+        return "code"
+    return b.marque
+
+pure def tronque_colonnes(s: String, largeur: Int) -> String:
+    if largeur <= 0:
+        return ""
+    let cs = caracteres(s)
+    if array_len[String](cs) <= largeur:
+        return s
+    let mut out = ""
+    let mut i = 0
+    while i < largeur:
+        out = concat(out, cs[i])
+        i = i + 1
+    return out
+
+pure def bloc_puce(b: markdown.Bloc, largeur: Int) -> Array[LigneRendue]:
+    let retrait = 2 + b.niveau * 2
+    let marque = concat(b.marque, " ")
+    let place = largeur - retrait - largeur_texte(marque)
+    let lignes = envelopper(fragments_en_ligne(b.texte), place)
+    let mut out = array_new[LigneRendue]()
+    let mut i = 0
+    while i < array_len[LigneRendue](lignes):
+        let l = lignes[i]
+        let mut fragments = array_new[Fragment]()
+        if i == 0:
+            fragments = array_push[Fragment](fragments, Fragment(marque, STYLE_ACCENT()))
+        else:
+            fragments = array_push[Fragment](fragments, Fragment(espaces(largeur_texte(marque) + retrait), 0))
+        let mut k = 0
+        while k < array_len[Fragment](l.fragments):
+            fragments = array_push[Fragment](fragments, l.fragments[k])
+            k = k + 1
+        out = array_push[LigneRendue](out, LigneRendue(fragments, 0))
+        i = i + 1
+    return out
+
+pub pure def espaces(n: Int) -> String:
+    return text.repeat(" ", n)
+
+pure def bloc_citation(b: markdown.Bloc, largeur: Int) -> Array[LigneRendue]:
+    let lignes = envelopper(fragments_en_ligne(b.texte), largeur - 4)
+    let mut out = array_new[LigneRendue]()
+    let mut i = 0
+    while i < array_len[LigneRendue](lignes):
+        let l = lignes[i]
+        let mut fragments = array_new[Fragment]()
+        fragments = array_push[Fragment](fragments, Fragment("│ ", STYLE_ACCENT()))
+        let mut k = 0
+        while k < array_len[Fragment](l.fragments):
+            fragments = array_push[Fragment](fragments, Fragment(l.fragments[k].texte, STYLE_ITALIQUE()))
+            k = k + 1
+        out = array_push[LigneRendue](out, LigneRendue(fragments, 0))
+        i = i + 1
+    return out
+
+pure def bloc_tableau(b: markdown.Bloc, largeur: Int) -> Array[LigneRendue]:
+    let mut out = array_new[LigneRendue]()
+    let mut i = 0
+    while i < array_len[markdown.LigneTableau](b.lignes):
+        let cellules = b.lignes[i].cellules
+        let texte = chaines.joint(cellules, " │ ")
+        let style = style_entete(i)
+        out = array_push[LigneRendue](out, LigneRendue(morceaux_texte(texte, style), 0))
+        i = i + 1
+    return out
+
+pure def style_entete(indice: Int) -> Int:
+    if indice == 0:
+        return STYLE_GRAS()
+    return STYLE_NORMAL()
+
+# ---------- Peinture ANSI ----------
+
+# Une ligne rendue -> texte ANSI.
+pub pure def peindre(l: LigneRendue) -> String:
+    let mut out = ""
+    let mut i = 0
+    while i < array_len[Fragment](l.fragments):
+        out = concat(out, peindre_fragment(l.fragments[i]))
+        i = i + 1
+    return out
+
+# TOM n'admet pas « \x1b » dans une chaîne : l'échappement est fabriqué
+# octet par octet (une seule fois par appel, puis concaténé).
+pub pure def echappement() -> String:
+    let mut octets = array_new[UInt]()
+    octets = array_push[UInt](octets, int_to_uint(27))
+    match string_from_bytes(octets):
+        Ok(s):
+            return s
+        Err(_):
+            return ""
+
+pub pure def sequence(code: String) -> String:
+    return concat(concat(echappement(), "["), code)
+
+pub pure def peindre_fragment(f: Fragment) -> String:
+    if f.style == STYLE_NORMAL():
+        return f.texte
+    let mut codes = ""
+    if contient_style(f.style, STYLE_GRAS()):
+        codes = concat(codes, sequence("1m"))
+    if contient_style(f.style, STYLE_ITALIQUE()):
+        codes = concat(codes, sequence("3m"))
+    if contient_style(f.style, STYLE_BARRE()):
+        codes = concat(codes, sequence("9m"))
+    if contient_style(f.style, STYLE_CODE()):
+        codes = concat(codes, sequence("36m"))
+    if contient_style(f.style, STYLE_ACCENT()):
+        codes = concat(codes, sequence("35m"))
+    if contient_style(f.style, STYLE_DISCRET()):
+        codes = concat(codes, sequence("2m"))
+    return concat(codes, concat(f.texte, sequence("0m")))
+
+pub pure def contient_style(style: Int, drapeau: Int) -> Bool:
+    return (style / drapeau) % 2 == 1

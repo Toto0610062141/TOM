@@ -1,0 +1,212 @@
+# peintre.tom — l'écran de ChatIA transformé en ordres de peinture.
+#
+# Même état, même géométrie que le mode texte : les bandes viennent de
+# ZeroKit (flex_layout, via ecran.bandes_pour) et les lignes de message du
+# même rendu Markdown (affichage/rendu.tom). Seule la projection change : le
+# terminal écrit des séquences ANSI, la fenêtre reçoit des ordres que
+# natif/chatia_fenetre.m exécute avec CoreText et Core Graphics.
+#
+# Tout ici est pur : presentation() ne touche ni au disque, ni au réseau, ni
+# au terminal, donc elle se vérifie hors écran.
+
+import std.text
+import affichage.ansi
+import affichage.ecran
+import affichage.ordre
+import affichage.palette
+import affichage.rendu
+import noyau.chaines
+import noyau.conversation
+import noyau.fournisseurs
+import noyau.reglages
+import zerokit.poc.tampon_texte
+
+pub def presentation(e: ecran.Ecran, colonnes: Int, lignes: Int) -> Array[ordre.Ordre]:
+    let b = ecran.bandes_pour(colonnes, lignes)
+    let mut out = array_new[ordre.Ordre]()
+    out = array_push[ordre.Ordre](out, ordre.rectangle(0.0, 0.0, int_to_float(colonnes),
+        int_to_float(lignes), palette.FOND()))
+    out = bande_entete(out, e, b)
+    out = bande_fil(out, e, b)
+    out = bande_bas(out, e, b)
+    if e.panneau != ecran.Aucun:
+        out = panneau(out, e, b)
+    return out
+
+# ---------- En-tête ----------
+
+def bande_entete(out: Array[ordre.Ordre], e: ecran.Ecran, b: ecran.Bandes) -> Array[ordre.Ordre]:
+    let mut acc = out
+    let haut = int_to_float(b.entete)
+    acc = array_push[ordre.Ordre](acc, ordre.rectangle(0.0, haut, int_to_float(b.largeur),
+        1.0, palette.SURFACE()))
+    acc = array_push[ordre.Ordre](acc, ordre.texte(1.0, haut, 1.0, rendu.STYLE_GRAS(),
+        palette.ACCENT(), titre(e)))
+    let hints = "? aide   m IA   c conversations   s réglages"
+    acc = array_push[ordre.Ordre](acc, ordre.texte(
+        int_to_float(b.largeur - rendu.largeur_texte(hints) - 1), haut, 1.0,
+        rendu.STYLE_DISCRET(), palette.DISCRET(), hints))
+    return acc
+
+pub def titre(e: ecran.Ecran) -> String:
+    let f = reglages.fournisseur(e.reglages)
+    let modele = fournisseurs.nom_court(reglages.modele(e.reglages, f))
+    return concat("ChatIA · ", concat(modele, concat(" · ", f.nom)))
+
+# ---------- Fil des messages ----------
+
+def bande_fil(out: Array[ordre.Ordre], e: ecran.Ecran, b: ecran.Bandes) -> Array[ordre.Ordre]:
+    let mut acc = out
+    acc = array_push[ordre.Ordre](acc, ordre.rectangle(0.0, int_to_float(b.fil_debut),
+        int_to_float(b.largeur), int_to_float(b.fil_hauteur), palette.FOND()))
+    let vf = ecran.vue_du_fil(e, b.largeur)
+    let total = ecran.hauteur_totale(vf)
+    let mut debut = e.defilement
+    if e.suivi:
+        debut = total - b.fil_hauteur
+    if debut < 0:
+        debut = 0
+    # D'abord les fonds (bulle de mes messages, filet entre deux messages),
+    # ensuite le texte : l'ordre de peinture fait le recouvrement.
+    acc = fonds_des_messages(acc, e, vf, debut, b)
+    let mut i = 0
+    while i < b.fil_hauteur:
+        let indice = debut + i
+        if indice < total:
+            acc = ligne(acc, vf.lignes[indice], 0.0, int_to_float(b.fil_debut + i), b.largeur)
+        i = i + 1
+    return acc
+
+def fonds_des_messages(out: Array[ordre.Ordre], e: ecran.Ecran, vf: ecran.VueFil,
+                       debut: Int, b: ecran.Bandes) -> Array[ordre.Ordre]:
+    let mut acc = out
+    let mut m = 0
+    while m < array_len[Int](vf.debut_par_message):
+        let premier = vf.debut_par_message[m]
+        let hauteur = float_to_int(vf.hauteurs[m])
+        let haut = b.fil_debut + (premier - debut)
+        if hauteur > 0 and haut + hauteur > b.fil_debut and haut < b.fil_debut + b.fil_hauteur:
+            let y = int_to_float(borne(haut, b.fil_debut))
+            let bas = plafond(haut + hauteur, b.fil_debut + b.fil_hauteur)
+            let h = int_to_float(bas) - y
+            let nombre = conversation.nombre_messages(e.conversation)
+            if m < nombre:
+                if conversation.moi(e.conversation.messages[m]):
+                    # Mes messages : une bulle, du bord gauche à la marge.
+                    acc = array_push[ordre.Ordre](acc, ordre.arrondi(1.0, y,
+                        int_to_float(b.largeur) - 2.0, h, 0.45, palette.SURFACE_HAUTE()))
+                elif m > 0:
+                    # Les autres : un filet de séparation au-dessus.
+                    acc = array_push[ordre.Ordre](acc, ordre.rectangle(1.0, y,
+                        int_to_float(b.largeur) - 2.0, 0.06, palette.TRAIT()))
+        m = m + 1
+    return acc
+# Une ligne de fragments, peinte à partir de la colonne x.
+def ligne(out: Array[ordre.Ordre], l: rendu.LigneRendue, x: Float, y: Float,
+          largeur: Int) -> Array[ordre.Ordre]:
+    let mut acc = out
+    let mut colonne = x
+    let mut i = 0
+    while i < array_len[rendu.Fragment](l.fragments):
+        let f = l.fragments[i]
+        let avance = int_to_float(rendu.largeur_texte(f.texte))
+        if f.texte != "" and colonne < int_to_float(largeur):
+            if rendu.contient_style(f.style, rendu.STYLE_CODE()):
+                acc = array_push[ordre.Ordre](acc, ordre.arrondi(colonne, y + 0.1,
+                    avance, 0.85, 0.15, palette.CODE_FOND()))
+            acc = array_push[ordre.Ordre](acc, ordre.texte(colonne, y, 1.0, f.style,
+                couleur(f.texte, f.style), f.texte))
+        colonne = colonne + avance
+        i = i + 1
+    return acc
+
+# Couleur d'un fragment : le style décide, sauf l'avertissement qui reste rouge.
+pub pure def couleur(texte: String, style: Int) -> Int:
+    if text.starts_with(texte, "⚠") or text.starts_with(texte, "  ⚠"):
+        return palette.ERREUR()
+    if rendu.contient_style(style, rendu.STYLE_ACCENT()):
+        return palette.ACCENT()
+    if rendu.contient_style(style, rendu.STYLE_DISCRET()):
+        return palette.DISCRET()
+    return palette.TEXTE()
+
+# ---------- Bas : saisie, statut ----------
+
+def bande_bas(out: Array[ordre.Ordre], e: ecran.Ecran, b: ecran.Bandes) -> Array[ordre.Ordre]:
+    let mut acc = out
+    let haut = int_to_float(b.saisie)
+    acc = array_push[ordre.Ordre](acc, ordre.rectangle(0.0, haut, int_to_float(b.largeur),
+        int_to_float(b.statut + 1 - b.saisie), palette.SURFACE()))
+    acc = array_push[ordre.Ordre](acc, ordre.rectangle(0.0, haut, int_to_float(b.largeur),
+        0.06, palette.TRAIT()))
+    acc = array_push[ordre.Ordre](acc, ordre.rectangle(0.0, int_to_float(b.statut) - 0.06,
+        int_to_float(b.largeur), 0.06, palette.TRAIT()))
+    let texte = saisie_visible(e, b.largeur - 4)
+    let ligne_saisie = haut + 1.0
+    acc = array_push[ordre.Ordre](acc, ordre.arrondi(0.5, ligne_saisie - 0.15,
+        int_to_float(b.largeur) - 1.0, 1.3, 0.4, palette.SURFACE_HAUTE()))
+    acc = array_push[ordre.Ordre](acc, ordre.texte(1.0, ligne_saisie, 1.0, rendu.STYLE_GRAS(),
+        palette.ACCENT(), "▷"))
+    acc = array_push[ordre.Ordre](acc, ordre.texte(2.5, ligne_saisie, 1.0, rendu.STYLE_NORMAL(),
+        palette.TEXTE(), texte))
+    acc = array_push[ordre.Ordre](acc, ordre.curseur(
+        2.5 + int_to_float(rendu.largeur_texte(texte)), ligne_saisie, 1.0, palette.ACCENT()))
+    let etat = ecran.peindre_statut(e, b.largeur)
+    acc = array_push[ordre.Ordre](acc, ordre.texte(1.0, int_to_float(b.statut), 1.0,
+        rendu.STYLE_DISCRET(), palette.DISCRET(), ansi.sans_sequences(etat)))
+    return acc
+
+# Texte de la zone de saisie, replié sur une ligne et tronqué par la fin
+# comme le fait le mode texte.
+def saisie_visible(e: ecran.Ecran, largeur: Int) -> String:
+    let brut = tampon_texte_texte(e)
+    let une_ligne = chaines.joint(chaines.lignes(brut), " ⏎ ")
+    let l = rendu.largeur_texte(une_ligne)
+    if l <= largeur:
+        return une_ligne
+    let cs = rendu.caracteres(une_ligne)
+    let mut out = ""
+    let mut i = l - largeur
+    while i < array_len[String](cs):
+        out = concat(out, cs[i])
+        i = i + 1
+    return out
+
+def tampon_texte_texte(e: ecran.Ecran) -> String:
+    return tampon_texte.texte_complet(e.saisie)
+
+# ---------- Panneaux ----------
+
+def panneau(out: Array[ordre.Ordre], e: ecran.Ecran, b: ecran.Bandes) -> Array[ordre.Ordre]:
+    let mut acc = out
+    let contenu = ecran.lignes_du_panneau(e, b.largeur - 8)
+    let hauteur = array_len[String](contenu) + 2
+    let mut haut = borne((b.fil_debut + b.fil_hauteur / 2) - hauteur / 2, 1)
+    let x = 3.0
+    let l = int_to_float(b.largeur - 6)
+    acc = array_push[ordre.Ordre](acc, ordre.arrondi(x, int_to_float(haut) - 0.5, l,
+        int_to_float(hauteur), 0.6, palette.SURFACE_HAUTE()))
+    let mut i = 0
+    while i < array_len[String](contenu):
+        let brut = contenu[i]
+        let est_choisi = text.starts_with(brut, rendu.sequence("7m"))
+        let texte = ansi.sans_sequences(brut)
+        if est_choisi:
+            acc = array_push[ordre.Ordre](acc, ordre.rectangle(4.0,
+                int_to_float(haut + i), l - 2.0, 1.0, palette.SELECTION()))
+        acc = array_push[ordre.Ordre](acc, ordre.texte(4.5, int_to_float(haut + i), 1.0,
+            rendu.STYLE_NORMAL(), palette.TEXTE(), texte))
+        i = i + 1
+    return acc
+
+pure def borne(v: Int, mini: Int) -> Int:
+    if v < mini:
+        return mini
+    return v
+
+pure def plafond(v: Int, maxi: Int) -> Int:
+    if v > maxi:
+        return maxi
+    return v
+
+# ---------- Utilitaires ----------

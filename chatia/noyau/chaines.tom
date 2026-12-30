@@ -1,0 +1,220 @@
+import std.text
+
+# chaines.tom — petites opérations sur les chaînes, en TOM pur.
+#
+# TOM indexe les chaînes en OCTETS (byte_len, byte_at) et n'a ni split,
+# ni replace, ni « contains » dans son prélude : ces outils les donnent
+# une fois pour tout ChatIA. Toutes les découpes se font sur des octets
+# ASCII (fin de ligne, séparateur, délimiteur Markdown), jamais au milieu
+# d'un caractère UTF-8 : les frontières restent donc valides.
+
+# Découpe aux fins de ligne « \n » (un « \r » final est retiré).
+pub pure def lignes(s: String) -> Array[String]:
+    let mut out = array_new[String]()
+    let n = byte_len(s)
+    let mut debut = 0
+    let mut i = 0
+    while i < n:
+        if byte_at(s, i) == 10:
+            let mut fin = i
+            if fin > debut and byte_at(s, fin - 1) == 13:
+                fin = fin - 1
+            out = array_push[String](out, sous(s, debut, fin))
+            debut = i + 1
+        i = i + 1
+    if debut < n:
+        let mut fin = n
+        if fin > debut and byte_at(s, fin - 1) == 13:
+            fin = fin - 1
+        out = array_push[String](out, sous(s, debut, fin))
+    return out
+
+# Réunit avec un séparateur (miroir du String.join de Java).
+pub pure def joint(morceaux: Array[String], separateur: String) -> String:
+    let mut out = ""
+    let mut i = 0
+    let n = array_len[String](morceaux)
+    while i < n:
+        if i > 0:
+            out = concat(out, separateur)
+        out = concat(out, morceaux[i])
+        i = i + 1
+    return out
+
+# Sous-chaîne [debut, fin) bornée à la chaîne.
+pub pure def sous(s: String, debut: Int, fin: Int) -> String:
+    let n = byte_len(s)
+    let mut d = debut
+    if d < 0:
+        d = 0
+    let mut f = fin
+    if f > n:
+        f = n
+    if d >= f:
+        return ""
+    let octets = string_bytes(s)
+    let mut sel = array_new[UInt]()
+    let mut i = d
+    while i < f:
+        sel = array_push[UInt](sel, octets[i])
+        i = i + 1
+    match string_from_bytes(sel):
+        Ok(t):
+            return t
+        Err(_):
+            return ""
+
+# À partir de l'indice debut jusqu'à la fin.
+pub pure def depuis(s: String, debut: Int) -> String:
+    return sous(s, debut, byte_len(s))
+
+# Position de motif dans s à partir de depuis, ou -1.
+pub pure def trouve(s: String, motif: String, depuis_position: Int) -> Int:
+    let n = byte_len(s)
+    let m = byte_len(motif)
+    if m == 0:
+        return depuis_position
+    if m > n:
+        return -1
+    let mut i = depuis_position
+    if i < 0:
+        i = 0
+    while i + m <= n:
+        if sous(s, i, i + m) == motif:
+            return i
+        i = i + 1
+    return -1
+
+pub pure def contient(s: String, motif: String) -> Bool:
+    if motif == "":
+        return true
+    return trouve(s, motif, 0) >= 0
+
+# Remplace toutes les occurrences (une seule passe). Les tranches copiées
+# vont d'un délimiteur au suivant : jamais d'octet isolé au milieu d'une
+# séquence UTF-8 (un « é » coupé en deux ferait échouer le décodage).
+pub pure def remplace(s: String, motif: String, par: String) -> String:
+    if motif == "":
+        return s
+    let n = byte_len(s)
+    let m = byte_len(motif)
+    if m > n:
+        return s
+    let mut out = ""
+    let mut debut = 0
+    let mut i = 0
+    while i + m <= n:
+        if sous(s, i, i + m) == motif:
+            out = concat(concat(out, sous(s, debut, i)), par)
+            i = i + m
+            debut = i
+        else:
+            i = i + 1
+    return concat(out, depuis(s, debut))
+
+# Copie d'un segment en s'arrêtant sur une frontière de caractère : si la
+# fin tombe au milieu d'une séquence UTF-8, on recule d'un cran. À utiliser
+# pour toute coupe qui ne suit pas un délimiteur ASCII.
+pub pure def sous_frontiere(s: String, debut: Int, fin: Int) -> String:
+    let n = byte_len(s)
+    let mut d = debut
+    if d < 0:
+        d = 0
+    let mut f = fin
+    if f > n:
+        f = n
+    if d >= f:
+        return ""
+    let mut k = f
+    while k > d and est_suite(byte_at(s, k - 1)):
+        k = k - 1
+    if k == d:
+        return sous(s, d, f)
+    let besoin = longueur_utf8(byte_at(s, k - 1))
+    if k - 1 + besoin <= f:
+        return sous(s, d, f)
+    return sous(s, d, k - 1)
+
+pure def est_suite(b: Int) -> Bool:
+    return b >= 128 and b <= 191
+
+pure def longueur_utf8(premier: Int) -> Int:
+    if premier < 128:
+        return 1
+    if premier >= 194 and premier <= 223:
+        return 2
+    if premier >= 224 and premier <= 239:
+        return 3
+    if premier >= 240 and premier <= 244:
+        return 4
+    return 1
+
+# Retire les espaces, tabulations et fins de ligne aux deux bouts.
+pub pure def nettoie(s: String) -> String:
+    let n = byte_len(s)
+    let mut debut = 0
+    while debut < n and est_blanc(byte_at(s, debut)):
+        debut = debut + 1
+    let mut fin = n
+    while fin > debut and est_blanc(byte_at(s, fin - 1)):
+        fin = fin - 1
+    return sous(s, debut, fin)
+
+pub pure def est_blanc(b: Int) -> Bool:
+    if b == 32:
+        return true
+    if b == 9 or b == 10 or b == 13 or b == 11 or b == 12:
+        return true
+    return false
+
+# Réduit toute suite d'espaces à un espace simple (titres de conversation).
+pub pure def espaces_simplifies(s: String) -> String:
+    let n = byte_len(s)
+    let mut out = ""
+    let mut blanc_avant = false
+    let mut debut = -1
+    let mut i = 0
+    while i < n:
+        if est_blanc(byte_at(s, i)):
+            if debut >= 0:
+                out = concat(out, sous(s, debut, i))
+                debut = -1
+            if not blanc_avant:
+                out = concat(out, " ")
+            blanc_avant = true
+        else:
+            if debut < 0:
+                debut = i
+            blanc_avant = false
+        i = i + 1
+    if debut >= 0:
+        out = concat(out, sous(s, debut, n))
+    return nettoie(out)
+
+pub pure def minuscule(s: String) -> String:
+    return text.to_lower_ascii(s)
+
+# Vrai si a commence comme b ou si b commence comme a : sert à ne pas
+# afficher une balise « think » à moitié arrivée dans le flux.
+pub pure def prefixe_commun(a: String, b: String) -> Bool:
+    let na = byte_len(a)
+    let nb = byte_len(b)
+    if na <= nb:
+        return sous(b, 0, na) == a
+    return sous(a, 0, nb) == b
+
+# Nombre de chiffres d'un entier positif (pour un décompte « n s »).
+pub pure def longueur_texte(s: String) -> Int:
+    return byte_len(s)
+
+pub pure def nombre(n: Int) -> String:
+    return to_string(n)
+
+# Prend les n premiers éléments d'un tableau de chaînes.
+pub pure def tete(morceaux: Array[String], n: Int) -> Array[String]:
+    let mut out = array_new[String]()
+    let mut i = 0
+    while i < n and i < array_len[String](morceaux):
+        out = array_push[String](out, morceaux[i])
+        i = i + 1
+    return out

@@ -1,0 +1,640 @@
+# test_text_selection.tom — tests du port TextSelection : oracles calculés
+# à la main depuis le source Swift (TextSelection.swift, commit d1960d9).
+# Les clamps hors domaine sont des robustesses locales (écart 17 du module),
+# pas des oracles NSString. Mesure monospace v1 documentée (écart 1) : avance = 0,6 ×
+# taille_pt par unité UTF-16 ; avec taille_pt = 10.0 l'avance vaut 6.0 pt
+# par unité. Construction incrémentale par tranches, comme le module.
+import flex_layout
+import text_selection
+
+def verifier(cond: Bool, msg: String) -> Bool:
+    assert(cond, msg)
+    return true
+
+# Comparaison de flottants avec tolérance (oracles exacts calculés à la main).
+def proche(a: Float, b: Float) -> Bool:
+    let d = a - b
+    if d < 0.0:
+        return -d <= 0.000001
+    return d <= 0.000001
+
+# Égalité de rectangle contre un oracle (x, y, largeur, hauteur) calculé à la main.
+def rect_egal(r: flex_layout.Rect, x: Float, y: Float, l: Float, h: Float) -> Bool:
+    return proche(r.x, x) and proche(r.y, y) and proche(r.larg, l) and proche(r.haut, h)
+
+# Resolveurs de test (miroir de resolveBlockText) pour selectedText.
+def res_xyz(b: Int) -> Option[String]:
+    if b == 1:
+        return Some("XYZ")
+    return None
+
+def res_vide(b: Int) -> Option[String]:
+    if b == 1:
+        return Some("")
+    return None
+
+def res_tout(b: Int) -> Option[String]:
+    return Some("Q")
+
+def res_prefixe(b: Int, prefixe: String) -> Option[String]:
+    if b == 1:
+        return Some(prefixe)
+    return None
+
+# Fabrique de ligne de test : rect x=0, largeur 500, hauteur 20, rôle
+# régulier, taille 10.0 (avance 6.0 pt par unité UTF-16).
+def ligne_bloc(id: String, index_bloc: Int, ordinal: Int, debut: Option[Int], texte: String, y: Float, jointure: text_selection.JointureLigne) -> text_selection.LigneSelectable:
+    return text_selection.ligne_complete(id, index_bloc, ordinal, debut, texte, flex_layout.Rect(0.0, y, 500.0, 20.0), text_selection.ROLE_REGULIER(), 10.0, jointure, array_new[text_selection.RunSelectable]())
+
+def main() -> Int:
+    # ---- G1 : longueurs et sous-chaînes UTF-16, mesure monospace.
+    verifier(text_selection.longueur_utf16("ab") == 2, "G1 : longueur ab = 2")
+    verifier(text_selection.longueur_utf16("😀") == 2, "G1 : emoji = 2 unites UTF-16")
+    verifier(text_selection.longueur_utf16("héllo") == 5, "G1 : héllo = 5 unites (é = 1 unite)")
+    verifier(text_selection.longueur_utf16("") == 0, "G1 : chaine vide = 0")
+    verifier(text_selection.sous_chaine_utf16("a😀b", 1, 2) == "😀", "G1 : tranche [1,3) de a😀b = emoji")
+    verifier(text_selection.sous_chaine_utf16("a😀b", 1, 1) == "�", "G1 : substitut haut isole -> U+FFFD (oracle Foundation)")
+    verifier(text_selection.sous_chaine_utf16("a😀b", 2, 1) == "�", "G1 : substitut bas isole -> U+FFFD (oracle Foundation)")
+    verifier(text_selection.sous_chaine_utf16("hello", 1, 3) == "ell", "G1 : tranche [1,4) de hello = ell")
+    # Robustesse TOM hors domaine NSString (écart 17), pas oracles Swift.
+    verifier(text_selection.sous_chaine_utf16("ab", 1, 99) == "b", "G1 : clamp local borne haute")
+    verifier(text_selection.sous_chaine_utf16("ab", -5, 1) == "a", "G1 : clamp local debut negatif")
+    verifier(text_selection.sous_chaine_utf16("ab", 5, 1) == "", "G1 : clamp local debut au-dela")
+    verifier(proche(text_selection.avance_unite(10.0), 6.0), "G1 : avance(10) = 6.0")
+    verifier(proche(text_selection.x_offset_texte("hello", 0, 10.0), 0.0), "G1 : x_offset index 0 = 0")
+    verifier(proche(text_selection.x_offset_texte("hello", 3, 10.0), 18.0), "G1 : x_offset index 3 = 18")
+    verifier(proche(text_selection.x_offset_texte("hello", 99, 10.0), 30.0), "G1 : x_offset borne a n = 30")
+    verifier(proche(text_selection.x_offset_texte("hello", -2, 10.0), 0.0), "G1 : x_offset negatif = 0")
+    verifier(proche(text_selection.x_offset_texte("", 5, 10.0), 0.0), "G1 : x_offset texte vide = 0")
+    verifier(text_selection.indice_caractere_texte("hello", 0.0, 10.0) == 0, "G1 : indice x=0 -> 0")
+    verifier(text_selection.indice_caractere_texte("hello", -1.0, 10.0) == 0, "G1 : indice x<0 -> 0")
+    verifier(text_selection.indice_caractere_texte("hello", 5.9, 10.0) == 0, "G1 : indice 5.9 -> floor(5.9/6)=0")
+    verifier(text_selection.indice_caractere_texte("hello", 6.0, 10.0) == 1, "G1 : indice 6.0 -> 1")
+    verifier(text_selection.indice_caractere_texte("hello", 29.9, 10.0) == 4, "G1 : indice 29.9 -> 4")
+    verifier(text_selection.indice_caractere_texte("hello", 30.0, 10.0) == 5, "G1 : indice 30.0 -> borne n=5")
+    verifier(text_selection.indice_caractere_texte("hello", 100.0, 10.0) == 5, "G1 : indice 100 -> borne n=5")
+    verifier(text_selection.indice_caractere_texte("", 3.0, 10.0) == 0, "G1 : indice texte vide -> 0")
+    # selectedText peut couper une paire de substituts : les ancres (0,1)/
+    # (0,2) isolent le haut, (0,2)/(0,3) isolent le bas. Foundation rend
+    # U+FFFD dans les deux cas, pas une chaine vide.
+    let mut esur = text_selection.selection_neuve()
+    esur = text_selection.enregistrer_ligne(esur, ligne_bloc("b0", 0, 0, None, "a😀b", 0.0, text_selection.jointure_saut()))
+    let esur1 = text_selection.debut_glisser(esur, text_selection.point(6.0, 10.0))
+    let esur2 = text_selection.maj_glisser(esur1, text_selection.point(12.0, 10.0))
+    verifier(text_selection.texte_selectionne(esur2, None) == "�", "G1 : selectedText substitut haut isole")
+    let esur3 = text_selection.debut_glisser(esur, text_selection.point(12.0, 10.0))
+    let esur4 = text_selection.maj_glisser(esur3, text_selection.point(18.0, 10.0))
+    verifier(text_selection.texte_selectionne(esur4, None) == "�", "G1 : selectedText substitut bas isole")
+    let _c1 = stdout_write("G1 utf16/mesure : OK\n")
+    # ---- G2 : registration et offsets UTF-16 (auto/explicite, emoji,
+    # séparateurs, blocs indépendants). Oracles calculés à la main :
+    #   L0 "ab"  saut  -> start 0,   auto bloc0 = 0+2+1 = 3
+    #   L1 "cd"  espace -> start 3,   auto bloc0 = 3+2+1 = 6
+    #   L2 "😀"  vide   -> start 6,   auto bloc0 = 6+2+0 = 8 (emoji = 2 unites)
+    #   L3 "ef"  saut, debut explicite 100 -> start 100, auto = 100+2+1 = 103
+    #   L4 "gh"  saut  -> start 103 (relit l'auto ecrit par L3), auto = 106
+    #   M0 bloc1 "xy" saut -> start 0 (dictionnaire par bloc independant)
+    let mut e = text_selection.selection_neuve()
+    e = text_selection.enregistrer_ligne(e, ligne_bloc("b0", 0, 0, None, "ab", 0.0, text_selection.jointure_saut()))
+    e = text_selection.enregistrer_ligne(e, ligne_bloc("b0", 0, 1, None, "cd", 20.0, text_selection.jointure_espace()))
+    e = text_selection.enregistrer_ligne(e, ligne_bloc("b0", 0, 2, None, "😀", 40.0, text_selection.jointure_vide()))
+    e = text_selection.enregistrer_ligne(e, ligne_bloc("b0", 0, 3, Some(100), "ef", 60.0, text_selection.jointure_saut()))
+    e = text_selection.enregistrer_ligne(e, ligne_bloc("b0", 0, 4, None, "gh", 80.0, text_selection.jointure_saut()))
+    e = text_selection.enregistrer_ligne(e, ligne_bloc("b1", 1, 0, None, "xy", 100.0, text_selection.jointure_saut()))
+    verifier(text_selection.nombre_lignes(e) == 6, "G2 : 6 lignes enregistrees")
+    verifier(text_selection.offset_resolu(e, 0) == 0, "G2 : L0 start = 0")
+    verifier(text_selection.offset_resolu(e, 1) == 3, "G2 : L1 start = 3 (apres ab + saut)")
+    verifier(text_selection.offset_resolu(e, 2) == 6, "G2 : L2 start = 6 (apres cd + espace)")
+    verifier(text_selection.offset_resolu(e, 3) == 100, "G2 : L3 start explicite = 100")
+    verifier(text_selection.offset_resolu(e, 4) == 103, "G2 : L4 start = 103 (auto ecrit par L3)")
+    verifier(text_selection.offset_resolu(e, 5) == 0, "G2 : M0 bloc 1 start = 0 (independant)")
+    verifier(text_selection.longueur_enregistree(e, 2) == 2, "G2 : L2 emoji = 2 unites")
+    verifier(text_selection.longueur_enregistree(e, 0) == 2, "G2 : L0 = 2 unites")
+    let ls = text_selection.lignes(e)
+    verifier(array_len[text_selection.LigneSelectable](ls) == 6, "G2 : lignes() en rend 6")
+    verifier(ls[2].texte == "😀", "G2 : lignes()[2].texte = emoji")
+    verifier(ls[5].index_bloc == 1, "G2 : lignes()[5] appartient au bloc 1")
+    verifier(not text_selection.a_selection(e), "G2 : pas de selection a fresh")
+    # beginFrame vide les entrees mais preserve l'etat de selection.
+    let e2 = text_selection.begin_frame(e)
+    verifier(text_selection.nombre_lignes(e2) == 0, "G2 : beginFrame vide les entrees")
+    verifier(not text_selection.a_selection(e2), "G2 : beginFrame sans selection")
+    # effacer sur un etat sans selection reste sans selection.
+    let e3 = text_selection.effacer(e)
+    verifier(not text_selection.a_selection(e3), "G2 : effacer sans selection")
+    verifier(text_selection.nombre_lignes(e3) == 6, "G2 : effacer conserve les entrees")
+    let _c2 = stdout_write("G2 registration/offsets : OK\n")
+    # ---- G3 : ordre des ancres et glisser en ordre inverse.
+    # Oracles : l'ordre Swift compare indexBloc PUIS offset UTF-16.
+    let a05 = text_selection.AncreSelection(0, 5)
+    let a10 = text_selection.AncreSelection(1, 0)
+    let a03 = text_selection.AncreSelection(0, 3)
+    verifier(text_selection.ancre_avant(a05, a10), "G3 : (0,5) < (1,0) par bloc")
+    verifier(not text_selection.ancre_avant(a10, a05), "G3 : (1,0) non < (0,5)")
+    verifier(text_selection.ancre_avant(a03, a05), "G3 : (0,3) < (0,5) par offset")
+    verifier(not text_selection.ancre_avant(a05, a03), "G3 : (0,5) non < (0,3)")
+    verifier(not text_selection.ancre_avant(a05, a05), "G3 : (0,5) non < (0,5)")
+    verifier(text_selection.ancre_min(a10, text_selection.AncreSelection(0, 9)) == text_selection.AncreSelection(0, 9), "G3 : min par bloc")
+    verifier(text_selection.ancre_max(a10, text_selection.AncreSelection(0, 9)) == a10, "G3 : max par bloc")
+    verifier(text_selection.ancre_min(a05, a05) == a05, "G3 : min egaux")
+    # Ligne "hello" (5 unites, avance 6.0) : rect (0,0,500,20), bloc 0, start 0.
+    let mut eh = text_selection.selection_neuve()
+    eh = text_selection.enregistrer_ligne(eh, text_selection.ligne_simple("b0", 0, "hello", flex_layout.Rect(0.0, 0.0, 500.0, 20.0), text_selection.ROLE_REGULIER(), 10.0))
+    # Glisser inverse : debut a x local 25 -> floor(25/6) = 4 -> ancre (0,4).
+    let eh1 = text_selection.debut_glisser(eh, text_selection.point(25.0, 10.0))
+    verifier(text_selection.est_en_glisser(eh1), "G3 : glisser actif apres debut")
+    verifier(not text_selection.a_selection(eh1), "G3 : ancre == tete -> pas de selection")
+    match text_selection.ancre_de(eh1):
+        Some(a):
+            verifier(a == text_selection.AncreSelection(0, 4), "G3 : ancre = (0,4)")
+        None:
+            verifier(false, "G3 : ancre attendue")
+    # Tete a x local 7 -> floor(7/6) = 1 -> tete (0,1) : ordre inverse.
+    let eh2 = text_selection.maj_glisser(eh1, text_selection.point(7.0, 10.0))
+    verifier(text_selection.a_selection(eh2), "G3 : selection active en ordre inverse")
+    match text_selection.ancre_de(eh2):
+        Some(a):
+            verifier(a == text_selection.AncreSelection(0, 4), "G3 : ancre inverse conservee (0,4)")
+        None:
+            verifier(false, "G3 : ancre inverse attendue")
+    match text_selection.tete_de(eh2):
+        Some(t):
+            verifier(t == text_selection.AncreSelection(0, 1), "G3 : tete inverse = (0,1)")
+        None:
+            verifier(false, "G3 : tete inverse attendue")
+    # Glisser en ordre normal : meme plage normalisee.
+    let eh3 = text_selection.debut_glisser(eh, text_selection.point(7.0, 10.0))
+    let eh4 = text_selection.maj_glisser(eh3, text_selection.point(25.0, 10.0))
+    match text_selection.ancre_de(eh4):
+        Some(a):
+            verifier(a == text_selection.AncreSelection(0, 1), "G3 : ancre normale = (0,1)")
+        None:
+            verifier(false, "G3 : ancre normale attendue")
+    match text_selection.tete_de(eh4):
+        Some(t):
+            verifier(t == text_selection.AncreSelection(0, 4), "G3 : tete normale = (0,4)")
+        None:
+            verifier(false, "G3 : tete normale attendue")
+    let _c3 = stdout_write("G3 ancres/ordre inverse : OK\n")
+    # ---- G4 : drag complet et hit-testing (marge elargie, miss, fin).
+    # Miss hors de toute ligne -> effacer (clear Swift).
+    let eh5 = text_selection.debut_glisser(eh, text_selection.point(600.0, 500.0))
+    verifier(not text_selection.a_selection(eh5), "G4 : miss -> pas de selection")
+    verifier(not text_selection.est_en_glisser(eh5), "G4 : miss -> pas de glisser")
+    match text_selection.ancre_de(eh5):
+        Some(_):
+            verifier(false, "G4 : miss -> ancre effacee")
+        None:
+            let _u1 = 0
+    # maj_glisser sans glisser en cours : etat inchange.
+    let eh6 = text_selection.maj_glisser(eh, text_selection.point(7.0, 10.0))
+    verifier(not text_selection.a_selection(eh6), "G4 : maj sans drag sans effet")
+    verifier(not text_selection.est_en_glisser(eh6), "G4 : maj sans drag : pas de glisser")
+    # Pendant un drag actif, un point manqué conserve ancre, tête et dragging.
+    let eh6b = text_selection.maj_glisser(eh2, text_selection.point(600.0, 500.0))
+    match text_selection.ancre_de(eh6b):
+        Some(a):
+            verifier(a == text_selection.AncreSelection(0, 4), "G4 : miss en drag conserve l'ancre")
+        None:
+            verifier(false, "G4 : ancre perdue sur miss en drag")
+    match text_selection.tete_de(eh6b):
+        Some(t):
+            verifier(t == text_selection.AncreSelection(0, 1), "G4 : miss en drag conserve la tete")
+        None:
+            verifier(false, "G4 : tete perdue sur miss en drag")
+    verifier(text_selection.est_en_glisser(eh6b), "G4 : miss en drag conserve le glisser")
+    # fin_glisser conserve la selection et termine le glisser.
+    let eh7 = text_selection.fin_glisser(eh2)
+    verifier(not text_selection.est_en_glisser(eh7), "G4 : fin -> glisser termine")
+    verifier(text_selection.a_selection(eh7), "G4 : fin -> selection conservee")
+    # Hit-testing dans la marge elargie (insetBy dx:-4 dy:-2) de rect (0,0,500,20) :
+    # x dans [-4, 504), y dans [-2, 22), bords max exclus.
+    match text_selection.hit_ancre(eh, text_selection.point(-2.0, 10.0)):
+        Some(a):
+            verifier(a == text_selection.AncreSelection(0, 0), "G4 : hit x=-2 (marge) -> (0,0)")
+        None:
+            verifier(false, "G4 : hit x=-2 attendu")
+    match text_selection.hit_ancre(eh, text_selection.point(-5.0, 10.0)):
+        Some(_):
+            verifier(false, "G4 : x=-5 hors marge")
+        None:
+            let _u2 = 0
+    match text_selection.hit_ancre(eh, text_selection.point(1.0, -1.0)):
+        Some(a):
+            verifier(a == text_selection.AncreSelection(0, 0), "G4 : hit y=-1 (marge) -> (0,0)")
+        None:
+            verifier(false, "G4 : hit y=-1 attendu")
+    match text_selection.hit_ancre(eh, text_selection.point(1.0, -3.0)):
+        Some(_):
+            verifier(false, "G4 : y=-3 hors marge")
+        None:
+            let _u3 = 0
+    match text_selection.hit_ancre(eh, text_selection.point(1.0, 21.0)):
+        Some(a):
+            verifier(a == text_selection.AncreSelection(0, 0), "G4 : hit y=21 -> offset 0")
+        None:
+            verifier(false, "G4 : y=21 dans la marge elargie")
+    match text_selection.hit_ancre(eh, text_selection.point(1.0, 22.0)):
+        Some(_):
+            verifier(false, "G4 : y=22 bord max exclus")
+        None:
+            let _u5 = 0
+    match text_selection.hit_ancre(eh, text_selection.point(7.0, 10.0)):
+        Some(a):
+            verifier(a == text_selection.AncreSelection(0, 1), "G4 : hit x local 7 -> offset 1")
+        None:
+            verifier(false, "G4 : hit x=7 attendu")
+    # beginFrame preserve ancre, tete et glisser (fidèle au Swift).
+    let eh8 = text_selection.begin_frame(eh2)
+    verifier(text_selection.a_selection(eh8), "G4 : beginFrame preserve la selection")
+    verifier(text_selection.est_en_glisser(eh8), "G4 : beginFrame preserve le glisser")
+    verifier(text_selection.nombre_lignes(eh8) == 0, "G4 : beginFrame vide les entrees")
+    match text_selection.hit_ancre(eh8, text_selection.point(7.0, 10.0)):
+        Some(_):
+            verifier(false, "G4 : plus de hit apres beginFrame")
+        None:
+            let _u6 = 0
+    let _c4 = stdout_write("G4 drag/hit-testing : OK\n")
+    # ---- G6a : mesure avec runs styles (x_offset_ligne / indice_caractere_ligne).
+    # Ligne "abcd" (4 unites), rect (100,60,500,20), taille 10.0, runs :
+    #   R0 "ab" x=0  larg=20 inset=5 (mono) ; R1 "cd" x=20 larg=30 inset=0 (gras).
+    # Oracles calcules a la main avec avance 6.0/unite :
+    #   x_offset : 0->5 (R0.x+inset), 1->5+6=11, 2->5+12=17 (fin R0),
+    #              3->20+6=26 (R1 local 1), 4->20+12=32 (fin R1),
+    #              5->20+30=50 (dernier run x+larg), -1->5 (<= curseur 0).
+    let r0 = text_selection.run_complet("ab", 0.0, 20.0, 5.0, text_selection.ROLE_MONO(), 10.0)
+    let r1 = text_selection.run_complet("cd", 20.0, 30.0, 0.0, text_selection.ROLE_GRAS(), 10.0)
+    let runs = array_push[text_selection.RunSelectable](array_push[text_selection.RunSelectable](array_new[text_selection.RunSelectable](), r0), r1)
+    let lg = text_selection.ligne_complete("b0", 0, 0, None, "abcd", flex_layout.Rect(100.0, 60.0, 500.0, 20.0), text_selection.ROLE_REGULIER(), 10.0, text_selection.jointure_saut(), runs)
+    verifier(proche(text_selection.x_offset_ligne(lg, 0), 5.0), "G6a : x_offset 0 = 5 (inset R0)")
+    verifier(proche(text_selection.x_offset_ligne(lg, 1), 11.0), "G6a : x_offset 1 = 11")
+    verifier(proche(text_selection.x_offset_ligne(lg, 2), 17.0), "G6a : x_offset 2 = 17 (fin R0)")
+    verifier(proche(text_selection.x_offset_ligne(lg, 3), 26.0), "G6a : x_offset 3 = 26 (R1 local 1)")
+    verifier(proche(text_selection.x_offset_ligne(lg, 4), 32.0), "G6a : x_offset 4 = 32 (fin R1)")
+    verifier(proche(text_selection.x_offset_ligne(lg, 5), 50.0), "G6a : x_offset 5 = 50 (dernier run)")
+    verifier(proche(text_selection.x_offset_ligne(lg, -1), 5.0), "G6a : x_offset -1 = 5 (<= curseur)")
+    # indice_caractere_ligne : R0 fin_x = 20, R1 fin_x = 50.
+    #   x=0 -> glyph 0 -> 0 ; x=10 -> glyph 5 -> floor(5/6)=0 -> 0 ;
+    #   x=11 -> glyph 6 -> 1 ; x=25 -> R1 glyph 5 -> 0 -> curseur 2 + 0 = 2 ;
+    #   x=32 -> R1 glyph 12 -> 2 -> 4 ; x=100 -> dernier run force, glyph 80
+    #   -> floor(80/6)=13 borne a 2 -> 4.
+    verifier(text_selection.indice_caractere_ligne(lg, 0.0) == 0, "G6a : indice x=0 -> 0")
+    verifier(text_selection.indice_caractere_ligne(lg, 10.0) == 0, "G6a : indice x=10 -> 0 (inset)")
+    verifier(text_selection.indice_caractere_ligne(lg, 11.0) == 1, "G6a : indice x=11 -> 1")
+    verifier(text_selection.indice_caractere_ligne(lg, 25.0) == 2, "G6a : indice x=25 -> 2 (R1)")
+    verifier(text_selection.indice_caractere_ligne(lg, 32.0) == 4, "G6a : indice x=32 -> 4")
+    verifier(text_selection.indice_caractere_ligne(lg, 100.0) == 4, "G6a : indice x=100 -> 4 (dernier run force)")
+    let _c5 = stdout_write("G6a mesure runs styles : OK\n")
+    # ---- G5 : mots avec '_' et '-', clic sur espace, au-dela, selectWord.
+    # Ligne "foo_bar-baz qux" (15 unites) : f0 o1 o2 _3 b4 a5 r6 -7 b8 a9 z10
+    # espace11 q12 u13 x14. '_' (95) et '-' (45) sont des unites de mot :
+    # "foo_bar-baz" est UN SEUL mot (comportement Swift fidele).
+    let mut em = text_selection.selection_neuve()
+    em = text_selection.enregistrer_ligne(em, ligne_bloc("b0", 0, 0, None, "foo_bar-baz qux", 0.0, text_selection.jointure_saut()))
+    em = text_selection.enregistrer_ligne(em, ligne_bloc("b0", 0, 1, None, "  ", 40.0, text_selection.jointure_saut()))
+    # Clic sur 'a' de "bar" (index 5) : x local 33 -> floor(33/6) = 5.
+    match text_selection.mot_a(em, text_selection.point(33.0, 10.0)):
+        Some(m):
+            verifier(m.mot == "foo_bar-baz", "G5 : mot avec '_' et '-' = foo_bar-baz")
+            verifier(m.ancre == text_selection.AncreSelection(0, 0), "G5 : ancre mot = (0,0)")
+            verifier(m.tete == text_selection.AncreSelection(0, 11), "G5 : tete mot = (0,11)")
+            verifier(rect_egal(m.rect_pt, 0.0, 0.0, 66.0, 20.0), "G5 : rect mot = (0,0,66,20)")
+        None:
+            verifier(false, "G5 : mot attendu sur 'bar'")
+    # Clic sur 'q' (index 12) : x local 75 -> floor(75/6) = 12.
+    match text_selection.mot_a(em, text_selection.point(75.0, 10.0)):
+        Some(m):
+            verifier(m.mot == "qux", "G5 : mot qux")
+            verifier(m.ancre == text_selection.AncreSelection(0, 12), "G5 : ancre qux = (0,12)")
+            verifier(m.tete == text_selection.AncreSelection(0, 15), "G5 : tete qux = (0,15)")
+            verifier(rect_egal(m.rect_pt, 72.0, 0.0, 18.0, 20.0), "G5 : rect qux = (72,0,18,20)")
+        None:
+            verifier(false, "G5 : mot attendu sur 'qux'")
+    # Clic sur l'espace (index 11) : x local 69 -> floor(69/6) = 11 ; l'espace
+    # n'est pas un mot mais son voisin gauche 'z' l'est -> mot precedent.
+    match text_selection.mot_a(em, text_selection.point(69.0, 10.0)):
+        Some(m):
+            verifier(m.mot == "foo_bar-baz", "G5 : clic sur espace -> mot precedent")
+        None:
+            verifier(false, "G5 : mot precedent attendu")
+    # Clic au-dela de la fin du texte (90 pt) mais DANS le rectangle
+    # (500 pt de large) : x local 200 -> floor(200/6) = 33 borne a n = 15,
+    # puis idx >= n -> idx = 14 ('x') -> mot "qux".
+    match text_selection.mot_a(em, text_selection.point(200.0, 10.0)):
+        Some(m):
+            verifier(m.mot == "qux", "G5 : au-dela de la fin -> qux")
+            verifier(m.ancre == text_selection.AncreSelection(0, 12), "G5 : ancre au-dela = (0,12)")
+        None:
+            verifier(false, "G5 : mot attendu au-dela")
+    # Ligne "  " (2 espaces) : aucun mot des deux cotes -> None (abandon).
+    match text_selection.mot_a(em, text_selection.point(3.0, 50.0)):
+        Some(_):
+            verifier(false, "G5 : ligne d'espaces sans mot")
+        None:
+            let _u7 = 0
+    # Hors de toute ligne -> None.
+    match text_selection.mot_a(em, text_selection.point(600.0, 500.0)):
+        Some(_):
+            verifier(false, "G5 : hors lignes sans mot")
+        None:
+            let _u8 = 0
+    # selectWord sur 'q' : pose ancre (0,12) / tete (0,15), rend mot + rect.
+    let rsm = text_selection.selectionner_mot(em, text_selection.point(75.0, 10.0))
+    match rsm.trouve:
+        Some(ms):
+            verifier(ms.mot == "qux", "G5 : selectWord rend qux")
+            verifier(rect_egal(ms.rect_pt, 72.0, 0.0, 18.0, 20.0), "G5 : selectWord rect qux")
+        None:
+            verifier(false, "G5 : selectWord attendu")
+    verifier(text_selection.a_selection(rsm.etat), "G5 : selectWord pose une selection")
+    verifier(not text_selection.est_en_glisser(rsm.etat), "G5 : selectWord sans glisser")
+    match text_selection.ancre_de(rsm.etat):
+        Some(a):
+            verifier(a == text_selection.AncreSelection(0, 12), "G5 : selectWord ancre (0,12)")
+        None:
+            verifier(false, "G5 : selectWord ancre attendue")
+    match text_selection.tete_de(rsm.etat):
+        Some(t):
+            verifier(t == text_selection.AncreSelection(0, 15), "G5 : selectWord tete (0,15)")
+        None:
+            verifier(false, "G5 : selectWord tete attendue")
+    verifier(text_selection.texte_selectionne(rsm.etat, None) == "qux", "G5 : texte selectionne = qux")
+    # selectWord sans mot : resultat None et etat INCHANGE.
+    let rsm2 = text_selection.selectionner_mot(em, text_selection.point(3.0, 50.0))
+    match rsm2.trouve:
+        Some(_):
+            verifier(false, "G5 : selectWord sans mot -> None")
+        None:
+            let _u9 = 0
+    verifier(not text_selection.a_selection(rsm2.etat), "G5 : selectWord sans mot : etat inchange")
+    # Sans mot sur une sélection DÉJÀ présente : le Swift conserve tout.
+    let rsm3 = text_selection.selectionner_mot(rsm.etat, text_selection.point(3.0, 50.0))
+    match rsm3.trouve:
+        Some(_):
+            verifier(false, "G5 : selectWord sans mot sur selection -> None")
+        None:
+            let _u11 = 0
+    match text_selection.ancre_de(rsm3.etat):
+        Some(a):
+            verifier(a == text_selection.AncreSelection(0, 12), "G5 : selectWord sans mot conserve l'ancre")
+        None:
+            verifier(false, "G5 : ancre perdue sans mot")
+    match text_selection.tete_de(rsm3.etat):
+        Some(t):
+            verifier(t == text_selection.AncreSelection(0, 15), "G5 : selectWord sans mot conserve la tete")
+        None:
+            verifier(false, "G5 : tete perdue sans mot")
+    verifier(text_selection.texte_selectionne(rsm3.etat, None) == "qux", "G5 : selection existante conservee")
+    # Plages Latin-1 alphanumériques relevées avec CharacterSet Swift :
+    # ª, µ, ², ³, ¹, ¼, ½, ¾ forment ici un seul mot de 8 unités.
+    let mut elatin = text_selection.selection_neuve()
+    elatin = text_selection.enregistrer_ligne(elatin, ligne_bloc("b0", 0, 0, None, "ªµ²³¹¼½¾", 0.0, text_selection.jointure_saut()))
+    match text_selection.mot_a(elatin, text_selection.point(0.0, 10.0)):
+        Some(m):
+            verifier(m.mot == "ªµ²³¹¼½¾", "G5 : mot Latin-1 etendu")
+            verifier(m.ancre == text_selection.AncreSelection(0, 0), "G5 : ancre Latin-1")
+            verifier(m.tete == text_selection.AncreSelection(0, 8), "G5 : tete Latin-1 = 8")
+            verifier(rect_egal(m.rect_pt, 0.0, 0.0, 48.0, 20.0), "G5 : rect Latin-1 = 48")
+        None:
+            verifier(false, "G5 : mot Latin-1 attendu")
+    # Une ligne vide est sautée par wordAt ; la ligne suivante reste trouvable
+    # dans leur marge commune. Son offset auto vaut 1 (separateur de la vide).
+    let mut evide = text_selection.selection_neuve()
+    evide = text_selection.enregistrer_ligne(evide, ligne_bloc("b0", 0, 0, None, "", 0.0, text_selection.jointure_saut()))
+    evide = text_selection.enregistrer_ligne(evide, ligne_bloc("b0", 0, 1, None, "ok", 20.0, text_selection.jointure_saut()))
+    match text_selection.mot_a(evide, text_selection.point(0.0, 20.0)):
+        Some(m):
+            verifier(m.mot == "ok", "G5 : wordAt saute la ligne vide")
+            verifier(m.ancre == text_selection.AncreSelection(0, 1), "G5 : offset apres ligne vide")
+            verifier(m.tete == text_selection.AncreSelection(0, 3), "G5 : tete apres ligne vide")
+        None:
+            verifier(false, "G5 : mot apres ligne vide attendu")
+    let _c6 = stdout_write("G5 mots/_-selectWord : OK\n")
+    # ---- G6b : mot_a avec runs styles (ligne "abcd" de G6a, rect x=100).
+    let mut eg = text_selection.selection_neuve()
+    eg = text_selection.enregistrer_ligne(eg, lg)
+    # Clic a x=125 -> x local 25 -> indice_caractere_ligne = 2 ('c').
+    match text_selection.mot_a(eg, text_selection.point(125.0, 70.0)):
+        Some(m):
+            verifier(m.mot == "abcd", "G6b : mot sur runs = abcd")
+            verifier(m.ancre == text_selection.AncreSelection(0, 0), "G6b : ancre = (0,0)")
+            verifier(m.tete == text_selection.AncreSelection(0, 4), "G6b : tete = (0,4)")
+            # x0 = x_offset_ligne(0) = 5, x1 = x_offset_ligne(4) = 32.
+            verifier(rect_egal(m.rect_pt, 105.0, 60.0, 27.0, 20.0), "G6b : rect mot runs = (105,60,27,20)")
+        None:
+            verifier(false, "G6b : mot attendu sur runs")
+    let _c7 = stdout_write("G6b mot_a runs styles : OK\n")
+    # ---- G7 : texte multi-blocs, maxBlocks, resolveurs et cache.
+    # Bloc 0 : "aa" (saut) y=0 start 0 ; "bb" (saut) y=20 start 3
+    #   -> assemble "aa\nbb" (5 unites).
+    # Bloc 1 : "cc" (espace) y=40 start 0 ; "dd" (vide) y=60 start 3
+    #   -> assemble "cc dd" (5 unites).
+    # Bloc 2 : "ee" (saut) y=80 start 0 -> assemble "ee" (2 unites).
+    let mut eb = text_selection.selection_neuve()
+    eb = text_selection.enregistrer_ligne(eb, ligne_bloc("b0", 0, 0, None, "aa", 0.0, text_selection.jointure_saut()))
+    eb = text_selection.enregistrer_ligne(eb, ligne_bloc("b0", 0, 1, None, "bb", 20.0, text_selection.jointure_saut()))
+    eb = text_selection.enregistrer_ligne(eb, ligne_bloc("b1", 1, 0, None, "cc", 40.0, text_selection.jointure_espace()))
+    eb = text_selection.enregistrer_ligne(eb, ligne_bloc("b1", 1, 1, None, "dd", 60.0, text_selection.jointure_vide()))
+    eb = text_selection.enregistrer_ligne(eb, ligne_bloc("b2", 2, 0, None, "ee", 80.0, text_selection.jointure_saut()))
+    # Drag de (0,1) a (2,1) : x local 7 -> floor(7/6) = 1 sur A0 puis C0.
+    let eb1 = text_selection.debut_glisser(eb, text_selection.point(7.0, 10.0))
+    let eb2 = text_selection.maj_glisser(eb1, text_selection.point(7.0, 90.0))
+    match text_selection.ancre_de(eb2):
+        Some(a):
+            verifier(a == text_selection.AncreSelection(0, 1), "G7 : ancre = (0,1)")
+        None:
+            verifier(false, "G7 : ancre attendue")
+    match text_selection.tete_de(eb2):
+        Some(t):
+            verifier(t == text_selection.AncreSelection(2, 1), "G7 : tete = (2,1)")
+        None:
+            verifier(false, "G7 : tete attendue")
+    # Oracles calcules a la main (tranches UTF-16 par bloc, joints par "\n") :
+    #   bloc 0 "aa\nbb" : [1,5) = "a\nbb" ; bloc 1 "cc dd" : [0,5) = "cc dd" ;
+    #   bloc 2 "ee" : [0,1) = "e".
+    verifier(text_selection.texte_selectionne(eb2, None) == "a\nbb\ncc dd\ne", "G7 : texte multi-blocs complet")
+    # maxBlocks : fin_bloc = min(hi, lo + max(0, cap-1)).
+    verifier(text_selection.texte_selectionne(eb2, Some(2)) == "a\nbb\ncc dd", "G7 : maxBlocks 2 -> blocs 0..1")
+    verifier(text_selection.texte_selectionne(eb2, Some(1)) == "a\nbb", "G7 : maxBlocks 1 -> bloc 0 seul")
+    verifier(text_selection.texte_selectionne(eb2, Some(0)) == "a\nbb", "G7 : maxBlocks 0 -> bloc 0 seul")
+    verifier(text_selection.texte_selectionne(eb2, Some(-2)) == "a\nbb", "G7 : maxBlocks negatif -> bloc 0 seul")
+    # Meme plage en sens inverse : ancre (2,1), tete (0,1), puis normalisation
+    # identique avant application du plafond (y compris cap = 0).
+    let ebr1 = text_selection.debut_glisser(eb, text_selection.point(7.0, 90.0))
+    let ebr2 = text_selection.maj_glisser(ebr1, text_selection.point(7.0, 10.0))
+    verifier(text_selection.texte_selectionne(ebr2, None) == "a\nbb\ncc dd\ne", "G7 : selection inverse complete")
+    verifier(text_selection.texte_selectionne(ebr2, Some(2)) == "a\nbb\ncc dd", "G7 : maxBlocks 2 en inverse")
+    verifier(text_selection.texte_selectionne(ebr2, Some(0)) == "a\nbb", "G7 : maxBlocks 0 en inverse")
+    # Resolveurs : Some l'emporte, None replie sur visible puis cache.
+    verifier(text_selection.texte_selectionne_avec(eb2, res_xyz, None) == "a\nbb\nXYZ\ne", "G7 : resolver XYZ sur bloc 1")
+    let prefixe = "XYZ"
+    let res_capture = (b: Int) => res_prefixe(b, prefixe)
+    verifier(text_selection.texte_selectionne_avec(eb2, res_capture, None) == "a\nbb\nXYZ\ne", "G7 : resolver lambda a capture figee")
+    verifier(text_selection.texte_selectionne_avec(eb2, res_vide, None) == "a\nbb\ne", "G7 : resolver vide -> bloc saute")
+    # Resolver "Q" (1 unite) partout : bloc 0 s=1 f=1 -> saute ; blocs 1 et 2 -> "Q".
+    verifier(text_selection.texte_selectionne_avec(eb2, res_tout, None) == "Q\nQ", "G7 : resolver court borne les tranches")
+    # Sans selection ou ancre == tete : chaine vide.
+    verifier(text_selection.texte_selectionne(eb, None) == "", "G7 : sans selection = vide")
+    let eb3 = text_selection.debut_glisser(eb, text_selection.point(7.0, 10.0))
+    verifier(text_selection.texte_selectionne(eb3, None) == "", "G7 : ancre == tete = vide")
+    # Cache : beginFrame vide les entrees mais CONSERVE le cache et la
+    # selection ; selectedText replie alors sur le cache (meme resultat).
+    let eb4 = text_selection.begin_frame(eb2)
+    verifier(text_selection.nombre_lignes(eb4) == 0, "G7 : beginFrame vide les entrees")
+    verifier(text_selection.a_selection(eb4), "G7 : beginFrame preserve la selection")
+    verifier(text_selection.texte_selectionne(eb4, None) == "a\nbb\ncc dd\ne", "G7 : cache utilise apres beginFrame")
+    verifier(text_selection.texte_selectionne_avec(eb4, res_xyz, None) == "a\nbb\nXYZ\ne", "G7 : resolver None replie sur cache, Some reste prioritaire")
+    # Les entrees visibles priment sur le cache : on re-enregistre le bloc 0
+    # avec un texte different ("ZZ" au lieu de "aa") apres beginFrame.
+    let mut eb5 = text_selection.begin_frame(eb2)
+    eb5 = text_selection.enregistrer_ligne(eb5, ligne_bloc("b0", 0, 0, None, "ZZ", 0.0, text_selection.jointure_saut()))
+    eb5 = text_selection.enregistrer_ligne(eb5, ligne_bloc("b0", 0, 1, None, "bb", 20.0, text_selection.jointure_saut()))
+    verifier(text_selection.texte_selectionne(eb5, None) == "Z\nbb\ncc dd\ne", "G7 : visible prime sur le cache")
+    # Setters publics anchor/head/isDragging et tri stable à offsets égaux :
+    # deux lignes avec debut explicite 0 restent dans l'ordre A puis B.
+    let mut est = text_selection.selection_neuve()
+    est = text_selection.enregistrer_ligne(est, ligne_bloc("b0", 0, 0, Some(0), "A", 0.0, text_selection.jointure_saut()))
+    est = text_selection.enregistrer_ligne(est, ligne_bloc("b0", 0, 1, Some(0), "B", 20.0, text_selection.jointure_vide()))
+    let est1 = text_selection.definir_ancre(est, Some(text_selection.AncreSelection(0, 0)))
+    let est2 = text_selection.definir_tete(est1, Some(text_selection.AncreSelection(0, 2)))
+    let est3 = text_selection.definir_glisser(est2, true)
+    verifier(text_selection.est_en_glisser(est3), "G7 : setter isDragging true")
+    verifier(text_selection.a_selection(est3), "G7 : setters ancre/tete restaurent la selection")
+    verifier(text_selection.texte_selectionne(est3, None) == "A\n", "G7 : tri stable a offsets égaux")
+    let est4 = text_selection.definir_glisser(est3, false)
+    verifier(not text_selection.est_en_glisser(est4), "G7 : setter isDragging false")
+    let est5 = text_selection.definir_ancre(est4, None)
+    verifier(not text_selection.a_selection(est5), "G7 : setter ancre None")
+    # effacer : plus de selection, ancre effacee.
+    let eb6 = text_selection.effacer(eb2)
+    verifier(not text_selection.a_selection(eb6), "G7 : effacer sans selection")
+    match text_selection.ancre_de(eb6):
+        Some(_):
+            verifier(false, "G7 : effacer efface l'ancre")
+        None:
+            let _u10 = 0
+    let _c8 = stdout_write("G7 multi-blocs/maxBlocks/cache : OK\n")
+    # ---- G8 : rectangles de selection (texte simple, multi-lignes, runs).
+    # Cas simple : ligne "hello" rect (10,0,500,20), drag de x local 7
+    # (ancre (0,1)) a x local 24 (tete (0,4)) ; x0 = 6, x1 = 24.
+    let mut es = text_selection.selection_neuve()
+    es = text_selection.enregistrer_ligne(es, text_selection.ligne_simple("b0", 0, "hello", flex_layout.Rect(10.0, 0.0, 500.0, 20.0), text_selection.ROLE_REGULIER(), 10.0))
+    let es1 = text_selection.debut_glisser(es, text_selection.point(17.0, 10.0))
+    let es2 = text_selection.maj_glisser(es1, text_selection.point(34.0, 10.0))
+    let rs1 = text_selection.rects_selection(es2)
+    verifier(array_len[flex_layout.Rect](rs1) == 1, "G8 : 1 rect simple")
+    verifier(rect_egal(rs1[0], 16.0, 0.0, 18.0, 20.0), "G8 : rect simple = (16,0,18,20)")
+    # Sans selection ou ancre == tete : aucun rect.
+    verifier(array_len[flex_layout.Rect](text_selection.rects_selection(es)) == 0, "G8 : sans selection = 0 rect")
+    verifier(array_len[flex_layout.Rect](text_selection.rects_selection(es1)) == 0, "G8 : ancre == tete = 0 rect")
+    # Multi-lignes : bloc 0, "aa" y=0 start 0, "bb" y=20 start 3,
+    # "cc" y=40 start 6 (sauts de ligne, avance 6.0).
+    let mut eml = text_selection.selection_neuve()
+    eml = text_selection.enregistrer_ligne(eml, ligne_bloc("b0", 0, 0, None, "aa", 0.0, text_selection.jointure_saut()))
+    eml = text_selection.enregistrer_ligne(eml, ligne_bloc("b0", 0, 1, None, "bb", 20.0, text_selection.jointure_saut()))
+    eml = text_selection.enregistrer_ligne(eml, ligne_bloc("b0", 0, 2, None, "cc", 40.0, text_selection.jointure_saut()))
+    # Selection (0,1)-(0,4) : L0 tranche [1,2) -> x 6..12 ; L1 tranche
+    # [0,1) -> x 0..6 ; L2 (debut 6 >= tete 4) sautee.
+    let eml1 = text_selection.debut_glisser(eml, text_selection.point(7.0, 10.0))
+    let eml2 = text_selection.maj_glisser(eml1, text_selection.point(7.0, 30.0))
+    let rs2 = text_selection.rects_selection(eml2)
+    verifier(array_len[flex_layout.Rect](rs2) == 2, "G8 : 2 rects multi-lignes")
+    verifier(rect_egal(rs2[0], 6.0, 0.0, 6.0, 20.0), "G8 : rect L0 = (6,0,6,20)")
+    verifier(rect_egal(rs2[1], 0.0, 20.0, 6.0, 20.0), "G8 : rect L1 = (0,20,6,20)")
+    # Selection (0,4)-(0,7) : L0 (fin 2 <= ancre 4) sautee ; L1 [1,2) ;
+    # L2 [0,1).
+    let eml3 = text_selection.debut_glisser(eml, text_selection.point(7.0, 30.0))
+    let eml4 = text_selection.maj_glisser(eml3, text_selection.point(7.0, 50.0))
+    let rs3 = text_selection.rects_selection(eml4)
+    verifier(array_len[flex_layout.Rect](rs3) == 2, "G8 : 2 rects selection decalee")
+    verifier(rect_egal(rs3[0], 6.0, 20.0, 6.0, 20.0), "G8 : rect L1 = (6,20,6,20)")
+    verifier(rect_egal(rs3[1], 0.0, 40.0, 6.0, 20.0), "G8 : rect L2 = (0,40,6,20)")
+    # Runs styles : ligne "abcd" (G6a), drag de x local 25 (indice 2) a
+    # x local 32 (indice 4) ; x0 = x_offset_ligne(2) = 17, x1 = 32.
+    let eg1 = text_selection.debut_glisser(eg, text_selection.point(125.0, 70.0))
+    let eg2 = text_selection.maj_glisser(eg1, text_selection.point(132.0, 70.0))
+    let rs4 = text_selection.rects_selection(eg2)
+    verifier(array_len[flex_layout.Rect](rs4) == 1, "G8 : 1 rect runs")
+    verifier(rect_egal(rs4[0], 117.0, 60.0, 15.0, 20.0), "G8 : rect runs = (117,60,15,20)")
+    let _c9 = stdout_write("G8 rects selection : OK\n")
+    # ---- G9 : recherche insensible a la casse (⌘F) et cache de requete.
+    # Ligne "Hello world HELLO" (17 unites) : H0 e1 l2 l3 o4 esp5 w6 o7
+    # r8 l9 d10 esp11 H12 E13 L14 L15 O16.
+    let mut er = text_selection.selection_neuve()
+    er = text_selection.enregistrer_ligne(er, ligne_bloc("b0", 0, 0, None, "Hello world HELLO", 0.0, text_selection.jointure_saut()))
+    # "hello" : occurrences a 0 et 12 (pliage ASCII dans les deux sens).
+    let er1 = text_selection.definir_recherche(er, "hello")
+    let rr1 = text_selection.rects_recherche(er1)
+    verifier(array_len[flex_layout.Rect](rr1) == 2, "G9 : hello -> 2 occurrences")
+    verifier(rect_egal(rr1[0], 0.0, 0.0, 30.0, 20.0), "G9 : occ 0 = (0,0,30,20)")
+    verifier(rect_egal(rr1[1], 72.0, 0.0, 30.0, 20.0), "G9 : occ 12 = (72,0,30,20)")
+    # "HELLO" (majuscules) : memes occurrences.
+    let er2 = text_selection.definir_recherche(er, "HELLO")
+    let rr2 = text_selection.rects_recherche(er2)
+    verifier(array_len[flex_layout.Rect](rr2) == 2, "G9 : HELLO -> 2 occurrences")
+    verifier(rect_egal(rr2[0], 0.0, 0.0, 30.0, 20.0), "G9 : HELLO occ 0")
+    verifier(rect_egal(rr2[1], 72.0, 0.0, 30.0, 20.0), "G9 : HELLO occ 12")
+    # "world" : une occurrence a 6.
+    let er3 = text_selection.definir_recherche(er, "world")
+    let rr3 = text_selection.rects_recherche(er3)
+    verifier(array_len[flex_layout.Rect](rr3) == 1, "G9 : world -> 1 occurrence")
+    verifier(rect_egal(rr3[0], 36.0, 0.0, 30.0, 20.0), "G9 : world = (36,0,30,20)")
+    # "o" : occurrences a 4, 7 et 16 (O final plie).
+    let er4 = text_selection.definir_recherche(er, "o")
+    let rr4 = text_selection.rects_recherche(er4)
+    verifier(array_len[flex_layout.Rect](rr4) == 3, "G9 : o -> 3 occurrences")
+    verifier(rect_egal(rr4[0], 24.0, 0.0, 6.0, 20.0), "G9 : o occ 4 = (24,0,6,20)")
+    verifier(rect_egal(rr4[1], 42.0, 0.0, 6.0, 20.0), "G9 : o occ 7 = (42,0,6,20)")
+    verifier(rect_egal(rr4[2], 96.0, 0.0, 6.0, 20.0), "G9 : o occ 16 = (96,0,6,20)")
+    # Requete absente ou vide : aucun rect.
+    let er5 = text_selection.definir_recherche(er, "zzz")
+    verifier(array_len[flex_layout.Rect](text_selection.rects_recherche(er5)) == 0, "G9 : zzz -> 0 rect")
+    let er6 = text_selection.definir_recherche(er, "")
+    verifier(array_len[flex_layout.Rect](text_selection.rects_recherche(er6)) == 0, "G9 : requete vide -> 0 rect")
+    verifier(text_selection.requete_recherche_de(er1) == "hello", "G9 : requete conservee")
+    # Emoji : "a😀b" (4 unites), requete "😀" (2 unites) -> occ a 1.
+    let mut ee = text_selection.selection_neuve()
+    ee = text_selection.enregistrer_ligne(ee, ligne_bloc("b0", 0, 0, None, "a😀b", 0.0, text_selection.jointure_saut()))
+    let ee1 = text_selection.definir_recherche(ee, "😀")
+    let rr5 = text_selection.rects_recherche(ee1)
+    verifier(array_len[flex_layout.Rect](rr5) == 1, "G9 : emoji -> 1 occurrence")
+    verifier(rect_egal(rr5[0], 6.0, 0.0, 12.0, 20.0), "G9 : emoji = (6,0,12,20)")
+    # Latin-1 : "École école" (11 unites), requete "école" -> occ a 0 et 6
+    # (pliage É -> é porte en v1).
+    let mut el = text_selection.selection_neuve()
+    el = text_selection.enregistrer_ligne(el, ligne_bloc("b0", 0, 0, None, "École école", 0.0, text_selection.jointure_saut()))
+    let el1 = text_selection.definir_recherche(el, "école")
+    let rr6 = text_selection.rects_recherche(el1)
+    verifier(array_len[flex_layout.Rect](rr6) == 2, "G9 : école Latin-1 -> 2 occurrences")
+    verifier(rect_egal(rr6[0], 0.0, 0.0, 30.0, 20.0), "G9 : École occ 0")
+    verifier(rect_egal(rr6[1], 36.0, 0.0, 30.0, 20.0), "G9 : école occ 6 = (36,0,30,20)")
+    # ÉCART 2 DOCUMENTÉ : le pliage grec n'est PAS porte en v1 — "Ωme" avec
+    # la requete "ωme" ne matche pas (le Swift NSString .caseInsensitive
+    # matcherait). Ce test épingle la limitation documentee.
+    let mut ek = text_selection.selection_neuve()
+    ek = text_selection.enregistrer_ligne(ek, ligne_bloc("b0", 0, 0, None, "Ωme", 0.0, text_selection.jointure_saut()))
+    let ek1 = text_selection.definir_recherche(ek, "ωme")
+    verifier(array_len[flex_layout.Rect](text_selection.rects_recherche(ek1)) == 0, "G9 : grec non porte en v1 (ecart documente)")
+    # Recherche avec runs styles : "bc" dans "abcd" (G6a) -> occ a 1,
+    # x0 = x_offset_ligne(1) = 11, x1 = x_offset_ligne(3) = 26.
+    let eg3 = text_selection.definir_recherche(eg, "bc")
+    let rr7 = text_selection.rects_recherche(eg3)
+    verifier(array_len[flex_layout.Rect](rr7) == 1, "G9 : bc runs -> 1 occurrence")
+    verifier(rect_egal(rr7[0], 111.0, 60.0, 15.0, 20.0), "G9 : bc runs = (111,60,15,20)")
+    # ÉCART 2 : pas d'équivalence canonique. La chaîne ci-dessous est NFD
+    # (U+0065 U+0301), la requête est NFC (U+00E9) : aucun match en v1.
+    let mut enfd = text_selection.selection_neuve()
+    enfd = text_selection.enregistrer_ligne(enfd, ligne_bloc("b0", 0, 0, None, "é", 0.0, text_selection.jointure_saut()))
+    let enfd1 = text_selection.definir_recherche(enfd, "é")
+    verifier(array_len[flex_layout.Rect](text_selection.rects_recherche(enfd1)) == 0, "G9 : NFD non unifie avec NFC")
+    # Reprise sans chevauchement, comme le Swift : "ll" dans "lll" ne trouve
+    # que la position 0, puis repart à 2 où il ne reste qu'une unité.
+    let mut echev = text_selection.selection_neuve()
+    echev = text_selection.enregistrer_ligne(echev, ligne_bloc("b0", 0, 0, None, "lll", 0.0, text_selection.jointure_saut()))
+    let echev1 = text_selection.definir_recherche(echev, "ll")
+    let rchev = text_selection.rects_recherche(echev1)
+    verifier(array_len[flex_layout.Rect](rchev) == 1, "G9 : recherche sans chevauchement")
+    verifier(rect_egal(rchev[0], 0.0, 0.0, 12.0, 20.0), "G9 : chevauchement rect position 0")
+    let _c10 = stdout_write("G9 recherche/casse : OK\n")
+    let _fin = stdout_write("test_text_selection : 10 groupes OK\n")
+    return 0

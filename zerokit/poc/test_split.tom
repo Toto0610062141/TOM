@@ -1,0 +1,463 @@
+# test_split.tom — oracles SplitLayout calculés depuis ZeroKitSplitLayout.swift.
+# Sources des valeurs : /tmp/split-oracle-main.log, /tmp/split-oracle-edge.log
+# et /tmp/split-oracle-extra.log, produits par /tmp/split-oracle-src/main.swift,
+# /tmp/split-oracle-edge/main.swift et /tmp/split-oracle-extra/main.swift avec les
+# vrais SpringPhysics.swift + ZeroKitSplitLayout.swift (Swift 6.4), y compris les
+# champs privés lus par Mirror. Les pas 18/21 et les coordonnées ULP du hit sont
+# imprimés dans les logs edge/extra et assertés dans G7/G8.
+# La géométrie simple est comparée exactement. Les positions/vitesses binary64 du
+# ressort utilisent 1e-12/1e-10 uniquement pour absorber l'évaluation de pi ;
+# les Bool, seuils 0.02/0.05 et comptes de pas sont comparés exactement.
+import split_layout
+import flex_layout
+import selection
+import spring_1d
+import std.math
+
+def verifier(cond: Bool, msg: String) -> Bool:
+    assert(cond, msg)
+    return true
+
+def ligne(s: String) -> Unit:
+    let _r = stdout_write(concat(s, "\n"))
+
+def proche(a: Float, b: Float, tolerance: Float) -> Bool:
+    return math.abs_float(a - b) <= tolerance
+
+def ressort_egal(a: spring_1d.Ressort, b: spring_1d.Ressort) -> Bool:
+    if a.position != b.position:
+        return false
+    if a.vitesse != b.vitesse:
+        return false
+    if a.cible != b.cible:
+        return false
+    if a.raideur != b.raideur:
+        return false
+    if a.amortissement != b.amortissement:
+        return false
+    if a.epsilon != b.epsilon:
+        return false
+    return true
+
+def rect_egal(r: flex_layout.Rect, x: Float, y: Float, w: Float, h: Float) -> Bool:
+    if r.x != x:
+        return false
+    if r.y != y:
+        return false
+    if r.larg != w:
+        return false
+    if r.haut != h:
+        return false
+    return true
+
+def verifier_rect(r: flex_layout.Rect, x: Float, y: Float, w: Float, h: Float, msg: String) -> Bool:
+    return verifier(rect_egal(r, x, y, w, h), msg)
+
+def bounds_defaut() -> flex_layout.Rect:
+    return flex_layout.Rect(10.0, 20.0, 800.0, 600.0)
+
+def init_axis(axis: Int) -> split_layout.SplitLayout:
+    return split_layout.split_init(axis, 260.0, 160.0, 520.0, 200.0, 1.0, 5.0)
+
+def verifier_ouvert_horizontal(r: split_layout.SplitResolveResult, msg: String) -> Bool:
+    verifier_rect(r.frames.leading_rect, 10.0, 20.0, 260.0, 600.0, concat(msg, " : leading"))
+    verifier_rect(r.frames.trailing_rect, 271.0, 20.0, 539.0, 600.0, concat(msg, " : trailing"))
+    verifier_rect(r.frames.divider_line_rect, 270.0, 20.0, 1.0, 600.0, concat(msg, " : line"))
+    verifier_rect(r.frames.divider_hit_rect, 265.5, 20.0, 10.0, 600.0, concat(msg, " : hit"))
+    verifier(r.frames.effective_leading_extent_pt == 260.0, concat(msg, " : effective"))
+    return true
+
+# ---- G1 : init par défaut et paramètres du ressort -----------------------------
+def g1_init() -> Unit:
+    let s = split_layout.split_init_defaut()
+    verifier(s.axis == split_layout.AXE_HORIZONTAL(), "G1 axis horizontal")
+    verifier(s.default_leading_pt == 260.0, "G1 defaultLeading 260")
+    verifier(s.leading_pt == 260.0, "G1 leading 260")
+    verifier(s.min_leading_pt == 160.0, "G1 minLeading 160")
+    verifier(s.max_leading_pt == 520.0, "G1 maxLeading 520")
+    verifier(s.min_trailing_pt == 200.0, "G1 minTrailing 200")
+    verifier(s.divider_thickness_pt == 1.0, "G1 thickness 1")
+    verifier(s.divider_hit_slop_pt == 5.0, "G1 hitSlop 5")
+    verifier(s.is_collapsed == false, "G1 non collapsé")
+    verifier(s.is_dragging_divider == false, "G1 pas de drag")
+    verifier(s.last_container_span == 0.0, "G1 lastSpan initial 0")
+    verifier_rect(s.last_divider_hit_rect, 0.0, 0.0, 0.0, 0.0, "G1 lastHit initial zero")
+    verifier(s.collapse_spring.position == 1.0, "G1 spring position 1")
+    verifier(s.collapse_spring.vitesse == 0.0, "G1 spring vitesse 0")
+    verifier(s.collapse_spring.cible == 1.0, "G1 spring cible 1")
+    verifier(proche(s.collapse_spring.raideur, 685.38922119140625, 1.0e-12), "G1 spring raideur Swift")
+    verifier(proche(s.collapse_spring.amortissement, 47.123889923095703, 1.0e-12), "G1 spring amortissement Swift")
+    verifier(s.collapse_spring.epsilon == 0.004000000189989805, "G1 epsilon Float32 oracle indépendant")
+    ligne("G1 init défaut et ressort : OK")
+
+# ---- G2 : bornes incohérentes et setLeading -----------------------------------
+def g2_birthes() -> Unit:
+    let p = split_layout.split_init(split_layout.AXE_HORIZONTAL(), 100.0, 500.0, 200.0, 200.0, 1.0, 5.0)
+    verifier(p.default_leading_pt == 500.0, "G2 positif defaultLeading 500")
+    verifier(p.leading_pt == 500.0, "G2 positif leading 500")
+    verifier(p.min_leading_pt == 500.0, "G2 positif min 500")
+    verifier(p.max_leading_pt == 500.0, "G2 positif max 500")
+    let n0 = split_layout.split_init(split_layout.AXE_HORIZONTAL(), -50.0, -100.0, -200.0, -5.0, 0.0, 0.0)
+    verifier(n0.default_leading_pt == -100.0, "G2 négatif defaultLeading -100")
+    verifier(n0.leading_pt == -100.0, "G2 négatif leading initial -100")
+    verifier(n0.min_leading_pt == 0.0, "G2 négatif min stocké 0")
+    verifier(n0.max_leading_pt == -100.0, "G2 négatif max stocké -100 (min brut)")
+    verifier(n0.min_trailing_pt == 0.0, "G2 négatif minTrailing 0")
+    verifier(n0.divider_thickness_pt == 0.5, "G2 négatif thickness 0.5")
+    verifier(n0.divider_hit_slop_pt == 2.0, "G2 négatif slop 2")
+    let n = split_layout.split_set_leading(n0, 50.0)
+    verifier(n.leading_pt == 0.0, "G2 setLeading(50) -> 0 avec bornes incohérentes")
+    verifier(n0.leading_pt == -100.0, "G2 setLeading ne mute pas l'original")
+    let r = split_layout.split_resolve(n, bounds_defaut())
+    verifier_rect(r.frames.leading_rect, 10.0, 20.0, 0.0, 600.0, "G2 négatif leading rect")
+    verifier_rect(r.frames.trailing_rect, 10.5, 20.0, 799.5, 600.0, "G2 négatif trailing rect")
+    verifier_rect(r.frames.divider_line_rect, 10.0, 20.0, 0.5, 600.0, "G2 négatif line rect")
+    verifier_rect(r.frames.divider_hit_rect, 8.25, 20.0, 4.0, 600.0, "G2 négatif hit rect")
+    verifier(r.frames.effective_leading_extent_pt == 0.0, "G2 négatif effective 0")
+    ligne("G2 bornes incohérentes et setLeading : OK")
+
+# ---- G3 : resolve ouvert horizontal et vertical --------------------------------
+def g3_resolve_ouvert() -> Unit:
+    let h = split_layout.split_resolve(split_layout.split_init_defaut(), bounds_defaut())
+    verifier_ouvert_horizontal(h, "G3 horizontal")
+    verifier(h.layout.last_container_span == 800.0, "G3 lastSpan horizontal 800")
+    verifier(rect_egal(h.layout.last_divider_hit_rect, 265.5, 20.0, 10.0, 600.0), "G3 cache hit horizontal")
+    verifier(h.layout.leading_pt == 260.0, "G3 resolve sans write-back leading")
+    let v = split_layout.split_resolve(init_axis(split_layout.AXE_VERTICAL()), bounds_defaut())
+    verifier_rect(v.frames.leading_rect, 10.0, 20.0, 800.0, 260.0, "G3 vertical leading")
+    verifier_rect(v.frames.trailing_rect, 10.0, 281.0, 800.0, 339.0, "G3 vertical trailing")
+    verifier_rect(v.frames.divider_line_rect, 10.0, 280.0, 800.0, 1.0, "G3 vertical line")
+    verifier_rect(v.frames.divider_hit_rect, 10.0, 275.5, 800.0, 10.0, "G3 vertical hit")
+    verifier(v.frames.effective_leading_extent_pt == 260.0, "G3 vertical effective 260")
+    verifier(v.layout.last_container_span == 600.0, "G3 lastSpan vertical 600")
+    ligne("G3 resolve ouvert horizontal/vertical : OK")
+
+# ---- G4 : petits conteneurs ----------------------------------------------------
+def verifier_petit(width: Float, eff: Float, trail_x: Float, trail_w: Float, msg: String) -> Bool:
+    let b = flex_layout.Rect(10.0, 20.0, width, 600.0)
+    let r = split_layout.split_resolve(split_layout.split_init_defaut(), b)
+    verifier(r.frames.effective_leading_extent_pt == eff, concat(msg, " : effective"))
+    verifier(r.layout.leading_pt == 260.0, concat(msg, " : leadingPt inchangé"))
+    verifier(r.frames.leading_rect.larg == eff, concat(msg, " : leadW"))
+    verifier(r.frames.trailing_rect.x == trail_x, concat(msg, " : trailX"))
+    verifier(r.frames.trailing_rect.larg == trail_w, concat(msg, " : trailW"))
+    verifier(r.frames.divider_line_rect.larg == 1.0, concat(msg, " : lineW"))
+    verifier(r.frames.divider_hit_rect.larg == 10.0, concat(msg, " : hitW"))
+    return true
+
+def g4_petits_conteneurs() -> Unit:
+    verifier_petit(300.0, 160.0, 171.0, 139.0, "G4 width300")
+    verifier_petit(200.0, 160.0, 171.0, 39.0, "G4 width200")
+    verifier_petit(100.0, 100.0, 111.0, 0.0, "G4 width100")
+    let s = split_layout.split_set_leading(split_layout.split_init_defaut(), 1000.0)
+    verifier(s.leading_pt == 520.0, "G4 setLeading(1000) borne à 520")
+    let r = split_layout.split_resolve(s, flex_layout.Rect(10.0, 20.0, 300.0, 600.0))
+    verifier(r.frames.effective_leading_extent_pt == 160.0, "G4 resolve petit container à 160")
+    verifier(r.layout.leading_pt == 520.0, "G4 resolve ne réécrit pas leadingPt 520")
+    ligne("G4 petits conteneurs : OK")
+
+# ---- G5 : collapse immédiat et réouverture ------------------------------------
+def g5_collapse_immediat() -> Unit:
+    let ouvert = split_layout.split_resolve(split_layout.split_init_defaut(), bounds_defaut())
+    let drag_avant = split_layout.split_pointer_down_defaut(ouvert.layout, selection.Point(270.5, 100.0))
+    verifier(drag_avant.claimed, "G5 précondition : down valide")
+    verifier(drag_avant.layout.is_dragging_divider, "G5 précondition : drag actif avant collapse")
+    let c = split_layout.split_set_collapsed(drag_avant.layout, true, false)
+    verifier(c.is_collapsed, "G5 collapsed true")
+    verifier(c.is_dragging_divider == false, "G5 collapse coupe le drag actif")
+    verifier(c.collapse_spring.position == 0.0, "G5 snap position 0")
+    verifier(c.collapse_spring.vitesse == 0.0, "G5 snap vitesse 0")
+    verifier(c.collapse_spring.cible == 0.0, "G5 snap cible 0")
+    let rc = split_layout.split_resolve(c, bounds_defaut())
+    verifier_rect(rc.frames.leading_rect, 10.0, 20.0, 0.0, 600.0, "G5 collapsed leading")
+    verifier_rect(rc.frames.trailing_rect, 10.0, 20.0, 800.0, 600.0, "G5 collapsed trailing")
+    verifier_rect(rc.frames.divider_line_rect, 10.0, 20.0, 0.0, 600.0, "G5 collapsed line")
+    verifier_rect(rc.frames.divider_hit_rect, 0.0, 0.0, 0.0, 0.0, "G5 collapsed hit zero")
+    verifier(rc.frames.effective_leading_extent_pt == 0.0, "G5 collapsed effective 0")
+    let down_collapse = split_layout.split_pointer_down_defaut(rc.layout, selection.Point(270.5, 100.0))
+    verifier(down_collapse.claimed == false, "G5 pointer refusé pendant collapse")
+    verifier(down_collapse.layout.is_dragging_divider == false, "G5 pointer collapsed sans drag")
+    let ro = split_layout.split_set_collapsed(rc.layout, false, false)
+    verifier(ro.is_collapsed == false, "G5 réouverture Bool")
+    verifier(ro.collapse_spring.position == 1.0, "G5 réouverture position 1")
+    verifier(ro.collapse_spring.cible == 1.0, "G5 réouverture cible 1")
+    let rr = split_layout.split_resolve(ro, bounds_defaut())
+    verifier_ouvert_horizontal(rr, "G5 réouverture")
+    ligne("G5 collapse immédiat et réouverture : OK")
+
+# ---- G6 : step animé, dt invalides et reduceMotion -----------------------------
+def g6_step() -> Unit:
+    let s = split_layout.split_set_collapsed(split_layout.split_init_defaut(), true, true)
+    verifier(s.collapse_spring.position == 1.0, "G6 départ position 1")
+    verifier(s.collapse_spring.cible == 0.0, "G6 départ cible 0")
+    let st1 = split_layout.split_step(s, 1.0 / 120.0, false)
+    verifier(st1.actif, "G6 pas 1 actif")
+    verifier(proche(st1.layout.collapse_spring.position, 0.9743771795766796, 1.0e-12), "G6 pas 1 positionD Swift")
+    verifier(proche(st1.layout.collapse_spring.vitesse, -4.843615849103354, 1.0e-10), "G6 pas 1 velocityD Swift")
+    let r1 = split_layout.split_resolve(st1.layout, bounds_defaut())
+    verifier(proche(r1.frames.effective_leading_extent_pt, 253.33806037902832, 1.0e-12), "G6 pas 1 effective Swift")
+    verifier(r1.frames.divider_line_rect.larg == 1.0, "G6 pas 1 lineW 1")
+    verifier(r1.frames.divider_hit_rect.larg == 10.0, "G6 pas 1 hitW 10")
+    let st2 = split_layout.split_step(r1.layout, 1.0 / 120.0, false)
+    verifier(st2.actif, "G6 pas 2 actif")
+    verifier(proche(st2.layout.collapse_spring.position, 0.9178696537402953, 1.0e-12), "G6 pas 2 positionD Swift")
+    verifier(proche(st2.layout.collapse_spring.vitesse, -7.86508555056185, 1.0e-10), "G6 pas 2 velocityD Swift")
+    let r2 = split_layout.split_resolve(st2.layout, bounds_defaut())
+    verifier(proche(r2.frames.effective_leading_extent_pt, 238.64610314369202, 1.0e-12), "G6 pas 2 effective Swift")
+    let st0 = split_layout.split_step(r2.layout, 0.0, false)
+    verifier(st0.actif, "G6 dt zéro actif")
+    verifier(ressort_egal(st0.layout.collapse_spring, st2.layout.collapse_spring), "G6 dt zéro : tout le ressort inchangé")
+    let rn = split_layout.split_step(r1.layout, sqrt(-1.0), false)
+    verifier(rn.actif, "G6 dt NaN actif")
+    verifier(ressort_egal(rn.layout.collapse_spring, st1.layout.collapse_spring), "G6 dt NaN : tout le ressort inchangé")
+    let ri = split_layout.split_step(r1.layout, pow(10.0, 400.0), false)
+    verifier(ri.actif, "G6 dt +Inf actif")
+    verifier(ressort_egal(ri.layout.collapse_spring, st1.layout.collapse_spring), "G6 dt +Inf : tout le ressort inchangé")
+    let rneg = split_layout.split_step(r1.layout, -1.0, false)
+    verifier(rneg.actif, "G6 dt négatif actif")
+    verifier(ressort_egal(rneg.layout.collapse_spring, st1.layout.collapse_spring), "G6 dt négatif : tout le ressort inchangé")
+    # reduceMotion ignore complètement dt, même NaN, et snap à la cible actuelle.
+    let rr = split_layout.split_step(r1.layout, sqrt(-1.0), true)
+    verifier(rr.actif == false, "G6 reduceMotion actif false")
+    verifier(rr.layout.collapse_spring.position == 0.0, "G6 reduceMotion position 0")
+    verifier(rr.layout.collapse_spring.vitesse == 0.0, "G6 reduceMotion vitesse 0")
+    let rreduce = split_layout.split_resolve(rr.layout, bounds_defaut())
+    verifier(rreduce.frames.effective_leading_extent_pt == 0.0, "G6 reduceMotion effective 0")
+    ligne("G6 step animé, dt invalides et reduceMotion : OK")
+
+# ---- G7 : seuils 0.02/0.05 et settlement --------------------------------------
+def g7_seuils() -> Unit:
+    let initial = split_layout.split_set_collapsed(split_layout.split_init_defaut(), true, true)
+    let mut cur = initial
+    let mut i = 0
+    let mut settled = 0
+    while settled == 0 and i < 40:
+        let st = split_layout.split_step(cur, 1.0 / 120.0, false)
+        cur = st.layout
+        i = i + 1
+        let r = split_layout.split_resolve(cur, bounds_defaut())
+        cur = r.layout
+        if i == 18:
+            verifier(proche(r.frames.effective_leading_extent_pt, 14.745168834924698, 1.0e-12), "G7 pas 18 effective Swift")
+            verifier(r.frames.divider_line_rect.larg == 1.0, "G7 pas 18 lineW 1")
+            verifier(r.frames.divider_hit_rect.larg == 10.0, "G7 pas 18 hitW 10")
+            verifier(st.actif, "G7 pas 18 encore actif")
+        if i == 19:
+            verifier(proche(r.frames.effective_leading_extent_pt, 11.485751569271088, 1.0e-12), "G7 pas 19 effective Swift")
+            verifier(r.frames.divider_line_rect.larg == 1.0, "G7 pas 19 lineW 1")
+            verifier(r.frames.divider_hit_rect.larg == 0.0, "G7 pas 19 hitW 0")
+            verifier_rect(r.frames.divider_hit_rect, 0.0, 0.0, 0.0, 0.0, "G7 pas 19 hit CGRect.zero")
+        if i == 21:
+            verifier(proche(r.frames.effective_leading_extent_pt, 6.7484455183148384, 1.0e-12), "G7 pas 21 effective Swift")
+            verifier(r.frames.divider_line_rect.larg == 1.0, "G7 pas 21 lineW encore 1")
+            verifier(r.frames.divider_hit_rect.larg == 0.0, "G7 pas 21 hitW toujours 0")
+            verifier(st.actif, "G7 pas 21 encore actif")
+        if i == 22:
+            verifier(proche(r.frames.effective_leading_extent_pt, 5.0755418092012405, 1.0e-12), "G7 pas 22 effective Swift")
+            verifier(r.frames.divider_line_rect.larg == 0.0, "G7 pas 22 lineW 0")
+            verifier(r.frames.divider_hit_rect.larg == 0.0, "G7 pas 22 hitW 0")
+        if st.actif == false:
+            settled = i
+            verifier(r.frames.effective_leading_extent_pt == 0.0, "G7 settled effective 0")
+            verifier(r.frames.divider_line_rect.larg == 0.0, "G7 settled lineW 0")
+            verifier(r.frames.divider_hit_rect.larg == 0.0, "G7 settled hitW 0")
+    verifier(settled == 32, "G7 premier actif=false au pas 32")
+    ligne("G7 seuils 0.02/0.05 et settlement : OK")
+
+# ---- G8 : drag horizontal, hit-test et double-clic -----------------------------
+def g8_drag_horizontal() -> Unit:
+    let r = split_layout.split_resolve(split_layout.split_init_defaut(), bounds_defaut())
+    let outside = split_layout.split_pointer_down_defaut(r.layout, selection.Point(0.0, 0.0))
+    verifier(outside.claimed == false, "G8 clic extérieur refusé")
+    verifier(outside.layout.is_dragging_divider == false, "G8 extérieur sans drag")
+    let down = split_layout.split_pointer_down_defaut(r.layout, selection.Point(270.5, 100.0))
+    verifier(down.claimed, "G8 down divider accepté")
+    verifier(down.layout.is_dragging_divider, "G8 dragging true")
+    verifier(down.layout.drag_start_coord == 270.5, "G8 dragStartCoord 270.5")
+    verifier(down.layout.drag_start_leading_pt == 260.0, "G8 dragStartLeading 260")
+    let outside_drag = split_layout.split_pointer_down_defaut(down.layout, selection.Point(0.0, 0.0))
+    verifier(outside_drag.claimed == false, "G8 second clic extérieur refusé")
+    verifier(outside_drag.layout.is_dragging_divider, "G8 clic extérieur ne termine pas le drag")
+    let right = split_layout.split_pointer_drag(down.layout, selection.Point(1000.0, 100.0))
+    verifier(right.leading_pt == 520.0, "G8 drag farRight -> 520")
+    let left = split_layout.split_pointer_drag(right, selection.Point(-1000.0, 100.0))
+    verifier(left.leading_pt == 160.0, "G8 drag farLeft -> 160 depuis dragStart 260")
+    let up = split_layout.split_pointer_up(left)
+    verifier(up.is_dragging_divider == false, "G8 pointerUp false")
+    # Bord min inclus, bord max exclu, sur le hit (265.5..275.5, 20..620).
+    verifier(split_layout.split_pointer_down_defaut(r.layout, selection.Point(265.5, 100.0)).claimed, "G8 hit minX inclus")
+    verifier(split_layout.split_pointer_down_defaut(r.layout, selection.Point(265.49999999999994, 100.0)).claimed == false, "G8 hit avant minX refusé")
+    verifier(split_layout.split_pointer_down_defaut(r.layout, selection.Point(275.49999999999994, 100.0)).claimed, "G8 hit avant maxX inclus")
+    verifier(split_layout.split_pointer_down_defaut(r.layout, selection.Point(275.5, 100.0)).claimed == false, "G8 hit maxX exclu")
+    verifier(split_layout.split_pointer_down_defaut(r.layout, selection.Point(275.50000000000006, 100.0)).claimed == false, "G8 hit après maxX refusé")
+    verifier(split_layout.split_pointer_down_defaut(r.layout, selection.Point(270.5, 20.0)).claimed, "G8 hit minY inclus")
+    verifier(split_layout.split_pointer_down_defaut(r.layout, selection.Point(270.5, 619.99999999999989)).claimed, "G8 hit avant maxY inclus")
+    verifier(split_layout.split_pointer_down_defaut(r.layout, selection.Point(270.5, 620.0)).claimed == false, "G8 hit maxY exclu")
+    let dc0 = split_layout.split_set_leading(split_layout.split_init_defaut(), 400.0)
+    let dc1 = split_layout.split_resolve(dc0, bounds_defaut())
+    let dc_drag = split_layout.split_pointer_down_defaut(dc1.layout, selection.Point(410.5, 100.0))
+    verifier(dc_drag.claimed, "G8 précondition double-clic : down valide")
+    verifier(dc_drag.layout.is_dragging_divider, "G8 précondition double-clic : drag actif")
+    let dc = split_layout.split_pointer_down(dc_drag.layout, selection.Point(410.5, 100.0), 2)
+    verifier(dc.claimed, "G8 double-clic accepté")
+    verifier(dc.layout.leading_pt == 260.0, "G8 double-clic remet defaultLeading 260")
+    verifier(dc.layout.is_dragging_divider == false, "G8 double-clic coupe le drag actif")
+    let dcr = split_layout.split_resolve(dc.layout, bounds_defaut())
+    verifier(dcr.frames.effective_leading_extent_pt == 260.0, "G8 resolve après double-clic")
+    ligne("G8 drag horizontal, hit-test et double-clic : OK")
+
+# ---- G9 : drag vertical --------------------------------------------------------
+def g9_drag_vertical() -> Unit:
+    let r = split_layout.split_resolve(init_axis(split_layout.AXE_VERTICAL()), bounds_defaut())
+    let down = split_layout.split_pointer_down_defaut(r.layout, selection.Point(100.0, 280.5))
+    verifier(down.claimed, "G9 down vertical accepté")
+    verifier(down.layout.drag_start_coord == 280.5, "G9 dragStartCoord Y")
+    let bottom = split_layout.split_pointer_drag(down.layout, selection.Point(100.0, 1000.0))
+    verifier(bottom.leading_pt == 399.0, "G9 drag farBottom -> 399 (minTrailing+divider)")
+    let rb = split_layout.split_resolve(bottom, bounds_defaut())
+    verifier(rb.frames.leading_rect.haut == 399.0, "G9 resolve leadH 399")
+    verifier(rb.frames.divider_line_rect.y == 419.0, "G9 resolve lineY 419")
+    verifier(rb.frames.divider_hit_rect.y == 414.5, "G9 resolve hitY 414.5")
+    verifier_rect(rb.frames.trailing_rect, 10.0, 420.0, 800.0, 200.0, "G9 resolve trailing 200")
+    let top = split_layout.split_pointer_drag(bottom, selection.Point(100.0, -1000.0))
+    verifier(top.leading_pt == 160.0, "G9 drag farTop -> 160")
+    verifier(split_layout.split_pointer_up(top).is_dragging_divider == false, "G9 pointerUp vertical")
+    ligne("G9 drag vertical : OK")
+
+# ---- G10 : immuabilité et caches ----------------------------------------------
+def g10_immuabilite() -> Unit:
+    let s0 = split_layout.split_init_defaut()
+    let avant = split_layout.split_pointer_down_defaut(s0, selection.Point(0.0, 0.0))
+    verifier(avant.claimed == false, "G10 pas de hit avant premier resolve")
+    let r = split_layout.split_resolve(s0, bounds_defaut())
+    verifier(s0.last_container_span == 0.0, "G10 resolve ne mute pas lastSpan original")
+    verifier_rect(s0.last_divider_hit_rect, 0.0, 0.0, 0.0, 0.0, "G10 resolve ne mute pas lastHit original")
+    verifier(r.layout.last_container_span == 800.0, "G10 nouvel état lastSpan 800")
+    verifier_rect(r.layout.last_divider_hit_rect, 265.5, 20.0, 10.0, 600.0, "G10 nouvel état lastHit")
+    let sc = split_layout.split_set_collapsed(s0, true, true)
+    verifier(s0.is_collapsed == false, "G10 setCollapsed ne mute pas Bool original")
+    verifier(s0.collapse_spring.cible == 1.0, "G10 setCollapsed ne mute pas cible originale")
+    verifier(sc.collapse_spring.cible == 0.0, "G10 nouvelle cible 0")
+    verifier(sc.collapse_spring.position == 1.0, "G10 collapse animé conserve position initiale")
+    let sl = split_layout.split_set_leading(s0, 400.0)
+    verifier(s0.leading_pt == 260.0, "G10 setLeading original inchangé")
+    verifier(sl.leading_pt == 400.0, "G10 setLeading nouvelle copie")
+    let drag = split_layout.split_pointer_drag(s0, selection.Point(1000.0, 1000.0))
+    verifier(drag.leading_pt == 260.0, "G10 drag sans dragging est no-op")
+    verifier(drag.is_dragging_divider == false, "G10 no-op conserve dragging false")
+    ligne("G10 immuabilité et caches : OK")
+
+# ---- G11 : transitions animées et caches successifs ---------------------------
+def g11_transitions_caches() -> Unit:
+    # animated=false snap même lorsque le Bool ne change pas.
+    let s = split_layout.split_set_collapsed(split_layout.split_init_defaut(), true, true)
+    verifier(s.collapse_spring.position == 1.0, "G11 avant same-Bool position 1")
+    verifier(s.collapse_spring.cible == 0.0, "G11 avant same-Bool cible 0")
+    let same = split_layout.split_set_collapsed(s, true, false)
+    verifier(same.collapse_spring.position == 0.0, "G11 same-Bool animated=false snap position 0")
+    verifier(same.collapse_spring.vitesse == 0.0, "G11 same-Bool animated=false snap vitesse 0")
+    verifier(same.collapse_spring.cible == 0.0, "G11 same-Bool animated=false cible 0")
+    verifier(s.collapse_spring.position == 1.0, "G11 same-Bool original inchangé")
+    # Retarget en cours de vol : position et vitesse sont conservées, seule la
+    # cible change. À openFactor < 0.05, le cache hit devient CGRect.zero alors
+    # que is_collapsed est redevenu false.
+    let initial_cache = split_layout.split_resolve(split_layout.split_init_defaut(), bounds_defaut()).layout
+    verifier_rect(initial_cache.last_divider_hit_rect, 265.5, 20.0, 10.0, 600.0, "G11 précondition cache hit non nul")
+    let mut cur = split_layout.split_set_collapsed(initial_cache, true, true)
+    let mut i = 0
+    while i < 19:
+        let st = split_layout.split_step(cur, 1.0 / 120.0, false)
+        cur = st.layout
+        i = i + 1
+    let avant = cur.collapse_spring
+    verifier(proche(avant.position, 0.044175966204141166, 1.0e-12), "G11 retarget positionD avant Swift")
+    verifier(proche(avant.vitesse, -1.3799983352615763, 1.0e-10), "G11 retarget velocityD avant Swift")
+    verifier(avant.cible == 0.0, "G11 retarget cible avant 0")
+    let ouvert = split_layout.split_set_collapsed(cur, false, true)
+    verifier(ouvert.is_collapsed == false, "G11 retarget Bool false immédiat")
+    verifier(ouvert.collapse_spring.position == avant.position, "G11 retarget conserve position exacte")
+    verifier(ouvert.collapse_spring.vitesse == avant.vitesse, "G11 retarget conserve vitesse exacte")
+    verifier(ouvert.collapse_spring.cible == 1.0, "G11 retarget nouvelle cible 1")
+    let r = split_layout.split_resolve(ouvert, bounds_defaut())
+    verifier(proche(r.frames.effective_leading_extent_pt, 11.485751569271088, 1.0e-12), "G11 retarget effective Swift")
+    verifier(r.frames.divider_line_rect.larg == 1.0, "G11 retarget lineW 1")
+    verifier_rect(r.frames.divider_hit_rect, 0.0, 0.0, 0.0, 0.0, "G11 retarget frame hit zero")
+    verifier_rect(r.layout.last_divider_hit_rect, 0.0, 0.0, 0.0, 0.0, "G11 ancien cache non nul effectivement effacé")
+    let down = split_layout.split_pointer_down_defaut(r.layout, selection.Point(270.5, 100.0))
+    verifier(down.claimed == false, "G11 hit zero refusé même si collapsed false")
+    # Deux resolve successifs remplacent le site de hit-test.
+    let r800 = split_layout.split_resolve(split_layout.split_init_defaut(), bounds_defaut())
+    let r300 = split_layout.split_resolve(r800.layout, flex_layout.Rect(10.0, 20.0, 300.0, 600.0))
+    verifier_rect(r300.layout.last_divider_hit_rect, 165.5, 20.0, 10.0, 600.0, "G11 nouveau cache hit 300")
+    verifier(r300.layout.last_container_span == 300.0, "G11 nouveau cache span 300")
+    let old_site = split_layout.split_pointer_down_defaut(r300.layout, selection.Point(270.5, 100.0))
+    verifier(old_site.claimed == false, "G11 ancien site refusé après second resolve")
+    let new_site = split_layout.split_pointer_down_defaut(r300.layout, selection.Point(170.5, 100.0))
+    verifier(new_site.claimed, "G11 nouveau site accepté après second resolve")
+    ligne("G11 transitions animées et caches successifs : OK")
+
+# ---- G12 : cas limites supplémentaires ----------------------------------------
+def g12_cas_limites() -> Unit:
+    # Drag horizontal borné par minTrailing + divider dans un conteneur de 500.
+    let b500 = flex_layout.Rect(0.0, 0.0, 500.0, 600.0)
+    let r500 = split_layout.split_resolve(split_layout.split_init_defaut(), b500)
+    verifier_rect(r500.frames.divider_hit_rect, 255.5, 0.0, 10.0, 600.0, "G12 D500 hit initial")
+    let down500 = split_layout.split_pointer_down_defaut(r500.layout, selection.Point(260.0, 200.0))
+    verifier(down500.claimed, "G12 D500 down valide")
+    verifier(down500.layout.is_dragging_divider, "G12 D500 drag actif")
+    let dragged500 = split_layout.split_pointer_drag(down500.layout, selection.Point(1000.0, 200.0))
+    verifier(dragged500.leading_pt == 299.0, "G12 D500 drag borné à 299")
+    let up500 = split_layout.split_pointer_up(dragged500)
+    let rr500 = split_layout.split_resolve(up500, b500)
+    verifier_rect(rr500.frames.leading_rect, 0.0, 0.0, 299.0, 600.0, "G12 D500 leading 299")
+    verifier_rect(rr500.frames.trailing_rect, 300.0, 0.0, 200.0, 600.0, "G12 D500 trailing 200")
+    verifier_rect(rr500.frames.divider_line_rect, 299.0, 0.0, 1.0, 600.0, "G12 D500 line 299")
+    verifier_rect(rr500.frames.divider_hit_rect, 294.5, 0.0, 10.0, 600.0, "G12 D500 hit 294.5")
+    # Double-clic avec defaultLeading incohérent : affectation sans clamp.
+    let n0 = split_layout.split_init(split_layout.AXE_HORIZONTAL(), -50.0, -100.0, -200.0, -5.0, 0.0, 0.0)
+    let n = split_layout.split_set_leading(n0, 50.0)
+    let rn = split_layout.split_resolve(n, bounds_defaut())
+    let dn = split_layout.split_pointer_down(rn.layout, selection.Point(10.25, 320.0), 2)
+    verifier(dn.claimed, "G12 double-clic négatif accepté")
+    verifier(dn.layout.leading_pt == -100.0, "G12 double-clic négatif SANS clamp")
+    verifier(dn.layout.min_leading_pt == 0.0, "G12 double-clic min incohérent 0")
+    verifier(dn.layout.max_leading_pt == -100.0, "G12 double-clic max incohérent -100")
+    # lastContainerSpan = max(1, span) est observable dans le drag à span 0.5.
+    let sp0 = split_layout.split_init(split_layout.AXE_HORIZONTAL(), 0.25, 0.0, 1000.0, 0.0, 0.0, 2.0)
+    let spb = flex_layout.Rect(0.0, 0.0, 0.5, 600.0)
+    let spr = split_layout.split_resolve(sp0, spb)
+    verifier(spr.layout.last_container_span == 1.0, "G12 span 0.5 -> lastSpan 1")
+    verifier(spr.layout.leading_pt == 0.25, "G12 span 0.5 leadingPt conservé")
+    verifier_rect(spr.frames.divider_hit_rect, -1.75, 0.0, 4.0, 600.0, "G12 span 0.5 hit")
+    let spdown = split_layout.split_pointer_down_defaut(spr.layout, selection.Point(0.25, 300.0))
+    verifier(spdown.claimed, "G12 span 0.5 down valide")
+    verifier(spdown.layout.drag_start_leading_pt == 0.25, "G12 span 0.5 dragStart utilise lastSpan 1")
+    let spdrag = split_layout.split_pointer_drag(spdown.layout, selection.Point(0.25, 300.0))
+    verifier(spdrag.leading_pt == 0.25, "G12 span 0.5 drag même point conserve 0.25")
+    # Ce cas distingue origin + size*0.5 de (min+max)*0.5 chez CoreGraphics.
+    let mb = flex_layout.Rect(-16466584810208062.0, 20.0, 800.0, 600.0)
+    let mr = split_layout.split_resolve(split_layout.split_init_defaut(), mb)
+    let line = mr.frames.divider_line_rect
+    verifier(line.x == -16466584810207802.0, "G12 mid line.x oracle")
+    verifier(mr.frames.divider_hit_rect.x == -16466584810207808.0, "G12 mid hit origin+size*0.5")
+    let old_mid = (flex_layout.fmin(line.x, line.x + line.larg) + flex_layout.fmax(line.x, line.x + line.larg)) * 0.5
+    verifier(old_mid == -16466584810207800.0, "G12 mid ancienne formule différente")
+    verifier(old_mid - 5.0 == -16466584810207804.0, "G12 mid ancien hit différent")
+    verifier(mr.frames.divider_hit_rect.x != old_mid - 5.0, "G12 mid test rejette l'ancienne formule")
+    ligne("G12 cas limites supplémentaires : OK")
+
+def main() -> Int:
+    g1_init()
+    g2_birthes()
+    g3_resolve_ouvert()
+    g4_petits_conteneurs()
+    g5_collapse_immediat()
+    g6_step()
+    g7_seuils()
+    g8_drag_horizontal()
+    g9_drag_vertical()
+    g10_immuabilite()
+    g11_transitions_caches()
+    g12_cas_limites()
+    ligne("test_split : 12 groupes OK")
+    return 0

@@ -1,0 +1,429 @@
+import std.json
+import std.text
+import chaines
+import fournisseurs
+import conversation
+import erreurs
+import sse
+import reseau
+
+# client.tom — le dialogue avec un serveur au format OpenAI.
+#
+# Trois responsabilités, séparées pour rester testables sans réseau :
+#   1. construire le corps de la requête (corps) et choisir les messages
+#      qui tiennent dans le budget du modèle (ajuster) ;
+#   2. suivre un flux : Flux est une session en TIRAGE, avancée par
+#      pomper(flux, ms) que l'interface appelle à son rythme — le fil
+#      réseau, lui, vit dans natif/chatia_reseau.c ;
+#   3. lire une réponse complète (liste des modèles), sans flux.
+#
+# Le Java poussait ses progrès par un rappel depuis un fil ; ici tout est
+# en tirage, ce qui évite les questions de contexte et de réentrance : TOM
+# n'a ni thread ni verrou.
+
+pub struct Demande:
+    fournisseur: fournisseurs.Fournisseur
+    base: String
+    cle: String
+    modele: String
+    consigne: String
+    temperature: Float
+    messages: Array[conversation.Message]
+
+pub struct Flux:
+    connexion: reseau.Connexion
+    demande: Demande
+    texte: String
+    reflexion: String
+    brut: String
+    raisonnement_brut: String
+    recu: Bool               # au moins un événement « data: » est arrivé
+    termine: Bool            # « [DONE] » ou fin de flux annoncée
+    fini: Bool
+    coupe: Bool
+    statut: Int
+    erreur: erreurs.Erreur
+    a_erreur: Bool
+
+# ---------- Budget de contexte ----------
+
+# Choisit les messages qui tiennent dans le budget, du plus récent au plus
+# ancien, et raccourcit au besoin le dernier. Miroir de ClientIA.ajuster.
+pub pure def ajuster(tous: Array[conversation.Message], budget: Int) -> Array[conversation.Message]:
+    let mut out = array_new[conversation.Message]()
+    let mut reste = budget
+    let mut i = array_len[conversation.Message](tous) - 1
+    let mut stop = false
+    while i >= 0 and not stop:
+        let m = tous[i]
+        if m.erreur != "" and m.texte == "":
+            i = i - 1
+        elif not conversation.moi(m) and m.texte == "":
+            i = i - 1
+        else:
+            let t = conversation.pour_modele(m)
+            if byte_len(t) > reste:
+                if array_len[conversation.Message](out) > 0:
+                    stop = true
+                else:
+                    let mut coupe = conversation.message(m.role,
+                        concat(chaines.sous_frontiere(t, 0, borne_basse(reste - 40)),
+                            "\n[… suite coupée, trop longue]"))
+                    coupe.image = m.image
+                    out = array_push[conversation.Message](out, coupe)
+                    stop = true
+            else:
+                reste = reste - byte_len(t)
+                out = prefixer(out, m)
+                i = i - 1
+    # Certains modèles exigent que l'échange commence par l'utilisateur.
+    let mut commence = true
+    while commence and array_len[conversation.Message](out) > 1:
+        if conversation.moi(out[0]):
+            commence = false
+        else:
+            out = sans_premier(out)
+    return out
+
+pure def borne_basse(n: Int) -> Int:
+    if n < 0:
+        return 0
+    return n
+
+pure def prefixer(messages: Array[conversation.Message], m: conversation.Message) -> Array[conversation.Message]:
+    let mut out = array_new[conversation.Message]()
+    out = array_push[conversation.Message](out, m)
+    let mut i = 0
+    while i < array_len[conversation.Message](messages):
+        out = array_push[conversation.Message](out, messages[i])
+        i = i + 1
+    return out
+
+pure def sans_premier(messages: Array[conversation.Message]) -> Array[conversation.Message]:
+    let mut out = array_new[conversation.Message]()
+    let mut i = 1
+    while i < array_len[conversation.Message](messages):
+        out = array_push[conversation.Message](out, messages[i])
+        i = i + 1
+    return out
+
+# ---------- Corps de la requête ----------
+
+# Gemma 3 refuse les messages « system » : la consigne passe alors en tête
+# du premier message de l'utilisateur.
+pure def sans_systeme(modele: String) -> Bool:
+    return chaines.contient(chaines.minuscule(modele), "gemma-3-")
+
+pub pure def corps(d: Demande) -> String:
+    let mut entrees = array_new[json.JsonEntry]()
+    entrees = array_push[json.JsonEntry](entrees, json.JsonEntry("model", json.Text(d.modele)))
+    let budget = d.fournisseur.max_contexte - byte_len(d.consigne)
+    let envoi = ajuster(d.messages, budget)
+    let mut avec_systeme = true
+    if sans_systeme(d.modele):
+        avec_systeme = false
+    let mut liste = array_new[json.JsonValue]()
+    if d.consigne != "" and avec_systeme:
+        liste = array_push[json.JsonValue](liste, message_json("system", json.Text(d.consigne)))
+    let derniere_image = indice_derniere_image(envoi)
+    let mut role_precedent = ""
+    let mut i = 0
+    while i < array_len[conversation.Message](envoi):
+        let m = envoi[i]
+        let mut t = conversation.pour_modele(m)
+        if i == 0 and not avec_systeme and d.consigne != "":
+            t = concat(concat(concat("[Consigne : ", d.consigne), "]\n\n"), t)
+        let image_envoyee = i == derniere_image and fournisseurs.voit_images(d.modele)
+        if m.image != "" and not image_envoyee:
+            t = chaines.nettoie(concat(t, "\n[Une image était jointe]"))
+        if m.role == role_precedent and m.image == "":
+            if suite_texte(liste):
+                # Deux messages du même rôle se suivent (après une erreur) :
+                # on les réunit, sinon certains modèles refusent.
+                t = concat(concat(retirer_dernier_texte(liste), "\n\n"), t)
+                liste = sans_dernier(liste)
+        liste = array_push[json.JsonValue](liste, message_json(m.role, json.Text(t)))
+        role_precedent = m.role
+        i = i + 1
+    entrees = array_push[json.JsonEntry](entrees, json.JsonEntry("messages", json.List(liste)))
+    entrees = array_push[json.JsonEntry](entrees, json.JsonEntry("temperature", json.Floating(d.temperature)))
+    if d.fournisseur.max_tokens > 0:
+        entrees = array_push[json.JsonEntry](entrees,
+            json.JsonEntry("max_tokens", json.Integer(d.fournisseur.max_tokens)))
+    entrees = array_push[json.JsonEntry](entrees, json.JsonEntry("stream", json.Boolean(true)))
+    return json.stringify(json.Object(entrees))
+
+pure def message_json(role: String, contenu: json.JsonValue) -> json.JsonValue:
+    let mut e = array_new[json.JsonEntry]()
+    e = array_push[json.JsonEntry](e, json.JsonEntry("role", json.Text(role)))
+    e = array_push[json.JsonEntry](e, json.JsonEntry("content", contenu))
+    return json.Object(e)
+
+pure def indice_derniere_image(envoi: Array[conversation.Message]) -> Int:
+    let mut dernier = -1
+    let mut i = 0
+    while i < array_len[conversation.Message](envoi):
+        if envoi[i].image != "":
+            dernier = i
+        i = i + 1
+    return dernier
+
+# Une seule image partirait, en parties [texte, image] : le portage TOM ne
+# joint pas encore d'image (aucun redimensionnement ni base64 dans le
+# prélude), le texte seul est donc envoyé — écart documenté.
+pure def texte_avec_image(t: String) -> String:
+    if chaines.nettoie(t) == "":
+        return "Décris cette image (image non transmise par cette version)."
+    return t
+
+pure def suite_texte(liste: Array[json.JsonValue]) -> Bool:
+    if array_len[json.JsonValue](liste) == 0:
+        return false
+    return est_texte(element_dernier(liste))
+
+pure def est_texte(v: json.JsonValue) -> Bool:
+    let mut out = false
+    match json.get(v, "content"):
+        Some(x):
+            match x:
+                Text(_):
+                    out = true
+                _:
+                    out = false
+        None:
+            out = false
+    return out
+
+pure def element_dernier(liste: Array[json.JsonValue]) -> json.JsonValue:
+    return liste[array_len[json.JsonValue](liste) - 1]
+
+pure def retirer_dernier_texte(liste: Array[json.JsonValue]) -> String:
+    let mut out = ""
+    match json.get(element_dernier(liste), "content"):
+        Some(x):
+            out = chaines_texte(x)
+        None:
+            out = ""
+    return out
+
+pure def chaines_texte(x: json.JsonValue) -> String:
+    match x:
+        Text(t):
+            return t
+        _:
+            return ""
+
+pure def sans_dernier(liste: Array[json.JsonValue]) -> Array[json.JsonValue]:
+    let mut out = array_new[json.JsonValue]()
+    let mut i = 0
+    while i < array_len[json.JsonValue](liste) - 1:
+        out = array_push[json.JsonValue](out, liste[i])
+        i = i + 1
+    return out
+
+# ---------- Suivi d'un flux ----------
+
+pub def demarrer(d: Demande) -> Flux:
+    let mut flux = Flux(reseau.ouvrir("", "", ""), d, "", "", "", "", false, false, false, false, 0,
+        erreurs.erreur("", erreurs.Aucune, 0), false)
+    match reseau.controler_adresse(d.base):
+        Some(probleme):
+            return echouer(flux, erreurs.erreur(probleme, erreurs.Cle, 0))
+        None:
+            flux = flux
+    if not fournisseurs.voit_images(d.modele) and a_une_image(d.messages):
+        return echouer(flux, erreurs.erreur(concat("Ce modèle ne lit pas les images. ",
+            "Choisis un modèle marqué « images »."), erreurs.Modele, 0))
+    let url = reseau.adresse(d.base, "/chat/completions")
+    flux.connexion = reseau.ouvrir(url, d.cle, corps(d))
+    return flux
+
+pure def a_une_image(messages: Array[conversation.Message]) -> Bool:
+    let mut i = 0
+    while i < array_len[conversation.Message](messages):
+        if messages[i].image != "":
+            return true
+        i = i + 1
+    return false
+
+pure def echouer(flux: Flux, e: erreurs.Erreur) -> Flux:
+    let mut out = flux
+    out.erreur = e
+    out.a_erreur = true
+    out.fini = true
+    return out
+
+# Avance d'un cran : attend jusqu'à millisecondes, puis lit tout ce qui est
+# arrivé. Rend un nouveau Flux ; l'interface le range à la place de
+# l'ancien.
+pub def pomper(flux: Flux, millisecondes: Int) -> Flux:
+    let mut out = flux
+    if out.fini:
+        return out
+    out.statut = reseau.code(out.connexion)
+    let _attente = reseau.attendre(out.connexion, millisecondes)
+    let mut lu = true
+    while lu:
+        let ligne = reseau.ligne(out.connexion)
+        if ligne == "":
+            lu = false
+        else:
+            out = traiter_ligne(out, ligne)
+    out.statut = reseau.code(out.connexion)
+    let etat = reseau.etat(out.connexion)
+    if not out.fini and etat != reseau.etat_en_cours():
+        out.statut = reseau.code(out.connexion)
+        if etat == reseau.etat_erreur():
+            out = echouer(out, erreurs.reseau(out.demande.fournisseur, reseau.erreur(out.connexion)))
+        else:
+            out = cloturer(out)
+    return out
+
+pure def traiter_ligne(flux: Flux, ligne: String) -> Flux:
+    let mut out = flux
+    if text.starts_with(ligne, "data:"):
+        let donnees = chaines.nettoie(chaines.depuis(ligne, 5))
+        out.recu = true
+        if donnees == "[DONE]":
+            out.termine = true
+            out.fini = true
+        else:
+            let m = sse.lire(donnees)
+            out = absorber(out, m)
+    elif text.starts_with(ligne, ":") or ligne == "":
+        out = out
+    else:
+        out = entasser(out, ligne)
+    return out
+
+# Corps hors flux (une réponse complète, ou un message d'erreur HTTP).
+pure def entasser(flux: Flux, ligne: String) -> Flux:
+    let mut out = flux
+    out.brut = concat(concat(out.brut, ligne), "\n")
+    if out.statut != 0 and out.statut != 200:
+        out = out
+    return out
+
+pure def absorber(flux: Flux, m: sse.Morceau) -> Flux:
+    let mut out = flux
+    if m.erreur != "":
+        if out.texte == "" and out.raisonnement_brut == "":
+            return echouer(out, erreurs.erreur(concat(concat(out.demande.fournisseur.nom,
+                " signale : "), m.erreur), erreurs.Reessayer, 0))
+        out.coupe = true
+    if m.fin == "length":
+        out.coupe = true
+    if m.raisonnement != "":
+        out.raisonnement_brut = concat(out.raisonnement_brut, m.raisonnement)
+    if m.contenu != "":
+        out.brut = concat(out.brut, m.contenu)
+    let publi = sse.separer_reflexion(out.brut)
+    out.texte = publi.reponse
+    if publi.reflexion != "":
+        out.reflexion = publi.reflexion
+    else:
+        out.reflexion = chaines.nettoie(out.raisonnement_brut)
+    return out
+
+# Fin de transfert : erreur HTTP si le code n'est pas 200, flux coupé si
+# aucun « [DONE] » n'est arrivé, réponse vide si rien n'a été reçu.
+def cloturer(flux: Flux) -> Flux:
+    let mut out = flux
+    let code = reseau.code(out.connexion)
+    out.statut = code
+    if code != 0 and code != 200:
+        return echouer(out, erreurs.http(out.demande.fournisseur, out.demande.modele, code,
+            out.brut, ""))
+    if out.recu and not out.termine:
+        out.coupe = true
+    out.fini = true
+    let publie = sse.separer_reflexion(out.brut)
+    out.texte = publie.reponse
+    if publie.reflexion != "":
+        out.reflexion = publie.reflexion
+    if not out.recu and out.brut != "":
+        out = absorber(out, sse.lire(out.brut))
+        out.fini = true
+    if out.texte == "" and not out.a_erreur:
+        if out.coupe:
+            return echouer(out, erreurs.erreur(concat("Le modèle a épuisé sa longueur de réponse en ",
+                "réfléchissant. Pose une question plus ciblée ou change de modèle."),
+                erreurs.Modele, 0))
+        return echouer(out, erreurs.erreur("Le modèle n'a rien répondu. Réessaie ou change de modèle.",
+            erreurs.Modele, 0))
+    return out
+
+pub def arreter(flux: Flux) -> Flux:
+    reseau.arreter(flux.connexion)
+    let mut out = flux
+    out.fini = true
+    out.coupe = true
+    out.statut = reseau.code(flux.connexion)
+    return out
+
+pub def fermer(flux: Flux):
+    reseau.fermer(flux.connexion)
+
+# ---------- Requêtes sans flux ----------
+
+# Liste des modèles de conversation du fournisseur, relue chez lui.
+pub def modeles(f: fournisseurs.Fournisseur, base: String, cle: String) -> Result[Array[String], erreurs.Erreur]:
+    let c = reseau.ouvrir(reseau.adresse(base, "/models"), cle, "")
+    let mut texte = ""
+    let mut fini = false
+    let mut tours = 0
+    while not fini and tours < 600:
+        let _attente = reseau.attendre(c, 2000)
+        let mut lu = true
+        while lu:
+            let ligne = reseau.ligne(c)
+            if ligne == "":
+                lu = false
+            else:
+                texte = concat(concat(texte, ligne), "\n")
+        if reseau.etat(c) != reseau.etat_en_cours():
+            fini = true
+        tours = tours + 1
+    # Le transfert peut se terminer entre la dernière lecture et le test
+    # d'état : on vide une dernière fois avant de conclure.
+    let mut encore = true
+    while encore:
+        let ligne = reseau.ligne(c)
+        if ligne == "":
+            encore = false
+        else:
+            texte = concat(concat(texte, ligne), "\n")
+    let code = reseau.code(c)
+    reseau.fermer(c)
+    if code != 200:
+        return Err(erreurs.http(f, "", code, texte, ""))
+    return Ok(fournisseurs.filtrer(f, sse.ids_modeles(texte)))
+
+# Vérifie une clé par une vraie question d'un mot : la liste des modèles
+# ne prouve rien (NVIDIA, OpenRouter et SambaNova la publient sans la
+# contrôler). Une limite atteinte prouve que la clé est valable.
+pub def tester(f: fournisseurs.Fournisseur, base: String, cle: String, modele: String) -> Result[Bool, erreurs.Erreur]:
+    let mut messages = array_new[conversation.Message]()
+    messages = array_push[conversation.Message](messages,
+        conversation.message("user", "Réponds seulement : ok"))
+    let d = Demande(f, base, cle, modele, "", 0.6, messages)
+    let mut flux = demarrer(d)
+    let mut tours = 0
+    while not flux.fini and tours < 900:
+        flux = pomper(flux, 500)
+        tours = tours + 1
+    let erreur_finale = flux.erreur
+    let a_erreur = flux.a_erreur
+    let texte = flux.texte
+    let coupe = flux.coupe
+    fermer(flux)
+    if a_erreur:
+        let bas = erreur_finale.message
+        if text.starts_with(bas, "Limite gratuite") or text.starts_with(bas, "Le modèle a épuisé"):
+            return Ok(true)
+        if f.cle_requise and text.starts_with(bas, "Le modèle n'a rien"):
+            return Ok(true)
+        return Err(erreur_finale)
+    if coupe and texte == "":
+        return Ok(true)
+    return Ok(true)

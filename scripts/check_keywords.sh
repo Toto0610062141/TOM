@@ -10,11 +10,11 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 spec=$(grep -v '^#' "$ROOT/spec/keywords.txt" | awk 'NF==2 {print $1, $2}' | sort)
 code=$(grep -o '{"[A-Za-z]*", TOM_TK_[A-Z_]*}' "$ROOT/compiler/lexer/lexer.c" \
       | sed 's/{"\([A-Za-z]*\)", TOM_TK_\([A-Z_]*\)}/\1 \2/' \
-      | awk '{print $1, ($2=="RESERVED" ? "reserved" : "active")}' \
-      | while read -r w s; do
-            case " $PARSED_ONLY " in *" $w "*) s="parsed-only";; esac
-            printf '%s %s\n' "$w" "$s"
-        done | sort)
+      | awk -v parsed_only="$PARSED_ONLY" '{
+            statut = ($2 == "RESERVED" ? "reserved" : "active")
+            if (index(" " parsed_only " ", " " $1 " ")) statut = "parsed-only"
+            print $1, statut
+        }' | sort)
 if [ "$spec" = "$code" ]; then
     echo "mots-clés : synchronisés ($(printf '%s\n' "$spec" | wc -l | tr -d ' ') entrées)"
 else
