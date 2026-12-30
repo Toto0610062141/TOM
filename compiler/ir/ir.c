@@ -1784,6 +1784,12 @@ static unsigned ir_zeta_steps(IrGen *g, const TomNode *e, unsigned inval) {
             r0 = ir_make_variant(g, out, "Err", 3, &ev, 1, false);
         }
         ir_store(g, slot, r0);
+        /* La valeur de gauche a été consommée par l'extraction de
+         * sa charge d'erreur (retenue pour le variant) : sa propre
+         * référence est libérée ici, comme le fait le backend C11
+         * pour ses temporaires zêta. Sans cela, chaque « >>? »
+         * fuit la charge du Result/Option de gauche. */
+        ir_release_val(g, lout, l);
         ir_term(g, "br -> %s", ir_label(g, join_b));
         ir_go_block(g, ok_b);
         TomType carried = tom_type_arg(lout, 0);
@@ -1797,6 +1803,11 @@ static unsigned ir_zeta_steps(IrGen *g, const TomNode *e, unsigned inval) {
                            : ir_make_variant(g, out, is_opt ? "Some" : "Ok",
                                              is_opt ? 4 : 2, &w, 1, true);
         ir_store(g, slot, r1);
+        /* Même libération que sur la branche de court-circuit :
+         * la charge utile vit désormais par la référence de « cv »
+         * (consommée par les étapes de droite), la référence propre
+         * de la valeur de gauche est éteinte ici. */
+        ir_release_val(g, lout, l);
         ir_term(g, "br -> %s", ir_label(g, join_b));
         ir_go_block(g, join_b);
         return ir_load(g, slot, out);
