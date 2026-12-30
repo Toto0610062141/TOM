@@ -1,0 +1,18 @@
+import tables
+
+def main() -> Int:
+    let tb = tables.construire()
+    # tour a1, vide
+    let _a = stdout_write(concat("tour a1 vide : ", uint_to_string(tables.frappe_tour(tb, 0, 0))))
+    # tour a1, bloqueur en b1 (bit 1) : attaque = b1 + colonne a = 0x0101010101010102
+    let _b = stdout_write(concat(" tour a1 occ b1 : ", uint_to_string(tables.frappe_tour(tb, 0, int_to_uint(2)))))
+    let _c = stdout_write(concat(" attendu          : ", uint_to_string(int_to_uint(0x0101010101010102))))
+    # tour a1, bloqueur en a4 (bit 24) : attaque = a1..a4 + b1..h1
+    let _d = stdout_write(concat(" tour a1 occ a4 : ", uint_to_string(tables.frappe_tour(tb, 0, shl(int_to_uint(1), int_to_uint(24))))))
+    let _e = stdout_write(concat(" attendu          : ", uint_to_string(int_to_uint(0x01010101010101FE) - int_to_uint(0x0101010101000000) + int_to_uint(0x01000000))))
+    # fou d4 (27), bloqueur en f6 (bit 45) : diagonale NE tronquée en f6
+    let _f = stdout_write(concat(" fou d4 occ f6 : ", uint_to_string(tables.frappe_fou(tb, 27, shl(int_to_uint(1), int_to_uint(45))))))
+    # masque tour a1 attendu : b1..g1 + a2..a7 = 0x00000000000000FE? non: bits 1..6 + 8,16,24,32,40,48
+    let _g = stdout_write(concat(" mt a1 : ", uint_to_string(tables.masque_tour(tb, 0))))
+    let _h = stdout_write("\n")
+    return 0

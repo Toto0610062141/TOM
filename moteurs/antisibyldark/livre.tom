@@ -124,13 +124,13 @@ pub def cle_polyglot(p: planche.Pos) -> UInt:
     let bbs = [p.pions, p.cavaliers, p.fous, p.tours, p.dames, p.rois]
     let mut f = 0
     while f < 6:
-        # Blancs (pivot 0) puis Noirs (pivot 1)
-        let mut x = bit_and(bbs[f], p.blancs)
+        # pivot Polyglot : Noirs = 0, Blancs = 1 (convention chess.polyglot)
+        let mut x = bit_and(bbs[f], bit_not(p.blancs))
         while x != 0:
             let s = planche.premier_bit(x)
             x = bit_and(x, x - 1)
             k = bit_xor(k, z[64 * (f * 2) + s])
-        x = bit_and(bbs[f], bit_not(p.blancs))
+        x = bit_and(bbs[f], p.blancs)
         while x != 0:
             let s = planche.premier_bit(x)
             x = bit_and(x, x - 1)

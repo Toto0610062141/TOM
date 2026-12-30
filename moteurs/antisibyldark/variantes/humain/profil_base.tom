@@ -1,0 +1,93 @@
+# ==============================================================================
+# AntiSybilDark — profil.toml
+#
+# Le profil de personnalité : tout ce qui distingue une variante d'une autre.
+#   nom        : identité UCI (id name)
+#   reg        : réglages de recherche (struct Reglages, voir ci-dessous)
+#   simplif    : CAPITAL   — bonus à la simplification quand on est gagnant
+#   securite   : BULWARK   — bonus à la sécurité du roi (bouclier de pions)
+#   initiative : FALCON    — bonus à l'initiative (pièces développées, centre)
+#   structure  : POSITION  — bonus à la structure de pions et au centre
+#   tactique   : PREDATOR  — bonus aux pièces adverses mal défendues
+# Les poids sont en centipions "bruts" ; style.bonus en fait des ajustements
+# d'évaluation. Le profil par défaut (ma_profil) a tous les poids à 0 :
+# comportement strictement identique au moteur original.
+# ==============================================================================
+
+pub struct Reglages:
+    base_red: Int  # base des réductions tardives (1024 = 1,0)
+    div_red: Int  # diviseur des réductions (1024 = 1,0)
+    marge_fut: Int  # futilité : eval + marge * profondeur <= alpha
+    marge_rfp: Int  # rebond : eval - marge * profondeur >= beta
+    marge_razo: Int  # rasoir : eval + marge * profondeur^2 < alpha
+    seuil_lmp: Int  # calmes tardifs : seuil + profondeur^2 essais
+    seuil_see: Int  # échange statique minimal d'un calme (x prof^2)
+    base_nmp: Int  # réduction de base du coup nul
+    marge_sing: Int  # marge de singularité
+    corr_poids: Int  # poids des corrections (1024 = 1,0)
+    aspi_depart: Int  # demi-fenêtre d'aspiration initiale
+    hist_prune: Int  # history pruning : seuil de calmes avant d'ignorer les historiques très négatifs (0 = off)
+
+pub struct Profil:
+    nom: String
+    reg: Reglages
+    simplif: Int
+    securite: Int
+    initiative: Int
+    structure: Int
+    tactique: Int
+
+pub def reglages_defauts() -> Reglages:
+    # corr_poids 0 : les tables de correction rendaient la recherche
+    # instable (échecs bas en cascade). RFPMargin 300 / LMRBase 2048 /
+    # Aspi 40 : profilés par matchs A/B en chaîne (20 parties à 400+100 ms
+    # contre chaque réglage précédent, 6 rounds) — à ce cadence c'est
+    # l'efficacité en nœuds qui gagne, et ces trois réglages la maximisent.
+    return Reglages(2048, 2176, 130, 300, 240, 4, 22, 3, 12, 0, 40, 0)
+
+# Profil du moteur original : aucun biais de style.
+pub def ma_profil() -> Profil:
+    return Profil("AntiSybilDark 1.0", reglages_defauts(), 0, 0, 0, 0, 0)
+
+# Un réglage remplacé champ par champ (TOM n'a pas de mise à jour partielle
+# d'enregistrement : chaque option UCI reconstruit la valeur complète).
+pub def reg_modifier(r: Reglages, v: Int, champ: Int) -> Reglages:
+    if champ == 1:
+        return Reglages(v, r.div_red, r.marge_fut, r.marge_rfp, r.marge_razo, r.seuil_lmp, r.seuil_see, r.base_nmp, r.marge_sing, r.corr_poids, r.aspi_depart, r.hist_prune)
+    if champ == 2:
+        return Reglages(r.base_red, v, r.marge_fut, r.marge_rfp, r.marge_razo, r.seuil_lmp, r.seuil_see, r.base_nmp, r.marge_sing, r.corr_poids, r.aspi_depart, r.hist_prune)
+    if champ == 3:
+        return Reglages(r.base_red, r.div_red, v, r.marge_rfp, r.marge_razo, r.seuil_lmp, r.seuil_see, r.base_nmp, r.marge_sing, r.corr_poids, r.aspi_depart, r.hist_prune)
+    if champ == 4:
+        return Reglages(r.base_red, r.div_red, r.marge_fut, v, r.marge_razo, r.seuil_lmp, r.seuil_see, r.base_nmp, r.marge_sing, r.corr_poids, r.aspi_depart, r.hist_prune)
+    if champ == 5:
+        return Reglages(r.base_red, r.div_red, r.marge_fut, r.marge_rfp, v, r.seuil_lmp, r.seuil_see, r.base_nmp, r.marge_sing, r.corr_poids, r.aspi_depart, r.hist_prune)
+    if champ == 6:
+        return Reglages(r.base_red, r.div_red, r.marge_fut, r.marge_rfp, r.marge_razo, v, r.seuil_see, r.base_nmp, r.marge_sing, r.corr_poids, r.aspi_depart, r.hist_prune)
+    if champ == 7:
+        return Reglages(r.base_red, r.div_red, r.marge_fut, r.marge_rfp, r.marge_razo, r.seuil_lmp, v, r.base_nmp, r.marge_sing, r.corr_poids, r.aspi_depart, r.hist_prune)
+    if champ == 8:
+        return Reglages(r.base_red, r.div_red, r.marge_fut, r.marge_rfp, r.marge_razo, r.seuil_lmp, r.seuil_see, v, r.marge_sing, r.corr_poids, r.aspi_depart, r.hist_prune)
+    if champ == 9:
+        return Reglages(r.base_red, r.div_red, r.marge_fut, r.marge_rfp, r.marge_razo, r.seuil_lmp, r.seuil_see, r.base_nmp, v, r.corr_poids, r.aspi_depart, r.hist_prune)
+    if champ == 10:
+        return Reglages(r.base_red, r.div_red, r.marge_fut, r.marge_rfp, r.marge_razo, r.seuil_lmp, r.seuil_see, r.base_nmp, r.marge_sing, v, r.aspi_depart, r.hist_prune)
+    if champ == 12:
+        return Reglages(r.base_red, r.div_red, r.marge_fut, r.marge_rfp, r.marge_razo, r.seuil_lmp, r.seuil_see, r.base_nmp, r.marge_sing, r.corr_poids, r.aspi_depart, v)
+    return Reglages(r.base_red, r.div_red, r.marge_fut, r.marge_rfp, r.marge_razo, r.seuil_lmp, r.seuil_see, r.base_nmp, r.marge_sing, r.corr_poids, v, r.hist_prune)
+
+# Un poids de style remplacé champ par champ (1..5 = simplif..tactique).
+pub def modifier_style(p: Profil, v: Int, champ: Int) -> Profil:
+    if champ == 1:
+        return Profil(p.nom, p.reg, v, p.securite, p.initiative, p.structure, p.tactique)
+    if champ == 2:
+        return Profil(p.nom, p.reg, p.simplif, v, p.initiative, p.structure, p.tactique)
+    if champ == 3:
+        return Profil(p.nom, p.reg, p.simplif, p.securite, v, p.structure, p.tactique)
+    if champ == 4:
+        return Profil(p.nom, p.reg, p.simplif, p.securite, p.initiative, v, p.tactique)
+    return Profil(p.nom, p.reg, p.simplif, p.securite, p.initiative, p.structure, v)
+
+# Reconstruit un profil avec de nouveaux réglages de recherche.
+pub def avec_reglages(p: Profil, r: Reglages) -> Profil:
+    return Profil(p.nom, r, p.simplif, p.securite, p.initiative, p.structure, p.tactique)
