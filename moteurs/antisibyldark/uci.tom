@@ -87,7 +87,10 @@ pub def boucle(pro0: profil.Profil) -> Int:
     let mut pro = pro0
     let tb = tables.construire()
     let rs = reseau.charger("reseau_tom.bin")
-    let lv = livre.construire(tb)
+    # Livre d'ouvertures : "" = lignes maison ; sinon fichier Polyglot .bin
+    # (la variante « humain » pointe ici vers livre_1200_1700.bin).
+    let mut livre_fichier = ""
+    let lv = livre.construire(tb, livre_fichier)
     let mut tt = tt_neuve(16)
     let mut mem = memoires_neuves()
     let mut hash_mo = 16
@@ -251,12 +254,22 @@ pub def boucle(pro0: profil.Profil) -> Int:
                                 movetime = opt_int(mts[i + 1], 0)
                         None:
                             let _ = 0
-                    # livre d'ouvertures
+                    # livre d'ouvertures : tirage PONDÉRÉ par les poids (fréquences
+                    # humaines pour un livre Polyglot) -> choix « comme un humain »
                     if livre_actif:
-                        let entrees = livre.sonde(lv, pos.cle)
+                        let entrees = livre.sonde(lv, pos, tb)
                         if array_len[Int](entrees) > 0:
-                            let total = array_len[Int](entrees)
-                            let choix = random_int(0, total - 1)
+                            let mut somme = 0
+                            let mut z = 0
+                            while z < array_len[Int](entrees):
+                                somme = somme + entrees[z] / 32768
+                                z = z + 1
+                            let mut tirage = random_int(0, somme - 1)
+                            let mut choix = 0
+                            let mut cum = entrees[0] / 32768
+                            while choix + 1 < array_len[Int](entrees) and tirage >= cum:
+                                choix = choix + 1
+                                cum = cum + entrees[choix] / 32768
                             let brut = entrees[choix] % 32768
                             # le coup doit être légal ici (même clé, même position)
                             ecrire(concat("bestmove ", planche.ecrire_coup(brut)))

@@ -11,15 +11,17 @@
 # ==============================================================================
 import tables
 import planche
+import polyglot_zobrist
 
 pub struct Livre:
     actif: Bool
-    cles: Array[UInt]
-    coups: Array[Int]
+    cles: Array[UInt]   # clés de position (Zobrist maison, ou Polyglot si poly)
+    coups: Array[Int]    # coups internes (déjà décodés si poly)
     poids: Array[Int]
+    poly: Bool           # true : livre Polyglot (.bin), clés = hash Polyglot
 
 pub def livre_vide() -> Livre:
-    return Livre(false, array_new[UInt](), array_new[Int](), array_new[Int]())
+    return Livre(false, array_new[UInt](), array_new[Int](), array_new[Int](), false)
 
 # ------------------------------------------------------------------------------
 # Les lignes. Poids : 30 = ligne de premier choix, 10 = variante d'appoint.
@@ -62,7 +64,9 @@ def lire_mot(octets: Array[UInt], debut: Int, fin: Int) -> String:
         Err(_):
             return ""
 
-pub def construire(tb: tables.Tables) -> Livre:
+pub def construire(tb: tables.Tables, fichier: String) -> Livre:
+    if fichier != "":
+        return construire_polyglot(tb, fichier)
     let mut cles = array_new[UInt]()
     let mut coups = array_new[Int]()
     let mut poids = array_new[Int]()
@@ -103,15 +107,123 @@ pub def construire(tb: tables.Tables) -> Livre:
                         ok = false
                 mi = mi + 1
         li = li + 1
-    return Livre(true, cles, coups, poids)
+    return Livre(true, cles, coups, poids, false)
+
+# ------------------------------------------------------------------------------
+# Livre Polyglot (.bin) : entrées de 16 octets gros-boutistes,
+#   clé u64 | coup u16 | poids u16 | learn u32.
+# Coup Polyglot : to = bits 0..5, from = bits 6..11, promo = bits 12..14
+# (1=cavalier, 2=fou, 3=tour, 4=dame). Le roque est codé e1g1/e1c1/...
+# ------------------------------------------------------------------------------
+# Clé Zobrist Polyglot de la position (miroir exact de chess.polyglot) :
+# pièces (table 0..767), roques (768..771 : WK WQ BK BQ), ep (772..779,
+# seulement si un pion du camp au trait peut capturer), trait (780 si Blanc).
+pub def cle_polyglot(p: planche.Pos) -> UInt:
+    let z = polyglot_zobrist.table()
+    let mut k: UInt = 0
+    let bbs = [p.pions, p.cavaliers, p.fous, p.tours, p.dames, p.rois]
+    let mut f = 0
+    while f < 6:
+        # Blancs (pivot 0) puis Noirs (pivot 1)
+        let mut x = bit_and(bbs[f], p.blancs)
+        while x != 0:
+            let s = planche.premier_bit(x)
+            x = bit_and(x, x - 1)
+            k = bit_xor(k, z[64 * (f * 2) + s])
+        x = bit_and(bbs[f], bit_not(p.blancs))
+        while x != 0:
+            let s = planche.premier_bit(x)
+            x = bit_and(x, x - 1)
+            k = bit_xor(k, z[64 * (f * 2 + 1) + s])
+        f = f + 1
+    if bit_and(int_to_uint(p.roques), 1) != 0:
+        k = bit_xor(k, z[768])
+    if bit_and(int_to_uint(p.roques), 2) != 0:
+        k = bit_xor(k, z[769])
+    if bit_and(int_to_uint(p.roques), 4) != 0:
+        k = bit_xor(k, z[770])
+    if bit_and(int_to_uint(p.roques), 8) != 0:
+        k = bit_xor(k, z[771])
+    if p.ep >= 0:
+        let mut der = p.ep - 8
+        if p.trait_ != 0:
+            der = p.ep + 8
+        if der >= 0 and der < 64:
+            let col = der % 8
+            let mut adj = tables.bit_case(der)
+            if col > 0:
+                adj = bit_or(adj, tables.bit_case(der - 1))
+            if col < 7:
+                adj = bit_or(adj, tables.bit_case(der + 1))
+            let mut pions_siens = bit_and(p.pions, p.blancs)
+            if p.trait_ != 0:
+                pions_siens = bit_and(p.pions, bit_not(p.blancs))
+            if bit_and(adj, pions_siens) != 0:
+                k = bit_xor(k, z[772 + p.ep % 8])
+    if p.trait_ == 0:
+        k = bit_xor(k, z[780])
+    return k
+
+# Décode un coup Polyglot vers notre codage interne (de + 64*vers + 4096*genre).
+def decoder_polyglot(mp: Int, p: planche.Pos) -> Int:
+    let vers = mp % 64
+    let de = (mp / 64) % 64
+    let promo = mp / 4096
+    if promo > 0:
+        # promo 1..4 (cavalier..dame) -> genre 4..7 (famille = promo + 1)
+        return de + 64 * vers + 4096 * (promo + 3)
+    let fam = planche.code_en(p, de)
+    if fam == 6 and ((de == 4 and (vers == 6 or vers == 2)) or (de == 60 and (vers == 62 or vers == 58))):
+        return de + 64 * vers + 4096 * 3
+    if fam == 1 and (de % 8) != (vers % 8) and bit_and(p.occupee, tables.bit_case(vers)) == 0:
+        return de + 64 * vers + 4096 * 2
+    return de + 64 * vers
+
+# Charge un livre Polyglot .bin depuis le disque.
+pub def construire_polyglot(tb: tables.Tables, chemin: String) -> Livre:
+    let _ = tb
+    match read_file(chemin):
+        Err(_):
+            return livre_vide()
+        Ok(octets):
+            let n = array_len[UInt](octets)
+            let mut cles = array_new[UInt]()
+            let mut coups = array_new[Int]()
+            let mut poids = array_new[Int]()
+            let mut i = 0
+            while i + 16 <= n:
+                # clé u64 gros-boutiste
+                let mut cle: UInt = 0
+                let mut j = 0
+                while j < 8:
+                    cle = bit_or(shl(cle, int_to_uint(8)), octets[i + j])
+                    j = j + 1
+                let mv = uint_to_int(octets[i + 8]) * 256 + uint_to_int(octets[i + 9])
+                let wt = uint_to_int(octets[i + 10]) * 256 + uint_to_int(octets[i + 11])
+                cles = array_push[UInt](cles, cle)
+                coups = array_push[Int](coups, mv)
+                poids = array_push[Int](poids, wt)
+                i = i + 16
+            return Livre(true, cles, coups, poids, true)
 
 # ------------------------------------------------------------------------------
 # Sonde : tous les coups du livre pour la position courante.
 # ------------------------------------------------------------------------------
 # Chaque entrée rendue empaquette coup et poids : m + 32768 * poids.
-pub def sonde(lv: Livre, cle: UInt) -> Array[Int]:
+pub def sonde(lv: Livre, p: planche.Pos, tb: tables.Tables) -> Array[Int]:
+    let _ = tb
     let mut out = array_new[Int]()
     if not lv.actif:
+        return out
+    let cle = p.cle
+    if lv.poly:
+        # livre Polyglot : clé Polyglot recalculée, coups décodés à la volée
+        let cp = cle_polyglot(p)
+        let mut i = 0
+        while i < array_len[UInt](lv.cles):
+            if lv.cles[i] == cp:
+                out = array_push[Int](out, decoder_polyglot(lv.coups[i], p) + 32768 * lv.poids[i])
+            i = i + 1
         return out
     let mut i = 0
     while i < array_len[UInt](lv.cles):
