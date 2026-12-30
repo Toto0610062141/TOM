@@ -6,6 +6,11 @@ Commit de référence : `3e8b2d4` (branche `zerokit-port`).
 
 - Nom UCI : `AntiSybilDark 1.0`
 - Binaire natif autonome : `antisibyldark.exe` (gcc MinGW `-O3 -static`, aucun DLL requis)
+- Compilateur : tomc 2.0.0 buildé depuis `origin/master` (468d101, 2026-12-30, inclut
+  l'allocation de registres du backend natif) installé dans
+  `%LOCALAPPDATA%\Programs\TOM\bin\tomc.exe` (ancien build conservé :
+  `tomc.exe.bak-2.0.0`). Le backend natif ne convient pas encore au moteur
+  (TOM-BUILD-006 sur la FFI) : build C11 + gcc `-O3 -static`.
 - Build WSL : `/root/moteurs/bin/antisibyldark` (gcc `-O3 -march=native`)
 - Réseau : `reseau_tom.bin` (obligatoire dans le CWD)
 
