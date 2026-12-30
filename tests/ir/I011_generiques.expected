@@ -51,6 +51,7 @@ bb2:
     release %t18 : I011_generiques.Boite[String]
     %t19 = load %s1 : I011_generiques.Pile[String]
     release %t19 : I011_generiques.Pile[String]
+    release %t7 : Option[String]
     ret %t16
 bb5:
     unreachable @20:5
@@ -60,6 +61,7 @@ bb6:
     release %t25 : I011_generiques.Boite[String]
     %t26 = load %s1 : I011_generiques.Pile[String]
     release %t26 : I011_generiques.Pile[String]
+    release %t7 : Option[String]
     ret %t24
 
 def @tom_u0_tom_f_premier__str(%a0: I011_generiques.Boite[String]) -> Option[String]:
@@ -90,6 +92,7 @@ bb2:
     release %t8 : String
     %t9 = load %s1 : I011_generiques.Boite[String]
     release %t9 : I011_generiques.Boite[String]
+    release %t1 : I011_generiques.Boite[String]
     ret %t7
 bb5:
     unreachable @10:5
@@ -97,4 +100,5 @@ bb6:
     %t14 = make.variant <Option[String]>, None() : Option[String]
     %t15 = load %s1 : I011_generiques.Boite[String]
     release %t15 : I011_generiques.Boite[String]
+    release %t1 : I011_generiques.Boite[String]
     ret %t14
