@@ -183,10 +183,15 @@ struct IrGen {
         size_t count;
     } scopes[64];
     int nscopes;
-    /* Boucles englobantes : étiquettes des blocs de sortie / reprise. */
+    /* Boucles englobantes : étiquettes des blocs de sortie / reprise
+     * et tableau figé d'un « for » — sa libération normale n'a lieu
+     * que dans le bloc de sortie de boucle, les sorties anticipées
+     * (return, propagation par « ? ») doivent la faire elles-mêmes. */
     struct {
         int break_blk;
         int cont_blk;
+        int arr_slot;
+        TomType arr_ty;
     } loops[64];
     int nloops;
     /* ZÊTA : contexte de l'exécution « run » en cours d'abaissement —
@@ -1148,6 +1153,20 @@ static void scope_pop(IrGen *g) {
 
 static void release_all_live(IrGen *g) {
     for (int i = g->nscopes - 1; i >= 0; i--) scope_release(g, i);
+}
+
+/* Libère les tableaux figés des boucles « for » englobantes, de la
+ * plus interne à la plus externe. Sans cela, un return dans le corps
+ * d'une boucle fuit la référence du tableau figé à chaque appel
+ * (mesuré : ~93 octets/appel sur un tableau de 3 entiers, soit
+ * ~20 Mo par recherche sur un moteur d'échecs en natif Windows).
+ * Les compteurs sont indépendants (l'élément de boucle et les
+ * variables du corps portent leurs propres retains) : l'ordre
+ * vis-à-vis de release_all_live est donc libre. */
+static void release_loop_arrays(IrGen *g) {
+    for (int i = g->nloops - 1; i >= 0; i--)
+        if (g->loops[i].arr_slot >= 0)
+            ir_release_slot(g, g->loops[i].arr_slot, g->loops[i].arr_ty);
 }
 
 /* Emplacement d'une liaison nommée (paramètre, let, liaison de motif,
@@ -2556,6 +2575,7 @@ static void ir_while(IrGen *g, const TomNode *n) {
     if (g->nloops >= 64) exit(70);
     g->loops[g->nloops].break_blk = exit_b;
     g->loops[g->nloops].cont_blk = cond_b;
+    g->loops[g->nloops].arr_slot = -1;
     g->nloops++;
     scope_push(g);
     ir_stmts(g, &n->list);
@@ -2602,6 +2622,8 @@ static void ir_for(IrGen *g, const TomNode *n) {
     if (g->nloops >= 64) exit(70);
     g->loops[g->nloops].break_blk = exit_b;
     g->loops[g->nloops].cont_blk = incr_b;
+    g->loops[g->nloops].arr_slot = arr_slot;
+    g->loops[g->nloops].arr_ty = arr_ty;
     g->nloops++;
     scope_push(g);
     scope_register(g, var_slot, elem);
@@ -2839,10 +2861,12 @@ static void ir_stmt(IrGen *g, const TomNode *n) {
                 ir_store(g, g->result_slot, v);
                 ir_ensures(g, g->cur_fn);
                 release_all_live(g);
+                release_loop_arrays(g);
                 unsigned rv = ir_load(g, g->result_slot, g->ret);
                 ir_term(g, "ret %%t%u", rv);
             } else {
                 release_all_live(g);
+                release_loop_arrays(g);
                 ir_term(g, "ret %%t%u", v);
             }
         } else {
@@ -2854,6 +2878,7 @@ static void ir_stmt(IrGen *g, const TomNode *n) {
                 ir_ensures(g, g->cur_fn);
             }
             release_all_live(g);
+            release_loop_arrays(g);
             ir_term(g, "ret unit");
         }
         break;
