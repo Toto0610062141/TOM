@@ -1,0 +1,109 @@
+# N008 — sorties anticipées de boucle et gestion des références.
+# return, break, continue et « ? » dans un « for » (et un « while »)
+# traversent des valeurs comptées (tableaux de tableaux, chaînes) :
+# les libérations ajoutées sur ces arêtes (tableau figé, élément
+# courant, variables du corps) ne doivent ni fuir ni libérer deux
+# fois — la sortie doit être identique au backend C11, y compris
+# quand la valeur rendue EST l'élément de boucle ou le tableau
+# parcouru. Pendant de fuite : voir le rapport du chantier
+# « correctif/fuite-natif-for » (mesures RSS avant/après).
+def fabrique(n: Int) -> Array[Int]:
+    let mut a = array_new[Int]()
+    let mut i = 0
+    while i < n:
+        a = array_push[Int](a, i * 10)
+        i = i + 1
+    return a
+
+def cherche(a: Array[Int], cible: Int) -> Int:
+    for x in a:
+        if x == cible:
+            return x
+    return -1
+
+def premier(aa: Array[Array[Int]]) -> Array[Int]:
+    for v in aa:
+        return v
+    return array_new[Int]()
+
+def somme_partielle(aa: Array[Array[Int]], plafond: Int) -> Int:
+    let mut total = 0
+    for v in aa:
+        let copie = fabrique(2)
+        total = total + array_len[Int](copie)
+        for y in v:
+            if y > plafond:
+                break
+            total = total + y
+        if total > 100:
+            break
+    return total
+
+def somme_filtree(aa: Array[Array[Int]]) -> Int:
+    let mut total = 0
+    for v in aa:
+        if array_len[Int](v) == 0:
+            continue
+        let t = fabrique(1)
+        total = total + array_len[Int](t) + array_len[Int](v)
+    return total
+
+def peut_echouer(n: Int) -> Result[Int, Int]:
+    if n < 0:
+        return Err(n)
+    return Ok(n * 2)
+
+def somme_try(a: Array[Int]) -> Result[Int, Int]:
+    let mut total = 0
+    for x in a:
+        let v = peut_echouer(x)?
+        total = total + v
+    return Ok(total)
+
+def compte_while(n: Int) -> Int:
+    let mut i = 0
+    let mut total = 0
+    while i < n:
+        let t = fabrique(2)
+        i = i + 1
+        if i == 2:
+            continue
+        if i == 4:
+            break
+        total = total + array_len[Int](t)
+    return total
+
+def via_match(a: Array[Int]) -> Int:
+    let mut total = 0
+    for x in a:
+        match x:
+            0:
+                continue
+            20:
+                break
+            _:
+                total = total + x
+    return total
+
+def main() -> Int:
+    let aa = [fabrique(3), fabrique(2), fabrique(4)]
+    let mut total = 0
+    total = total + cherche(fabrique(3), 20)
+    total = total + cherche(fabrique(3), 99)
+    total = total + array_len[Int](premier(aa))
+    total = total + somme_partielle(aa, 15)
+    total = total + somme_filtree(aa)
+    total = total + compte_while(6)
+    total = total + via_match(fabrique(4))
+    match somme_try(fabrique(3)):
+        Ok(v):
+            total = total + v
+        Err(e):
+            total = total + e
+    match somme_try([1, -2, 3]):
+        Ok(v):
+            total = total + v
+        Err(e):
+            total = total + e
+    let _r = stdout_write(concat(to_string(total), "\n"))
+    return 0
