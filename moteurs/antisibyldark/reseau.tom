@@ -69,6 +69,12 @@ pub def charger(chemin: String) -> Reseau:
             return reseau_inactif()
         Ok(octets):
             if array_len[UInt](octets) != (3072 * 256 + 256 + 4096 + 8) * 2:
+                # Diagnostic : un fichier SNN3 (magic « SNN3 » ou en-tête texte
+                # « SYBIL-NNUE-TXT ») déposé tel quel n'est PAS ce format ;
+                # le convertir d'abord avec snn3.py (voir SNN3.md).
+                if array_len[UInt](octets) >= 4:
+                    if octets[0] == 83 and octets[1] == 78 and octets[2] == 78 and octets[3] == 51:
+                        let _d = stdout_write("info string format SNN3 detecte : convertir avec snn3.py (voir SNN3.md)")
                 return reseau_inactif()
             let mut entrees = array_new[UInt]()
             let mut i = 0
