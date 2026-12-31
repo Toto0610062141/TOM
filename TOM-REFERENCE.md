@@ -3,6 +3,8 @@ _Langage TOM 1.6, compilateur tomc 2.0.0. Document assemblé pour être lu par u
 
 _Mise à jour du 23 décembre 2026 : ajout de std.parallel (marche 1, bibliothèque FFI) — voir la sixième partie, à la fin de ce document, et le chapitre 18 du cours dans le kit zippé._
 
+_Mise à jour du 31 décembre 2026 : ajout de std.net (bibliothèque FFI : réseau TCP/HTTP, client, et acteurs) — voir la septième partie, à la fin de ce document, et le chapitre 19 du cours dans le kit zippé._
+
 
 ---
 
@@ -347,6 +349,20 @@ std.path         join, normalize, filename, dirname,
                  extension, stem [lexical POSIX, pures]
 std.fs           exists, is_dir, read_text, write_text, read_dir,
                  make_dir, delete_file, delete_dir [impures]
+```
+
+Bibliothèques **ajoutées** par la FFI, livrées avec le kit — elles
+ne font **pas** partie du langage TOM 1.6 d'origine, ne sont pas
+embarquées dans `tomc` et ne s'importent pas par `import std.*` :
+on copie leurs modules depuis `EXEMPLES/` du kit.
+
+```text
+std.parallel     parallélisme de données sur tableaux d'Int
+                 [bibliothèque FFI, chapitre 18, sixième partie]
+std.net          réseau TCP et HTTP (serveur séquentiel v0,
+                 client, serveur v1) et acteurs (à messages et
+                 de tâche) [bibliothèque FFI, chapitre 19,
+                 septième partie ; sources : EXEMPLES/net/]
 ```
 
 L'API exacte et complète est dans `LANGAGE/stdlib-api.toml`.
@@ -16673,3 +16689,1373 @@ pure `Int -> Int`, enregistrée une fois par le patron de la section
 2, un tableau immuable, et un résultat **déterministe** — le reste
 (les acteurs, la concurrence structurée dans le langage) n'existe
 pas encore et ne doit pas être supposé.
+
+
+---
+
+# SEPTIÈME PARTIE — AJOUT DU 31 DÉCEMBRE 2026 : std.net et les acteurs
+
+Fiche de la bibliothèque (format des entrées de la bibliothèque
+standard, à titre de repère — `std.net` n'est **pas** une entrée de
+`LANGAGE/stdlib-api.toml` : ce n'est pas un module embarqué dans
+`tomc`, mais une bibliothèque FFI livrée avec le kit, comme
+`std.parallel` à la sixième partie) :
+
+```text
+nom              std.net (+ acteurs)
+statut           bibliothèque ajoutée le 31 décembre 2026 ;
+                 construite et éprouvée le 30 décembre 2026
+                 (marches 1, 2, acteurs 0, v1), tomc 2.0.0
+modules          net (unsafe, FFI) : demander_capacite, ecouter,
+                 ecouter_sur, accepter, connecter, facettes,
+                 lire, ecrire, envelopper_serveur,
+                 envelopper_connexion, nouveau_gardien, revoquer,
+                 fermer_connexion, fermer_serveur, nom_erreur ;
+                 types CapaciteEcoute, Gardien, Serveur,
+                 Connexion, FacetteLecture, FacetteEcriture,
+                 PaireFacettes ; enum NetErreur
+                 http (pur) : analyser, construire, reponse_texte,
+                 entete, raison, fin_entetes, type_contenu,
+                 resoudre_chemin, decoder_pourcent, octets_egaux,
+                 limite_entetes, limite_corps ;
+                 types Entete, Requete, Reponse ; enum ErreurHttp
+                 http_client (pur) : construire_requete_get,
+                 analyser_reponse, reponse_complete, entete_client,
+                 nom_erreur_client ; type ReponseClient ;
+                 enum ErreurClient
+                 acteurs (unsafe, FFI) : creer, naitre, envoyer,
+                 etat, morts, perdus, traites, fils_actifs,
+                 fils_systeme, fermer ; enum ActErreur
+                 acteurs_codec (pur) : emballer et accesseurs
+                 taches (unsafe, FFI) : creer, soumettre, fermer,
+                 soumises, traites, echecs, rejetes, fils_actifs,
+                 fils_systeme, est_pleine, nom_erreur ;
+                 enum TacheErreur
+aides C          net_aide.c (sockets POSIX, version canonisée de
+                 la marche v1 : verrou global de la table de
+                 poignées) ; acteurs_aide.c + acteurs_aide.h
+                 (moteur à messages et section ACTT, version
+                 canonisée de la marche v1)
+sources          EXEMPLES/net/ du kit (modules, programmes de
+                 référence, tests, exemples vérifiés)
+limites          pas de TLS, IPv4 seulement, pas de keep-alive,
+                 chunked refusé ; handlers à messages en Int
+                 seulement (marche D-PAR-11 à venir)
+```
+
+# Chapitre 19 — `std.net` : le réseau TCP et HTTP, et les acteurs
+
+> **Ajout du 31 décembre 2026.** Ce chapitre ne fait pas partie du
+> langage TOM 1.6 d'origine : il décrit `std.net`, la **bibliothèque**
+> réseau (TCP et HTTP) et les **acteurs**, construits et éprouvés en
+> quatre marches le 30 décembre 2026 avec tomc 2.0.0 (marche 1 :
+> serveur séquentiel ; marche 2 : client ; prototype « acteurs 0 » ;
+> marche v1 : serveur à acteurs de tâche), et intégrés à ce kit sur
+> la décision de Thomas. Tous les exemples de ce chapitre ont été
+> compilés et exécutés par le compilateur réel lors de l'intégration ;
+> les sorties montrées sont les sorties réelles observées, et le
+> script `EXEMPLES/net/exemples/verifier.sh` les rejoue toutes
+> (6/6 lors de l'intégration, ainsi que les portes des quatre
+> marches, rejouées contre le paquet du kit).
+
+## 1. Ce que c'est — et ce que ce n'est pas
+
+`std.net` est une **bibliothèque**, pas une construction du
+langage — comme `std.parallel` au chapitre 18. Elle est écrite en
+TOM au-dessus d'une aide C appelée par la FFI (sockets POSIX).
+Le langage TOM lui-même n'a **ni socket, ni mot-clé nouveau** :
+un programme qui utilise `std.net` reste un programme TOM
+ordinaire ; les appels `extern` sont confinés au seul module
+`net`, qui est le seul module `unsafe` de l'ensemble. Le code
+utilisateur n'écrit jamais d'`unsafe`.
+
+Ce que les trois marches fournissent aujourd'hui :
+
+- **un transport TCP IPv4** : écouter, accepter, connecter, lire,
+  écrire, fermer — avec des poignées opaques et des erreurs en
+  valeurs (`Result`), jamais un arrêt du programme sur un échec
+  réseau prévisible ;
+- **un module HTTP pur** au-dessus du transport : analyser une
+  requête et construire une réponse sont des calculs sur des
+  tableaux d'octets, testables sans réseau ;
+- **deux programmes de référence** : un serveur de fichiers
+  statiques **séquentiel** (la v0, marche 1) et un **client HTTP**
+  minimal (marche 2) ;
+- **les acteurs**, en deux formes éprouvées : les acteurs à
+  messages du prototype « acteurs 0 », et l'**acteur de tâche**
+  dont le serveur **v1** (un acteur par connexion) est le premier
+  consommateur.
+
+Ce qui **n'existe pas**, ne le suppose jamais :
+
+- **pas de TLS** : le chiffrement reste dehors (en production,
+  un reverse proxy le termine devant le serveur TOM) ;
+- **pas d'IPv6**, pas de DNS applicatif au-delà du résolveur
+  système, pas de keep-alive, et l'encodage de transfert
+  `chunked` est **refusé proprement**, pas décodé ;
+- **pas de syntaxe d'acteurs dans le langage** : les acteurs
+  livrés sont une bibliothèque (décision A-08 de la spec
+  acteurs) ; les handlers à messages ne transportent que des
+  `Int` (voir les limites, section 11).
+
+Décisions de conception que ce chapitre applique : D-NET-01 à
+D-NET-10 (note de conception `std.net`), D-PAR-07 et D-PAR-08
+(déterminisme ; vivier fixe), A-01 à A-09 (spec acteurs v1,
+validée par Thomas le 30 décembre 2026), et les trois principes
+du langage E adoptés le 28 décembre 2026 (section 3).
+
+## 2. Le modèle en un coup d'œil
+
+```
+programme TOM (serveur, client, démo)
+   │  fonctions ordinaires, erreurs en Result
+   ├── module http        PUR : octets -> Requete, Reponse -> octets
+   ├── module http_client PUR : requete GET, analyse de reponse
+   ├── module acteurs / taches : portées, files, vivier de fils
+   └── module net         seul module unsafe : enveloppe FFI
+          │  appels extern confinés ici
+       aides C (sockets POSIX, table de poignées, vivier)
+```
+
+Trois disciplines traversent tout l'ensemble :
+
+- **Le pur au centre, les effets aux bords.** Tout ce qui peut
+  être un calcul l'est : l'analyseur HTTP est pur de bout en
+  bout (20 fonctions sur 20 dans la marche 1). Seuls `net`, les
+  aides C et les programmes font des effets.
+- **Aucune entrée réseau ne peut tuer le serveur.** Tout ce qui
+  vient du réseau est validé avant usage, borné (section 10),
+  et tout échec prévisible est un `Err` nommé. Un arrêt fatal
+  (code 101) provoqué par une entrée externe est un défaut,
+  pas un comportement.
+- **Le déterminisme où il est promis, dit où il ne l'est pas.**
+  Le serveur v0 est séquentiel : mêmes requêtes, mêmes réponses,
+  dans l'ordre. Le serveur v1 est concurrent : les réponses à
+  chaque requête restent celles de la v0 (prouvé à l'octet près,
+  porte V1-1), mais l'entrelacement des connexions dépend de
+  l'arrivée réelle (spec acteurs, A-05).
+
+## 3. Les principes d'E : capacité, facettes, gardien
+
+L'API de `net` applique trois principes empruntés au langage E,
+adoptés le 28 décembre 2026. Ce sont des **formes d'API** : ils
+tiennent par construction, pas par vérification à l'exécution.
+
+1. **Capacité d'écoute remise explicitement.** La seule façon
+  d'écouter est `ecouter(cap, port)` ou `ecouter_sur(cap, …)`,
+  qui exigent une valeur `CapaciteEcoute`. Cette valeur ne
+  s'obtient que par `demander_capacite()`, pensée pour être
+  appelée par le programme principal au démarrage, puis **remise**
+  à qui doit écouter. Qui n'a pas reçu la capacité ne peut pas
+  écouter. L'aide C vérifie en outre que le jeton a bien été
+  émis : un jeton forgé (`CapaciteEcoute(999999)`) est refusé en
+  `Err(AdresseIndisponible)` — démontré à l'exemple D.
+2. **Facettes.** `accepter` et `connecter` rendent une
+  `Connexion` ; `facettes(c)` la scinde en une `FacetteLecture`
+  (seule fonction : `lire`) et une `FacetteEcriture` (seule
+  fonction : `ecrire`). On peut transmettre la seule facette
+  lecture à un sous-programme : il ne pourra pas écrire, parce
+  qu'**aucune fonction d'écriture ne prend de `FacetteLecture`**
+  — le programme qui essaie est refusé à la compilation
+  (TOM-TYPE-001, porte N7 de la marche 1).
+3. **Gardien révocable.** `envelopper_serveur` et
+  `envelopper_connexion` associent un `Gardien` à un accès ;
+  `revoquer(g)` coupe l'accès : les opérations suivantes rendent
+  `Err(Revoquee)`, sans arrêt, et le programme continue —
+  démontré à l'exemple D, où le même programme sert ensuite une
+  requête complète sur un nouveau serveur.
+
+## 4. L'interface du module `net`
+
+Le programme utilisateur fait `import net`. Types opaques côté
+TOM (des `struct` à un ou deux entiers : l'identifiant de la
+poignée dans la table de l'aide C, et l'identifiant du gardien) :
+
+| Type | Rôle |
+|---|---|
+| `CapaciteEcoute` | Jeton-capacité : condition pour écouter (principe 1). |
+| `Gardien` | État révocable associable à un serveur ou une connexion (principe 3). |
+| `Serveur` | Socket d'écoute. Ne s'obtient que par `ecouter` / `ecouter_sur`. |
+| `Connexion` | Une connexion TCP, acceptée ou sortante. |
+| `FacetteLecture` / `FacetteEcriture` | Vues réduites d'une connexion (principe 2). |
+| `PaireFacettes` | Les deux facettes rendues ensemble par `facettes`. |
+
+| Fonction | Effet |
+|---|---|
+| `demander_capacite() -> Result[CapaciteEcoute, NetErreur]` | Émet la capacité d'écoute (au démarrage, par le programme principal). |
+| `nouveau_gardien() -> Result[Gardien, NetErreur]` | Crée un gardien actif. |
+| `revoquer(g)` | Révoque un gardien : geste ordinaire, sans retour d'erreur. |
+| `ecouter(cap, port) -> Result[Serveur, NetErreur]` | Écoute sur 127.0.0.1 (défaut D-NET-07). |
+| `ecouter_sur(cap, adresse, port) -> Result[Serveur, NetErreur]` | Écoute sur une adresse IPv4 donnée. |
+| `envelopper_serveur(s, g) -> Serveur` | Associe un gardien à un serveur. |
+| `envelopper_connexion(c, g) -> Connexion` | Associe un gardien à une connexion. |
+| `accepter(s) -> Result[Connexion, NetErreur]` | Accepte la prochaine connexion (bloquant ; `Err(Revoquee)` immédiat si le gardien du serveur est révoqué). |
+| `connecter(hote, port) -> Result[Connexion, NetErreur]` | Connexion sortante (marche 2) : adresse IPv4 ou nom résolu par `getaddrinfo` côté C ; connexion bornée à 10 s. |
+| `facettes(c) -> PaireFacettes` | Scinde une connexion en ses deux facettes. |
+| `lire(f: FacetteLecture, maximum) -> Result[Array[UInt], NetErreur]` | Lit au plus `maximum` octets ; 0 octet du pair devient `Err(ConnexionFermee)`. |
+| `ecrire(f: FacetteEcriture, octets) -> Result[Int, NetErreur]` | Écrit tous les octets ; rend le nombre écrit. |
+| `fermer_connexion(c)`, `fermer_serveur(s)` | Fermetures. |
+| `nom_erreur(e) -> String` | Nom lisible d'une erreur, pour les journaux. |
+
+Les données voyagent en **octets** (`Array[UInt]`) : les
+en-têtes HTTP sont de l'ASCII, mais les corps peuvent être
+binaires (la marche 2 a fait traverser un PNG réel de
+145 638 octets à l'octet près, dans les deux sens).
+
+`NetErreur` est un `enum` fermé, traité par `match` :
+
+| Variante | Quand |
+|---|---|
+| `AdresseIndisponible` | Port déjà pris, adresse invalide, nom d'hôte inconnu, jeton de capacité forgé. |
+| `ConnexionFermee` | Le pair a fermé (lecture à 0 octet). |
+| `DelaiDepasse` | Délai socket dépassé (10 s, côté aide C). |
+| `Refusee` | Connexion sortante refusée par le pair (produite depuis la marche 2). |
+| `Revoquee` | Opération sur un accès dont le gardien a été révoqué. |
+| `Systeme` | Tout autre échec de l'aide C. |
+
+## 5. Le module `http` : le HTTP est un calcul
+
+Le HTTP ne vit **pas** dans le transport (D-NET-04). Le module
+`http` est pur : `analyser(octets) -> Result[Requete, ErreurHttp]`
+décode une requête complète (méthode, chemin, version, en-têtes,
+corps selon `Content-Length`) ; `construire(reponse,
+inclure_corps) -> Array[UInt]` produit les octets d'une réponse,
+avec un `Content-Length` toujours compté **en octets** — le
+piège classique : « é » vaut 1 caractère et 2 octets, et c'est
+15 et non 14 qu'il faut annoncer pour « Club d'échecs » suivi
+d'un saut de ligne (exemple A). Le module fournit aussi
+`type_contenu(chemin)` (html, css, txt, jpg, png, sinon
+`application/octet-stream`) et `resoudre_chemin(racine, demande)`
+: décodage `%XX` **d'abord**, normalisation ensuite, et refus
+(`None`) de toute traversée `..` — le fichier visé n'est jamais
+servi (porte N3).
+
+`ErreurHttp` a trois variantes : `Malformee`,
+`EnTetesTropGrands`, `CorpsTropGrand` (bornes : en-têtes
+≤ 16 Ko, corps ≤ 1 Mo — section 10).
+
+### Exemple A — le module HTTP sans réseau (ex1_http_pur.tom)
+
+```tom
+# Exemple 1 — le module http, sans aucun reseau.
+# Le module http est PUR : analyser une requete et construire une
+# reponse sont des calculs sur des tableaux d'octets, testables
+# sans socket. Ce programme n'ouvre rien : il montre l'analyseur,
+# le constructeur, le piege caracteres/octets du Content-Length,
+# les types de contenu et le confinement des chemins.
+import http
+
+def dit(s: String):
+    let _r = stdout_write(concat(s, "\n"))
+
+def nom_erreur_http(e: http.ErreurHttp) -> String:
+    match e:
+        Malformee:
+            return "Malformee"
+        EnTetesTropGrands:
+            return "EnTetesTropGrands"
+        CorpsTropGrand:
+            return "CorpsTropGrand"
+
+def main() -> Int:
+    # 1) Analyser une requete figee.
+    let bruts = string_bytes("GET /pages/le-club.html HTTP/1.0\r\nHost: exemple\r\n\r\n")
+    match http.analyser(bruts):
+        Err(e):
+            dit(concat("analyse d'une bonne requete : Err(", concat(nom_erreur_http(e), ")")))
+            return 1
+        Ok(req):
+            dit(concat("methode : ", req.methode))
+            dit(concat("chemin : ", req.chemin))
+            dit(concat("version : ", req.version))
+            match http.entete(req, "host"):
+                Some(v):
+                    dit(concat("en-tete Host : ", v))
+                None:
+                    dit("en-tete Host : absent")
+    # 2) Une requete absurde est une valeur d'erreur, pas un arret.
+    match http.analyser(string_bytes("nimporte quoi\r\n\r\n")):
+        Ok(_):
+            dit("requete absurde : analysee a tort")
+            return 1
+        Err(e):
+            dit(concat("requete absurde : Err(", concat(nom_erreur_http(e), ")")))
+    # 3) Construire une reponse : Content-Length compte les OCTETS.
+    #    « Club d'echecs » suivi d'un saut de ligne : 14 caracteres,
+    #    mais 15 octets en UTF-8 (le e accentue en vaut 2).
+    let rep = http.reponse_texte(200, "Club d'échecs\n")
+    let octets = http.construire(rep, true)
+    match string_from_bytes(octets):
+        Ok(texte):
+            dit("--- reponse construite ---")
+            dit(texte)
+            dit("--------------------------")
+        Err(_):
+            dit("reponse non convertible en texte")
+            return 1
+    dit(concat("octets du corps : ", to_string(array_len[UInt](rep.corps))))
+    # 4) Types de contenu d'apres l'extension.
+    dit(concat("page.html -> ", http.type_contenu("page.html")))
+    dit(concat("photo.jpg -> ", http.type_contenu("photo.jpg")))
+    dit(concat("image.png -> ", http.type_contenu("image.png")))
+    dit(concat("archive.bin -> ", http.type_contenu("archive.bin")))
+    # 5) Confinement : un chemin normal se resout sous la racine,
+    #    une traversee (meme encodee) est refusee.
+    match http.resoudre_chemin("site", "/pages/le-club.html"):
+        Some(p):
+            dit(concat("/pages/le-club.html -> ", p))
+        None:
+            dit("/pages/le-club.html -> refuse a tort")
+            return 1
+    match http.resoudre_chemin("site", "/../secret.txt"):
+        Some(p):
+            dit(concat("/../secret.txt -> ", concat(p, " (servi a tort !)")))
+            return 1
+        None:
+            dit("/../secret.txt -> refuse")
+    match http.resoudre_chemin("site", "/%2e%2e/secret.txt"):
+        Some(p):
+            dit(concat("/%2e%2e/secret.txt -> ", concat(p, " (servi a tort !)")))
+            return 1
+        None:
+            dit("/%2e%2e/secret.txt -> refuse")
+    return 0
+```
+
+Sortie réelle :
+
+```
+methode : GET
+chemin : /pages/le-club.html
+version : HTTP/1.0
+en-tete Host : exemple
+requete absurde : Err(Malformee)
+--- reponse construite ---
+HTTP/1.0 200 OK
+Content-Type: text/plain; charset=utf-8
+Content-Length: 15
+Connection: close
+
+Club d'échecs
+
+--------------------------
+octets du corps : 15
+page.html -> text/html; charset=utf-8
+photo.jpg -> image/jpeg
+image.png -> image/png
+archive.bin -> application/octet-stream
+/pages/le-club.html -> site/pages/le-club.html
+/../secret.txt -> refuse
+/%2e%2e/secret.txt -> refuse
+```
+
+## 6. Le serveur séquentiel v0
+
+La boucle de service est mince et impure : accepter → lire en
+accumulant jusqu'à la fin des en-têtes (les lectures TCP sont
+**partielles** : un seul `lire` ne rend presque jamais une
+requête entière) → analyser par le module pur → servir le
+fichier confiné à la racine → journaliser → fermer. Une ligne de
+journal par requête (D-NET-09) : méthode, chemin, statut,
+octets du corps servi. Le **mode borné** (D-NET-06) — au plus N
+requêtes, puis arrêt propre, code 0, sockets fermées — est ce
+qui rend le serveur testable de bout en bout sans signaux, que
+TOM ne sait pas encore recevoir.
+
+### Exemple B — un mini-serveur de fichiers statiques (ex2_mini_serveur.tom)
+
+Version condensée, à but pédagogique, du programme `serveur.tom`
+de la marche 1 : même bibliothèque, même modèle. Le pilote
+Python de l'exemple joue quatre requêtes brutes : la page
+d'accueil (corps comparé au fichier), un absent, un POST, une
+traversée.
+
+```tom
+# Exemple 2 — un mini-serveur de fichiers statiques (v0 sequentielle).
+# Version condensee, a but pedagogique, du programme serveur.tom de
+# la marche 1 : meme bibliotheque (net + http), meme modele —
+# accepter -> traiter -> fermer -> recommencer (D-NET-03) — et mode
+# borne : au plus N requetes, puis arret propre (D-NET-06).
+# La capacite d'ecoute est demandee par le programme principal puis
+# remise a ecouter (principe E n.1) ; chaque connexion est traitee
+# par ses facettes separees (principe E n.2).
+# Usage : ex2_mini_serveur [racine] [port] [max_requetes]
+import std.fs
+import net
+import http
+
+def dit(s: String):
+    let _r = stdout_write(s)
+
+def journal(methode: String, chemin: String, statut: Int, octets: Int):
+    dit(concat(methode, concat(" ", concat(chemin, concat(" ", concat(to_string(statut), concat(" ", concat(to_string(octets), "\n"))))))))
+
+def entier_ou(texte: String, defaut: Int) -> Int:
+    match parse_int(texte):
+        Ok(v):
+            return v
+        Err(_):
+            return defaut
+
+def argument(indice: Int, defaut: String) -> String:
+    if arg_count() > indice:
+        match arg(indice):
+            Some(s):
+                return s
+            None:
+                return defaut
+    return defaut
+
+# Accumule les lectures jusqu'a la fin des en-tetes (les lectures
+# TCP sont partielles : piege n.2 de la note de conception). Toute
+# erreur rend None : l'appelant repond 400 ou ferme, jamais d'arret.
+def lire_requete(f: net.FacetteLecture) -> Option[Array[UInt]]:
+    let mut tampon = array_new[UInt]()
+    let mut tours = 0
+    while tours < 200:
+        tours += 1
+        if http.fin_entetes(tampon) >= 0:
+            return Some(tampon)
+        if array_len[UInt](tampon) > http.limite_entetes():
+            return None
+        match net.lire(f, 8192):
+            Ok(morceau):
+                for b in morceau:
+                    tampon = array_push[UInt](tampon, b)
+            Err(_):
+                if array_len[UInt](tampon) > 0:
+                    return Some(tampon)
+                return None
+    return Some(tampon)
+
+def repondre(f: net.FacetteEcriture, rep: http.Reponse, inclure_corps: Bool):
+    let _n = net.ecrire(f, http.construire(rep, inclure_corps))
+
+def traiter(c: net.Connexion, racine: String):
+    let paires = net.facettes(c)
+    match lire_requete(paires.lecture):
+        None:
+            journal("-", "-", 400, 0)
+        Some(octets):
+            match http.analyser(octets):
+                Err(_):
+                    repondre(paires.ecriture, http.reponse_texte(400, "requete malformee\n"), true)
+                    journal("-", "-", 400, 0)
+                Ok(req):
+                    if req.methode != "GET" and req.methode != "HEAD":
+                        repondre(paires.ecriture, http.reponse_texte(405, "methode non geree\n"), true)
+                        journal(req.methode, req.chemin, 405, 0)
+                    else:
+                        match http.resoudre_chemin(racine, req.chemin):
+                            None:
+                                repondre(paires.ecriture, http.reponse_texte(404, "introuvable\n"), req.methode == "GET")
+                                journal(req.methode, req.chemin, 404, 0)
+                            Some(chemin):
+                                let mut cible = chemin
+                                if fs.is_dir(cible):
+                                    cible = concat(cible, "/index.html")
+                                if not fs.exists(cible) or fs.is_dir(cible):
+                                    repondre(paires.ecriture, http.reponse_texte(404, "introuvable\n"), req.methode == "GET")
+                                    journal(req.methode, req.chemin, 404, 0)
+                                else:
+                                    match fs.read_bytes(cible):
+                                        Ok(contenu):
+                                            repondre(paires.ecriture, http.Reponse(200, http.type_contenu(cible), contenu), req.methode == "GET")
+                                            journal(req.methode, req.chemin, 200, array_len[UInt](contenu))
+                                        Err(_):
+                                            repondre(paires.ecriture, http.reponse_texte(404, "introuvable\n"), req.methode == "GET")
+                                            journal(req.methode, req.chemin, 404, 0)
+
+def main() -> Int:
+    let racine = argument(0, "site")
+    let port = entier_ou(argument(1, "18941"), 18941)
+    let maximum = entier_ou(argument(2, "1"), 1)
+    match net.demander_capacite():
+        Err(e):
+            dit(concat("capacite refusee: ", concat(net.nom_erreur(e), "\n")))
+            return 1
+        Ok(cap):
+            match net.ecouter(cap, port):
+                Err(e):
+                    dit(concat("ecoute impossible: ", concat(net.nom_erreur(e), "\n")))
+                    return 1
+                Ok(serveur):
+                    dit(concat("EN_ECOUTE ", concat(to_string(port), "\n")))
+                    let mut servi = 0
+                    let mut en_panne = false
+                    while servi < maximum and not en_panne:
+                        match net.accepter(serveur):
+                            Ok(c):
+                                traiter(c, racine)
+                                net.fermer_connexion(c)
+                                servi += 1
+                            Err(e):
+                                dit(concat("acceptation impossible: ", concat(net.nom_erreur(e), "\n")))
+                                en_panne = true
+                    net.fermer_serveur(serveur)
+                    dit(concat("ARRET_PROPRE requetes=", concat(to_string(servi), "\n")))
+                    if en_panne:
+                        return 1
+                    return 0
+```
+
+Sortie réelle (le pilote, puis le journal du serveur) :
+
+```
+GET / -> 200, corps identique au fichier (164 octets) : oui
+GET /absent -> 404
+POST / -> 405
+GET /../secret.txt -> 404
+--- journal du serveur ---
+EN_ECOUTE 18941
+GET / 200 164
+GET /absent 404 0
+POST / 405 0
+GET /../secret.txt 404 0
+ARRET_PROPRE requetes=4
+```
+
+## 7. Le client
+
+La marche 2 a ajouté `connecter(hote, port)` à la même
+bibliothèque — extension additive, la marche 1 n'a pas été
+réécrite. La `Connexion` rendue est une connexion ordinaire :
+facettes, gardien et fermeture s'y appliquent tels quels.
+Au-dessus, le module `http_client` est pur comme `http` :
+`construire_requete_get(hote, port, chemin)` produit les octets
+d'un GET HTTP/1.0, et `analyser_reponse(octets)` décode une
+réponse (statut, en-têtes, corps selon `Content-Length` ;
+`chunked` → `Err(EncodageNonGere)`, limite dite).
+
+### Exemple C — le programme client de la marche 2 (ex3_client.tom)
+
+C'est le programme livré par la marche 2, reproduit tel quel :
+il écrit le corps reçu dans un fichier et rend 0 (200 écrit),
+1 (erreur explicite) ou 2 (statut ≠ 200, corps non écrit).
+L'exemple le lance contre un serveur indépendant
+(`python3 -m http.server`, l'oracle de la porte C3), puis contre
+un port fermé.
+
+```tom
+# Programme client : demonstration du client HTTP de std.net
+# (marche 2). Role : ouvrir une connexion TCP par le module net
+# (connecter), envoyer une requete GET construite par le module
+# pur http_client, accumuler la reponse jusqu'a sa completion ou
+# la fermeture du pair, l'analyser par http_client, et ecrire le
+# corps recu dans un fichier (std.fs.write_bytes).
+# Usage : client [hote] [port] [chemin] [fichier_sortie]
+# Defauts : 127.0.0.1, 18731, /, recu.bin.
+# Codes de sortie : 0 = reponse 200 ecrite ; 1 = erreur reseau,
+# reponse inutilisable ou ecriture impossible (message explicite
+# sur la sortie standard) ; 2 = statut HTTP autre que 200.
+# Aucune erreur reseau ou reponse adverse ne provoque d'arret
+# fatal : tout passe par Result (D-NET-05).
+import std.fs
+import net
+import http
+import http_client
+
+def ecrire(s: String):
+    let _r = stdout_write(s)
+
+def entier_ou(texte: String, defaut: Int) -> Int:
+    match parse_int(texte):
+        Ok(v):
+            return v
+        Err(_):
+            return defaut
+
+def argument(indice: Int, defaut: String) -> String:
+    if arg_count() > indice:
+        match arg(indice):
+            Some(s):
+                return s
+            None:
+                return defaut
+    return defaut
+
+# Accumule la reponse : lit par morceaux jusqu'a ce que
+# http_client la declare complete (Content-Length satisfait) ou
+# que le pair ferme (fin normale d'une reponse delimitee par la
+# fermeture). Toute autre erreur de lecture est rendue telle
+# quelle. La taille totale est bornee (D-NET-05).
+def lire_reponse(f: net.FacetteLecture) -> Result[Array[UInt], net.NetErreur]:
+    let mut tampon = array_new[UInt]()
+    let mut tours = 0
+    while tours < 400:
+        tours += 1
+        if http_client.reponse_complete(tampon):
+            return Ok(tampon)
+        if array_len[UInt](tampon) > http.limite_entetes() + http.limite_corps():
+            return Ok(tampon)
+        match net.lire(f, 8192):
+            Ok(morceau):
+                for b in morceau:
+                    tampon = array_push[UInt](tampon, b)
+            Err(e):
+                match e:
+                    ConnexionFermee:
+                        return Ok(tampon)
+                    _:
+                        return Err(e)
+    return Ok(tampon)
+
+def main() -> Int:
+    let hote = argument(0, "127.0.0.1")
+    let port = entier_ou(argument(1, "18731"), 18731)
+    let chemin = argument(2, "/")
+    let sortie = argument(3, "recu.bin")
+    match net.connecter(hote, port):
+        Err(e):
+            ecrire(concat("connexion impossible: ", concat(net.nom_erreur(e), "\n")))
+            return 1
+        Ok(c):
+            let paires = net.facettes(c)
+            let requete = http_client.construire_requete_get(hote, port, chemin)
+            match net.ecrire(paires.ecriture, requete):
+                Err(e):
+                    ecrire(concat("envoi impossible: ", concat(net.nom_erreur(e), "\n")))
+                    net.fermer_connexion(c)
+                    return 1
+                Ok(_):
+                    match lire_reponse(paires.lecture):
+                        Err(e):
+                            ecrire(concat("lecture impossible: ", concat(net.nom_erreur(e), "\n")))
+                            net.fermer_connexion(c)
+                            return 1
+                        Ok(octets):
+                            net.fermer_connexion(c)
+                            if array_len[UInt](octets) > http.limite_entetes() + http.limite_corps():
+                                ecrire("reponse trop grande\n")
+                                return 1
+                            match http_client.analyser_reponse(octets):
+                                Err(e):
+                                    ecrire(concat("reponse inutilisable: ", concat(http_client.nom_erreur_client(e), "\n")))
+                                    return 1
+                                Ok(rep):
+                                    if rep.statut != 200:
+                                        ecrire(concat("statut recu: ", concat(to_string(rep.statut), " (corps non ecrit)\n")))
+                                        return 2
+                                    match fs.write_bytes(sortie, rep.corps):
+                                        Ok(_):
+                                            ecrire(concat("STATUT 200 OCTETS ", concat(to_string(array_len[UInt](rep.corps)), "\n")))
+                                            return 0
+                                        Err(_):
+                                            ecrire(concat("ecriture impossible: ", concat(sortie, "\n")))
+                                            return 1
+```
+
+Sortie réelle :
+
+```
+$ client 127.0.0.1 18942 /index.html recu.html
+STATUT 200 OCTETS 164
+code de sortie : 0
+corps recu : identique au fichier index.html
+$ client 127.0.0.1 18999 / x.bin
+connexion impossible: Refusee
+code de sortie : 1
+```
+
+## 8. Les principes d'E en un programme
+
+### Exemple D — capacité, facettes, gardien (ex5_principes_e.tom)
+
+Version condensée de la démonstration `demo_e.tom` de la
+marche 1 (porte N7). Le pilote joue les deux clients : le
+premier ne reçoit **aucun octet** (l'écriture du serveur a été
+révoquée avant d'avoir lieu) ; le second est servi par un
+nouveau serveur du même programme, après les révocations.
+
+```tom
+# Exemple 5 — les trois principes d'E, en un programme (porte N7).
+# Version condensee de la demonstration demo_e.tom de la marche 1.
+#  1. Capacite : un jeton forge est refuse par l'aide C ; seule la
+#     capacite remise par demander_capacite permet d'ecouter.
+#  2. Facettes : la lecture passe par la FacetteLecture, l'ecriture
+#     par la FacetteEcriture — le typage separe les deux pouvoirs
+#     (le programme qui ecrit par une facette lecture ne compile
+#     pas : voir demo_ecriture_interdite.tom de la marche 1).
+#  3. Gardien revocable : apres revocation, ecrire et accepter
+#     rendent Err(Revoquee) — et le programme CONTINUE : la phase 2
+#     ouvre un nouveau serveur et sert une requete complete.
+# Le pilote (pilote_ex5.py) joue les deux clients.
+# Ports fixes : 18951 (phase 1) et 18952 (phase 2).
+import net
+import http
+
+def dit(s: String):
+    let _r = stdout_write(concat(s, "\n"))
+
+def phase_1(cap: net.CapaciteEcoute) -> Int:
+    match net.nouveau_gardien():
+        Err(_):
+            return 1
+        Ok(gardien_serveur):
+            match net.ecouter(cap, 18951):
+                Err(e):
+                    dit(concat("ecoute impossible: ", net.nom_erreur(e)))
+                    return 1
+                Ok(s0):
+                    let serveur = net.envelopper_serveur(s0, gardien_serveur)
+                    dit("EN_ECOUTE 18951")
+                    match net.accepter(serveur):
+                        Err(e):
+                            dit(concat("acceptation impossible: ", net.nom_erreur(e)))
+                            return 1
+                        Ok(c0):
+                            match net.nouveau_gardien():
+                                Err(_):
+                                    return 1
+                                Ok(gardien_conn):
+                                    let c = net.envelopper_connexion(c0, gardien_conn)
+                                    let paires = net.facettes(c)
+                                    match net.lire(paires.lecture, 8192):
+                                        Ok(_):
+                                            dit("lecture par la facette lecture : Ok")
+                                        Err(e):
+                                            dit(concat("lecture : Err(", concat(net.nom_erreur(e), ")")))
+                                    net.revoquer(gardien_conn)
+                                    match net.ecrire(paires.ecriture, http.construire(http.reponse_texte(200, "ne doit pas partir\n"), true)):
+                                        Ok(_):
+                                            dit("ecrire apres revocation : ACCEPTE A TORT")
+                                            return 1
+                                        Err(e):
+                                            dit(concat("ecrire apres revocation : Err(", concat(net.nom_erreur(e), ")")))
+                                    net.fermer_connexion(c)
+                    net.revoquer(gardien_serveur)
+                    match net.accepter(serveur):
+                        Ok(c):
+                            dit("accepter apres revocation : ACCEPTE A TORT")
+                            net.fermer_connexion(c)
+                            return 1
+                        Err(e):
+                            dit(concat("accepter apres revocation : Err(", concat(net.nom_erreur(e), ")")))
+                    net.fermer_serveur(serveur)
+                    return 0
+
+def phase_2(cap: net.CapaciteEcoute) -> Int:
+    match net.nouveau_gardien():
+        Err(_):
+            return 1
+        Ok(g2):
+            match net.ecouter(cap, 18952):
+                Err(e):
+                    dit(concat("ecoute 2 impossible: ", net.nom_erreur(e)))
+                    return 1
+                Ok(s2):
+                    let serveur2 = net.envelopper_serveur(s2, g2)
+                    dit("EN_ECOUTE 18952")
+                    match net.accepter(serveur2):
+                        Err(e):
+                            dit(concat("acceptation 2 impossible: ", net.nom_erreur(e)))
+                            return 1
+                        Ok(c):
+                            let paires = net.facettes(c)
+                            match net.lire(paires.lecture, 8192):
+                                Ok(_):
+                                    let _n = net.ecrire(paires.ecriture, http.construire(http.reponse_texte(200, "ok-apres-revocation\n"), true))
+                                Err(e):
+                                    dit(concat("lecture 2 impossible: ", net.nom_erreur(e)))
+                            net.fermer_connexion(c)
+                            dit("requete apres revocation : servie")
+                    net.fermer_serveur(serveur2)
+                    return 0
+
+def main() -> Int:
+    match net.ecouter(net.CapaciteEcoute(999999), 18951):
+        Ok(s):
+            dit("jeton forge : ACCEPTE A TORT")
+            net.fermer_serveur(s)
+            return 1
+        Err(e):
+            dit(concat("jeton forge : Err(", concat(net.nom_erreur(e), ")")))
+    match net.demander_capacite():
+        Err(e):
+            dit(concat("capacite refusee: ", net.nom_erreur(e)))
+            return 1
+        Ok(cap):
+            let r1 = phase_1(cap)
+            if r1 != 0:
+                return r1
+            let r2 = phase_2(cap)
+            if r2 != 0:
+                return r2
+            dit("DEMO_E_TERMINEE")
+            return 0
+```
+
+Sortie réelle (le pilote, puis le journal du programme) :
+
+```
+client 1 : octets recus = 0
+client 2 : corps recu = ok-apres-revocation
+--- journal du programme ---
+jeton forge : Err(AdresseIndisponible)
+EN_ECOUTE 18951
+lecture par la facette lecture : Ok
+ecrire apres revocation : Err(Revoquee)
+accepter apres revocation : Err(Revoquee)
+EN_ECOUTE 18952
+requete apres revocation : servie
+DEMO_E_TERMINEE
+```
+
+## 9. Les acteurs à messages (prototype « acteurs 0 »)
+
+La spec acteurs (A-01 à A-09) définit la seule forme de
+concurrence de TOM en dehors du parallélisme de données : un
+**acteur** est un état privé et une file de messages ; il traite
+ses messages **un par un, dans l'ordre** ; les acteurs ne
+partagent **aucune mémoire** et coopèrent uniquement par
+messages (des valeurs). Une adresse d'acteur est une capacité
+(A-07) : on ne peut envoyer qu'à un acteur dont on détient
+l'adresse. Les acteurs naissent dans une **portée** (A-04) qui
+ne se ferme que lorsque tous ses acteurs sont terminés — pas
+d'acteur orphelin, pas de fil oublié. Chaque boîte aux lettres
+est **bornée** (A-03) : file pleine, l'envoi bloquant attend —
+jamais de perte silencieuse. Un acteur dont le handler signale
+une erreur **meurt seul** (A-06) : la portée est notifiée, ses
+messages restants sont comptés, les autres continuent ; la
+portée choisit à la création entre arrêt notifié et redémarrage
+à l'état initial.
+
+En bibliothèque (A-08), le handler est une `def` **pure**
+`(etat: Int, message: Int) -> Int` du module de l'utilisateur,
+**enregistrée** par le patron du chapitre 18 (TOM-TYPE-021/033 :
+la bibliothèque ne peut pas enregistrer un handler à la place
+du programme). Le `Int` rendu est un résultat **emballé** par le
+module pur `acteurs_codec` : nouvel état, au plus un envoi
+(destinataire + message), et un drapeau de mort. Le handler ne
+fait donc aucun effet : ses envois sont des données que le
+moteur route.
+
+L'interface du module `acteurs` : `creer(nfils, mode)` ouvre une
+portée (vivier fixe créé aussitôt) ; `naitre(p, handler, etat,
+capacite)` fait naître un acteur et rend son adresse ;
+`envoyer(p, adresse, message) -> Result[Unit, ActErreur]`
+(`ActeurMort`, `PorteeFermee`, `DemandeInvalide`) ;
+`etat(p, adresse)`, `morts(p)`, `perdus(p)`, `traites(p)`,
+`fils_actifs(p)`, `fils_systeme()` donnent états et statistiques ;
+`fermer(p)` ferme la portée et joint les fils.
+
+### Exemple E — ping-pong entre deux acteurs (ex4_acteurs.tom)
+
+A reçoit le compte à rebours 99 ; chaque acteur compte ses
+messages et renvoie la balle décrémentée. Attendu : 100 messages
+traités, 50 par acteur — l'ordre par file et l'isolation des
+états rendent ce compte exact, pas approché.
+
+```tom
+unsafe module
+
+# Exemple 4 — deux acteurs qui se renvoient la balle (acteurs 0).
+# Un acteur est un etat prive et une file de messages : il traite
+# ses messages un par un, dans l'ordre, et ne partage aucune
+# memoire avec les autres (spec acteurs, A-01 et A-02).
+# Le handler est une def PURE (etat, message) -> Int de ce module,
+# enregistree une fois par le patron d'enregistrement (TOM-TYPE-
+# 021/033, comme std.parallel) ; son resultat est emballe par
+# acteurs_codec : nouvel etat + au plus un envoi, en donnees.
+# Ici : A recoit le compte a rebours 99 ; chaque acteur compte ses
+# messages dans son etat et renvoie la balle decrementee a l'autre.
+# Total attendu : 100 messages traites, 50 par acteur.
+
+import acteurs
+import acteurs_codec
+
+extern def act_enregistrer(f: fn(Int, Int) -> Int) -> Int
+
+def h_a(etat: Int, message: Int) -> Int:
+    # A renvoie a B (adresse 1) tant que la balle n'est pas a 0.
+    if message > 0:
+        return acteurs_codec.emballer(etat + 1, 1, message - 1, true, false)
+    return acteurs_codec.emballer(etat + 1, 0, 0, false, false)
+
+def h_b(etat: Int, message: Int) -> Int:
+    # B renvoie a A (adresse 0), symetrique.
+    if message > 0:
+        return acteurs_codec.emballer(etat + 1, 0, message - 1, true, false)
+    return acteurs_codec.emballer(etat + 1, 0, 0, false, false)
+
+def dit(s: String):
+    let _r = stdout_write(concat(s, "\n"))
+
+def kv(nom: String, v: Int):
+    dit(concat(nom, to_string(v)))
+
+def main() -> Int:
+    let mut i_a = -1
+    let mut i_b = -1
+    unsafe:
+        i_a = act_enregistrer(h_a)
+        i_b = act_enregistrer(h_b)
+    let p = acteurs.creer(2, 0)
+    let a = acteurs.naitre(p, i_a, 0, 64)
+    let b = acteurs.naitre(p, i_b, 0, 64)
+    if p < 0 or a != 0 or b != 1:
+        dit("creation impossible")
+        return 1
+    match acteurs.envoyer(p, a, 99):
+        Err(_):
+            dit("envoi initial impossible")
+            return 1
+        Ok(_):
+            let _x = 0
+    # La portee ne se ferme que lorsque tous ses acteurs sont
+    # termines (A-04) : apres fermer, etats et statistiques
+    # restent lisibles.
+    let _f = acteurs.fermer(p)
+    kv("etat A = ", acteurs.etat(p, a))
+    kv("etat B = ", acteurs.etat(p, b))
+    kv("traites = ", acteurs.traites(p))
+    kv("morts = ", acteurs.morts(p))
+    kv("perdus = ", acteurs.perdus(p))
+    kv("fils actifs = ", acteurs.fils_actifs(p))
+    if acteurs.etat(p, a) == 50 and acteurs.etat(p, b) == 50 and acteurs.traites(p) == 100:
+        dit("ping-pong exact : OK")
+        return 0
+    dit("ping-pong FAUX")
+    return 1
+```
+
+Sortie réelle :
+
+```
+etat A = 50
+etat B = 50
+traites = 100
+morts = 0
+perdus = 0
+fils actifs = 0
+ping-pong exact : OK
+```
+
+Le banc complet du prototype (portes T1 à T6 de la spec) va plus
+loin : ping-pong à 10 000 messages, acteur empoisonné qui meurt
+sans toucher le témoin, boîte de capacité 16 sous un producteur
+rapide (2 000 messages numérotés, zéro perte, ordre gardé),
+compteur partagé par messages (4 producteurs × 2 500 = 10 000
+exact, trois exécutions identiques), et zéro fil survivant
+après fermeture de portée, vérifié aussi de l'extérieur
+(`/proc/self/status`).
+
+## 10. Le serveur v1 : un acteur de tâche par connexion
+
+Les handlers à messages sont des fonctions pures en `Int` : ils
+ne peuvent ni attendre sur une socket, ni manipuler les valeurs
+comptées (chaînes, tableaux, fichiers) dont le service HTTP a
+besoin. Le serveur v1 (premier consommateur des acteurs, A-09)
+utilise donc l'autre forme éprouvée : l'**acteur de tâche**, via
+le module `taches`. Il garde de la spec la portée structurante,
+le vivier fixe, la borne nommée et les statistiques ; il change
+la forme du traitement : une fonction de service
+`(poignee: Int) -> Int`, enregistrée par nom, exécutée **une
+fois par naissance** — la mort de l'acteur est le retour de la
+fonction (non nul = échec compté).
+
+L'acteur d'écoute (le programme principal) détient la capacité,
+accepte, et confie chaque connexion à un acteur de service qui
+reconstruit sa `Connexion` depuis la poignée et exécute le
+traitement complet de **sa** connexion — dans le programme livré,
+le bloc de service est la copie caractère pour caractère de
+celui de la v0 (porte V1-0). Borne : au plus `nfils + capfile`
+connexions dans le système (8 + 16 = 24 dans le programme
+livré) ; au-delà, `soumettre` rend `Err(FilePleine)` et l'acteur
+d'écoute répond un refus propre **503** — après avoir vidangé la
+requête du client, car fermer une socket dont le tampon contient
+des données non lues provoque une réinitialisation qui détruit
+la réponse en vol (constaté à la porte V1-6, corrigé, consigné).
+
+L'interface du module `taches` : `creer(nfils, capfile)` rend la
+poignée de portée ; `soumettre(p, fonction, poignee) ->
+Result[Unit, TacheErreur]` (`FilePleine`, `PorteeFermee`,
+`DemandeInvalide`) ; `fermer(p)` attend toutes les tâches et
+joint les fils ; `soumises`, `traites`, `echecs`, `rejetes`,
+`fils_actifs`, `fils_systeme` donnent les statistiques.
+
+### Exemple F — un mini-serveur v1 (ex6_mini_serveur_v1.tom)
+
+Version condensée de `serveur_v1.tom` : 4 fils de service, 8 en
+attente. Le pilote joue quatre requêtes séquentielles ; la
+preuve de concurrence proprement dite (un client lent à 3 s
+pendant que cinq clients normaux sont servis) est la porte V1-2
+du rapport de la marche v1, citée en section 13.
+
+```tom
+unsafe module
+
+# Exemple 6 — le serveur v1 : un acteur de tache par connexion.
+# Version condensee, a but pedagogique, de serveur_v1.tom (marche
+# v1, spec acteurs A-09). L'acteur d'ecoute — ce programme
+# principal — detient la capacite d'ecoute, accepte, et confie
+# chaque connexion a un acteur de service ne dans la portee de
+# taches ; le service execute le traitement complet de SA
+# connexion (meme code de service que l'exemple 2) et meurt a son
+# retour. Aucun etat TOM n'est partage entre connexions.
+# Bornes : 4 fils de service + 8 en attente = 12 connexions au
+# plus dans le systeme ; au-dela, soumettre rend Err(FilePleine)
+# et l'acteur d'ecoute refuse proprement en 503.
+# La fonction de service est enregistree par le patron
+# d'enregistrement (TOM-TYPE-021/033) : ce programme declare
+# l'extern et nomme sa propre def.
+# Usage : ex6_mini_serveur_v1 [racine] [port] [max_connexions]
+import std.fs
+import net
+import http
+import taches
+
+extern def actt_enregistrer(f: fn(Int) -> Int) -> Int
+
+def dit(s: String):
+    let _r = stdout_write(s)
+
+def journal(methode: String, chemin: String, statut: Int, octets: Int):
+    dit(concat(methode, concat(" ", concat(chemin, concat(" ", concat(to_string(statut), concat(" ", concat(to_string(octets), "\n"))))))))
+
+def entier_ou(texte: String, defaut: Int) -> Int:
+    match parse_int(texte):
+        Ok(v):
+            return v
+        Err(_):
+            return defaut
+
+def argument(indice: Int, defaut: String) -> String:
+    if arg_count() > indice:
+        match arg(indice):
+            Some(s):
+                return s
+            None:
+                return defaut
+    return defaut
+
+def lire_requete(f: net.FacetteLecture) -> Option[Array[UInt]]:
+    let mut tampon = array_new[UInt]()
+    let mut tours = 0
+    while tours < 200:
+        tours += 1
+        if http.fin_entetes(tampon) >= 0:
+            return Some(tampon)
+        if array_len[UInt](tampon) > http.limite_entetes():
+            return None
+        match net.lire(f, 8192):
+            Ok(morceau):
+                for b in morceau:
+                    tampon = array_push[UInt](tampon, b)
+            Err(_):
+                if array_len[UInt](tampon) > 0:
+                    return Some(tampon)
+                return None
+    return Some(tampon)
+
+def repondre(f: net.FacetteEcriture, rep: http.Reponse, inclure_corps: Bool):
+    let _n = net.ecrire(f, http.construire(rep, inclure_corps))
+
+def traiter(c: net.Connexion, racine: String):
+    let paires = net.facettes(c)
+    match lire_requete(paires.lecture):
+        None:
+            journal("-", "-", 400, 0)
+        Some(octets):
+            match http.analyser(octets):
+                Err(_):
+                    repondre(paires.ecriture, http.reponse_texte(400, "requete malformee\n"), true)
+                    journal("-", "-", 400, 0)
+                Ok(req):
+                    if req.methode != "GET" and req.methode != "HEAD":
+                        repondre(paires.ecriture, http.reponse_texte(405, "methode non geree\n"), true)
+                        journal(req.methode, req.chemin, 405, 0)
+                    else:
+                        match http.resoudre_chemin(racine, req.chemin):
+                            None:
+                                repondre(paires.ecriture, http.reponse_texte(404, "introuvable\n"), req.methode == "GET")
+                                journal(req.methode, req.chemin, 404, 0)
+                            Some(chemin):
+                                let mut cible = chemin
+                                if fs.is_dir(cible):
+                                    cible = concat(cible, "/index.html")
+                                if not fs.exists(cible) or fs.is_dir(cible):
+                                    repondre(paires.ecriture, http.reponse_texte(404, "introuvable\n"), req.methode == "GET")
+                                    journal(req.methode, req.chemin, 404, 0)
+                                else:
+                                    match fs.read_bytes(cible):
+                                        Ok(contenu):
+                                            repondre(paires.ecriture, http.Reponse(200, http.type_contenu(cible), contenu), req.methode == "GET")
+                                            journal(req.methode, req.chemin, 200, array_len[UInt](contenu))
+                                        Err(_):
+                                            repondre(paires.ecriture, http.reponse_texte(404, "introuvable\n"), req.methode == "GET")
+                                            journal(req.methode, req.chemin, 404, 0)
+
+# L'acteur de service : ne pour UNE connexion, il la traite en
+# entier puis la ferme. Il ne recoit que la poignee (un Int) ; la
+# racine servie est relue dans les arguments du programme.
+def service_connexion(poignee: Int) -> Int:
+    let c = net.Connexion(poignee, 0)
+    traiter(c, argument(0, "site"))
+    net.fermer_connexion(c)
+    return 0
+
+def refuser(c: net.Connexion):
+    let paires = net.facettes(c)
+    let _vidange = lire_requete(paires.lecture)
+    repondre(paires.ecriture, http.reponse_texte(503, "serveur plein\n"), true)
+    journal("REFUS", "-", 503, 0)
+    net.fermer_connexion(c)
+
+def attendre_un_peu():
+    let mut b = 0
+    let mut j = 0
+    while j < 30000000:
+        b = (b + j) % 1000003
+        j += 1
+    let _x = b
+
+def main() -> Int:
+    let mut idx_service = -1
+    unsafe:
+        idx_service = actt_enregistrer(service_connexion)
+    if idx_service < 0:
+        dit("enregistrement du service impossible\n")
+        return 2
+    let port = entier_ou(argument(1, "18961"), 18961)
+    let maximum = entier_ou(argument(2, "1"), 1)
+    match net.demander_capacite():
+        Err(e):
+            dit(concat("capacite refusee: ", concat(net.nom_erreur(e), "\n")))
+            return 1
+        Ok(cap):
+            match net.ecouter(cap, port):
+                Err(e):
+                    dit(concat("ecoute impossible: ", concat(net.nom_erreur(e), "\n")))
+                    return 1
+                Ok(serveur):
+                    let p = taches.creer(4, 8)
+                    if p < 0:
+                        dit("portee de taches impossible\n")
+                        net.fermer_serveur(serveur)
+                        return 1
+                    dit(concat("EN_ECOUTE ", concat(to_string(port), "\n")))
+                    let mut soumis = 0
+                    let mut refus = 0
+                    let mut en_panne = false
+                    while soumis < maximum and not en_panne:
+                        match net.accepter(serveur):
+                            Ok(c):
+                                match taches.soumettre(p, idx_service, c.id):
+                                    Ok(_):
+                                        soumis += 1
+                                    Err(e):
+                                        if taches.est_pleine(e):
+                                            refuser(c)
+                                            refus += 1
+                                        else:
+                                            dit(concat("soumission impossible: ", concat(taches.nom_erreur(e), "\n")))
+                                            net.fermer_connexion(c)
+                                            en_panne = true
+                            Err(e):
+                                dit(concat("acceptation impossible: ", concat(net.nom_erreur(e), "\n")))
+                                en_panne = true
+                    let _f = taches.fermer(p)
+                    let n_traites = taches.traites(p)
+                    let n_echecs = taches.echecs(p)
+                    let n_rejetes = taches.rejetes(p)
+                    let n_actifs = taches.fils_actifs(p)
+                    let mut n_systeme = taches.fils_systeme()
+                    let mut scrut = 0
+                    while n_systeme > 1 and scrut < 50:
+                        attendre_un_peu()
+                        scrut += 1
+                        n_systeme = taches.fils_systeme()
+                    net.fermer_serveur(serveur)
+                    dit(concat("ARRET_PROPRE requetes=", concat(to_string(n_traites), "\n")))
+                    dit(concat("STATS traites=", concat(to_string(n_traites), concat(" echecs=", concat(to_string(n_echecs), concat(" rejetes=", concat(to_string(n_rejetes), concat(" refus=", concat(to_string(refus), "\n")))))))))
+                    dit(concat("FILS actifs=", concat(to_string(n_actifs), concat(" systeme=", concat(to_string(n_systeme), "\n")))))
+                    if en_panne or n_echecs > 0 or n_actifs != 0:
+                        return 1
+                    return 0
+```
+
+Sortie réelle (le pilote, puis le journal du serveur) :
+
+```
+GET / -> 200, corps identique : oui
+GET /style.css -> 200, corps identique : oui
+GET /absent -> 404
+GET / (encore) -> 200, corps identique : oui
+--- journal du serveur ---
+EN_ECOUTE 18961
+GET / 200 164
+GET /style.css 200 57
+GET /absent 404 0
+GET / 200 164
+ARRET_PROPRE requetes=4
+STATS traites=4 echecs=0 rejetes=0 refus=0
+FILS actifs=0 systeme=1
+```
+
+Après la fermeture de la portée : `traites=4`, aucun échec,
+aucun rejet, et **zéro fil survivant** — le compteur du moteur
+dit 0, et le compteur du processus, lu de l'extérieur, est
+revenu à 1 (le seul fil principal).
+
+## 11. Erreurs, bornes et garanties
+
+**Bornes nommées (D-NET-05), constantes dans les modules :**
+en-têtes ≤ 16 Ko (`limite_entetes()`), corps ≤ 1 Mo
+(`limite_corps()`), délais socket de 10 s (connexion, lecture,
+écriture, côté aide C), table de poignées de l'aide C bornée,
+boîtes aux lettres et files de tâches bornées et nommées à la
+création. Toute entrée qui dépasse une borne devient un `Err`
+ou une réponse d'erreur (400), jamais un arrêt.
+
+**Ce qui est garanti :**
+
+- à requêtes égales en séquentiel, la v1 rend les **mêmes
+  réponses à l'octet près** que la v0 (porte V1-1 : corpus de
+  12 cas comparés en réponses brutes) ;
+- l'ordre des messages d'un même expéditeur vers un même acteur
+  est l'ordre de traitement ; l'état d'un acteur évolue de façon
+  déterministe à suite de messages égale (A-05) ;
+- une portée fermée ne laisse **aucun fil survivant** (portes
+  T5 et V1-5, double comptage moteur et `/proc`) ;
+- aucun échec de l'aide C ne termine le processus : tout revient
+  en code, converti en `NetErreur` côté TOM.
+
+**Ce qui n'est pas garanti, et dit :** l'entrelacement des
+messages d'expéditeurs différents (acteurs) et des connexions
+(v1) dépend de l'arrivée réelle. Les programmes qui exigent le
+déterminisme complet (D-PAR-07, les moteurs d'échecs)
+n'utilisent ni les acteurs ni la v1 pour leur cœur :
+`std.parallel` et la v0 séquentielle restent leurs voies.
+
+## 12. Les limites écrites
+
+1. **Pas de TLS, IPv4 seulement.** Écoute éprouvée sur
+   127.0.0.1 ; adresse paramétrable par `ecouter_sur`, non
+   éprouvée au-delà du local. Client : IPv4 seulement (indice
+   `AF_INET` à `getaddrinfo`) ; noms d'hôte éprouvés sur
+   `localhost` uniquement, aucun nom externe testé.
+2. **`chunked` refusé.** Une réponse en
+   `Transfer-Encoding: chunked` rend `Err(EncodageNonGere)`
+   côté client ; le serveur ne le produit pas. Pas de
+   keep-alive : HTTP/1.0, `Connection: close`, une connexion
+   par requête.
+3. **Compteurs de références non atomiques — la discipline qui
+   s'ensuit.** Le runtime TOM compte les références par
+   incréments/décréments **non atomiques** (vérifié dans
+   `tom_runtime.h`). La v1 est donc sûre **par discipline, pas
+   par mécanisme** : les littéraux sont immortels (compteur
+   jamais écrit), et chaque acteur de service ne touche que des
+   valeurs qu'il a créées (sa requête, sa réponse, ses
+   tampons) — aucun objet du tas n'est partagé entre fils. Le
+   journal passe par `stdout_write` (un appel = un `fwrite`,
+   verrouillé par la bibliothèque C) : les lignes restent
+   entières. Une future syntaxe d'acteurs au niveau du langage
+   devra trancher ce point dans le runtime ; la bibliothèque ne
+   peut pas le régler à la place du langage.
+4. **Acteur de tâche ≠ acteur à messages.** Pas de file de
+   messages, pas d'état persistant entre naissances, pas de
+   supervision A-06 pour les tâches : une tâche qui échoue est
+   comptée (`echecs`), pas redémarrée. Le moteur à messages
+   reste la voie pour les traitements purs en `Int`.
+5. **Handlers à messages en `Int` seulement** (limite du patron
+   d'enregistrement, A-08) : état < 2³¹, message d'envoi < 2²⁰,
+   destinataire < 256, au plus un envoi par message traité (un
+   handler qui doit émettre plusieurs messages s'envoie un
+   message à lui-même pour continuer). Lever cette limite est la
+   marche D-PAR-11 (construction encapsulant un callback
+   générique), pas un contournement.
+6. **L'acceptation reste séquentielle** (v1) : un seul acteur
+   d'écoute accepte et confie ; seul le service est concurrent.
+   Et le délai socket de 10 s borne aussi la nuisance : 24
+   clients muets peuvent tenir la borne de la v1 pendant ~10 s
+   (déni de service élémentaire, hors périmètre, mais dit).
+7. **Détails assumés.** La raison du 503 est générique
+   (`HTTP/1.0 503 Error` : `raison()` du module `http` ne connaît
+   que 200/400/404/405 — le code est exact). La fuite connue du
+   backend C11 sur `array_push` (~12 Mo par recréation de table,
+   défaut déjà consigné du compilateur) n'a produit aucun effet
+   mesurable sur 100 puis 200 requêtes ; un service de longue
+   durée n'est pas éprouvé. Windows non éprouvé (aides POSIX
+   seulement, D-NET-10).
+
+## 13. Compiler les exemples de ce chapitre
+
+Les sources des modules et des exemples sont fournies avec ce
+chapitre dans le paquet `EXEMPLES/net/` du kit : les modules et
+les aides C à la racine du paquet, les six programmes
+`ex1_*.tom` à `ex6_*.tom` dans `EXEMPLES/net/exemples/`, avec
+leurs pilotes et le site témoin (`exemples/site/`), et un script
+qui fait tout :
+
+```sh
+cd EXEMPLES/net/exemples
+./verifier.sh
+```
+
+Le script copie chaque exemple avec les modules dont il a besoin
+dans un dossier de construction (`.build/`, recréé à chaque
+run), compile les aides C (`cc -std=c11 -O2 -pthread`), compile
+les programmes avec tomc 2.0.0 (`tomc build … --link …`), les
+exécute — serveurs en local, ports hauts, mode borné, arrêt
+propre — et compare chaque sortie à son fichier
+`.attendu.txt`. La variable `TOMC` permet de pointer un autre
+compilateur. À la main, les constructions sont celles des
+marches, par exemple pour le serveur de l'exemple B :
+
+```sh
+cp ../net.tom ../http.tom ../net_aide.c ex2_mini_serveur.tom un-dossier/
+cd un-dossier
+tomc build ex2_mini_serveur.tom -o serveur --link net_aide.c
+./serveur ../site 18941 4
+```
+
+## 14. Les chiffres des marches
+
+Mesures des rapports de marche du 30 décembre 2026, prises sur
+une machine virtuelle partagée (~1,5 CPU effectif) — les comptes
+sont les faits, les durées sont indicatives :
+
+- **Marche 1 (v0)** : `tomc test` 20 PASS, 0 FAIL ; `GET /` sur
+  la sortie d'Atlas statique : 200, 1 240 octets, empreinte
+  identique au fichier ; 100 requêtes enchaînées sans échec,
+  pic mémoire ≈ +430 Ko entre petits lots et le lot de 100 (pas
+  de fuite franche à cette échelle ; `ru_maxrss` donne un pic
+  par processus, pas une courbe).
+- **Marche 2 (client)** : `tomc test` 13 PASS, 0 FAIL ; PNG réel
+  de 145 638 octets servi par le serveur TOM et récupéré par le
+  client TOM, empreinte identique dans les deux sens (la réserve
+  du témoin texte de la marche 1 est fermée) ; port fermé →
+  `Err(Refusee)`, réponse absurde → `Err(Malformee)`, aucun code
+  101 observé.
+- **Acteurs 0** : portes T1 à T6, 6/6 — ping-pong 10 000 messages
+  (5 000 + 5 000, zéro perdu) ; isolation (victime morte à 12,
+  témoin intact à 100, 2 restants comptés ; en mode redémarrage :
+  victime à 24, zéro perdu) ; boîte 16, 2 000 messages, zéro
+  perte ; compteur 4 × 2 500 = 10 000, trois exécutions
+  identiques ; zéro fil survivant après portée.
+- **Marche v1** : portes V1-0 à V1-6, deux exécutions complètes
+  « TOUTES PASS » — réponses égales à l'octet près à la v0 sur le
+  corpus de 12 cas ; client lent à 3,00 s pendant que 5 clients
+  normaux sont servis (le dernier fini 2,22 s / 2,30 s avant la
+  fin du lent) ; 10 clients simultanés, 10 fichiers, chacun à
+  l'octet près ; 200 requêtes (100 séquentielles + 100
+  concurrentes), 0 échec, mémoire sans croissance mesurable,
+  zéro fil survivant ; borne pleine → refus 503 propre, puis
+  service normal repris.
+
+## 15. Statut de ce chapitre
+
+Ce chapitre a été **intégré au kit d'apprentissage le
+31 décembre 2026**, sur la décision de Thomas, avec le paquet
+`EXEMPLES/net/` (modules, aides C canonisées de la marche v1,
+programmes de référence, tests et exemples vérifiés). Il reste
+ce qu'il a toujours été : le chapitre d'une **bibliothèque
+ajoutée**, pas du langage TOM 1.6 d'origine — `std.net` et les
+acteurs s'utilisent en copiant les modules depuis
+`EXEMPLES/net/`, pas par un `import std.net`, qui n'existe pas.
+La provenance de chaque fichier du paquet (source de vérité par
+marche, empreintes SHA-256) est consignée dans
+`EXEMPLES/net/LISEZMOI.md` ; le rapport d'intégration, avec le
+rejeu complet des portes contre le paquet, est conservé avec
+les dossiers des marches.
