@@ -71,6 +71,7 @@ bb7:
     store %s2, %t26
     br -> bb8
 bb8:
+    release %t21 : String
     %t30 = const "mot" : String
     %t31 = make.variant <Option[String]>, Some(%t30) : Option[String]
     retain %t31 : Option[String]
@@ -101,6 +102,7 @@ bb11:
     release %t41 : String
     br -> bb12
 bb12:
+    release %t32 : Option[String]
     %t47 = const 5 : Int
     %t48 = const 6 : Int
     %t49 = make.struct @user__i008_motifs__p(%t47, %t48) : I008_motifs.P

@@ -1,0 +1,865 @@
+def cache(x: Int) -> Int:
+    let mut i = 0
+    let mut r = x
+    while i < arg_count():
+        r = r
+        i = i + 1
+    return r
+
+def cacheu(x: UInt) -> UInt:
+    let mut i = 0
+    let mut r = x
+    while i < arg_count():
+        i = i + 1
+    return r
+
+def d0(x: Int) -> Int:
+    return x / 1
+def m0(x: Int) -> Int:
+    return x % 1
+def nd0(x: Int) -> Int:
+    return x / (-1)
+def nm0(x: Int) -> Int:
+    return x % (-1)
+def du0(x: UInt) -> UInt:
+    return x / 1
+def mu0(x: UInt) -> UInt:
+    return x % 1
+def pm0(x: UInt) -> UInt:
+    return (x % 1000003) / 1 + (x % 77777) % 1
+
+def d1(x: Int) -> Int:
+    return x / 2
+def m1(x: Int) -> Int:
+    return x % 2
+def nd1(x: Int) -> Int:
+    return x / (-2)
+def nm1(x: Int) -> Int:
+    return x % (-2)
+def du1(x: UInt) -> UInt:
+    return x / 2
+def mu1(x: UInt) -> UInt:
+    return x % 2
+def pm1(x: UInt) -> UInt:
+    return (x % 1000003) / 2 + (x % 77777) % 2
+
+def d2(x: Int) -> Int:
+    return x / 3
+def m2(x: Int) -> Int:
+    return x % 3
+def nd2(x: Int) -> Int:
+    return x / (-3)
+def nm2(x: Int) -> Int:
+    return x % (-3)
+def du2(x: UInt) -> UInt:
+    return x / 3
+def mu2(x: UInt) -> UInt:
+    return x % 3
+def pm2(x: UInt) -> UInt:
+    return (x % 1000003) / 3 + (x % 77777) % 3
+
+def d3(x: Int) -> Int:
+    return x / 5
+def m3(x: Int) -> Int:
+    return x % 5
+def nd3(x: Int) -> Int:
+    return x / (-5)
+def nm3(x: Int) -> Int:
+    return x % (-5)
+def du3(x: UInt) -> UInt:
+    return x / 5
+def mu3(x: UInt) -> UInt:
+    return x % 5
+def pm3(x: UInt) -> UInt:
+    return (x % 1000003) / 5 + (x % 77777) % 5
+
+def d4(x: Int) -> Int:
+    return x / 6
+def m4(x: Int) -> Int:
+    return x % 6
+def nd4(x: Int) -> Int:
+    return x / (-6)
+def nm4(x: Int) -> Int:
+    return x % (-6)
+def du4(x: UInt) -> UInt:
+    return x / 6
+def mu4(x: UInt) -> UInt:
+    return x % 6
+def pm4(x: UInt) -> UInt:
+    return (x % 1000003) / 6 + (x % 77777) % 6
+
+def d5(x: Int) -> Int:
+    return x / 7
+def m5(x: Int) -> Int:
+    return x % 7
+def nd5(x: Int) -> Int:
+    return x / (-7)
+def nm5(x: Int) -> Int:
+    return x % (-7)
+def du5(x: UInt) -> UInt:
+    return x / 7
+def mu5(x: UInt) -> UInt:
+    return x % 7
+def pm5(x: UInt) -> UInt:
+    return (x % 1000003) / 7 + (x % 77777) % 7
+
+def d6(x: Int) -> Int:
+    return x / 8
+def m6(x: Int) -> Int:
+    return x % 8
+def nd6(x: Int) -> Int:
+    return x / (-8)
+def nm6(x: Int) -> Int:
+    return x % (-8)
+def du6(x: UInt) -> UInt:
+    return x / 8
+def mu6(x: UInt) -> UInt:
+    return x % 8
+def pm6(x: UInt) -> UInt:
+    return (x % 1000003) / 8 + (x % 77777) % 8
+
+def d7(x: Int) -> Int:
+    return x / 9
+def m7(x: Int) -> Int:
+    return x % 9
+def nd7(x: Int) -> Int:
+    return x / (-9)
+def nm7(x: Int) -> Int:
+    return x % (-9)
+def du7(x: UInt) -> UInt:
+    return x / 9
+def mu7(x: UInt) -> UInt:
+    return x % 9
+def pm7(x: UInt) -> UInt:
+    return (x % 1000003) / 9 + (x % 77777) % 9
+
+def d8(x: Int) -> Int:
+    return x / 10
+def m8(x: Int) -> Int:
+    return x % 10
+def nd8(x: Int) -> Int:
+    return x / (-10)
+def nm8(x: Int) -> Int:
+    return x % (-10)
+def du8(x: UInt) -> UInt:
+    return x / 10
+def mu8(x: UInt) -> UInt:
+    return x % 10
+def pm8(x: UInt) -> UInt:
+    return (x % 1000003) / 10 + (x % 77777) % 10
+
+def d9(x: Int) -> Int:
+    return x / 12
+def m9(x: Int) -> Int:
+    return x % 12
+def nd9(x: Int) -> Int:
+    return x / (-12)
+def nm9(x: Int) -> Int:
+    return x % (-12)
+def du9(x: UInt) -> UInt:
+    return x / 12
+def mu9(x: UInt) -> UInt:
+    return x % 12
+def pm9(x: UInt) -> UInt:
+    return (x % 1000003) / 12 + (x % 77777) % 12
+
+def d10(x: Int) -> Int:
+    return x / 25
+def m10(x: Int) -> Int:
+    return x % 25
+def nd10(x: Int) -> Int:
+    return x / (-25)
+def nm10(x: Int) -> Int:
+    return x % (-25)
+def du10(x: UInt) -> UInt:
+    return x / 25
+def mu10(x: UInt) -> UInt:
+    return x % 25
+def pm10(x: UInt) -> UInt:
+    return (x % 1000003) / 25 + (x % 77777) % 25
+
+def d11(x: Int) -> Int:
+    return x / 64
+def m11(x: Int) -> Int:
+    return x % 64
+def nd11(x: Int) -> Int:
+    return x / (-64)
+def nm11(x: Int) -> Int:
+    return x % (-64)
+def du11(x: UInt) -> UInt:
+    return x / 64
+def mu11(x: UInt) -> UInt:
+    return x % 64
+def pm11(x: UInt) -> UInt:
+    return (x % 1000003) / 64 + (x % 77777) % 64
+
+def d12(x: Int) -> Int:
+    return x / 100
+def m12(x: Int) -> Int:
+    return x % 100
+def nd12(x: Int) -> Int:
+    return x / (-100)
+def nm12(x: Int) -> Int:
+    return x % (-100)
+def du12(x: UInt) -> UInt:
+    return x / 100
+def mu12(x: UInt) -> UInt:
+    return x % 100
+def pm12(x: UInt) -> UInt:
+    return (x % 1000003) / 100 + (x % 77777) % 100
+
+def d13(x: Int) -> Int:
+    return x / 125
+def m13(x: Int) -> Int:
+    return x % 125
+def nd13(x: Int) -> Int:
+    return x / (-125)
+def nm13(x: Int) -> Int:
+    return x % (-125)
+def du13(x: UInt) -> UInt:
+    return x / 125
+def mu13(x: UInt) -> UInt:
+    return x % 125
+def pm13(x: UInt) -> UInt:
+    return (x % 1000003) / 125 + (x % 77777) % 125
+
+def d14(x: Int) -> Int:
+    return x / 641
+def m14(x: Int) -> Int:
+    return x % 641
+def nd14(x: Int) -> Int:
+    return x / (-641)
+def nm14(x: Int) -> Int:
+    return x % (-641)
+def du14(x: UInt) -> UInt:
+    return x / 641
+def mu14(x: UInt) -> UInt:
+    return x % 641
+def pm14(x: UInt) -> UInt:
+    return (x % 1000003) / 641 + (x % 77777) % 641
+
+def d15(x: Int) -> Int:
+    return x / 1000
+def m15(x: Int) -> Int:
+    return x % 1000
+def nd15(x: Int) -> Int:
+    return x / (-1000)
+def nm15(x: Int) -> Int:
+    return x % (-1000)
+def du15(x: UInt) -> UInt:
+    return x / 1000
+def mu15(x: UInt) -> UInt:
+    return x % 1000
+def pm15(x: UInt) -> UInt:
+    return (x % 1000003) / 1000 + (x % 77777) % 1000
+
+def d16(x: Int) -> Int:
+    return x / 1024
+def m16(x: Int) -> Int:
+    return x % 1024
+def nd16(x: Int) -> Int:
+    return x / (-1024)
+def nm16(x: Int) -> Int:
+    return x % (-1024)
+def du16(x: UInt) -> UInt:
+    return x / 1024
+def mu16(x: UInt) -> UInt:
+    return x % 1024
+def pm16(x: UInt) -> UInt:
+    return (x % 1000003) / 1024 + (x % 77777) % 1024
+
+def d17(x: Int) -> Int:
+    return x / 4096
+def m17(x: Int) -> Int:
+    return x % 4096
+def nd17(x: Int) -> Int:
+    return x / (-4096)
+def nm17(x: Int) -> Int:
+    return x % (-4096)
+def du17(x: UInt) -> UInt:
+    return x / 4096
+def mu17(x: UInt) -> UInt:
+    return x % 4096
+def pm17(x: UInt) -> UInt:
+    return (x % 1000003) / 4096 + (x % 77777) % 4096
+
+def d18(x: Int) -> Int:
+    return x / 65535
+def m18(x: Int) -> Int:
+    return x % 65535
+def nd18(x: Int) -> Int:
+    return x / (-65535)
+def nm18(x: Int) -> Int:
+    return x % (-65535)
+def du18(x: UInt) -> UInt:
+    return x / 65535
+def mu18(x: UInt) -> UInt:
+    return x % 65535
+def pm18(x: UInt) -> UInt:
+    return (x % 1000003) / 65535 + (x % 77777) % 65535
+
+def d19(x: Int) -> Int:
+    return x / 65536
+def m19(x: Int) -> Int:
+    return x % 65536
+def nd19(x: Int) -> Int:
+    return x / (-65536)
+def nm19(x: Int) -> Int:
+    return x % (-65536)
+def du19(x: UInt) -> UInt:
+    return x / 65536
+def mu19(x: UInt) -> UInt:
+    return x % 65536
+def pm19(x: UInt) -> UInt:
+    return (x % 1000003) / 65536 + (x % 77777) % 65536
+
+def d20(x: Int) -> Int:
+    return x / 65537
+def m20(x: Int) -> Int:
+    return x % 65537
+def nd20(x: Int) -> Int:
+    return x / (-65537)
+def nm20(x: Int) -> Int:
+    return x % (-65537)
+def du20(x: UInt) -> UInt:
+    return x / 65537
+def mu20(x: UInt) -> UInt:
+    return x % 65537
+def pm20(x: UInt) -> UInt:
+    return (x % 1000003) / 65537 + (x % 77777) % 65537
+
+def d21(x: Int) -> Int:
+    return x / 1000000
+def m21(x: Int) -> Int:
+    return x % 1000000
+def nd21(x: Int) -> Int:
+    return x / (-1000000)
+def nm21(x: Int) -> Int:
+    return x % (-1000000)
+def du21(x: UInt) -> UInt:
+    return x / 1000000
+def mu21(x: UInt) -> UInt:
+    return x % 1000000
+def pm21(x: UInt) -> UInt:
+    return (x % 1000003) / 1000000 + (x % 77777) % 1000000
+
+def d22(x: Int) -> Int:
+    return x / 2147483647
+def m22(x: Int) -> Int:
+    return x % 2147483647
+def nd22(x: Int) -> Int:
+    return x / (-2147483647)
+def nm22(x: Int) -> Int:
+    return x % (-2147483647)
+def du22(x: UInt) -> UInt:
+    return x / 2147483647
+def mu22(x: UInt) -> UInt:
+    return x % 2147483647
+def pm22(x: UInt) -> UInt:
+    return (x % 1000003) / 2147483647 + (x % 77777) % 2147483647
+
+def d23(x: Int) -> Int:
+    return x / 2147483648
+def m23(x: Int) -> Int:
+    return x % 2147483648
+def nd23(x: Int) -> Int:
+    return x / (-2147483648)
+def nm23(x: Int) -> Int:
+    return x % (-2147483648)
+def du23(x: UInt) -> UInt:
+    return x / 2147483648
+def mu23(x: UInt) -> UInt:
+    return x % 2147483648
+def pm23(x: UInt) -> UInt:
+    return (x % 1000003) / 2147483648 + (x % 77777) % 2147483648
+
+def d24(x: Int) -> Int:
+    return x / 4294967295
+def m24(x: Int) -> Int:
+    return x % 4294967295
+def nd24(x: Int) -> Int:
+    return x / (-4294967295)
+def nm24(x: Int) -> Int:
+    return x % (-4294967295)
+def du24(x: UInt) -> UInt:
+    return x / 4294967295
+def mu24(x: UInt) -> UInt:
+    return x % 4294967295
+def pm24(x: UInt) -> UInt:
+    return (x % 1000003) / 4294967295 + (x % 77777) % 4294967295
+
+def d25(x: Int) -> Int:
+    return x / 4294967296
+def m25(x: Int) -> Int:
+    return x % 4294967296
+def nd25(x: Int) -> Int:
+    return x / (-4294967296)
+def nm25(x: Int) -> Int:
+    return x % (-4294967296)
+def du25(x: UInt) -> UInt:
+    return x / 4294967296
+def mu25(x: UInt) -> UInt:
+    return x % 4294967296
+def pm25(x: UInt) -> UInt:
+    return (x % 1000003) / 4294967296 + (x % 77777) % 4294967296
+
+def d26(x: Int) -> Int:
+    return x / 4294967297
+def m26(x: Int) -> Int:
+    return x % 4294967297
+def nd26(x: Int) -> Int:
+    return x / (-4294967297)
+def nm26(x: Int) -> Int:
+    return x % (-4294967297)
+def du26(x: UInt) -> UInt:
+    return x / 4294967297
+def mu26(x: UInt) -> UInt:
+    return x % 4294967297
+def pm26(x: UInt) -> UInt:
+    return (x % 1000003) / 4294967297 + (x % 77777) % 4294967297
+
+def d27(x: Int) -> Int:
+    return x / 1000000000000
+def m27(x: Int) -> Int:
+    return x % 1000000000000
+def nd27(x: Int) -> Int:
+    return x / (-1000000000000)
+def nm27(x: Int) -> Int:
+    return x % (-1000000000000)
+def du27(x: UInt) -> UInt:
+    return x / 1000000000000
+def mu27(x: UInt) -> UInt:
+    return x % 1000000000000
+def pm27(x: UInt) -> UInt:
+    return (x % 1000003) / 1000000000000 + (x % 77777) % 1000000000000
+
+def d28(x: Int) -> Int:
+    return x / 4611686018427387904
+def m28(x: Int) -> Int:
+    return x % 4611686018427387904
+def nd28(x: Int) -> Int:
+    return x / (-4611686018427387904)
+def nm28(x: Int) -> Int:
+    return x % (-4611686018427387904)
+def du28(x: UInt) -> UInt:
+    return x / 4611686018427387904
+def mu28(x: UInt) -> UInt:
+    return x % 4611686018427387904
+def pm28(x: UInt) -> UInt:
+    return (x % 1000003) / 4611686018427387904 + (x % 77777) % 4611686018427387904
+
+def d29(x: Int) -> Int:
+    return x / 4611686018427387905
+def m29(x: Int) -> Int:
+    return x % 4611686018427387905
+def nd29(x: Int) -> Int:
+    return x / (-4611686018427387905)
+def nm29(x: Int) -> Int:
+    return x % (-4611686018427387905)
+def du29(x: UInt) -> UInt:
+    return x / 4611686018427387905
+def mu29(x: UInt) -> UInt:
+    return x % 4611686018427387905
+def pm29(x: UInt) -> UInt:
+    return (x % 1000003) / 4611686018427387905 + (x % 77777) % 4611686018427387905
+
+def d30(x: Int) -> Int:
+    return x / 9223372036854775807
+def m30(x: Int) -> Int:
+    return x % 9223372036854775807
+def nd30(x: Int) -> Int:
+    return x / (-9223372036854775807)
+def nm30(x: Int) -> Int:
+    return x % (-9223372036854775807)
+def du30(x: UInt) -> UInt:
+    return x / 9223372036854775807
+def mu30(x: UInt) -> UInt:
+    return x % 9223372036854775807
+def pm30(x: UInt) -> UInt:
+    return (x % 1000003) / 9223372036854775807 + (x % 77777) % 9223372036854775807
+
+def ligne(t: String, v: Int) -> Unit:
+    let _r = stdout_write(concat(t, concat(to_string(v), "\n")))
+def ligneu(t: String, v: UInt) -> Unit:
+    let _r = stdout_write(concat(t, concat(uint_to_string(v), "\n")))
+
+def main() -> Int:
+    let vs = [0, 1, 2, 3, 5, 7, 8, 9, 10, 63, 64, 99, 100, 101, 127, 128, 255, 256, 2147483647, 2147483648, 4294967295, 4294967296, 4611686018427387903, 4611686018427387904, 9223372036854775806, 9223372036854775807, 812845946937, 6670567, 29609257364458, 259612098661534, 13009478383, 833179165, 1496433445277133366, 14, 231, 7869672, 27436496959006120, 17617845895, 859, 57441823464098, 47730, 441410671957101725, 5355428, 40496375386967, 316, 139349508222, 0, 49005069488906666, 12674, 15730, 8046541377736380761, 592, 2016365, 4417, 90177226452388932, 2976]
+    let mut i = 0
+    while i < array_len[Int](vs):
+        let x = cache(vs[i])
+        let y = 0 - x
+        let u = cacheu(int_to_uint(x))
+        let w = u + u
+        ligne("d0 ", d0(x))
+        ligne("d0- ", d0(y))
+        ligne("m0 ", m0(x))
+        ligne("m0- ", m0(y))
+        ligne("nd0 ", nd0(x))
+        ligne("nm0- ", nm0(y))
+        ligneu("du0 ", du0(w))
+        ligneu("mu0 ", mu0(w))
+        ligneu("pm0 ", pm0(w))
+        ligne("d1 ", d1(x))
+        ligne("d1- ", d1(y))
+        ligne("m1 ", m1(x))
+        ligne("m1- ", m1(y))
+        ligne("nd1 ", nd1(x))
+        ligne("nm1- ", nm1(y))
+        ligneu("du1 ", du1(w))
+        ligneu("mu1 ", mu1(w))
+        ligneu("pm1 ", pm1(w))
+        ligne("d2 ", d2(x))
+        ligne("d2- ", d2(y))
+        ligne("m2 ", m2(x))
+        ligne("m2- ", m2(y))
+        ligne("nd2 ", nd2(x))
+        ligne("nm2- ", nm2(y))
+        ligneu("du2 ", du2(w))
+        ligneu("mu2 ", mu2(w))
+        ligneu("pm2 ", pm2(w))
+        ligne("d3 ", d3(x))
+        ligne("d3- ", d3(y))
+        ligne("m3 ", m3(x))
+        ligne("m3- ", m3(y))
+        ligne("nd3 ", nd3(x))
+        ligne("nm3- ", nm3(y))
+        ligneu("du3 ", du3(w))
+        ligneu("mu3 ", mu3(w))
+        ligneu("pm3 ", pm3(w))
+        ligne("d4 ", d4(x))
+        ligne("d4- ", d4(y))
+        ligne("m4 ", m4(x))
+        ligne("m4- ", m4(y))
+        ligne("nd4 ", nd4(x))
+        ligne("nm4- ", nm4(y))
+        ligneu("du4 ", du4(w))
+        ligneu("mu4 ", mu4(w))
+        ligneu("pm4 ", pm4(w))
+        ligne("d5 ", d5(x))
+        ligne("d5- ", d5(y))
+        ligne("m5 ", m5(x))
+        ligne("m5- ", m5(y))
+        ligne("nd5 ", nd5(x))
+        ligne("nm5- ", nm5(y))
+        ligneu("du5 ", du5(w))
+        ligneu("mu5 ", mu5(w))
+        ligneu("pm5 ", pm5(w))
+        ligne("d6 ", d6(x))
+        ligne("d6- ", d6(y))
+        ligne("m6 ", m6(x))
+        ligne("m6- ", m6(y))
+        ligne("nd6 ", nd6(x))
+        ligne("nm6- ", nm6(y))
+        ligneu("du6 ", du6(w))
+        ligneu("mu6 ", mu6(w))
+        ligneu("pm6 ", pm6(w))
+        ligne("d7 ", d7(x))
+        ligne("d7- ", d7(y))
+        ligne("m7 ", m7(x))
+        ligne("m7- ", m7(y))
+        ligne("nd7 ", nd7(x))
+        ligne("nm7- ", nm7(y))
+        ligneu("du7 ", du7(w))
+        ligneu("mu7 ", mu7(w))
+        ligneu("pm7 ", pm7(w))
+        ligne("d8 ", d8(x))
+        ligne("d8- ", d8(y))
+        ligne("m8 ", m8(x))
+        ligne("m8- ", m8(y))
+        ligne("nd8 ", nd8(x))
+        ligne("nm8- ", nm8(y))
+        ligneu("du8 ", du8(w))
+        ligneu("mu8 ", mu8(w))
+        ligneu("pm8 ", pm8(w))
+        ligne("d9 ", d9(x))
+        ligne("d9- ", d9(y))
+        ligne("m9 ", m9(x))
+        ligne("m9- ", m9(y))
+        ligne("nd9 ", nd9(x))
+        ligne("nm9- ", nm9(y))
+        ligneu("du9 ", du9(w))
+        ligneu("mu9 ", mu9(w))
+        ligneu("pm9 ", pm9(w))
+        ligne("d10 ", d10(x))
+        ligne("d10- ", d10(y))
+        ligne("m10 ", m10(x))
+        ligne("m10- ", m10(y))
+        ligne("nd10 ", nd10(x))
+        ligne("nm10- ", nm10(y))
+        ligneu("du10 ", du10(w))
+        ligneu("mu10 ", mu10(w))
+        ligneu("pm10 ", pm10(w))
+        ligne("d11 ", d11(x))
+        ligne("d11- ", d11(y))
+        ligne("m11 ", m11(x))
+        ligne("m11- ", m11(y))
+        ligne("nd11 ", nd11(x))
+        ligne("nm11- ", nm11(y))
+        ligneu("du11 ", du11(w))
+        ligneu("mu11 ", mu11(w))
+        ligneu("pm11 ", pm11(w))
+        ligne("d12 ", d12(x))
+        ligne("d12- ", d12(y))
+        ligne("m12 ", m12(x))
+        ligne("m12- ", m12(y))
+        ligne("nd12 ", nd12(x))
+        ligne("nm12- ", nm12(y))
+        ligneu("du12 ", du12(w))
+        ligneu("mu12 ", mu12(w))
+        ligneu("pm12 ", pm12(w))
+        ligne("d13 ", d13(x))
+        ligne("d13- ", d13(y))
+        ligne("m13 ", m13(x))
+        ligne("m13- ", m13(y))
+        ligne("nd13 ", nd13(x))
+        ligne("nm13- ", nm13(y))
+        ligneu("du13 ", du13(w))
+        ligneu("mu13 ", mu13(w))
+        ligneu("pm13 ", pm13(w))
+        ligne("d14 ", d14(x))
+        ligne("d14- ", d14(y))
+        ligne("m14 ", m14(x))
+        ligne("m14- ", m14(y))
+        ligne("nd14 ", nd14(x))
+        ligne("nm14- ", nm14(y))
+        ligneu("du14 ", du14(w))
+        ligneu("mu14 ", mu14(w))
+        ligneu("pm14 ", pm14(w))
+        ligne("d15 ", d15(x))
+        ligne("d15- ", d15(y))
+        ligne("m15 ", m15(x))
+        ligne("m15- ", m15(y))
+        ligne("nd15 ", nd15(x))
+        ligne("nm15- ", nm15(y))
+        ligneu("du15 ", du15(w))
+        ligneu("mu15 ", mu15(w))
+        ligneu("pm15 ", pm15(w))
+        ligne("d16 ", d16(x))
+        ligne("d16- ", d16(y))
+        ligne("m16 ", m16(x))
+        ligne("m16- ", m16(y))
+        ligne("nd16 ", nd16(x))
+        ligne("nm16- ", nm16(y))
+        ligneu("du16 ", du16(w))
+        ligneu("mu16 ", mu16(w))
+        ligneu("pm16 ", pm16(w))
+        ligne("d17 ", d17(x))
+        ligne("d17- ", d17(y))
+        ligne("m17 ", m17(x))
+        ligne("m17- ", m17(y))
+        ligne("nd17 ", nd17(x))
+        ligne("nm17- ", nm17(y))
+        ligneu("du17 ", du17(w))
+        ligneu("mu17 ", mu17(w))
+        ligneu("pm17 ", pm17(w))
+        ligne("d18 ", d18(x))
+        ligne("d18- ", d18(y))
+        ligne("m18 ", m18(x))
+        ligne("m18- ", m18(y))
+        ligne("nd18 ", nd18(x))
+        ligne("nm18- ", nm18(y))
+        ligneu("du18 ", du18(w))
+        ligneu("mu18 ", mu18(w))
+        ligneu("pm18 ", pm18(w))
+        ligne("d19 ", d19(x))
+        ligne("d19- ", d19(y))
+        ligne("m19 ", m19(x))
+        ligne("m19- ", m19(y))
+        ligne("nd19 ", nd19(x))
+        ligne("nm19- ", nm19(y))
+        ligneu("du19 ", du19(w))
+        ligneu("mu19 ", mu19(w))
+        ligneu("pm19 ", pm19(w))
+        ligne("d20 ", d20(x))
+        ligne("d20- ", d20(y))
+        ligne("m20 ", m20(x))
+        ligne("m20- ", m20(y))
+        ligne("nd20 ", nd20(x))
+        ligne("nm20- ", nm20(y))
+        ligneu("du20 ", du20(w))
+        ligneu("mu20 ", mu20(w))
+        ligneu("pm20 ", pm20(w))
+        ligne("d21 ", d21(x))
+        ligne("d21- ", d21(y))
+        ligne("m21 ", m21(x))
+        ligne("m21- ", m21(y))
+        ligne("nd21 ", nd21(x))
+        ligne("nm21- ", nm21(y))
+        ligneu("du21 ", du21(w))
+        ligneu("mu21 ", mu21(w))
+        ligneu("pm21 ", pm21(w))
+        ligne("d22 ", d22(x))
+        ligne("d22- ", d22(y))
+        ligne("m22 ", m22(x))
+        ligne("m22- ", m22(y))
+        ligne("nd22 ", nd22(x))
+        ligne("nm22- ", nm22(y))
+        ligneu("du22 ", du22(w))
+        ligneu("mu22 ", mu22(w))
+        ligneu("pm22 ", pm22(w))
+        ligne("d23 ", d23(x))
+        ligne("d23- ", d23(y))
+        ligne("m23 ", m23(x))
+        ligne("m23- ", m23(y))
+        ligne("nd23 ", nd23(x))
+        ligne("nm23- ", nm23(y))
+        ligneu("du23 ", du23(w))
+        ligneu("mu23 ", mu23(w))
+        ligneu("pm23 ", pm23(w))
+        ligne("d24 ", d24(x))
+        ligne("d24- ", d24(y))
+        ligne("m24 ", m24(x))
+        ligne("m24- ", m24(y))
+        ligne("nd24 ", nd24(x))
+        ligne("nm24- ", nm24(y))
+        ligneu("du24 ", du24(w))
+        ligneu("mu24 ", mu24(w))
+        ligneu("pm24 ", pm24(w))
+        ligne("d25 ", d25(x))
+        ligne("d25- ", d25(y))
+        ligne("m25 ", m25(x))
+        ligne("m25- ", m25(y))
+        ligne("nd25 ", nd25(x))
+        ligne("nm25- ", nm25(y))
+        ligneu("du25 ", du25(w))
+        ligneu("mu25 ", mu25(w))
+        ligneu("pm25 ", pm25(w))
+        ligne("d26 ", d26(x))
+        ligne("d26- ", d26(y))
+        ligne("m26 ", m26(x))
+        ligne("m26- ", m26(y))
+        ligne("nd26 ", nd26(x))
+        ligne("nm26- ", nm26(y))
+        ligneu("du26 ", du26(w))
+        ligneu("mu26 ", mu26(w))
+        ligneu("pm26 ", pm26(w))
+        ligne("d27 ", d27(x))
+        ligne("d27- ", d27(y))
+        ligne("m27 ", m27(x))
+        ligne("m27- ", m27(y))
+        ligne("nd27 ", nd27(x))
+        ligne("nm27- ", nm27(y))
+        ligneu("du27 ", du27(w))
+        ligneu("mu27 ", mu27(w))
+        ligneu("pm27 ", pm27(w))
+        ligne("d28 ", d28(x))
+        ligne("d28- ", d28(y))
+        ligne("m28 ", m28(x))
+        ligne("m28- ", m28(y))
+        ligne("nd28 ", nd28(x))
+        ligne("nm28- ", nm28(y))
+        ligneu("du28 ", du28(w))
+        ligneu("mu28 ", mu28(w))
+        ligneu("pm28 ", pm28(w))
+        ligne("d29 ", d29(x))
+        ligne("d29- ", d29(y))
+        ligne("m29 ", m29(x))
+        ligne("m29- ", m29(y))
+        ligne("nd29 ", nd29(x))
+        ligne("nm29- ", nm29(y))
+        ligneu("du29 ", du29(w))
+        ligneu("mu29 ", mu29(w))
+        ligneu("pm29 ", pm29(w))
+        ligne("d30 ", d30(x))
+        ligne("d30- ", d30(y))
+        ligne("m30 ", m30(x))
+        ligne("m30- ", m30(y))
+        ligne("nd30 ", nd30(x))
+        ligne("nm30- ", nm30(y))
+        ligneu("du30 ", du30(w))
+        ligneu("mu30 ", mu30(w))
+        ligneu("pm30 ", pm30(w))
+        i = i + 1
+    let bas = cache(-9223372036854775808)
+    ligne("B1 ", d1(bas))
+    ligne("b1 ", m1(bas))
+    ligne("n1 ", nd1(bas))
+    ligne("B2 ", d2(bas))
+    ligne("b2 ", m2(bas))
+    ligne("n2 ", nd2(bas))
+    ligne("B3 ", d3(bas))
+    ligne("b3 ", m3(bas))
+    ligne("n3 ", nd3(bas))
+    ligne("B4 ", d4(bas))
+    ligne("b4 ", m4(bas))
+    ligne("n4 ", nd4(bas))
+    ligne("B5 ", d5(bas))
+    ligne("b5 ", m5(bas))
+    ligne("n5 ", nd5(bas))
+    ligne("B6 ", d6(bas))
+    ligne("b6 ", m6(bas))
+    ligne("n6 ", nd6(bas))
+    ligne("B7 ", d7(bas))
+    ligne("b7 ", m7(bas))
+    ligne("n7 ", nd7(bas))
+    ligne("B8 ", d8(bas))
+    ligne("b8 ", m8(bas))
+    ligne("n8 ", nd8(bas))
+    ligne("B9 ", d9(bas))
+    ligne("b9 ", m9(bas))
+    ligne("n9 ", nd9(bas))
+    ligne("B10 ", d10(bas))
+    ligne("b10 ", m10(bas))
+    ligne("n10 ", nd10(bas))
+    ligne("B11 ", d11(bas))
+    ligne("b11 ", m11(bas))
+    ligne("n11 ", nd11(bas))
+    ligne("B12 ", d12(bas))
+    ligne("b12 ", m12(bas))
+    ligne("n12 ", nd12(bas))
+    ligne("B13 ", d13(bas))
+    ligne("b13 ", m13(bas))
+    ligne("n13 ", nd13(bas))
+    ligne("B14 ", d14(bas))
+    ligne("b14 ", m14(bas))
+    ligne("n14 ", nd14(bas))
+    ligne("B15 ", d15(bas))
+    ligne("b15 ", m15(bas))
+    ligne("n15 ", nd15(bas))
+    ligne("B16 ", d16(bas))
+    ligne("b16 ", m16(bas))
+    ligne("n16 ", nd16(bas))
+    ligne("B17 ", d17(bas))
+    ligne("b17 ", m17(bas))
+    ligne("n17 ", nd17(bas))
+    ligne("B18 ", d18(bas))
+    ligne("b18 ", m18(bas))
+    ligne("n18 ", nd18(bas))
+    ligne("B19 ", d19(bas))
+    ligne("b19 ", m19(bas))
+    ligne("n19 ", nd19(bas))
+    ligne("B20 ", d20(bas))
+    ligne("b20 ", m20(bas))
+    ligne("n20 ", nd20(bas))
+    ligne("B21 ", d21(bas))
+    ligne("b21 ", m21(bas))
+    ligne("n21 ", nd21(bas))
+    ligne("B22 ", d22(bas))
+    ligne("b22 ", m22(bas))
+    ligne("n22 ", nd22(bas))
+    ligne("B23 ", d23(bas))
+    ligne("b23 ", m23(bas))
+    ligne("n23 ", nd23(bas))
+    ligne("B24 ", d24(bas))
+    ligne("b24 ", m24(bas))
+    ligne("n24 ", nd24(bas))
+    ligne("B25 ", d25(bas))
+    ligne("b25 ", m25(bas))
+    ligne("n25 ", nd25(bas))
+    ligne("B26 ", d26(bas))
+    ligne("b26 ", m26(bas))
+    ligne("n26 ", nd26(bas))
+    ligne("B27 ", d27(bas))
+    ligne("b27 ", m27(bas))
+    ligne("n27 ", nd27(bas))
+    ligne("B28 ", d28(bas))
+    ligne("b28 ", m28(bas))
+    ligne("n28 ", nd28(bas))
+    ligne("B29 ", d29(bas))
+    ligne("b29 ", m29(bas))
+    ligne("n29 ", nd29(bas))
+    ligne("B30 ", d30(bas))
+    ligne("b30 ", m30(bas))
+    ligne("n30 ", nd30(bas))
+    return 0

@@ -603,48 +603,75 @@ static bool dce_whitelisted(const char *rhs) {
     return false;
 }
 
-/* Occurrences du registre reg comme jeton dans text (le caractère
- * suivant ne doit pas être un chiffre : %t1 ≠ %t12). */
-static size_t reg_uses_in(const char *text, const char *reg) {
-    size_t n = 0, rl = strlen(reg);
-    const char *p = text;
-    while ((p = strstr(p, reg)) != NULL) {
-        char after = p[rl];
-        if (after < '0' || after > '9') n++;
-        p += rl;
+/* Compteurs d'usage par registre : table de hachage nom → usages. Le
+ * résultat est le même point fixe que l'élimination une à une (un compte
+ * ne fait que décroître), sans reparcourir la fonction à chaque retrait. */
+typedef struct { char *reg; size_t uses; } UseEnt;
+typedef struct { UseEnt *e; size_t cap; } UseTab;
+
+static UseEnt *use_slot(const UseTab *t, const char *reg) {
+    size_t h = 1469598103934665603u;
+    for (const char *s = reg; *s; s++) h = (h ^ (unsigned char)*s) * 1099511628211u;
+    size_t i = (h ^ (h >> 29)) & (t->cap - 1);
+    while (t->e[i].reg && strcmp(t->e[i].reg, reg)) i = (i + 1) & (t->cap - 1);
+    return &t->e[i];
+}
+
+/* Ajoute (sens = 1) ou retire (sens = -1) les usages d'une instruction.
+ * Le registre défini compte aussi : dce_function en tient compte. */
+static size_t use_count(UseTab *t, const char *text, int sens) {
+    size_t len = strlen(text), cap = 1, seen = 0;
+    for (size_t i = 0; i < len; i++) if (text[i] == '%') cap++;
+    char **regs = malloc(cap * sizeof *regs);
+    if (!regs) exit(70);
+    seen = scan_regs(text, len, regs, cap);
+    for (size_t i = 0; i < seen; i++) {
+        if (t) {
+            UseEnt *u = use_slot(t, regs[i]);
+            if (!u->reg) u->reg = xstrdup2(regs[i]);
+            if (sens > 0) u->uses++; else u->uses--;
+        }
+        free(regs[i]);
     }
-    return n;
+    free(regs);
+    return seen;
 }
 
 static void dce_function(TomIrFunc *f) {
-    bool changed = true;
-    while (changed) {
+    size_t total = 0;
+    for (size_t b = 0; b < f->nblocks; b++)
+        for (size_t j = 0; j < f->blocks[b].count; j++)
+            total += use_count(NULL, f->blocks[b].instrs[j].text, 1);
+    UseTab t = {NULL, 64};
+    while (t.cap < total * 2 + 2) t.cap *= 2;
+    t.e = calloc(t.cap, sizeof *t.e);
+    if (!t.e) exit(70);
+    for (size_t b = 0; b < f->nblocks; b++)
+        for (size_t j = 0; j < f->blocks[b].count; j++)
+            use_count(&t, f->blocks[b].instrs[j].text, 1);
+    for (bool changed = true; changed;) {
         changed = false;
-        for (size_t b = 0; b < f->nblocks && !changed; b++) {
+        for (size_t b = f->nblocks; b-- > 0;) {
             TomIrBlock *blk = &f->blocks[b];
-            for (size_t j = 0; j < blk->count; j++) {
+            for (size_t j = blk->count; j-- > 0;) {
                 size_t lhs_len = 0;
                 const char *rhs = assign_rhs(blk->instrs[j].text, &lhs_len);
                 if (!rhs || !dce_whitelisted(rhs)) continue;
                 char *lhs = xstrndup2(blk->instrs[j].text, lhs_len);
-                size_t uses = 0;
-                for (size_t b2 = 0; b2 < f->nblocks; b2++)
-                    for (size_t j2 = 0; j2 < f->blocks[b2].count; j2++) {
-                        if (b2 == b && j2 == j) continue;
-                        uses += reg_uses_in(f->blocks[b2].instrs[j2].text, lhs);
-                    }
+                size_t uses = use_slot(&t, lhs)->uses;
                 free(lhs);
-                if (uses == 0) {
-                    free(blk->instrs[j].text);
-                    memmove(&blk->instrs[j], &blk->instrs[j + 1],
-                            (blk->count - j - 1) * sizeof *blk->instrs);
-                    blk->count--;
-                    changed = true;
-                    break;
-                }
+                if (uses > 1) continue; /* 1 = sa propre définition */
+                use_count(&t, blk->instrs[j].text, -1);
+                free(blk->instrs[j].text);
+                memmove(&blk->instrs[j], &blk->instrs[j + 1],
+                        (blk->count - j - 1) * sizeof *blk->instrs);
+                blk->count--;
+                changed = true;
             }
         }
     }
+    for (size_t i = 0; i < t.cap; i++) free(t.e[i].reg);
+    free(t.e);
 }
 
 /* ------------------------------------------------------------------ */

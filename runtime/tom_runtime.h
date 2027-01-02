@@ -34,6 +34,18 @@
 #include <unistd.h>
 #endif
 
+/* Indications au compilateur C (gcc, clang) : branches d'erreur rares et
+ * hors du chemin courant, débordements lus sur le drapeau matériel. Sans
+ * elles, le code C11 pur ci-dessous s'applique, à résultat identique. */
+#if defined(__GNUC__) || defined(__clang__)
+#define TOM_RARE(x) __builtin_expect(!!(x), 0)
+#define TOM_FROID __attribute__((cold, noinline))
+#define TOM_DEBORDEMENT_MATERIEL 1
+#else
+#define TOM_RARE(x) (x)
+#define TOM_FROID
+#endif
+
 /* mkdir portable : Windows ne connaît que _mkdir(chemin), sans mode. */
 #ifdef _WIN32
 #include <direct.h>
@@ -60,7 +72,7 @@ typedef uint8_t tom_unit;
 
 /* Déclaration anticipée (tom_arr_at émet TOM-RUN-008) ; la définition
  * suit plus bas, après les types du prélude. */
-static _Noreturn void tom_rt_fail(const char *code, int line, int col, const char *fmt, ...);
+TOM_FROID static _Noreturn void tom_rt_fail(const char *code, int line, int col, const char *fmt, ...);
 
 typedef struct tom_str_hdr {
     size_t ref;
@@ -106,7 +118,7 @@ static inline tom_str tom_str_retain(tom_str s) {
 }
 
 static inline void tom_str_release(tom_str s) {
-    if (s && s->ref != TOM_REF_IMMORTAL && --s->ref == 0) free(s);
+    if (s && s->ref != TOM_REF_IMMORTAL && TOM_RARE(--s->ref == 0)) free(s);
 }
 
 /* ---- Tableaux Array[T] (0.3, DR-06) ----
@@ -146,20 +158,25 @@ static inline tom_arr tom_arr_retain(tom_arr a) {
     return a;
 }
 
-static inline void tom_arr_release(tom_arr a) {
-    if (!a || a->ref == TOM_REF_IMMORTAL || --a->ref != 0) return;
+/* Dernière référence partie : éléments relâchés, puis bloc libéré. Hors
+ * ligne, pour que tom_arr_release tienne en quelques instructions. */
+TOM_FROID static void tom_arr_free(tom_arr a) {
     if (a->release_elem)
         for (int64_t i = 0; i < a->len; i++)
             a->release_elem(a->data + (size_t)i * a->elem_size);
     free(a);
 }
 
+static inline void tom_arr_release(tom_arr a) {
+    if (!a || a->ref == TOM_REF_IMMORTAL || --a->ref != 0) return;
+    tom_arr_free(a);
+}
+
 /* Copie à l'écriture : si le tableau est partagé (compteur > 1), le
  * remplace par une copie privée (éléments partagés par retain) et
  * libère la part de l'ancien. Sinon, ne fait rien. */
-static inline void tom_arr_detach(tom_arr *slot) {
+TOM_FROID static void tom_arr_detach_copy(tom_arr *slot) {
     tom_arr a = *slot;
-    if (!a || a->ref <= 1) return;
     tom_arr n = tom_arr_new(a->cap, a->elem_size, a->retain_elem, a->release_elem);
     n->len = a->len;
     if (a->len > 0) memcpy(n->data, a->data, (size_t)a->len * a->elem_size);
@@ -168,6 +185,12 @@ static inline void tom_arr_detach(tom_arr *slot) {
             n->retain_elem(n->data + (size_t)i * n->elem_size);
     a->ref--;
     *slot = n;
+}
+
+static inline void tom_arr_detach(tom_arr *slot) {
+    tom_arr a = *slot;
+    if (!a || a->ref <= 1) return;
+    tom_arr_detach_copy(slot);
 }
 
 /* array_push : rend un NOUVEAU tableau égal à a suivi de l'élément ; a
@@ -221,7 +244,8 @@ static tom_arr tom_arr_push_owned(tom_arr a, const void *elem) {
 /* Élément vérifié : hors bornes -> TOM-RUN-008, code 101. */
 static inline void *tom_arr_at(tom_arr a, int64_t i, int l, int c) {
     int64_t len = a ? a->len : 0;
-    if (i < 0 || i >= len)
+    /* Comparaison non signée : couvre i < 0 et i >= len (len >= 0). */
+    if (TOM_RARE((uint64_t)i >= (uint64_t)len))
         tom_rt_fail("TOM-RUN-008", l, c, "indice %" PRId64 " hors bornes (longueur %" PRId64 ")",
                     i, len);
     return a->data + (size_t)i * a->elem_size;
@@ -249,10 +273,10 @@ static int tom_rt_argc;
 static char **tom_rt_argv;
 static uint64_t tom_rt_rng;
 
-static _Noreturn void tom_rt_fail(const char *code, int line, int col, const char *fmt, ...);
+TOM_FROID static _Noreturn void tom_rt_fail(const char *code, int line, int col, const char *fmt, ...);
 
 #include <stdarg.h>
-static _Noreturn void tom_rt_fail(const char *code, int line, int col, const char *fmt, ...) {
+TOM_FROID static _Noreturn void tom_rt_fail(const char *code, int line, int col, const char *fmt, ...) {
     fflush(stdout);
     fprintf(stderr, "%s:%d:%d: erreur d'exécution[%s]: ", tom_rt_file, line, col, code);
     va_list ap;
@@ -267,26 +291,44 @@ static _Noreturn void tom_rt_unreachable(int line, int col) {
     tom_rt_fail("TOM-RUN-005", line, col, "fin de fonction atteinte sans return (erreur interne)");
 }
 
-/* ---- Int : arithmétique vérifiée (C11 pur, sans extension) ---- */
+/* ---- Int : arithmétique vérifiée ----
+ * Conditions C11 pures, ou intrinsèques équivalentes quand le compilateur
+ * les offre : la multiplication vérifiée par divisions coûtait jusqu'à dix
+ * fois le produit lui-même. */
 
 static inline int64_t tom_add_i64(int64_t a, int64_t b, int l, int c) {
+#ifdef TOM_DEBORDEMENT_MATERIEL
+    int64_t r;
+    if (TOM_RARE(__builtin_add_overflow(a, b, &r)))
+#else
     if ((b > 0 && a > INT64_MAX - b) || (b < 0 && a < INT64_MIN - b))
+#endif
         tom_rt_fail("TOM-RUN-001", l, c, "dépassement de Int dans %" PRId64 " + %" PRId64, a, b);
     return a + b;
 }
 
 static inline int64_t tom_sub_i64(int64_t a, int64_t b, int l, int c) {
+#ifdef TOM_DEBORDEMENT_MATERIEL
+    int64_t r;
+    if (TOM_RARE(__builtin_sub_overflow(a, b, &r)))
+#else
     if ((b < 0 && a > INT64_MAX + b) || (b > 0 && a < INT64_MIN + b))
+#endif
         tom_rt_fail("TOM-RUN-001", l, c, "dépassement de Int dans %" PRId64 " - %" PRId64, a, b);
     return a - b;
 }
 
 static inline int64_t tom_mul_i64(int64_t a, int64_t b, int l, int c) {
     bool ovf;
+#ifdef TOM_DEBORDEMENT_MATERIEL
+    int64_t r;
+    ovf = __builtin_mul_overflow(a, b, &r);
+#else
     if (a == 0 || b == 0) ovf = false;
     else if (a > 0) ovf = b > 0 ? a > INT64_MAX / b : b < INT64_MIN / a;
     else ovf = b > 0 ? a < INT64_MIN / b : (a != 0 && b < INT64_MAX / a);
-    if (ovf)
+#endif
+    if (TOM_RARE(ovf))
         tom_rt_fail("TOM-RUN-001", l, c, "dépassement de Int dans %" PRId64 " * %" PRId64, a, b);
     return a * b;
 }
@@ -324,7 +366,12 @@ static inline uint64_t tom_sub_u64(uint64_t a, uint64_t b, int l, int c) {
 }
 
 static inline uint64_t tom_mul_u64(uint64_t a, uint64_t b, int l, int c) {
+#ifdef TOM_DEBORDEMENT_MATERIEL
+    uint64_t r;
+    if (TOM_RARE(__builtin_mul_overflow(a, b, &r)))
+#else
     if (a != 0 && b > UINT64_MAX / a)
+#endif
         tom_rt_fail("TOM-RUN-001", l, c, "dépassement de UInt dans %" PRIu64 " * %" PRIu64, a, b);
     return a * b;
 }

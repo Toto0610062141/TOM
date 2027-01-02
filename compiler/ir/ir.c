@@ -183,12 +183,37 @@ struct IrGen {
         size_t count;
     } scopes[64];
     int nscopes;
-    /* Boucles englobantes : étiquettes des blocs de sortie / reprise. */
+    /* Boucles englobantes : étiquettes des blocs de sortie / reprise,
+     * tableau figé d'un « for » — sa libération normale n'a lieu que
+     * dans le bloc de sortie de boucle, les sorties anticipées
+     * (return, propagation par « ? ») doivent la faire elles-mêmes —
+     * et première portée ouverte par la boucle, borne des
+     * libérations émises sur les arêtes break/continue. */
     struct {
         int break_blk;
         int cont_blk;
+        int arr_slot;
+        TomType arr_ty;
+        int scope_base;
     } loops[64];
     int nloops;
+    /* Scrutateurs des « match » englobants : le temporaire du
+     * scrutateur possède une référence que les bras ne libèrent pas
+     * (les liaisons de motif retiennent leurs propres charges). Elle
+     * est libérée dans le bloc de jonction du match, et par les
+     * sorties anticipées des bras (return, propagation par « ? »,
+     * break/continue) via release_match_scruts — miroir de la pile
+     * ctemp du backend C11 (gen_match). Sans cela, tout match sur une
+     * valeur fraîche (résultat d'appel : Result/Option, struct
+     * porteur de tableaux…) fuit la référence du scrutateur à chaque
+     * exécution (~16 Mo par recherche sur un moteur d'échecs dont la
+     * boucle UCI matche le Result de la recherche). */
+    struct {
+        unsigned tmp;
+        TomType type;
+        int scope_depth;
+    } scruts[64];
+    int nscruts;
     /* ZÊTA : contexte de l'exécution « run » en cours d'abaissement —
      * signature fusionnée et valeurs %tN des injections, par indice. */
     TomCtxId zeta_ctx;
@@ -1150,6 +1175,53 @@ static void release_all_live(IrGen *g) {
     for (int i = g->nscopes - 1; i >= 0; i--) scope_release(g, i);
 }
 
+/* Libère les tableaux figés des boucles « for » englobantes, de la
+ * plus interne à la plus externe. Sans cela, un return dans le corps
+ * d'une boucle fuit la référence du tableau figé à chaque appel
+ * (mesuré : ~93 octets/appel sur un tableau de 3 entiers, soit
+ * ~20 Mo par recherche sur un moteur d'échecs en natif Windows).
+ * Les compteurs sont indépendants (l'élément de boucle et les
+ * variables du corps portent leurs propres retains) : l'ordre
+ * vis-à-vis de release_all_live est donc libre. */
+static void release_loop_arrays(IrGen *g) {
+    for (int i = g->nloops - 1; i >= 0; i--)
+        if (g->loops[i].arr_slot >= 0)
+            ir_release_slot(g, g->loops[i].arr_slot, g->loops[i].arr_ty);
+}
+
+/* Libère les portées ouvertes à l'intérieur de la boucle courante
+ * (de la plus interne jusqu'à la première portée de la boucle :
+ * variable + corps pour « for », corps pour « while »). Les arêtes
+ * break/continue sautent les libérations de fin de corps émises par
+ * scope_pop sur le chemin de chute : sans cela, l'élément courant
+ * et les variables déclarées dans le corps fuient à chaque
+ * break/continue. Émission seulement — les portées restent ouvertes
+ * pour les autres chemins, qui émettent leurs propres libérations. */
+static void release_loop_scopes(IrGen *g) {
+    int base = g->loops[g->nloops - 1].scope_base;
+    for (int i = g->nscopes - 1; i >= base; i--) scope_release(g, i);
+}
+
+/* Libère les scrutateurs des « match » englobants dont la profondeur
+ * de portée dépasse « seuil » (émission seulement — les portées
+ * restent ouvertes pour les autres chemins, qui émettent leurs
+ * propres libérations, comme release_loop_scopes). Seuil -1 : tous
+ * les scrutateurs (return, propagation par « ? » — le chemin quitte
+ * la fonction). Seuil = scope_base de la boucle courante
+ * (break/continue) : un match intérieur à la boucle a été ouvert
+ * après l'enregistrement de la boucle et la poussée de ses portées
+ * de corps, sa profondeur est donc strictement supérieure à
+ * scope_base ; un match qui englobe la boucle a une profondeur
+ * inférieure ou égale et son scrutateur reste vivant après la
+ * boucle. Les compteurs sont indépendants (les liaisons de motif
+ * portent leurs propres retains) : l'ordre vis-à-vis de
+ * release_all_live est libre. */
+static void release_match_scruts(IrGen *g, int seuil) {
+    for (int i = g->nscruts - 1; i >= 0; i--)
+        if (g->scruts[i].scope_depth > seuil)
+            ir_release_val(g, g->scruts[i].type, g->scruts[i].tmp);
+}
+
 /* Emplacement d'une liaison nommée (paramètre, let, liaison de motif,
  * variable de boucle, capture) dans la fonction en cours. */
 static int slot_of_sym(IrGen *g, const TomSymbol *s) {
@@ -1639,6 +1711,13 @@ static unsigned ir_zeta_steps(IrGen *g, const TomNode *e, unsigned inval) {
             const char *nm = tom_ctx_name(dctx, i, &nl);
             int idx = tom_ctx_find(g->zeta_ctx, nm, nl);
             args[na++] = idx >= 0 ? g->zeta_vals[idx] : 0;
+            /* La zêta libère ses ressources de contexte à son retour :
+             * chaque étape consomme donc sa propre référence, et
+             * ir_run_call rend la sienne une seule fois à la fin (même
+             * discipline que zeta_leaf du backend C11 ; sans ce retain,
+             * un contexte partagé par deux étapes était libéré deux
+             * fois). */
+            if (idx >= 0) ir_retain_val(g, tom_ctx_type(dctx, i), g->zeta_vals[idx]);
         }
         char fname[640];
         unit_func_name(g, fm, decl, NULL, 0, fname, sizeof fname);
@@ -1705,6 +1784,12 @@ static unsigned ir_zeta_steps(IrGen *g, const TomNode *e, unsigned inval) {
             r0 = ir_make_variant(g, out, "Err", 3, &ev, 1, false);
         }
         ir_store(g, slot, r0);
+        /* La valeur de gauche a été consommée par l'extraction de
+         * sa charge d'erreur (retenue pour le variant) : sa propre
+         * référence est libérée ici, comme le fait le backend C11
+         * pour ses temporaires zêta. Sans cela, chaque « >>? »
+         * fuit la charge du Result/Option de gauche. */
+        ir_release_val(g, lout, l);
         ir_term(g, "br -> %s", ir_label(g, join_b));
         ir_go_block(g, ok_b);
         TomType carried = tom_type_arg(lout, 0);
@@ -1718,6 +1803,11 @@ static unsigned ir_zeta_steps(IrGen *g, const TomNode *e, unsigned inval) {
                            : ir_make_variant(g, out, is_opt ? "Some" : "Ok",
                                              is_opt ? 4 : 2, &w, 1, true);
         ir_store(g, slot, r1);
+        /* Même libération que sur la branche de court-circuit :
+         * la charge utile vit désormais par la référence de « cv »
+         * (consommée par les étapes de droite), la référence propre
+         * de la valeur de gauche est éteinte ici. */
+        ir_release_val(g, lout, l);
         ir_term(g, "br -> %s", ir_label(g, join_b));
         ir_go_block(g, join_b);
         return ir_load(g, slot, out);
@@ -1747,6 +1837,8 @@ static unsigned ir_run_call(IrGen *g, const TomNode *e) {
     g->zeta_ctx = ctx;
     memcpy(g->zeta_vals, vals, sizeof vals);
     unsigned r = ir_zeta_steps(g, e->list.items[0], in);
+    for (size_t i = 0; i < tom_ctx_count(ctx) && i < 64; i++)
+        if (vals[i]) ir_release_val(g, tom_ctx_type(ctx, i), vals[i]);
     g->zeta_ctx = save_ctx;
     memcpy(g->zeta_vals, save_vals, sizeof save_vals);
     return r;
@@ -1858,6 +1950,34 @@ static unsigned ir_extern_call(IrGen *g, const TomNode *e, const TomSymbol *s) {
     return k;
 }
 
+/* Ops fonctionnelles (0.6) dont le helper emprunte une charge de
+ * l'argument 0 dans son résultat (miroir de la discipline du backend
+ * C11, qui ne libère jamais les arguments de ces helpers) :
+ * unwrap_or_* rend la charge (ou le défaut, emprunté lui aussi) ;
+ * filter_option rend l'Option d'entrée (branche Some) ;
+ * map_result/flat_map_result rendent l'erreur d'entrée (branche Err) ;
+ * map_error_result rend la charge d'entrée (branche Ok).
+ * Le retain du temporaire d'argument est donc TRANSFÉRÉ au résultat :
+ * il faut omettre le release post-appel, sinon le résultat pendouille
+ * dès la libération du conteneur (UAF constaté : corruption du tas
+ * 0xC0000374 sur string_from_bytes + unwrap_or_result en backend
+ * natif, repro déterministe 5/5). Les autres ops (map_option,
+ * flat_map_option, map_array, flat_map_array, filter_array) rendent
+ * des valeurs fraîches : leur release post-appel reste émis. */
+static bool ir_op_borrows_arg0(TomBuiltinId b) {
+    switch (b) {
+    case TOM_B_UNWRAP_OR_OPTION:
+    case TOM_B_UNWRAP_OR_RESULT:
+    case TOM_B_FILTER_OPTION:
+    case TOM_B_MAP_RESULT:
+    case TOM_B_FLAT_MAP_RESULT:
+    case TOM_B_MAP_ERROR_RESULT:
+        return true;
+    default:
+        return false;
+    }
+}
+
 static unsigned ir_call(IrGen *g, const TomNode *e) {
     const TomNode *callee = e->a;
     const TomModule *smod = NULL;
@@ -1945,9 +2065,22 @@ static unsigned ir_call(IrGen *g, const TomNode *e) {
      * builtins (retain avant / release apres). Sans ce release, chaque
      * argument a compteur passe a un builtin fuit une reference dans
      * le backend LLVM (mesure LSan, audit 1.2). */
-    if (s->kind == TOM_SYM_BUILTIN)
-        for (size_t i = 0; i < n; i++)
+    if (s->kind == TOM_SYM_BUILTIN) {
+        /* Exception : helpers d'opérations qui empruntent (voir
+         * ir_op_borrows_arg0) — le retain de l'argument 0 est transféré
+         * au résultat emprunté, son release est omis. unwrap_or_*
+         * emprunte aussi l'argument 1 (le défaut rendu sur la branche
+         * Err/None) : son release est omis également. Omettre un
+         * release ne peut qu'augmenter un compteur (fuite, sans danger) ;
+         * l'émettre là où la charge est empruntée provoque un UAF. */
+        bool borrow0 = ir_op_borrows_arg0(s->builtin);
+        bool borrow1 = s->builtin == TOM_B_UNWRAP_OR_OPTION ||
+                       s->builtin == TOM_B_UNWRAP_OR_RESULT;
+        for (size_t i = 0; i < n; i++) {
+            if ((i == 0 && borrow0) || (i == 1 && borrow1)) continue;
             ir_release_val(g, type_of(g, e->list.items[i]), args[i]);
+        }
+    }
     return k;
 }
 
@@ -2166,12 +2299,19 @@ static unsigned ir_expr(IrGen *g, const TomNode *e) {
         if (g->cur_fn && fn_has_ensures(g->cur_fn)) {
             /* Propagation par « ? » : la valeur propagée devient
              * « result », les ensures sont vérifiés, puis elle est
-             * rendue — sans libération des portées (backend C11). */
+             * rendue — après libération des portées et des tableaux
+             * figés des boucles englobantes, comme un return. */
             ir_store(g, g->result_slot, pv);
             ir_ensures(g, g->cur_fn);
+            release_all_live(g);
+            release_loop_arrays(g);
+            release_match_scruts(g, -1);
             unsigned rv = ir_load(g, g->result_slot, g->ret);
             ir_term(g, "ret %%t%u", rv);
         } else {
+            release_all_live(g);
+            release_loop_arrays(g);
+            release_match_scruts(g, -1);
             ir_term(g, "ret %%t%u", pv);
         }
         ir_go_block(g, ok_b);
@@ -2506,6 +2646,8 @@ static void ir_while(IrGen *g, const TomNode *n) {
     if (g->nloops >= 64) exit(70);
     g->loops[g->nloops].break_blk = exit_b;
     g->loops[g->nloops].cont_blk = cond_b;
+    g->loops[g->nloops].arr_slot = -1;
+    g->loops[g->nloops].scope_base = g->nscopes;
     g->nloops++;
     scope_push(g);
     ir_stmts(g, &n->list);
@@ -2552,6 +2694,9 @@ static void ir_for(IrGen *g, const TomNode *n) {
     if (g->nloops >= 64) exit(70);
     g->loops[g->nloops].break_blk = exit_b;
     g->loops[g->nloops].cont_blk = incr_b;
+    g->loops[g->nloops].arr_slot = arr_slot;
+    g->loops[g->nloops].arr_ty = arr_ty;
+    g->loops[g->nloops].scope_base = g->nscopes;
     g->nloops++;
     scope_push(g);
     scope_register(g, var_slot, elem);
@@ -2737,6 +2882,14 @@ static void ir_pat_test(IrGen *g, const TomNode *pat, unsigned v, TomType ty, in
 static void ir_match(IrGen *g, const TomNode *n) {
     unsigned sv = ir_expr(g, n->a);
     TomType scrut = type_of(g, n->a);
+    /* Le scrutateur est empilé : sa référence est libérée dans le
+     * bloc de jonction (chemin normal) et par les sorties anticipées
+     * des bras via release_match_scruts (voir la pile « scruts »). */
+    if (g->nscruts >= 64) exit(70);
+    g->scruts[g->nscruts].tmp = sv;
+    g->scruts[g->nscruts].type = scrut;
+    g->scruts[g->nscruts].scope_depth = g->nscopes;
+    g->nscruts++;
     int join = -1;
     for (size_t i = 0; i < n->list.count; i++) {
         const TomNode *arm = n->list.items[i];
@@ -2761,6 +2914,11 @@ static void ir_match(IrGen *g, const TomNode *n) {
     ir_term(g, "unreachable @%d:%d", POS(n));
     if (join < 0) join = ir_new_block(g);
     ir_go_block(g, join);
+    /* Chemin normal : les bras ont consommé le scrutateur (leurs
+     * liaisons ont retenu leurs charges) — sa référence est libérée
+     * ici, une fois par exécution du match. */
+    ir_release_val(g, scrut, sv);
+    g->nscruts--;
 }
 
 static void ir_stmt(IrGen *g, const TomNode *n) {
@@ -2789,10 +2947,14 @@ static void ir_stmt(IrGen *g, const TomNode *n) {
                 ir_store(g, g->result_slot, v);
                 ir_ensures(g, g->cur_fn);
                 release_all_live(g);
+                release_loop_arrays(g);
+                release_match_scruts(g, -1);
                 unsigned rv = ir_load(g, g->result_slot, g->ret);
                 ir_term(g, "ret %%t%u", rv);
             } else {
                 release_all_live(g);
+                release_loop_arrays(g);
+                release_match_scruts(g, -1);
                 ir_term(g, "ret %%t%u", v);
             }
         } else {
@@ -2804,14 +2966,20 @@ static void ir_stmt(IrGen *g, const TomNode *n) {
                 ir_ensures(g, g->cur_fn);
             }
             release_all_live(g);
+            release_loop_arrays(g);
+            release_match_scruts(g, -1);
             ir_term(g, "ret unit");
         }
         break;
     }
     case TOM_N_BREAK:
+        release_loop_scopes(g);
+        release_match_scruts(g, g->loops[g->nloops - 1].scope_base);
         ir_term(g, "br -> %s", ir_label(g, g->loops[g->nloops - 1].break_blk));
         break;
     case TOM_N_CONTINUE:
+        release_loop_scopes(g);
+        release_match_scruts(g, g->loops[g->nloops - 1].scope_base);
         ir_term(g, "br -> %s", ir_label(g, g->loops[g->nloops - 1].cont_blk));
         break;
     case TOM_N_EXPR_STMT:
@@ -2848,6 +3016,7 @@ static void ir_fn_reset(IrGen *g) {
     g->nslots = 0;
     g->nscopes = 0;
     g->nloops = 0;
+    g->nscruts = 0;
     g->nzslots = 0;
     g->nmslots = 0;
     g->result_slot = -1;

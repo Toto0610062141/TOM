@@ -1,0 +1,28 @@
+# Chaîne reconstruite en boucle : ancienne valeur, copie retenue et
+# résultat de concat vivants ensemble autour d'un appel de libération.
+struct Fiche:
+    nom: String
+    tailles: Array[Int]
+
+def decrire(f: Fiche) -> String:
+    let mut ligne = concat("fiche ", f.nom)
+    if array_len[Int](f.tailles) == 0:
+        ligne = concat(ligne, " vide")
+    let mut i = 0
+    while i < array_len[Int](f.tailles):
+        if i > 0:
+            ligne = concat(ligne, ", ")
+        ligne = concat(ligne, to_string(f.tailles[i]))
+        i += 1
+    return concat(ligne, ";")
+
+def main() -> Int:
+    let mut t = array_new[Int]()
+    let mut k = 0
+    while k < 40:
+        let _r = stdout_write(concat(decrire(Fiche(concat("n", to_string(k)), t)), "\n"))
+        let garde = t
+        t = array_push[Int](t, k * 7 - 100)
+        t[0] = array_len[Int](garde)
+        k += 1
+    return 0
